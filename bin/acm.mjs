@@ -59,13 +59,13 @@ Lịch sử
 
 Chuyển sang máy khác (không mang theo đăng nhập)
   acm export [file] [--native] [--overwrite]   xuất chat, nhóm dự án, đính kèm ra .acm.tar.gz
-                                           --native: kèm lịch sử gốc Claude/Codex (có thể vài GB)
+                                           --native: kèm lịch sử gốc Claude/Codex/Gemini (có thể vài GB)
   acm import <file> [--inspect] [--map "D:\\Code=E:\\Work"] [--no-native]
                                            nhập vào máy này: gộp, không ghi đè; --map đổi đường dẫn dự án
 
 MCP & Chrome
   acm mcp list | sync | remove <tên>
-  acm mcp add <tên> --command <lệnh> [--args "a b c"] [--targets claude,codex]
+  acm mcp add <tên> --command <lệnh> [--args "a b c"] [--targets claude,codex,gemini]
   acm mcp add <tên> --url <https://...> [--targets ...]
   acm mcp preset chrome|playwright|codex-agent|claude-agent|desktop|desktop-view
   acm library [scan]           skill + MCP đã cài ở Claude/Codex: cái nào dùng chung được, cái nào cần cài lại

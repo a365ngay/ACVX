@@ -92,6 +92,7 @@ function skillDirs(cfg, env) {
   return {
     claude: join(hubDir(cfg, 'claude'), 'skills'),
     codex: join(hubDir(cfg, 'codex'), 'skills'),
+    gemini: join(hubDir(cfg, 'gemini'), 'skills'),
     agents: agentsSkillsDir(env),
   };
 }
@@ -113,7 +114,7 @@ function claudePluginSkills(cfg) {
 }
 
 /** Which skill folders each platform reads by itself. */
-const SEES = { claude: ['claude'], codex: ['codex', 'agents'] };
+const SEES = { claude: ['claude'], codex: ['codex', 'agents'], gemini: ['gemini', 'agents'] };
 
 function sameContent(a, b) {
   try {
@@ -127,6 +128,7 @@ export function scanSkills(cfg, env = process.env) {
   const dirs = skillDirs(cfg, env);
   const found = { claude: listSkillDir(dirs.claude, 'claude'), codex: listSkillDir(dirs.codex, 'codex'), agents: listSkillDir(dirs.agents, 'agents') };
   const manifest = readManifest(env);
+  if (listProfiles(cfg).some(p => p.provider === 'gemini')) found.gemini = listSkillDir(dirs.gemini, 'gemini');
   const ours = new Set(manifest.links.map((l) => resolve(l.path).toLowerCase()));
   const byName = new Map();
   for (const [source, list] of Object.entries(found)) {
@@ -145,7 +147,7 @@ export function scanSkills(cfg, env = process.env) {
     const item = {
       name, title: origin.title ?? name, description: origin.description ?? '', origin: origin.source,
       real: origin.real, sources: [...new Set(copies.map((c) => c.source))],
-      platforms: { claude: visible('claude', name), codex: visible('codex', name) },
+      platforms: { claude: visible('claude', name), codex: visible('codex', name), ...(found.gemini ? { gemini: visible('gemini', name) } : {}) },
       problems: [...new Set(copies.flatMap((c) => c.problems.map((p) => JSON.stringify(p))))].map((p) => JSON.parse(p)),
       sharedByAcm: manifest.links.some((l) => basename(l.path) === name),
     };
@@ -250,6 +252,7 @@ export function scanMcp(cfg, env = process.env) {
   const installed = installedServers(cfg, env);
   const registry = cfg.mcp?.servers ?? {};
   const ignored = new Set(cfg.library?.ignoreMcp ?? []);
+  const hasGemini = listProfiles(cfg).some(p => p.provider === 'gemini');
   const names = new Set([...Object.keys(installed.claude), ...Object.keys(installed.codex)]);
   const items = [];
   for (const name of names) {
@@ -260,6 +263,8 @@ export function scanMcp(cfg, env = process.env) {
     const viaAcm = reg ? (reg.targets ?? ['claude', 'codex']) : [];
     const platforms = { claude: on.claude || viaAcm.includes('claude'), codex: on.codex || viaAcm.includes('codex') };
     const missing = Object.entries(platforms).filter(([, v]) => !v).map(([k]) => k);
+    // Do not automatically copy credentials from existing MCP definitions to a new platform.
+    if (hasGemini) platforms.gemini = viaAcm.includes('gemini');
     const problems = checkServer(name, def, env);
     if (ignored.has(name) && !reg) problems.push({ level: 'info', text: 'Bạn đã gỡ khỏi nền tảng kia: không tự thêm lại (bấm "Dùng lại" để thêm).' });
     const blocking = problems.some((p) => p.level === 'error' || p.level === 'skip') || (ignored.has(name) && !reg);

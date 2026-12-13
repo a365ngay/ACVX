@@ -58,7 +58,7 @@ git clone https://github.com/a365ngay/ACVX.git
 cd ACVX
 npm link            # makes `acm` / `acvx` available everywhere (or run: node bin/acm.mjs ...)
 acm init            # picks up the Claude/Codex accounts already signed in, builds ~/.acm/shared
-acm index           # indexes all Claude + Codex history (a few minutes the first time)
+acm index           # indexes all Claude + Codex + Gemini history (a few minutes the first time)
 npm test            # optional: runs the test suite against throw-away folders
 ```
 
@@ -270,13 +270,12 @@ Each new account folder only keeps `.credentials.json` / `auth.json`. History, s
 
 ```powershell
 acm chat                         # new chat in the current folder
-acm chat --resume 01a254c8       # load an old Claude/Codex session and continue
+acm chat --resume 01a254c8       # load an old Claude/Codex/Gemini session and continue
 acm ask "summarise this repo"    # one turn, no chat UI
 ```
 
 In chat: `/pool`, `/quota`, `/use <account>`, `/auto`, `/model <name>`, `/effort <level>`, `/search <text>`,
-`/resume <id>`, `/chats`, `/open <id>`, `/history`, `/reset`, `/help`. Multi-line pastes are fine; messages typed
-while the agent works are queued. Ctrl+C stops the running turn.
+`/resume <id>`, `/chats`, `/open <id>`, `/history`, `/reset`, `/help`. In a single-agent chat, send more text while the agent works. Claude Code, GLM, DeepSeek and custom endpoints receive it in the running process. Codex and Gemini interrupt the current step and resume the same session with your message. This can stop a running command. Attachments and team messages stay queued. Ctrl+C stops the terminal turn.
 
 ### Background tasks
 
@@ -335,7 +334,7 @@ model field is a list (Codex from its own model catalogue, Claude aliases `opus/
 ```powershell
 acm index                         # later runs only read changed files
 acm search "dang nhap admin"      # accent-insensitive: also finds "đăng nhập"
-acm sessions --cwd .              # recent Claude and Codex sessions for this folder
+acm sessions --cwd .              # recent Claude, Codex and Gemini sessions for this folder
 acm show <id> --last 30
 ```
 
@@ -345,7 +344,7 @@ In the app: **Settings → Data & transfer**. Or:
 
 ```powershell
 acm export D:\acm-export.acm.tar.gz            # chats, project groups (names/order/accounts), attachments, trash
-acm export D:\acm-export.acm.tar.gz --native   # plus the original Claude/Codex history (can be several GB)
+acm export D:\acm-export.acm.tar.gz --native   # plus the original Claude/Codex/Gemini history (can be several GB)
 acm import D:\acm-export.acm.tar.gz --inspect  # what's inside, and the project root folders
 acm import D:\acm-export.acm.tar.gz --map "D:\Code=E:\Work;C:\Users\old=C:\Users\new"
 ```
@@ -440,7 +439,7 @@ src/app.mjs            Windows app: Edge app window, idle exit, icon + shortcuts
 src/tray.mjs           tray icon (hidden PowerShell NotifyIcon)
 src/extension/         browser extension (Chrome/Edge, MV3)
 src/chats.mjs          chats + shared history (~/.acm/shared/chats)
-src/history/           Claude/Codex transcript readers, SQLite FTS5 index (+ background worker)
+src/history/           Claude/Codex/Gemini transcript readers, SQLite FTS5 index (+ background worker)
 src/projects.mjs       chats + every account's sessions grouped by project folder
 src/models.mjs         Claude/Codex model lists and per-model effort levels
 src/mcp.mjs            shared MCP registry, synced into each account

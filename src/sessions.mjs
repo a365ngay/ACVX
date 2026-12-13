@@ -4,8 +4,8 @@ import { join } from 'node:path';
 
 import { appendChatTranscript, createChat, saveChat } from './chats.mjs';
 import { listProfiles } from './config.mjs';
-import { findSession, openIndex } from './history/indexer.mjs';
-import { readTranscript } from './history/parse.mjs';
+import { geminiFiles, findSession, openIndex } from './history/indexer.mjs';
+import { geminiSessionId, readTranscript } from './history/parse.mjs';
 
 export function indexPath(cfg) {
   return join(cfg.hub, 'index.sqlite');
@@ -21,6 +21,9 @@ export function locateTranscript(cfg, idPrefix) {
     const db = openHubIndex(cfg);
     try {
       const row = findSession(db, idPrefix);
+      if (row && row.provider === 'gemini' && row.file.endsWith('.json') && existsSync(row.file + 'l')) {
+        return { provider: row.provider, file: row.file + 'l' };
+      }
       if (row && existsSync(row.file)) return { provider: row.provider, file: row.file };
     } finally {
       db.close();
@@ -41,6 +44,9 @@ export function locateTranscript(cfg, idPrefix) {
     for (const e of readdirSync(realpathSync(root), { recursive: true, withFileTypes: true })) {
       if (e.isFile() && e.name.endsWith('.jsonl') && e.name.includes(idPrefix)) return { provider: 'codex', file: join(e.parentPath ?? e.path, e.name) };
     }
+  }
+  for (const file of geminiFiles(cfg.hub)) {
+    if (geminiSessionId(file)?.startsWith(idPrefix)) return { provider: 'gemini', file };
   }
   return null;
 }

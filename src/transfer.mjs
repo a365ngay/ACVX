@@ -13,15 +13,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import {
   appendFileSync, closeSync, copyFileSync, createWriteStream, existsSync, openSync, readdirSync, readFileSync, readSync,
-  realpathSync, renameSync, rmSync, statSync,
+  realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
 import { normCwd, readMeta } from './projects.mjs';
+import { geminiFiles } from './history/indexer.mjs';
 import { addProfile } from './profiles.mjs';
 import { readTarGz, StopTar, writeTarGz } from './tar.mjs';
 import { SECRET } from './web/files.mjs';
@@ -221,7 +222,7 @@ export function planExport(cfg, { native = false } = {}) {
   entries.push(...walk(join(hub, 'attachments'), 'acm/attachments', []));
   entries.push(...walk(join(hub, 'trash', 'chats'), 'acm/trash/chats', []));
   let claudeDirs = {};
-  const counts = { chats: entries.filter((e) => e.name.startsWith('acm/chats/') && e.name.endsWith('.json')).length, attachments: entries.filter((e) => e.name.startsWith('acm/attachments/')).length, trash: entries.filter((e) => e.name.startsWith('acm/trash/') && e.name.endsWith('.json')).length, claude: 0, codex: 0 };
+  const counts = { chats: entries.filter((e) => e.name.startsWith('acm/chats/') && e.name.endsWith('.json')).length, attachments: entries.filter((e) => e.name.startsWith('acm/attachments/')).length, trash: entries.filter((e) => e.name.startsWith('acm/trash/') && e.name.endsWith('.json')).length, claude: 0, codex: 0, gemini: 0 };
   if (native) {
     claudeDirs = claudeDirCwds(join(hub, 'claude', 'projects'));
     const claude = walk(join(hub, 'claude', 'projects'), 'native/claude/projects', []);
@@ -236,6 +237,22 @@ export function planExport(cfg, { native = false } = {}) {
     counts.claude = claude.filter((e) => e.name.endsWith('.jsonl')).length;
     counts.codex = codex.filter((e) => /\/rollout-[^/]*\.jsonl$/.test(e.name)).length;
     entries.push(...claude, ...codex);
+    // Only session files, never the rest of Gemini's tmp directory.
+    const projects = new Set();
+    for (const file of geminiFiles(hub)) {
+      const dir = dirname(dirname(file));
+      const prefix = 'native/gemini/tmp/' + basename(dir);
+      const { size, mtimeMs } = statSync(file);
+      entries.push({ name: prefix + '/chats/' + basename(file), file, size, mtimeMs });
+      counts.gemini++;
+      if (projects.has(dir)) continue;
+      projects.add(dir);
+      const marker = join(dir, '.project_root');
+      if (existsSync(marker) && realpathSync(marker) === marker) {
+        const st = statSync(marker);
+        if (st.isFile() && st.size < 8192) entries.push({ name: prefix + '/.project_root', file: marker, size: st.size, mtimeMs: st.mtimeMs });
+      }
+    }
   }
   const home = homedir();
   const manifest = {
@@ -453,7 +470,7 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
     return moved === cwd ? dir : claudeDirName(moved);
   };
 
-  await readTarGz(manifest.file, async ({ name }) => {
+  await readTarGz(manifest.file, async ({ name, size }) => {
     if (name === MANIFEST) return null;
     progress.files += 1;
     progress.file = name;
@@ -533,6 +550,17 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
       let rel = null;
       if (kind === 'claude' && parts[2] === 'projects' && parts.length >= 5) {
         rel = ['claude', 'projects', claudeDir(parts[3]), ...parts.slice(4)];
+      } else if (kind === 'gemini' && parts[2] === 'tmp' && parts.length === 6 &&
+          parts[4] === 'chats' && /^session-.*\.jsonl?$/.test(parts[5])) {
+        rel = parts.slice(1);
+      } else if (kind === 'gemini' && parts[2] === 'tmp' && parts.length === 5 && parts[4] === '.project_root') {
+        const marker = inside(hub, parts.slice(1));
+        if (!marker || size > 8192 || existsSync(marker)) return null;
+        return collectSink(text => {
+          if (text.length > 8192 || !/^(?:[a-z]:[\\/]|\/)/i.test(text.trim())) return;
+          ensureDir(dirname(marker));
+          writeFileSync(marker, remapPath(text.trim(), pairs), { flag: 'wx' });
+        });
       } else if (kind === 'codex' && (parts[2] === 'sessions' || parts[2] === 'archived_sessions') && parts.length >= 4) {
         rel = parts.slice(1);
       } else if (kind === 'codex' && parts.length === 3 && (parts[2] === 'session_index.jsonl' || parts[2] === 'history.jsonl')) {

@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 
 import { appendChatTranscript, listChats, readChatTranscript, saveChat } from './chats.mjs';
 import { readTranscript } from './history/parse.mjs';
@@ -52,7 +52,8 @@ export async function syncChatFromNative(cfg, chat, { force = false } = {}) {
   chat.native ??= {};
   for (const link of links(chat)) {
     let file = link.file;
-    if (!file) file = locateTranscript(cfg, link.id)?.file;
+    if (link.provider === 'gemini' && file?.endsWith('.json') && existsSync(file + 'l')) file += 'l';
+    if (!file || !existsSync(file)) file = locateTranscript(cfg, link.id)?.file;
     if (!file) continue;
     let st;
     try { st = statSync(file); } catch { continue; }

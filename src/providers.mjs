@@ -49,7 +49,7 @@ export const PROVIDERS = Object.freeze({
     homeEnv: 'GEMINI_CLI_HOME',
     homeSub: '.gemini',
     // tmp/<project>/chats holds the sessions: shared, so any Gemini account can resume them
-    sharedDirs: ['tmp', 'commands', 'extensions'],
+    sharedDirs: ['tmp', 'commands', 'extensions', 'skills'],
     sharedFiles: [],
     // settings.json holds the account's own sign-in type, so it is not copied between accounts
     copiedFiles: ['GEMINI.md'],

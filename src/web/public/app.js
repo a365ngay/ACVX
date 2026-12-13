@@ -376,7 +376,7 @@ function enhanceCode(body) {
 }
 
 async function removeChat(id, title) {
-  if (!confirm(`Xoá chat "${title || id}"?\n\nChat được chuyển vào thùng rác của ACVX (khôi phục được). Phiên gốc của Claude/Codex vẫn giữ nguyên.`)) return;
+  if (!confirm(`Xoá chat "${title || id}"?\n\nChat được chuyển vào thùng rác của ACVX (khôi phục được). Phiên gốc của Claude/Codex/Gemini vẫn giữ nguyên.`)) return;
   await guard(async () => {
     await api(`chats/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (S.chat?.id === id) { S.chat = null; S.transcript = []; localStorage.removeItem('acm.chat'); renderChatHead?.(); renderMessages(); renderChatSettings(); }
@@ -397,7 +397,7 @@ async function hideItem(target, hidden) {
 
 async function removeGroup(p) {
   const name = p.name ?? p.autoName ?? baseName(p.cwd);
-  if (!confirm(`Ẩn dự án "${name}" khỏi danh sách?\n(Lịch sử của Claude/Codex không bị xoá; hiện lại bằng "Hiện mục đã ẩn".)`)) return;
+  if (!confirm(`Ẩn dự án "${name}" khỏi danh sách?\n(Lịch sử của Claude/Codex/Gemini không bị xoá; hiện lại bằng "Hiện mục đã ẩn".)`)) return;
   const deleteChats = p.chats > 0 && confirm(`Xoá luôn ${p.chats} chat ACVX trong dự án này?\nOK = xoá (vào thùng rác, khôi phục được) · Cancel = giữ lại`);
   await guard(async () => {
     const r = await api('projects', { method: 'PATCH', body: { cwd: p.cwd, hidden: true, deleteChats } });
@@ -933,7 +933,7 @@ async function searchHistory() {
   list.replaceChildren();
   if (!data.indexed) {
     meta.textContent = 'Chưa có chỉ mục lịch sử.';
-    list.append(emptyState('li', '', 'Nạp phiên Claude/Codex của mọi tài khoản để tìm và mở lại (tương đương "acm index").',
+    list.append(emptyState('li', '', 'Nạp phiên Claude/Codex/Gemini của mọi tài khoản để tìm và mở lại (tương đương "acm index").',
       [['Nạp lịch sử', async () => { await reindex(); searchHistory(); }, true]]));
     return;
   }
@@ -1099,7 +1099,7 @@ function renderTranscript() {
     const e = all[at];
     const src = e.imported ? 'imported' : e.external ? 'external' : 'acm';
     if (src === 'external' && prevSrc !== 'external') {
-      box.append(h('div', { class: 'relay info' }, `Chat tiếp ngoài ACVX, trong ${e.provider === 'codex' ? 'Codex' : 'Claude'} (tự đồng bộ)`));
+      box.append(h('div', { class: 'relay info' }, `Chat tiếp ngoài ACVX, trong ${appName(e.provider)} (tự đồng bộ)`));
       importedShown = true;
     }
     prevSrc = src;
@@ -1636,7 +1636,7 @@ async function renderStats(box, days = 30) {
     h('div', { class: 'stats-pair' },
       table('Theo tài khoản', st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), 'Tài khoản'),
       table('Theo dự án', st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), 'Dự án')),
-    h('p', { class: 'hint' }, 'Chỉ tính các lượt chạy qua acm. Token là số Claude/Codex báo mỗi lượt (vào, đọc từ cache, ra); lượt chạy trước khi acm ghi token tính là 0. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex không báo chi phí nên hiện $0. Lượt của nhóm agent tính theo từng tài khoản đã chạy.')));
+    h('p', { class: 'hint' }, 'Chỉ tính các lượt chạy qua acm. Token là số CLI báo mỗi lượt (vào, đọc từ cache, ra); lượt chạy trước khi acm ghi token tính là 0. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex và Gemini không báo chi phí nên hiện $0. Lượt của nhóm agent tính theo từng tài khoản đã chạy.')));
 }
 
 /* ---------------- scheduled messages (per chat) ---------------- */
@@ -1781,7 +1781,7 @@ function drawQueue(box, list) {
         renderQueue();
         attachTurn(chatId);
       }) }, 'Gửi ngay')
-        // the agent cannot take these mid-turn (Codex, team, files, or it is only waiting on background work)
+        // the agent cannot take these mid-turn (team, files, or it is only waiting on background work)
         : handed < list.length ? h('button', {
           type: 'button', class: 'btn small primary',
           title: 'Dừng lượt đang chạy (kể cả lệnh nền của nó) rồi gửi các tin này ngay',
@@ -3116,7 +3116,7 @@ function settingsAccounts(body, tools) {
           h('td', {}, prio), h('td', {}, model),
           h('td', {}, effortSelect(p.provider, p.effort, (v) => patchAndRefresh(path, { effort: v }), 'theo nền tảng', p.model ?? ov.providers[p.provider]?.model)),
           h('td', {}, on),
-          h('td', {}, p.base ? h('span', { class: 'hint', title: 'Tài khoản gốc (~/.claude, ~/.codex)' }, 'gốc') : h('button', {
+          h('td', {}, p.base ? h('span', { class: 'hint', title: 'Tài khoản gốc (~/.claude, ~/.codex, ~/.gemini)' }, 'gốc') : h('button', {
             class: 'btn small ghost',
             onclick: () => { if (confirm(`Gỡ ${p.name} khỏi ACVX? Lịch sử chung không bị xoá; thư mục đăng nhập vẫn còn ở ~/.acm/profiles/${p.name}.`)) guard(async () => { S.ov = await api(path, { method: 'DELETE' }); await refreshChat(); }); },
           }, 'Gỡ')));
@@ -3342,7 +3342,7 @@ function transferResult(job) {
     const k = r.manifest.counts;
     return h('div', { class: 'xfer-done' },
       h('p', {}, icon('check', { size: 14 }), ' Đã lưu ', h('code', { class: 'mono' }, r.file), ` (${fmtMB(r.size)})`),
-      h('p', { class: 'hint' }, `${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${r.manifest.native ? `, ${k.claude.toLocaleString('vi-VN')} phiên Claude, ${k.codex.toLocaleString('vi-VN')} phiên Codex` : ''}. Chép file này sang máy mới rồi mở mục Chuyển máy ở đó.`));
+      h('p', { class: 'hint' }, `${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${r.manifest.native ? `, ${k.claude.toLocaleString('vi-VN')} phiên Claude, ${k.codex.toLocaleString('vi-VN')} phiên Codex, ${Number(k.gemini ?? 0).toLocaleString('vi-VN')} phiên Gemini` : ''}. Chép file này sang máy mới rồi mở mục Chuyển máy ở đó.`));
   }
   const lines = [
     `Chat: ${r.chats.added} mới, ${r.chats.updated} cập nhật, ${r.chats.same} đã có, ${r.chats.keptAside} để riêng`,
@@ -3390,7 +3390,7 @@ function settingsTransfer(body) {
     h('p', { class: 'hint' }, 'Gồm chat của ACVX, tên/thứ tự/tài khoản của nhóm dự án, tệp đính kèm, chat đã xoá và danh sách tài khoản. Không bao giờ gồm thông tin đăng nhập, MCP (có thể chứa khoá API) và checkpoint.'),
     h('div', { class: 'field xfer-field' }, h('label', { for: 'xfer-out' }, 'Lưu vào'), h('span', { class: 'field-row' }, outInput, h('button', { type: 'button', class: 'btn', onclick: pickOut, disabled: busy }, 'Chọn…'))),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: x.exportNative, onchange: (e) => { x.exportNative = e.target.checked; } }),
-      'Kèm lịch sử gốc Claude/Codex', h('span', { class: 'hint' }, ' · chỉ cần khi máy mới chưa có, có thể vài GB và mất vài phút')),
+      'Kèm lịch sử gốc Claude/Codex/Gemini', h('span', { class: 'hint' }, ' · chỉ cần khi máy mới chưa có, có thể vài GB và mất vài phút')),
     h('p', {}, h('button', { type: 'button', class: 'btn primary', onclick: runExport, disabled: busy }, 'Xuất'))));
 
   // ---- import
@@ -3421,7 +3421,7 @@ function settingsTransfer(body) {
       h('button', { type: 'button', class: 'btn', onclick: pickIn, disabled: busy }, 'Chọn…'),
       h('button', { type: 'button', class: 'btn', onclick: inspect, disabled: busy }, 'Đọc file'))),
     info ? h('div', { class: 'xfer-info' },
-      h('p', {}, `Xuất lúc ${fmtTime(info.createdAt)}: ${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${info.native ? `, ${Number(k.claude).toLocaleString('vi-VN')} phiên Claude, ${Number(k.codex).toLocaleString('vi-VN')} phiên Codex` : ''} · ${fmtMB(info.bytes)}`),
+      h('p', {}, `Xuất lúc ${fmtTime(info.createdAt)}: ${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${info.native ? `, ${Number(k.claude).toLocaleString('vi-VN')} phiên Claude, ${Number(k.codex).toLocaleString('vi-VN')} phiên Codex, ${Number(k.gemini ?? 0).toLocaleString('vi-VN')} phiên Gemini` : ''} · ${fmtMB(info.bytes)}`),
       info.profiles.length ? h('p', { class: 'hint' }, 'Tài khoản: ', info.profiles.map((p) => `${p.name} (${profileNote(p)})`).join(' · ')) : null,
       x.map.length ? h('div', {},
         h('p', { class: 'hint' }, 'Thư mục dự án trên máy cũ → trên máy này. Sửa cột bên phải nếu dự án nằm ở chỗ khác (VD D:\\Code → E:\\Work); giữ nguyên nếu đường dẫn giống máy cũ.'),
@@ -3432,7 +3432,7 @@ function settingsTransfer(body) {
             h('td', {}, h('input', { type: 'text', class: 'mono', value: m.to, 'aria-label': `Đường dẫn mới cho ${m.from}`, oninput: (e) => { m.to = e.target.value; } })),
             h('td', { class: 'hint' }, String(m.folders))))))) : null,
       info.native ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: x.importNative, onchange: (e) => { x.importNative = e.target.checked; } }),
-        'Nhập cả lịch sử gốc Claude/Codex', h('span', { class: 'hint' }, ' · vào ~/.claude và ~/.codex của máy này')) : null,
+        'Nhập cả lịch sử gốc Claude/Codex/Gemini', h('span', { class: 'hint' }, ' · vào ~/.claude, ~/.codex và ~/.gemini của máy này')) : null,
       h('p', {}, h('button', { type: 'button', class: 'btn primary', onclick: runImport, disabled: busy }, 'Nhập vào máy này'))) : null));
 
   body.append(h('section', { 'aria-label': 'Tiến độ' },
@@ -3605,11 +3605,12 @@ async function loadLibrary(box, report) {
   const all = [...r.skills.map((i) => ({ ...i, type: 'skill' })), ...r.mcp.map((i) => ({ ...i, type: 'mcp' }))];
   const issues = all.filter((i) => i.problems.some((p) => p.level !== 'info'));
   const mark = (on) => h('span', { class: on ? 'ok' : 'hint' }, on ? '✓' : '·');
+  const showGemini = S.ov?.profiles?.some(p => p.provider === 'gemini');
   const tableOf = (items, type) => h('table', { class: 't lib' },
-    h('tr', {}, h('th', {}, 'Tên'), h('th', {}, 'Claude'), h('th', {}, 'Codex'), h('th', {}, '')),
+    h('tr', {}, h('th', {}, 'Tên'), h('th', {}, 'Claude'), h('th', {}, 'Codex'), showGemini ? h('th', {}, 'Gemini') : null, h('th', {}, '')),
     ...items.map((i) => h('tr', { title: i.description ?? i.summary ?? '' },
       h('td', {}, i.name, type === 'mcp' ? h('span', { class: 'hint' }, ` · ${i.summary}`) : null),
-      h('td', {}, mark(i.platforms.claude)), h('td', {}, mark(i.platforms.codex)),
+      h('td', {}, mark(i.platforms.claude)), h('td', {}, mark(i.platforms.codex)), showGemini ? h('td', {}, mark(i.platforms.gemini)) : null,
       h('td', {}, i.canShare ? h('span', { class: 'pill' }, `→ ${i.missing.join(', ')}`) : i.sharedByAcm ? h('span', { class: 'hint' }, 'ACVX đã chia sẻ') : null,
         i.ignored ? h('button', { class: 'btn small ghost', onclick: () => guard(async () => { await loadLibrary(box, await api('library/unignore', { method: 'POST', body: { name: i.name } })); }) }, 'Dùng lại') : null,
         ...i.problems.filter((p) => p.level !== 'info').map((p) => h('span', { class: `lvl ${LEVEL[p.level]?.[0] ?? ''}`, title: p.text }, LEVEL[p.level]?.[1] ?? p.level))))));

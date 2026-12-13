@@ -431,8 +431,8 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       saveState(state, env);
       return { ok: false, aborted: true, profile: profile.name };
     }
-    if (kind === 'resume-missing' && vendor && !resumeRetried) {
-      ui.warn?.(`${profile.name}: không mở lại được phiên ${vendor.id} của ${profile.provider}, tạo phiên mới kèm ngữ cảnh.`);
+    if (kind === 'resume-missing' && (vendor || segs.length > 1) && !resumeRetried) {
+      ui.warn?.(`${profile.name}: không mở lại được phiên ${vendor?.id ?? res.vendorSessionId} của ${profile.provider}, tạo phiên mới kèm ngữ cảnh.`);
       delete chat.vendors[profile.provider];
       saveTurnChat(cfg, chat);
       resumeRetried = true;

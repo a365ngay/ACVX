@@ -18,6 +18,8 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
     if (existsSync(p)) roots.push({ provider: 'codex', root: realpathSync(p) });
   }
 
+  const gemini = join(hub, 'gemini', 'tmp');
+  if (existsSync(gemini)) roots.push({ provider: 'gemini', root: realpathSync(gemini) });
   const pending = new Map();
   let timer = null;
   let firstAt = 0;
@@ -34,9 +36,14 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
   for (const { provider, root } of roots) {
     try {
       const w = watch(root, { recursive: true }, (_event, name) => {
-        if (!name || !String(name).endsWith('.jsonl')) return;
+        if (!name) return;
         const rel = String(name);
-        if (provider === 'claude') {
+        if (provider === 'gemini') {
+          if (!/^[^\\/]+[\\/]chats[\\/]session-[^\\/]+\.jsonl?$/.test(rel)) return;
+          if (rel.endsWith('.json') && existsSync(resolve(root, rel + 'l'))) return;
+        } else if (!rel.endsWith('.jsonl')) {
+          return;
+        } else if (provider === 'claude') {
           // <project>/<session>.jsonl only: deeper files are subagent transcripts
           if (dirname(rel).includes('\\') || dirname(rel).includes('/') || dirname(rel) === '.') return;
         } else if (!basename(rel).startsWith('rollout-')) {
