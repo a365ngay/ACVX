@@ -26,7 +26,23 @@ function summarizeToolInput(name, input) {
   return oneLine(input.command ?? input.file_path ?? input.path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input, 100);
 }
 
+/*
+ * A limit can come back as an ordinary reply ("You've hit your limit · resets 3pm") instead of an
+ * error: the CLI ended "fine", but the account is out. Only a short reply that is nothing but such
+ * a notice counts, so a real answer that talks about limits is never taken for one.
+ */
+const LIMIT_REPLY = /^\s*(claude ai usage limit reached|you['’]ve (hit|reached) your (usage |session |weekly |5-hour |daily )?limit|you['’]re out of (extra )?usage|(5-hour|session|weekly|daily|usage) limit reached)/i;
+export function limitReply(text, rateLimit = null) {
+  if (rateLimit?.rejected) return true;
+  const t = String(text ?? '').trim();
+  return t.length > 0 && t.length < 400 && LIMIT_REPLY.test(t);
+}
+
 function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, tokens, aborted, context }) {
+  if (ok && !aborted && limitReply(text, rateLimit)) {
+    // out of quota, not an answer: fail as quota so the turn moves to the next account
+    return { ok: false, text: limitReply(text) ? '' : text, vendorSessionId, rateLimit, error: { kind: 'quota', message: oneLine(text, 400) || 'usage limit reached', resetAt: rateLimit?.resetsAt ?? parseResetAt(text) } };
+  }
   if (ok) return { ok: true, text, vendorSessionId, cost, tokens: tokens ?? null, rateLimit, context };
   if (aborted) return { ok: false, text, vendorSessionId, error: { kind: 'aborted', message: 'Đã dừng' } };
   let kind = RESUME_MISSING.test(errText) ? 'resume-missing' : classifyFailure(errText) ?? 'error';
