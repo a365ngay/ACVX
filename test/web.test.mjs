@@ -20,7 +20,7 @@ const runTurn = async (opts) => {
   const step = script.shift();
   opts.onEvent?.({ type: 'text', text: `từ ${opts.profile.name}` });
   // like the Claude runner: takes messages mid-turn and reports when it took each in
-  step?.onRun?.();
+  step?.onRun?.(opts);
   if (step?.injectable && opts.inject) opts.inject.fn = (text, id) => { setTimeout(() => opts.onEvent?.({ type: 'inject', id, text }), 20); return true; };
   if (step?.gate) await step.gate;
   if (opts.inject) opts.inject.fn = null;
@@ -269,6 +269,34 @@ test('"stop and send now" stops the running turn and sends the queue right after
   assert.deepEqual(view.queued, []);
   const t = (await call('GET', `/api/chats/${chat.id}`)).json().transcript;
   assert.ok(t.some((e) => e.role === 'user' && e.text === 'tắt replica'), 'sent as the next turn');
+});
+
+test('a message sent after changing model or browser mid-turn starts a new turn with the new settings', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  let release;
+  let running;
+  const ran = new Promise((ok) => { running = ok; });
+  script.push({ text: 'xong', injectable: true, onRun: () => running(), gate: new Promise((ok) => { release = ok; }) });
+  await new Promise((ok) => {
+    const req = request({ host: '127.0.0.1', port, method: 'POST', path: `/api/chats/${chat.id}/send`, headers: { 'x-acm-token': token, 'content-type': 'application/json' } }, (res) => {
+      res.once('data', () => { req.destroy(); ok(); });
+    });
+    req.on('error', () => {});
+    req.end(JSON.stringify({ text: 'việc đầu' }));
+  });
+  await ran;
+  let seen = null;
+  script.push({ text: 'theo model mới', onRun: (o) => { seen = o.settings.model; } });
+  try {
+    await call('PATCH', `/api/chats/${chat.id}`, { body: { overrides: { claude: { model: 'haiku' } } } });
+    const r = (await call('POST', `/api/chats/${chat.id}/queue`, { body: { text: 'tiếp nhé' } })).json();
+    assert.notEqual(r.item.inject, true, 'not handed to the run started with the old model');
+  } finally { release(); }
+  for (let i = 0; i < 200 && !(await call('GET', `/api/chats/${chat.id}`)).json().transcript.some((e) => e.text === 'tiếp nhé'); i++) await sleep(25);
+  const view = await settled(chat.id);
+  assert.deepEqual(view.queued, []);
+  assert.equal(seen, 'haiku', 'the follow-up ran with the model picked mid-turn');
+  await call('PATCH', `/api/chats/${chat.id}`, { body: { overrides: { claude: { model: null } } } });
 });
 
 test('history search works through the API', async () => {
