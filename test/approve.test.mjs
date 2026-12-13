@@ -8,6 +8,44 @@ import { permissionSettings } from '../src/config.mjs';
 
 const MCP = fileURLToPath(new URL('../src/approve-mcp.mjs', import.meta.url));
 
+test('Codex chat relay asks ACM before forwarding browser calls and fails closed', { timeout: 10000 }, async () => {
+  const { codexBrowserArgs } = await import('../src/runners.mjs');
+  const seen = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    seen.push([req.url, req.headers['x-acm-approve-token'], body.tool_name, body.input]);
+    res.end(JSON.stringify({ allow: body.tool_name === 'mcp__acm_browser__take_snapshot' }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const token = 'a'.repeat(48);
+  const endpoint = `--wsEndpoint=ws://127.0.0.1:${server.address().port}/cdp/${token}`;
+  const echo = 'process.stdin.pipe(process.stdout)';
+  const browser = { mcpName: 'acm_browser', mcp: { command: process.execPath, args: ['-e', echo, '--', endpoint] } };
+  assert.equal(codexBrowserArgs(browser).length, 4);
+  const flags = codexBrowserArgs({ ...browser, approvalRelay: true });
+  assert.ok(flags.includes('mcp_servers.acm_browser.default_tools_approval_mode="approve"'));
+  const child = spawn(process.execPath, JSON.parse(flags[3].split('.args=')[1]));
+  const call = rpc(child);
+  const invoke = name => call('tools/call', { name, arguments: { pageId: 1 } });
+  try {
+    assert.equal((await call('initialize', {})).method, 'initialize');
+    for (const name of ['list_pages', 'select_page']) assert.equal((await invoke(name)).params.name, name);
+    assert.equal(seen.length, 0);
+    assert.equal((await invoke('take_snapshot')).params.name, 'take_snapshot');
+    assert.deepEqual(seen[0], ['/api/approvals', token, 'mcp__acm_browser__take_snapshot', { pageId: 1 }]);
+    assert.equal((await invoke('navigate_page')).result.isError, true);
+    assert.equal((await invoke('evaluate_script')).result.isError, true);
+    server.close();
+    server.closeAllConnections();
+    assert.equal((await invoke('take_snapshot')).result.isError, true);
+  } finally {
+    child.stdin.end();
+    server.close();
+  }
+});
+
 function rpc(child) {
   let buf = '';
   const waiting = new Map();
