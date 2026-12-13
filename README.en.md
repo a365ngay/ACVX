@@ -1,0 +1,425 @@
+# ACVX — Many agents. One workspace.
+
+<img src="outputs/brand-acvx/acvx-mark.svg" width="72" alt="ACVX">
+
+[Tiếng Việt](README.md) · **English**
+
+**ACVX** (formerly *acm*, AI Control Multi-agent) is one chat window for **Claude Code** and **Codex** that uses
+**many accounts**, keeps **one shared history**, and **switches account / platform automatically when a quota runs
+out** — carrying the full context along. Written from scratch (the mechanism was inspired by *happier*, no code or
+dependency is shared).
+
+- Node.js ≥ 22.13, **no dependencies** (uses the built-in `node:sqlite`).
+- Windows-first desktop app (local server + an Edge app window, tray icon); the CLI also works in any terminal.
+- The rename only touched what you see (logo, window title, tray, shortcut, extension). The CLI command is still
+  `acm` (alias `acvx`), data lives in `~/.acm` and environment variables keep the `ACM_` prefix, so existing data
+  keeps working.
+
+```
+                 ACVX chat  (the only place you chat)
+                     │
+        ┌────────────┴─────────────┐  orchestrator: picks an account, catches quota/login errors,
+        │       orchestrator       │  switches account → switches platform, re-sends the message
+        └──┬──────────┬──────────┬─┘
+   claude -p   claude -p    codex exec   ...   (each account = its own home folder,
+   claude-main claude-2     codex-main          holding only the login)
+        │          │            │
+        └──────────┴────────────┴──►  ~/.acm/shared   ← ONE shared path for every agent
+                                       claude/projects  (Claude history, all accounts)
+                                       claude/skills, agents, commands, plugins, hooks, rules
+                                       codex/sessions, archived_sessions, memories, skills, ...
+                                       chats/           (ACVX's own cross-platform history)
+                                       index.sqlite     (full-text index of all history)
+```
+
+## Install
+
+```powershell
+git clone https://github.com/a365ngay/ACVX.git
+cd ACVX
+npm link            # makes `acm` / `acvx` available everywhere (or run: node bin/acm.mjs ...)
+acm init            # picks up the Claude/Codex accounts already signed in, builds ~/.acm/shared
+acm index           # indexes all Claude + Codex history (a few minutes the first time)
+npm test            # optional: runs the test suite against throw-away folders
+```
+
+`acm init` **does not move or copy** your data: `~/.acm/shared/...` are junctions pointing at `~/.claude` and `~/.codex`.
+
+## Windows app
+
+```powershell
+node bin/acm.mjs install-app     # creates an "ACVX" shortcut in the Start Menu + on the Desktop (once)
+```
+
+- Click **ACVX**: the server runs hidden on `127.0.0.1:4317` and the UI opens in its own Edge window (no tabs, no
+  address bar, its own taskbar icon). About 1–2 minutes after the last window closes, with no chat turn or login
+  running, the server exits by itself. Clicking the shortcut again while it runs just opens another window. On first
+  run without `acm init`, the app initialises itself.
+- **Tray icon**: hover to see how many chat turns / logins are running, left-click to open a window, right-click for
+  **Open ACVX** / **Quit ACVX** (asks first if something is running). Windows 11 hides new tray icons under **^** —
+  the first run shows a hint; drag the icon onto the taskbar to keep it visible. `acm ui` (server only) has no icon.
+- **Turns run on the server**, not in the window: closing or reloading the window doesn't stop a turn; reopening the
+  chat re-attaches to it (replays what was streamed, the timer keeps going). Only **Stop** stops a turn. Pulsing
+  dots in the lists: orange = running in ACVX, green = the original session is running outside ACVX (Claude/Codex
+  app or a terminal, written in the last 2 minutes).
+- **Interrupted turns resume**: if ACVX dies mid-turn (hang, reboot, kill), the request is kept. Next start, a turn
+  interrupted within the last 24 hours resumes once by itself (the agent is told to check what was done and finish).
+  Older ones show a **Resume interrupted turn** button. Disable: `acm config set resumeInterrupted false`.
+- **Appearance** (⚙ Settings › Appearance): system / dark / light mode, 7 palettes (Graphite, Midnight, Ink, Amber,
+  Paper, Mist, Classic — see `outputs/theme/palettes.json`), accent colour, text size, density, reduced motion.
+  Saved per machine, applied before first paint (no flash), synced across open windows.
+
+No Electron, nothing to install. Run by hand with `node bin/acm.mjs app` (app) or `node bin/acm.mjs ui` (server only).
+
+### Browser control
+
+- A chat can drive a browser: ACVX's own Chrome profile, your everyday Chrome/Edge via **Remote debugging** (you
+  click "Allow" on each connection), or via the **ACVX extension** (no prompt once installed). When a chat picks an
+  everyday profile that has the extension, ACVX switches to the extension automatically; the first time it opens a
+  marker tab to learn which extension belongs to which profile (the tab closes itself).
+- Tabs an agent drives sit in an orange **"ACVX" tab group**; the group is removed when the turn ends (tabs stay).
+  Tabs in your own groups are never moved. The extension reloads itself when ACVX ships a newer version.
+- While an agent drives a page you see an **orange frame**, a bar **"ACVX is controlling the browser · opening /
+  moving / clicking / typing / scrolling… / thinking about the next step"**, and the **agent's pointer** (an arrow
+  with a ring and an **ACVX** tag) that glides along a curve before it clicks, with a ripple where it clicks and an
+  orange box around the field being typed into. The overlay ignores the mouse, never shows up in the agent's own
+  screenshots, isn't blocked by the page's Content-Security-Policy, survives navigation and is removed when the turn
+  ends. Turn it off with `ACM_BROWSER_OVERLAY=off` before starting ACVX.
+
+### UI at a glance
+
+Chat list + search across all history (left), the chat with account-switch notices (centre), account cards with
+5-hour / weekly quota bars, reset times, Reset / Sign in / Disable buttons and per-chat model / effort (right).
+⚙ Settings: model/effort per platform and account, priority order, switching strategy, MCP, browsers, appearance.
+
+### Projects: chats grouped by folder
+
+The **Projects** tab groups every conversation by the **local folder** it worked in: ACVX chats with that working
+folder, plus the original sessions of **every** Claude and Codex account run there (history is shared through the
+hub, so the index sees them all). Counters: `C` = Claude sessions, `X` = Codex sessions, `acm` = ACVX chats.
+
+Paths are normalised before grouping (`D:\Work\App` and `d:/work/app/` are one folder). A session that was imported
+into, or continued by, an ACVX chat appears once, under that chat. Click an original session to open it as an ACVX
+chat and continue with any account; "+ New chat in this folder" starts a new one. Temp folders are hidden by default.
+Rename a group with ✎, drag groups (or Alt+↑/↓) to order them by hand; chats inside a group stay in real time order.
+
+### Agent teams (multi-agent for one chat)
+
+**When a team runs** (⚙ Settings → Orchestration → Agent team, applies to chats that haven't chosen):
+
+- **Always one agent** (default): a normal chat.
+- **Decide per message**: a planner looks first. Questions and small jobs answer `{"simple":true}` and one agent
+  handles them; bigger work goes to the team. Costs one short extra call per message.
+- **Always a team**.
+
+Each chat can override this in **This chat**. A message starting with `/team` always runs as a team, `/solo` always
+as one agent. CLI: `acm config set team.mode auto`, `acm config set team.preset web`.
+
+Each team message runs in steps:
+
+1. **Plan** (Claude by default, read-only) reads the project and splits the request into at most N tasks; parallel
+   tasks touch different files, dependent tasks declare `after`.
+2. **Work** (Codex by default) runs the tasks, up to the "parallel" limit at once, spread over the accounts.
+3. **Review & test** (Claude by default) checks the real result in the folder (reads files, runs tests), never edits.
+4. Anything to fix goes back to the same agent session that did the task, then gets reviewed again ("fix rounds").
+
+Every role can use auto, Claude, Codex or a specific account, with its own instructions; more worker roles can be
+added. An agent that runs out of quota switches account (same platform first, then the other) like a normal chat. A
+progress board shows what each agent is doing; the final plan, tasks and review are written to the chat history, so
+later single-agent turns know what the team did. **Stop** stops the whole team.
+
+- **Team presets**: *Jira: BA → Dev → Test*, *Bug fix*, *UI*, or the default; **Save preset** stores the current
+  team (in `config.json`, key `teamPresets`).
+- **Web / Slides / Video presets**: Codex ideates (concept, outline, script) and draws images with Codex's image tool
+  (saved to `assets/`, each compressed under 500 KB); Claude codes, builds slides / scenes, assembles and runs the
+  build/render; Claude reviews. Images, sections, slide groups and scenes run in parallel; the assembly task runs last.
+- **Allowed commands** (per role): programs that role's Claude agent may run without asking, e.g. `npm, ffmpeg`; an
+  MCP tool name such as `mcp__playwright__browser_navigate` allows exactly that tool. Naming a whole server
+  (`mcp__playwright`) allows all its tools, including arbitrary-code ones like `browser_run_code_unsafe` — only do
+  that for servers you trust. Other commands still show an **Allow / Deny** card; the planner is always read-only.
+  Codex runs commands under its own sandbox.
+- **Start tasks as soon as they are planned**: the planner emits each task as an `@@task {...}` line the moment it
+  is settled and that task starts while the plan is still being written. The final JSON adds any missing tasks
+  (same id never runs twice). This is a model instruction: if the model doesn't stream tasks early, the team simply
+  starts after the plan.
+- **One worktree per task** (optional; the folder must be a git repo with at least one commit): each parallel task
+  works in its own copy under `~/.acm/shared/worktrees/`, created from the folder as it is now (including uncommitted
+  changes and new files; `node_modules`, `.venv`… are linked). When a task finishes its changes are merged back as a
+  patch, only if it applies cleanly; on conflict the worktree and a `.patch` file are kept and the team is told. ACVX
+  never commits, switches branches or touches the project's index. Review runs on the merged project folder.
+
+### Attachments, diffs and per-turn undo
+
+- **Attachments**: 📎, paste an image (Ctrl+V) or drop files on the composer (up to 10 files, 20 MB each). Files are
+  stored in `~/.acm/shared/attachments/<chat>/`, never in the project. Claude reads them through `--add-dir`, Codex
+  gets images through `--image`.
+- **What a turn changed**: before and after each turn ACVX snapshots the folder into a private git store,
+  `~/.acm/shared/checkpoints/` (the project's `.git` is untouched; `node_modules`, `dist`, `.venv`… are skipped; no
+  snapshots in Plan mode, on a drive root or the home folder). Under the answer a "Changed N files" card shows each
+  diff, and **Undo** restores a file to how it was before the turn; files edited again afterwards are kept and
+  reported. Disable: `acm config set checkpoints.enabled false`.
+- **Composer suggestions**: `@` inserts a project file path, `/` at the start picks a skill.
+- **To-dos**: the agent's task list (Claude TodoWrite, Codex plans) shows as a checklist; sub-agent steps are
+  indented (↳) and kept out of the answer.
+- **Windows notifications** when a turn finishes, fails, or needs your approval / decision (only when the ACVX window
+  isn't in front).
+
+### Accounts per project and selection strategy
+
+The 🤖 button on a project group (or "Change…" in **This chat**) picks accounts for that folder: the chosen accounts
+run first, in order; with **Only use these accounts** ACVX never switches to others. Applies to every chat and team
+in the folder. Strategy in ⚙ Settings: **By priority**, **Least used**, or **Resets soonest** (`reset-soon`):
+accounts with plenty of weekly quota left that reset soon go first, so nothing is wasted.
+
+### Schedules and statistics
+
+- **Schedules** (**This chat** → Schedules): send a message automatically every day, on chosen weekdays, or every N
+  minutes (at least 15), up to 5 per chat — e.g. "Mon–Fri 08:30: summarise new Jira tickets assigned to me". They
+  run while ACVX is open (an enabled schedule keeps the app from idling out). A run missed while ACVX was closed
+  runs once on start; a busy chat runs it right after the current turn. Scheduled turns use the chat's permission mode.
+- **Statistics** (gauge button in the top bar): turns, agent time and equivalent cost over 7/30/90 days, by day,
+  account and project. Cost is the API price Claude reports (subscriptions aren't charged extra); Codex doesn't
+  report cost, so it shows $0.
+
+### Skill & MCP library: reuse what is already installed
+
+`acm library` scans skills (`~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`, Claude plugin skills) and MCP
+servers (`.claude.json`, Codex `config.toml`); `acm library apply` makes them usable from every account on both
+platforms: skills are linked (junctions, not copies), MCP servers are added to ACVX's registry and written into each
+account. Runs automatically on `acm init`, when adding an account and on app start (`acm library auto off` to
+disable). `acm library undo` removes exactly what ACVX added.
+
+Items ACVX can't handle are flagged instead of copied broken: **reinstall needed** (missing program / config file,
+broken skill link), **needs you** (web servers that need an OAuth sign-in per platform), **not copied** (internal
+servers of desktop apps). Rescan after fixing.
+
+History is live: the app watches every account's transcript folders and indexes a session seconds after it is
+written; the UI refreshes on change. Claude sessions show the title the Claude desktop app gave them. The index also
+rescans on start and every 5 minutes (only new/changed files, in a worker thread so the UI never freezes); ↻ updates
+now.
+
+**Security**: the server listens on `127.0.0.1` only, accepts only `127.0.0.1` / `localhost` as Host, and every API
+call needs a token generated on each start (embedded in the page), so other websites cannot drive your agents.
+
+### Connecting accounts (Claude and Codex, many accounts, web sign-in)
+
+In the app: **Accounts → Add account** → choose **Claude** or **Codex**, name it (e.g. `claude-2`, `codex-2`) →
+**Add & sign in on the web**.
+
+1. An "acm login <name>" window opens and launches the browser on the sign-in page (Claude: `claude auth login`,
+   Codex: `codex login`). Each account lives in its own folder `~/.acm/profiles/<name>`.
+2. **Pick the account you want to add.** If the browser is already signed in to another account on claude.ai /
+   chatgpt.com, sign out there (or open the sign-in link in a private window) first. If the page shows a code, paste
+   it into the "acm login" window.
+3. The window reports `✓ <name> signed in: <email>`; press Enter to close. The account card turns **ready** with its
+   email and quota. Repeat for each account.
+
+The accounts already used on the machine (`~/.claude`, `~/.codex`) become `claude-main` and `codex-main`. Lost
+login → **Sign in again** on the card. Remove: ⚙ Settings → Accounts → Remove (shared history is kept). Rename with ✎
+or `acm profile rename <old> <new>` (the login folder stays, chats follow the new name).
+
+From the command line:
+
+```powershell
+acm profile add claude-2 --provider claude --model opus --effort high --login
+acm profile add codex-2  --provider codex  --effort xhigh --login
+acm login codex-2 --device-auth   # Codex: device-code sign-in if the localhost callback is blocked
+acm doctor
+```
+
+Each new account folder only keeps `.credentials.json` / `auth.json`. History, skills, agents, plugins… are
+**junctions to the hub**, so every account sees the same history. If an account already had its own history, ACVX
+**merges it into the hub** (on a name clash the more complete copy wins; the other goes to
+`~/.acm/shared/_conflicts/`, nothing is deleted).
+
+## Terminal chat
+
+```powershell
+acm chat                         # new chat in the current folder
+acm chat --resume 01a254c8       # load an old Claude/Codex session and continue
+acm ask "summarise this repo"    # one turn, no chat UI
+```
+
+In chat: `/pool`, `/quota`, `/use <account>`, `/auto`, `/model <name>`, `/effort <level>`, `/search <text>`,
+`/resume <id>`, `/chats`, `/open <id>`, `/history`, `/reset`, `/help`. Multi-line pastes are fine; messages typed
+while the agent works are queued. Ctrl+C stops the running turn.
+
+### Background tasks
+
+Claude may leave a command (dev server, build, long test) or a sub-agent running in the background and answer
+first. The turn then **stays open**: a **Running in background: N** card lists each task and the status line says
+"Waiting for N background tasks". You can keep sending messages; the agent reads them right away. When the last
+task ends the card turns into "Background tasks finished", Claude reports the result and the turn closes. **Stop**
+also stops the turn's background tasks. Codex (`codex exec`) has no background tasks.
+
+### Failover when a quota runs out
+
+Every turn runs the agent headless (`claude -p --output-format stream-json`, `codex exec --json`), so ACVX can read
+its errors. When an account reports **quota exhausted** (or **signed out**):
+
+1. That account is parked until its reset time (from the error / quota API; 60 minutes if unknown).
+2. The message is re-sent to **another account on the same platform**, **resuming the same session** (shared history).
+3. When a whole platform is out, it switches to **the other platform**, with a summary of the latest turns and the
+   path to the full transcript.
+4. Back on the first platform, the agent is told **which turns it missed** before it gets the new message.
+
+ACVX also skips accounts whose quota use is ≥ `switchAtPercent` (98% by default) before sending.
+
+```powershell
+acm quota                                    # 5-hour / weekly use and reset time per account
+acm reset claude-2                           # clear "quota exhausted" / "needs sign-in"
+acm pool --order claude-main,claude-2,codex-main --strategy least-used --cross on --switch-at 95
+```
+
+Quota comes from the same APIs the CLIs use (Claude `api/oauth/usage`, Codex `chatgpt.com/backend-api/wham/usage`)
+with the login token already in each account's folder.
+
+### Model and effort
+
+Priority: **chat (`/model`, `/effort`)** > **account** > **platform** > the CLI default.
+
+```powershell
+acm config set providers.claude.model sonnet      # default for every Claude account
+acm config set providers.codex.effort high
+acm profile set claude-2 model=opus effort=max    # this account only
+acm profile set claude-2 model=default            # clear the override
+```
+
+Effort: `low | medium | high | xhigh | max` (Claude); Codex per model (`low … max | ultra`, read from
+`~/.codex/models_cache.json`). Unsupported levels step down to the nearest one (e.g. `ultra` → `max`). In the app the
+model field is a list (Codex from its own model catalogue, Claude aliases `opus/sonnet/haiku` plus newer models);
+"Enter another model…" accepts any id.
+
+### Permissions when headless
+
+- Claude: `providers.claude.permissionMode` defaults to `acceptEdits` (file edits allowed; shell commands that need
+  permission are denied). Full trust: `acm config set providers.claude.permissionMode bypassPermissions`.
+- Codex: `providers.codex.sandbox` defaults to `workspace-write`.
+
+## History
+
+```powershell
+acm index                         # later runs only read changed files
+acm search "dang nhap admin"      # accent-insensitive: also finds "đăng nhập"
+acm sessions --cwd .              # recent Claude and Codex sessions for this folder
+acm show <id> --last 30
+```
+
+## Moving to another machine
+
+In the app: **Settings → Data & transfer**. Or:
+
+```powershell
+acm export D:\acm-export.acm.tar.gz            # chats, project groups (names/order/accounts), attachments, trash
+acm export D:\acm-export.acm.tar.gz --native   # plus the original Claude/Codex history (can be several GB)
+acm import D:\acm-export.acm.tar.gz --inspect  # what's inside, and the project root folders
+acm import D:\acm-export.acm.tar.gz --map "D:\Code=E:\Work;C:\Users\old=C:\Users\new"
+```
+
+- **Not exported**: logins, MCP servers (may hold API keys), checkpoints and the search index (rebuilt on the new machine).
+- The old machine's main accounts map to the new machine's main accounts; other accounts are recreated with the same
+  names and need to sign in again.
+- Path mapping (`--map`, or the table in the app) rewrites paths in chats, project groups and native history; Claude
+  history moves to the folder Claude uses for the new path. The old home folder maps to the new one automatically.
+- Import merges, never overwrites: chats keep the newer copy, native history the longer one; the other copy goes to
+  `~/.acm/shared/_conflicts/import-<time>/`. Importing the same file twice changes nothing.
+- The file is a plain `.tar.gz`. Windows `tar` opens it but skips file names with Vietnamese diacritics (ACVX itself
+  imports everything).
+
+## MCP, skills and Chrome
+
+- Skills, agents, plugins, commands… are shared through the hub (see the diagram).
+- MCP servers of the main Claude account are copied to the other Claude accounts; other Codex accounts use the main
+  account's `config.toml`. Servers added through ACVX apply to **every** account on **both** platforms:
+
+```powershell
+acm chrome                        # Chrome with debug port 9222, own profile ~/.acm/chrome-profile
+acm mcp preset chrome             # chrome-devtools-mcp attached to that Chrome (Claude + Codex)
+acm mcp preset playwright         # or Playwright MCP attached to the same Chrome
+acm mcp preset codex-agent        # Claude can call Codex as a tool
+acm mcp preset claude-agent       # Codex can call Claude as a tool
+acm mcp preset desktop            # the agent sees and drives the Windows desktop (mouse, keyboard, windows)
+acm mcp preset desktop-view       # or view only: screenshots + window list
+acm mcp add jira --command uvx --args "mcp-atlassian --env-file C:\x\jira.env"
+acm mcp list | sync | remove <name>
+```
+
+**Desktop control** (`acm mcp preset desktop`, Windows only, nothing to install): `src/desktop-mcp.mjs` gives the
+agent `screenshot`, `list_windows`, `focus_window`, `click`, `move`, `drag`, `scroll`, `type` (Vietnamese works),
+`key` (e.g. `ctrl+s`, `win+r`), `wait` and `done` (finished, hand the machine back). Coordinates are pixels of the
+latest screenshot, so the agent screenshots before it clicks. Safety notes:
+
+- The agent works on **the screen you are using**, like Claude/Codex computer use: an **orange frame**, a top bar
+  **"ACVX is controlling the computer · clicking/typing… / thinking about the next step"**, the agent's pointer with
+  a ring and an **ACVX** tag, ripples where it clicks. The mouse **glides along a curve** with human-like easing,
+  presses have natural delays, scrolling goes notch by notch. The overlay ignores the mouse, never takes focus, never
+  appears in the agent's screenshots and only repaints what changed. It does **not** time out: it goes away when the
+  agent calls `done` or its turn ends. Off: `ACM_DESKTOP_OVERLAY=off` in the `desktop` server's `env`.
+- **Watching remotely** (Chrome Remote Desktop, UltraViewer, TeamViewer, AnyDesk…): ACVX detects the remote session
+  and keeps the overlay visible in the remote stream, hiding it for ~0.1 s while the agent takes a screenshot. Force
+  a mode with `ACM_DESKTOP_OVERLAY=exclude` (always hidden from captures) or `remote` (always shown).
+- **You grab the mouse/keyboard, or another window jumps in front**: the agent's next action waits until you have
+  been idle for 1.5 s (the frame turns yellow, "paused"); even a drag in the middle of an agent move is stopped and
+  redone afterwards. ACVX then brings the working window back, returns the pointer and tells the agent so it can tell
+  you. If windows moved or closed, the agent must screenshot again first; after 30 s of you using the machine it
+  stops and asks.
+- Accented text is **pasted through the clipboard** (input methods like UniKey garble simulated keys); the previous
+  clipboard is restored at once and the paste stays out of Win+V history.
+- Claude in `acceptEdits` mode (default) asks for each action through an **Allow / Deny** card in the app; `acm ask`
+  in a terminal has nowhere to ask, so actions are denied. Codex (`codex exec`) may call MCP tools without asking;
+  to prevent that use `desktop-view` or limit the server's `targets` to `claude`.
+- It never types into or clicks password managers or the Windows sign-in dialog (KeePass, 1Password, Bitwarden…).
+  Extend the list with `ACM_DESKTOP_DENY=a,b` in the `desktop` server's `env`.
+- Windows blocks control of elevated (Administrator) windows, the lock screen and UAC.
+- Remove: `acm mcp remove desktop`.
+
+ACVX only adds/removes the servers it manages (`.acm-mcp.json` in each home, a `# >>> acm managed mcp` block in
+`config.toml`) and never touches servers you declared yourself.
+
+## Notes
+
+- **The Codex CLI on PATH must be recent enough** to read the `config.toml` written by Codex Desktop. If an older
+  global `codex` fails to read it, update it (`npm i -g @openai/codex@latest`) or point
+  `providers.codex.bin` at the `codex.exe` that ships with Codex Desktop (`acm config set providers.codex.bin <path>`;
+  that path changes with every Desktop update).
+- Codex marks sessions per account (`account_scoped`) and keeps its session catalogue in a per-home SQLite. If another
+  Codex account can't resume a session, ACVX opens a new one with the context attached (no conversation is lost).
+- Windows: folders use junctions (no admin rights needed), files use hard links. If a CLI overwrite splits a hard
+  link, `acm doctor` reports it and `acm profile link <name>` re-links it.
+- `acm run <account>` opens the original claude/codex UI with that account but does **not** fail over on quota;
+  failover only exists in `acm chat` / `acm ask` and the app.
+- Only use accounts you actually own; rotating accounts to get around limits may break a provider's terms of service.
+
+## Code layout
+
+```
+bin/acm.mjs            CLI
+src/brand.mjs          ACVX name, tagline and logo geometry (.ico, tray)
+src/profiles.mjs       hub + accounts: junctions / hard links / merging old history
+src/orchestrator.mjs   account choice, quota failover, cross-platform context hand-off
+src/runners.mjs        one Claude (stream-json) / Codex (exec --json) turn, error classification
+src/quota.mjs          quota-error detection, reset times, quota APIs
+src/chat.mjs           terminal chat UI
+src/web/server.mjs     local web server (API + NDJSON chat stream, token, account sign-in)
+src/web/public/        web UI (plain HTML/CSS/JS, no build step; theme.js = appearance)
+src/app.mjs            Windows app: Edge app window, idle exit, icon + shortcuts
+src/tray.mjs           tray icon (hidden PowerShell NotifyIcon)
+src/extension/         browser extension (Chrome/Edge, MV3)
+src/chats.mjs          chats + shared history (~/.acm/shared/chats)
+src/history/           Claude/Codex transcript readers, SQLite FTS5 index (+ background worker)
+src/projects.mjs       chats + every account's sessions grouped by project folder
+src/models.mjs         Claude/Codex model lists and per-model effort levels
+src/mcp.mjs            shared MCP registry, synced into each account
+src/chrome.mjs         Chrome with a debug port for MCP
+src/desktop-mcp.mjs    Windows desktop-control MCP (+ src/desktop/host.cs, host.ps1: Win32 via PowerShell)
+test/                  npm test (throw-away folders, never touches real data)
+```
+
+## Contributing
+
+`main` is protected: changes go through pull requests and need the owner's review. Fork, branch, run `npm test`,
+open a PR — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)

@@ -2,6 +2,8 @@
 
 <img src="outputs/brand-acvx/acvx-mark.svg" width="72" alt="ACVX">
 
+**Tiếng Việt** · [English](README.en.md)
+
 **ACVX** (trước đây là acm, AI Control Multi-agent). Tên mới chỉ đổi phần nhìn thấy: logo, tên cửa sổ, icon khay hệ thống, shortcut **ACVX** và extension. Lệnh `acm` (thêm bí danh `acvx` sau `npm link`), thư mục `~/.acm` và biến `ACM_*` giữ nguyên để không mất dữ liệu.
 
 
@@ -29,7 +31,8 @@ Node.js ≥ 22.13, không cần cài thư viện nào (dùng `node:sqlite` có s
 ## Cài đặt
 
 ```powershell
-cd D:\Code\demo_code\Ai_project_coding\ai_control_multi_agent
+git clone https://github.com/a365ngay/ACVX.git
+cd ACVX
 npm link            # để gõ được lệnh `acm` ở mọi nơi (hoặc dùng: node bin/acm.mjs ...)
 acm init            # nhận tài khoản Claude/Codex đang đăng nhập sẵn, dựng ~/.acm/shared
 acm index           # nạp toàn bộ lịch sử Claude + Codex vào chỉ mục (lần đầu vài phút)
@@ -40,7 +43,7 @@ acm index           # nạp toàn bộ lịch sử Claude + Codex vào chỉ m�
 ## Ứng dụng Windows
 
 ```powershell
-node bin/acm.mjs install-app     # tạo shortcut "acm" ở Start Menu + Desktop (một lần)
+node bin/acm.mjs install-app     # tạo shortcut "ACVX" ở Start Menu + Desktop (một lần)
 ```
 
 Bấm **acm** ở Start Menu/Desktop: server chạy ngầm trên `127.0.0.1:4317` (không hiện cửa sổ console) và giao diện
@@ -73,7 +76,7 @@ lần đầu lên 1.1.0 thì bấm tải lại extension ở `chrome://extension
 
 Khi agent điều khiển trình duyệt của chat (mọi đường: profile acm, Remote debugging, extension), trang nó đang làm có
 **viền cam**, thanh **"ACVX đang điều khiển trình duyệt · đang mở/di chuột/bấm/gõ/cuộn… / đang nghĩ bước tiếp theo"**
-ở trên, **con trỏ của agent** (mũi tên có vòng và nhãn **acm**) **trượt theo đường cong** tới chỗ sắp bấm rồi mới bấm,
+ở trên, **con trỏ của agent** (mũi tên có vòng và nhãn **ACVX**) **trượt theo đường cong** tới chỗ sắp bấm rồi mới bấm,
 chỗ bấm hiện gợn sóng, ô đang gõ có khung cam. Lớp phủ vẽ ngay trong trang: không nhận chuột (click vẫn trúng trang),
 không lọt vào ảnh chụp/snapshot của agent, không bị Content-Security-Policy của trang chặn, tự vẽ lại khi trang chuyển,
 và được gỡ khỏi trang khi lượt kết thúc. Tắt hẳn: đặt biến môi trường `ACM_BROWSER_OVERLAY=off` trước khi mở acm.
@@ -345,7 +348,7 @@ chụp trước rồi mới bấm. Lưu ý an toàn:
 
 - Agent thao tác trên **chính màn hình bạn đang dùng**, như Claude/Codex computer use: màn hình có **viền cam**,
   thanh **"ACVX đang điều khiển máy tính · đang bấm/gõ… / đang nghĩ bước tiếp theo"** ở trên cùng, con trỏ của agent
-  có vòng và nhãn **acm**, chỗ bấm hiện gợn sóng. Chuột **trượt theo đường cong**, nhanh dần rồi chậm dần như tay
+  có vòng và nhãn **ACVX**, chỗ bấm hiện gợn sóng. Chuột **trượt theo đường cong**, nhanh dần rồi chậm dần như tay
   người, nhấn/nhả có độ trễ tự nhiên; cuộn từng nấc. Lớp phủ không nhận chuột, không lấy focus, không lọt vào ảnh
   chụp của agent, chỉ vẽ lại phần thay đổi. Nó **không tự tắt theo thời gian**: chỉ tắt khi agent gọi `done` hoặc
   lượt/phiên của agent kết thúc. Tắt hẳn: `ACM_DESKTOP_OVERLAY=off` trong `env` của server `desktop`.
@@ -372,10 +375,9 @@ acm chỉ thêm/gỡ server do nó quản lý (`.acm-mcp.json` trong từng home
 
 ## Lưu ý
 
-- **Codex CLI trên PATH phải đủ mới** để đọc `config.toml` do Codex Desktop ghi. Máy này đang có
-  `codex-cli 0.130` (nvm Node 20) bị lỗi đọc config, nên `acm.json` đang trỏ `providers.codex.bin` vào
-  `codex.exe` đi kèm Codex Desktop. Cách bền hơn: `npm i -g @openai/codex@latest` rồi
-  `acm config set providers.codex.bin null`. (Đường dẫn trong WindowsApps đổi theo mỗi lần Desktop cập nhật.)
+- **Codex CLI trên PATH phải đủ mới** để đọc `config.toml` do Codex Desktop ghi. Nếu `codex` cài toàn cục quá cũ
+  và lỗi đọc config: cập nhật (`npm i -g @openai/codex@latest`) hoặc trỏ `providers.codex.bin` vào `codex.exe` đi kèm
+  Codex Desktop (`acm config set providers.codex.bin <đường dẫn>`; đường dẫn này đổi theo mỗi lần Desktop cập nhật).
 - Codex đánh dấu phiên theo tài khoản (`account_scoped`) và giữ danh mục phiên trong SQLite riêng của từng home.
   Nếu tài khoản Codex khác không resume được phiên, acm tự mở phiên mới kèm ngữ cảnh (không mất hội thoại).
 - Windows: thư mục dùng junction (không cần admin), file dùng hard link. Nếu CLI ghi đè làm tách hard link,
@@ -405,3 +407,12 @@ src/chrome.mjs         Chrome có cổng debug cho MCP
 src/desktop-mcp.mjs    MCP điều khiển desktop Windows (+ src/desktop/host.cs, host.ps1: Win32 qua PowerShell)
 test/                  npm test (dùng thư mục giả, không đụng dữ liệu thật)
 ```
+
+## Đóng góp
+
+Nhánh `main` được bảo vệ: mọi thay đổi đi qua Pull Request và cần chủ repo duyệt. Fork, tạo nhánh, chạy `npm test`,
+mở PR — xem [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Giấy phép
+
+[MIT](LICENSE)
