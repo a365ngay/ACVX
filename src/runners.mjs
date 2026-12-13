@@ -1,0 +1,544 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { readJson, writeJsonAtomic } from './fsx.mjs';
+import { acmHome } from './paths.mjs';
+import { lazyServers } from './lazy-config.mjs';
+import { profileEnv } from './profiles.mjs';
+import { classifyFailure, parseResetAt } from './quota.mjs';
+import { killTree, runJsonLines } from './spawnx.mjs';
+
+const RESUME_MISSING = /no conversation found|session not found|no (such )?session|could not find (session|rollout|thread)|no rollout found|thread not found/i;
+
+function oneLine(value, max = 120) {
+  const s = typeof value === 'string' ? value : JSON.stringify(value ?? '');
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
+function summarizeToolInput(name, input) {
+  if (!input || typeof input !== 'object') return '';
+  if (typeof input.file_path === 'string' || typeof input.notebook_path === 'string') return oneLine(input.file_path ?? input.notebook_path, 500);
+  return oneLine(input.command ?? input.file_path ?? input.path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input, 100);
+}
+
+function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, tokens, aborted, context }) {
+  if (ok) return { ok: true, text, vendorSessionId, cost, tokens: tokens ?? null, rateLimit, context };
+  if (aborted) return { ok: false, text, vendorSessionId, error: { kind: 'aborted', message: 'Đã dừng' } };
+  let kind = RESUME_MISSING.test(errText) ? 'resume-missing' : classifyFailure(errText) ?? 'error';
+  let resetAt = parseResetAt(errText);
+  if (rateLimit?.rejected) {
+    kind = 'quota';
+    resetAt = rateLimit.resetsAt ?? resetAt;
+  }
+  return { ok: false, text, vendorSessionId, rateLimit, error: { kind, message: oneLine(errText, 400) || 'Lỗi không rõ', resetAt } };
+}
+
+/* ---------------- Claude Code (claude -p --output-format stream-json) ---------------- */
+
+/*
+ * Cost of one Claude turn. The result's total_cost_usd (and modelUsage) is the session's running
+ * total, carried over --resume too, not the turn's. acm keeps the last total per session
+ * (<acm home>/claude-costs.json) and counts the difference. With no usable last total (a session
+ * from before this, run elsewhere, or a total that went back because claude started counting
+ * again) the turn gets its share of the total by its own tokens, weighted by price
+ * (input 1, cache write 1.25, cache read 0.1, output 5).
+ */
+const COSTS_KEEP = 500;
+let costs = null;
+const costsFile = () => join(acmHome(), 'claude-costs.json');
+const priceWeight = (i, cw, cr, o) => (i || 0) + 1.25 * (cw || 0) + 0.1 * (cr || 0) + 5 * (o || 0);
+
+export function claudeTurnCost(sessionId, result) {
+  const total = Number(result?.total_cost_usd);
+  if (!Number.isFinite(total)) return null;
+  const all = Object.values(result.modelUsage ?? {});
+  const w = all.reduce((n, m) => n + priceWeight(m?.inputTokens, m?.cacheCreationInputTokens, m?.cacheReadInputTokens, m?.outputTokens), 0);
+  if (!costs) { try { costs = readJson(costsFile(), null) ?? {}; } catch { costs = {}; } } // a broken file only costs the history
+  const prev = sessionId ? costs[sessionId] : null;
+  let cost;
+  if (prev && total >= prev.cost - 1e-9 && w >= prev.w) cost = total - prev.cost;
+  else {
+    const u = result.usage ?? {};
+    const mine = priceWeight(u.input_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens, u.output_tokens);
+    cost = w > 0 && mine > 0 ? total * Math.min(1, mine / w) : total;
+  }
+  if (sessionId) {
+    delete costs[sessionId];
+    costs[sessionId] = { cost: total, w, at: Date.now() };
+    const ids = Object.keys(costs);
+    for (const id of ids.slice(0, Math.max(0, ids.length - COSTS_KEEP))) delete costs[id];
+    try { writeJsonAtomic(costsFile(), costs); } catch { /* stats only */ }
+  }
+  return Math.max(0, cost);
+}
+
+/** Tokens in the context window after the turn, and its size (from the result's model usage). */
+function claudeContext(u, result) {
+  if (!u) return null;
+  const used = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0);
+  const windows = Object.values(result?.modelUsage ?? {}).map((m) => m?.contextWindow).filter(Number.isFinite);
+  return used ? { used, window: windows.length ? Math.max(...windows) : 200_000 } : null;
+}
+
+/**
+ * Tokens one turn used, for the usage stats: fresh input (cache writes included), input read from
+ * the prompt cache, and output. Claude reports the whole turn in the result's usage; Codex in
+ * turn.completed, where input_tokens already includes cached_input_tokens.
+ */
+export function turnTokens(provider, u) {
+  if (!u || typeof u !== 'object') return null;
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const t = provider === 'codex'
+    ? { input: Math.max(0, n(u.input_tokens) - n(u.cached_input_tokens)), cached: n(u.cached_input_tokens), output: n(u.output_tokens) }
+    : { input: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), output: n(u.output_tokens) };
+  return t.input + t.cached + t.output ? t : null;
+}
+
+const APPROVE_MCP = join(dirname(fileURLToPath(import.meta.url)), 'approve-mcp.mjs');
+export const APPROVE_TOOL = 'mcp__acm_approve__approve';
+
+/**
+ * Let Claude ask before a tool call: its permission prompts go to acm's approval server, which
+ * shows an Allow / Deny card in the chat (see approve-mcp.mjs). Returns extra args and a cleanup.
+ */
+function approvalServers(approval, browser) {
+  const servers = {};
+  if (browser) servers[browser.mcpName] = { type: 'stdio', ...browser.mcp };
+  if (approval?.url && approval?.token) {
+    servers.acm_approve = { type: 'stdio', command: process.execPath, args: [APPROVE_MCP], env: { ACM_APPROVE_URL: approval.url, ACM_APPROVE_TOKEN: approval.token } };
+  }
+  return servers;
+}
+
+/** Writes the MCP config file claude reads at start-up: extra args and env, and a cleanup. */
+function approvalArgs(servers) {
+  if (!Object.keys(servers).length) return { args: [], env: {}, cleanup: () => {} };
+  const file = join(tmpdir(), `acm-mcp-${randomUUID().slice(0, 12)}.json`);
+  writeFileSync(file, JSON.stringify({ mcpServers: servers }));
+  return {
+    args: ['--mcp-config', file, ...(servers.acm_approve ? ['--permission-prompt-tool', APPROVE_TOOL] : [])],
+    env: { MCP_TOOL_TIMEOUT: String(31 * 60_000) }, // you may take a while to answer
+    cleanup: () => { try { rmSync(file, { force: true }); } catch { /* temp file */ } },
+  };
+}
+
+/** One user message on claude's stream-json input. */
+const userLine = (text) => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`;
+/** Stops what claude is doing (the running tool included), like Esc; the session and queued messages stay. */
+let interrupts = 0;
+const interruptLine = () => `${JSON.stringify({ type: 'control_request', request_id: `acm-irq-${++interrupts}`, request: { subtype: 'interrupt' } })}\n`;
+// a result came while a message you added was not taken in yet: how long to wait for it
+const INJECT_GRACE_MS = 30_000;
+// background work just ended with claude idle: how long to wait for claude to start on its report
+const BG_DONE_GRACE_MS = 15_000;
+
+/*
+ * Warm Claude processes. Starting `claude -p` costs about 2 s before it can answer (its MCP servers
+ * start, the session is read back), on every message. A chat turn therefore leaves its process
+ * running when it ends well, stdin open: the next message of that session is written to it and
+ * starts in about 0.5 s. A process is only reused when everything it was started with is the same
+ * (account, folder, model, effort, permissions, MCP servers, extra args) and its transcript file was
+ * not changed by anything else meanwhile (the Claude app, another acm); otherwise it is ended and a
+ * new one started, as before. At most `providers.claude.keepWarm.max` stay (oldest ended first),
+ * each for `idleMinutes`; max 0 turns this off. A parked process holds no reference on acm's event
+ * loop, and it ends by itself when acm exits (its stdin closes).
+ */
+const warmPool = new Map(); // claude session id -> proc, oldest first
+
+function warmLimits(cfg) {
+  const w = cfg?.providers?.claude?.keepWarm ?? {};
+  const max = Number.isFinite(Number(w.max)) ? Math.max(0, Math.floor(Number(w.max))) : 1;
+  const idle = Number.isFinite(Number(w.idleMinutes)) ? Math.max(0, Number(w.idleMinutes)) : 5;
+  return { max, idleMs: idle * 60_000 };
+}
+
+/** The session's transcript in the account's Claude folder (projects/<folder>/<id>.jsonl), or null. */
+function findTranscript(configDir, cwd, id) {
+  const root = join(configDir, 'projects');
+  const direct = join(root, String(cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`);
+  if (existsSync(direct)) return direct;
+  try {
+    for (const d of readdirSync(root, { withFileTypes: true })) {
+      const f = join(root, d.name, `${id}.jsonl`);
+      if (d.isDirectory() && existsSync(f)) return f;
+    }
+  } catch { /* no projects folder */ }
+  return null;
+}
+
+/** Size and time of the transcript: changed means someone else wrote the session. */
+function transcriptStamp(proc) {
+  try {
+    proc.file ??= findTranscript(proc.configDir, proc.cwd, proc.sessionId);
+    if (!proc.file) return 'none';
+    const s = statSync(proc.file);
+    return `${s.size}:${s.mtimeMs}`;
+  } catch {
+    return 'none';
+  }
+}
+
+function holdLoop(proc, on) {
+  const c = proc.child;
+  for (const h of [c, c.stdin, c.stdout, c.stderr]) {
+    try { if (on) h?.ref?.(); else h?.unref?.(); } catch { /* closed */ }
+  }
+}
+
+function endWarm(proc) {
+  clearTimeout(proc.timer);
+  if (warmPool.get(proc.sessionId) === proc) warmPool.delete(proc.sessionId);
+  try { proc.child.stdin.end(); } catch { /* gone */ }
+  killTree(proc.child);
+}
+
+function parkWarm(proc, { max, idleMs }) {
+  proc.handler = null;
+  const old = warmPool.get(proc.sessionId);
+  if (old && old !== proc) endWarm(old);
+  if (!max || proc.child.exitCode !== null) { endWarm(proc); return; }
+  proc.stamp = transcriptStamp(proc);
+  holdLoop(proc, false);
+  clearTimeout(proc.timer);
+  proc.timer = setTimeout(() => endWarm(proc), idleMs);
+  proc.timer.unref?.();
+  warmPool.delete(proc.sessionId);
+  warmPool.set(proc.sessionId, proc);
+  while (warmPool.size > max) endWarm(warmPool.values().next().value);
+}
+
+/** The parked process of this session if it can take the next message as is, else null (and it ends). */
+function takeWarm(sessionId, sig) {
+  const proc = warmPool.get(sessionId);
+  if (!proc) return null;
+  warmPool.delete(sessionId);
+  clearTimeout(proc.timer);
+  if (proc.dead || proc.child.exitCode !== null || !proc.child.stdin.writable || proc.sig !== sig || transcriptStamp(proc) !== proc.stamp) {
+    endWarm(proc);
+    return null;
+  }
+  holdLoop(proc, true);
+  return proc;
+}
+
+/** Ends every warm Claude process (acm stopping, tests). */
+export function closeWarmClaude() {
+  for (const proc of [...warmPool.values()]) endWarm(proc);
+}
+
+/** Session ids and pids of the warm Claude processes. */
+export function warmClaudeInfo() {
+  return [...warmPool.values()].map((p) => ({ sessionId: p.sessionId, pid: p.child.pid }));
+}
+
+process.once('exit', () => {
+  for (const p of warmPool.values()) { try { p.child.kill(); } catch { /* gone */ } }
+});
+
+/** One task from claude's background_tasks_changed, cut down to what the chat shows. */
+export function backgroundTask(t) {
+  const kind = String(t?.task_type ?? t?.type ?? '');
+  const label = t?.description ?? t?.summary ?? t?.command ?? t?.name ?? '';
+  return {
+    id: String(t?.task_id ?? t?.id ?? '').slice(0, 80),
+    kind: /bash|shell|command/i.test(kind) ? 'command' : /agent/i.test(kind) ? 'agent' : 'task',
+    label: String(label).replace(/\s+/g, ' ').trim().slice(0, 200),
+  };
+}
+
+/*
+ * Claude runs with stream-json input kept open, so a message you send while it works goes in
+ * at once, as in the Claude app: acm interrupts the step claude is on (the running tool included,
+ * the session stays), claude takes the message in next and echoes it back (--replay-user-messages), which is when acm shows it in the conversation.
+ * `inject.fn(text, id)` is set while that is possible; stdin ends once the turn's result is in,
+ * nothing you added is still waiting and no background work (a command or agent claude left running,
+ * which wakes it again when done) is left: till then you can still add messages.
+ */
+export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, signal, approval, browser, attachments = [], inject = null }) {
+  const isNew = !vendorSessionId;
+  const sessionId = vendorSessionId ?? randomUUID();
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages'];
+  if (settings.model) args.push('--model', settings.model);
+  if (settings.effort) args.push('--effort', settings.effort);
+  if (settings.permissionMode) args.push('--permission-mode', settings.permissionMode);
+  // one "=" argument so the variadic flag never takes the arguments after it
+  if (settings.allowedTools?.length) args.push(`--allowedTools=${settings.allowedTools.join(',')}`);
+  args.push(...settings.extraArgs);
+  // attached files live outside the project: let Claude read that folder without asking
+  for (const d of new Set(attachments.map((a) => dirname(a.path)))) args.push('--add-dir', d);
+  // the account's MCP servers as stand-ins that start the real one on first use (lazy-config.mjs)
+  const servers = { ...lazyServers(cfg, profile, cwd), ...approvalServers(settings.permissionMode === 'bypassPermissions' ? null : approval, browser) };
+  const bin = cfg.providers.claude?.bin || 'claude';
+  const baseEnv = profileEnv(profile);
+  // a chat turn (one you can add messages to) may reuse the session's warm process: see warmPool
+  const limits = warmLimits(cfg);
+  const canWarm = Boolean(inject) && limits.max > 0;
+  const sig = JSON.stringify({ bin, profile: profile.name, home: baseEnv.CLAUDE_CONFIG_DIR ?? null, cwd, args, servers });
+  let proc = !isNew && canWarm ? takeWarm(sessionId, sig) : null;
+
+  let text = '';
+  let result = null;
+  let rateLimit = null;
+  let lastUsage = null; // the last model call: how full the context window is
+  const errorTexts = [];
+  let child = null;
+  let open = true; // stdin still takes messages
+  let replays = 0; // your messages claude has taken in (the first is the turn's own prompt)
+  const waiting = []; // added mid-turn, not taken in yet: { id, text }
+  let graceTimer = null;
+  let idle = false; // claude gave a result and has not started again
+  let background = 0; // background tasks claude has running
+  const settle = () => {
+    // claude is idle: end the turn unless something can still wake it
+    clearTimeout(graceTimer);
+    if (waiting.length) graceTimer = setTimeout(close, INJECT_GRACE_MS);
+    else if (!background) close();
+  };
+  let park = null;
+  const parked = new Promise((resolve) => { park = resolve; });
+  const close = () => {
+    if (!open) return;
+    open = false;
+    clearTimeout(graceTimer);
+    if (inject) inject.fn = null;
+    // a good end: the process stays for this session's next message instead of exiting
+    if (canWarm && result && !result.is_error && !signal?.aborted && child?.exitCode === null) park({ code: 0, stderr: '', parked: true });
+    else try { child?.stdin.end(); } catch { /* already gone */ }
+  };
+  // a new session: tell the caller its id now, so the chat owns it while the turn runs
+  if (isNew) onEvent?.({ type: 'session', id: sessionId });
+  const onLine = (ev) => {
+      if (ev.type === 'assistant' || (ev.type === 'user' && ev.isReplay)) {
+        // claude is working again
+        if (idle) { idle = false; clearTimeout(graceTimer); }
+      }
+      if (ev.type === 'system' && ev.subtype === 'background_tasks_changed' && Array.isArray(ev.tasks)) {
+        background = ev.tasks.length;
+        // shown in the chat: what claude left running (a command, an agent), so a long wait is not a mystery
+        onEvent?.({ type: 'background', tasks: ev.tasks.slice(0, 20).map(backgroundTask) });
+        // the last one ended: claude wakes to report it; end the turn if it does not
+        if (!background && idle && !waiting.length) { clearTimeout(graceTimer); graceTimer = setTimeout(close, BG_DONE_GRACE_MS); }
+        return;
+      }
+      if (ev.type === 'user' && ev.isReplay) {
+        // claude took one of your messages in
+        if (replays++ === 0) return;
+        const it = waiting.shift();
+        if (it) {
+          clearTimeout(graceTimer);
+          onEvent?.({ type: 'inject', id: it.id, text: it.text });
+        }
+        return;
+      }
+      if (ev.type === 'assistant') {
+        if (ev.message?.usage && !ev.parent_tool_use_id) lastUsage = ev.message.usage;
+        const sub = Boolean(ev.parent_tool_use_id); // a subagent's own step: shown, never part of the reply
+        for (const c of ev.message?.content ?? []) {
+          if (sub) {
+            if (c.type === 'tool_use') onEvent?.({ type: 'tool', name: c.name, detail: summarizeToolInput(c.name, c.input), sub: true });
+            continue;
+          }
+          if (c.type === 'tool_use' && c.name === 'TodoWrite' && Array.isArray(c.input?.todos)) {
+            // the agent's own task list: acm shows it as a checklist
+            onEvent?.({ type: 'todos', todos: c.input.todos.map((t) => ({ text: String(t.content ?? '').slice(0, 300), status: t.status })) });
+          } else if (c.type === 'text' && c.text) {
+            text += (text ? '\n' : '') + c.text;
+            onEvent?.({ type: 'text', text: c.text });
+          } else if (c.type === 'tool_use' && c.name === 'AskUserQuestion' && Array.isArray(c.input?.questions)) {
+            // the agent asks you to decide: acm shows it as a question card with buttons
+            onEvent?.({ type: 'ask', questions: c.input.questions });
+          } else if (c.type === 'tool_use') {
+            onEvent?.({ type: 'tool', name: c.name, detail: summarizeToolInput(c.name, c.input) });
+          } else if (c.type === 'thinking' && c.thinking) {
+            onEvent?.({ type: 'thinking', text: c.thinking });
+          }
+        }
+      } else if (ev.type === 'result') {
+        result = ev;
+        // done, unless a message you added is still to be taken in or background work will wake claude
+        idle = true;
+        settle();
+      } else if (ev.type === 'rate_limit_event' || ev.rate_limit_info) {
+        const info = ev.rate_limit_info ?? ev;
+        const resetsAt = info.resetsAt ? Number(info.resetsAt) * (Number(info.resetsAt) < 1e12 ? 1000 : 1) : null;
+        rateLimit = { status: info.status, type: info.rateLimitType, resetsAt, utilization: info.utilization ?? null, rejected: info.status === 'rejected' };
+        onEvent?.({ type: 'rate', rateLimit });
+      } else if (ev.type === '_text') {
+        errorTexts.push(ev.text);
+      }
+  };
+  if (proc) {
+    // warm: the session is already open in this process, the message alone starts the turn
+    proc.handler = onLine;
+    proc.child.stdin.write(userLine(prompt));
+  } else {
+    const ask = approvalArgs(servers);
+    const run = runJsonLines(bin, [...args, isNew ? '--session-id' : '--resume', sessionId, ...ask.args], {
+      env: { ...baseEnv, ...ask.env }, cwd, stdin: userLine(prompt), keepStdin: true,
+      onLine: (ev) => {
+        if (fresh.handler) fresh.handler(ev);
+        // a parked process that starts working on its own no longer matches what acm knows
+        else if (ev.type === 'assistant' || ev.type === 'user') endWarm(fresh);
+      },
+    });
+    const fresh = { child: run.child, done: run.done, handler: onLine, sig, sessionId, cwd, configDir: baseEnv.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), timer: null, stamp: null, file: null, dead: false };
+    run.done.then(() => {
+      fresh.dead = true;
+      clearTimeout(fresh.timer);
+      if (warmPool.get(fresh.sessionId) === fresh) warmPool.delete(fresh.sessionId);
+      ask.cleanup(); // claude reads its MCP config once, at start
+    });
+    proc = fresh;
+  }
+  child = proc.child;
+  if (inject) {
+    inject.fn = (msg, id) => {
+      if (!open || signal?.aborted || child.exitCode !== null || !child.stdin.writable) return false;
+      // Enter means now, as in the Claude app: cut the step claude is on (a long command, a reply
+      // being written) and it takes this message in at once, in the same session. Idle (only waiting
+      // on background work) there is nothing to cut: the message alone wakes it. A message already
+      // waiting has cut the step itself: this one goes in right after it.
+      if (!idle && !waiting.length) child.stdin.write(interruptLine());
+      waiting.push({ id, text: msg });
+      child.stdin.write(userLine(msg));
+      return true;
+    };
+  }
+  const abort = () => { close(); killTree(child); };
+  signal?.addEventListener('abort', abort, { once: true });
+  return Promise.race([proc.done, parked]).then(({ code, stderr, parked: kept }) => {
+    close();
+    signal?.removeEventListener('abort', abort);
+    if (kept) {
+      // the session id claude reports is the one the next turn resumes
+      proc.sessionId = result?.session_id ?? sessionId;
+      parkWarm(proc, limits);
+    } else {
+      proc.handler = null;
+    }
+    const failed = !result || result.is_error || code !== 0;
+    const errText = [result?.is_error ? result.result : '', result?.subtype !== 'success' ? result?.subtype : '', ...errorTexts, stderr]
+      .filter(Boolean).join('\n');
+    return finish({
+      ok: !failed,
+      text: text || result?.result || '',
+      vendorSessionId: result?.session_id ?? sessionId,
+      errText: failed && !errText ? `claude thoát với mã ${code}` : errText,
+      rateLimit,
+      cost: result ? claudeTurnCost(result.session_id ?? sessionId, result) : null,
+      tokens: turnTokens('claude', result?.usage),
+      aborted: signal?.aborted,
+      context: claudeContext(lastUsage, result),
+    });
+  });
+}
+
+/* ---------------- Codex (codex exec --json) ---------------- */
+
+export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, signal, browser, attachments = [] }) {
+  // pictures go in as images (the "=" form so the flag never swallows the next argument)
+  const common = [...attachments.filter((a) => a.image).map((a) => `--image=${a.path}`), '--json', '--skip-git-repo-check'];
+  if (browser) {
+    // TOML values for this run only: the chat's browser as an MCP server.
+    common.push('-c', `mcp_servers.${browser.mcpName}.command=${JSON.stringify(browser.mcp.command)}`);
+    common.push('-c', `mcp_servers.${browser.mcpName}.args=${JSON.stringify(browser.mcp.args)}`);
+  }
+  if (settings.model) common.push('-m', settings.model);
+  if (settings.effort) common.push('-c', `model_reasoning_effort="${settings.effort}"`);
+  if (settings.sandbox) common.push('-c', `sandbox_mode="${settings.sandbox}"`);
+  common.push(...settings.extraArgs);
+  const args = vendorSessionId
+    ? ['exec', 'resume', ...common, vendorSessionId, '-']
+    : ['exec', ...common, '-'];
+
+  let text = '';
+  let threadId = vendorSessionId ?? null;
+  let completed = false;
+  let usage = null;
+  const errors = [];
+  const bin = cfg.providers.codex?.bin || 'codex';
+  const { child, done } = runJsonLines(bin, args, {
+    env: profileEnv(profile), cwd, stdin: prompt,
+    onLine: (ev) => {
+      const item = ev.item;
+      switch (ev.type) {
+        case 'thread.started':
+          threadId = ev.thread_id ?? threadId;
+          if (!vendorSessionId && threadId) onEvent?.({ type: 'session', id: threadId });
+          break;
+        case 'item.updated':
+        case 'item.started':
+          if (item?.type === 'todo_list' && Array.isArray(item.items)) {
+            onEvent?.({ type: 'todos', todos: item.items.map((t) => ({ text: String(t.text ?? '').slice(0, 300), status: t.completed ? 'completed' : 'pending' })) });
+            break;
+          }
+          if (ev.type === 'item.updated') break;
+          if (item?.type === 'command_execution') onEvent?.({ type: 'tool', name: 'shell', detail: oneLine(item.command, 100) });
+          else if (item?.type === 'mcp_tool_call') onEvent?.({ type: 'tool', name: `${item.server}.${item.tool}`, detail: '' });
+          break;
+        case 'item.completed':
+          if (item?.type === 'agent_message' && item.text) {
+            text += (text ? '\n' : '') + item.text;
+            onEvent?.({ type: 'text', text: item.text });
+          } else if (item?.type === 'todo_list' && Array.isArray(item.items)) {
+            onEvent?.({ type: 'todos', todos: item.items.map((t) => ({ text: String(t.text ?? '').slice(0, 300), status: t.completed ? 'completed' : 'pending' })) });
+          } else if (item?.type === 'file_change') {
+            onEvent?.({ type: 'tool', name: 'edit', detail: (item.changes ?? []).map((c) => c.path).join(', ') });
+          } else if (item?.type === 'reasoning' && item.text) {
+            onEvent?.({ type: 'thinking', text: item.text });
+          } else if (item?.type === 'error' && item.message) {
+            errors.push(item.message);
+          }
+          break;
+        case 'turn.completed':
+          completed = true;
+          if (ev.usage) usage = ev.usage;
+          break;
+        case 'turn.failed':
+          errors.push(ev.error?.message ?? 'turn failed');
+          break;
+        case 'error':
+          errors.push(ev.message ?? JSON.stringify(ev));
+          break;
+        case '_text':
+          errors.push(ev.text);
+          break;
+        default:
+          // Older event shape: {msg: {type: 'agent_message', message}}.
+          if (ev.msg?.type === 'agent_message' && ev.msg.message) {
+            text += (text ? '\n' : '') + ev.msg.message;
+            onEvent?.({ type: 'text', text: ev.msg.message });
+          } else if (ev.msg?.type === 'task_complete') {
+            completed = true;
+          } else if (ev.msg?.type === 'error') {
+            errors.push(ev.msg.message);
+          }
+      }
+    },
+  });
+  const abort = () => killTree(child);
+  signal?.addEventListener('abort', abort, { once: true });
+  return done.then(({ code, stderr }) => {
+    signal?.removeEventListener('abort', abort);
+    const failed = code !== 0 || (!completed && errors.length > 0) || (!completed && !text);
+    const errText = [...errors, stderr].filter(Boolean).join('\n');
+    return finish({
+      ok: !failed,
+      text,
+      vendorSessionId: threadId,
+      errText: failed && !errText ? `codex thoát với mã ${code}` : errText,
+      tokens: turnTokens('codex', usage),
+      aborted: signal?.aborted,
+      // codex exec reports the turn's input (≈ the conversation so far) but not the window size
+      context: usage?.input_tokens ? { used: usage.input_tokens + (usage.output_tokens ?? 0), window: cfg.providers.codex?.contextWindow ?? 272_000, approx: true } : null,
+    });
+  });
+}
+
+export function runTurn(opts) {
+  return opts.profile.provider === 'claude' ? runClaudeTurn(opts) : runCodexTurn(opts);
+}

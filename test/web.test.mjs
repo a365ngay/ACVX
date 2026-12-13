@@ -1,0 +1,389 @@
+import assert from 'node:assert/strict';
+import { request } from 'node:http';
+import { after, before, test } from 'node:test';
+
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { makeIco } from '../src/app.mjs';
+import { loadConfig, saveConfig } from '../src/config.mjs';
+import { initAcm } from '../src/profiles.mjs';
+import { createAcmServer } from '../src/web/server.mjs';
+
+import { makeSandbox, silent } from './helpers.mjs';
+
+makeSandbox();
+initAcm({ log: silent });
+
+const script = [];
+const runTurn = async (opts) => {
+  const step = script.shift();
+  opts.onEvent?.({ type: 'text', text: `từ ${opts.profile.name}` });
+  // like the Claude runner: takes messages mid-turn and reports when it took each in
+  step?.onRun?.();
+  if (step?.injectable && opts.inject) opts.inject.fn = (text, id) => { setTimeout(() => opts.onEvent?.({ type: 'inject', id, text }), 20); return true; };
+  if (step?.gate) await step.gate;
+  if (opts.inject) opts.inject.fn = null;
+  if (step?.fail) return { ok: false, text: '', vendorSessionId: null, error: { kind: step.fail, message: 'usage limit reached', resetAt: Date.now() + 3_600_000 } };
+  return { ok: true, text: step?.text ?? 'ok', vendorSessionId: opts.vendorSessionId ?? `sess-${opts.profile.name}`, cost: 0.01 };
+};
+
+const logins = [];
+const spawnLogin = (name, env, onExit) => { logins.push({ name, onExit }); };
+const { server, token, status } = createAcmServer({ runTurn, token: 'test-token', spawnLogin });
+let port;
+
+before(async () => {
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  port = server.address().port;
+});
+after(() => server.close());
+
+function call(method, path, { body, headers = {}, auth = true } = {}) {
+  return new Promise((ok, fail) => {
+    const req = request({
+      host: '127.0.0.1', port, method, path,
+      headers: { ...(auth ? { 'x-acm-token': token } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
+    }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => ok({ status: res.statusCode, text: data, json: () => JSON.parse(data) }));
+    });
+    req.on('error', fail);
+    if (body) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+test('page carries the token; API refuses calls without it or from a foreign Host', async () => {
+  const page = await call('GET', '/', { auth: false });
+  assert.equal(page.status, 200);
+  assert.match(page.text, /content="test-token"/);
+  assert.equal((await call('GET', '/api/overview', { auth: false })).status, 401);
+  assert.equal((await call('GET', '/api/overview', { headers: { host: 'evil.example:80' } })).status, 403);
+  assert.equal((await call('GET', '/../package.json', { auth: false })).status, 404);
+});
+
+test('overview lists accounts, providers and pool', async () => {
+  const ov = (await call('GET', '/api/overview')).json();
+  assert.deepEqual(ov.profiles.map((p) => p.name).sort(), ['claude-main', 'codex-main']);
+  assert.ok(ov.providers.claude.efforts.includes('max'));
+  assert.equal(ov.pool.strategy, 'priority');
+});
+
+test('settings: platform, account and chat overrides are saved and normalized', async () => {
+  await call('PATCH', '/api/providers/claude', { body: { effort: 'ultra' } });
+  assert.equal(loadConfig().providers.claude.effort, 'max');
+  await call('PATCH', '/api/providers/claude', { body: { effort: null } });
+  await call('PATCH', '/api/profiles/claude-main', { body: { model: 'opus', priority: 5 } });
+  assert.equal(loadConfig().profiles['claude-main'].model, 'opus');
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  const r = (await call('PATCH', `/api/chats/${chat.id}`, { body: { overrides: { claude: { model: 'sonnet', effort: 'high' } } } })).json();
+  assert.equal(r.chat.next.model, 'sonnet');
+  assert.equal(r.chat.next.effort, 'high');
+  const bad = await call('PATCH', `/api/chats/${chat.id}`, { body: { profile: 'nope' } });
+  assert.equal(bad.status, 400);
+});
+
+test('send streams events and fails over to the next account on quota', async () => {
+  const cfg = loadConfig();
+  cfg.pool.order = ['claude-main', 'codex-main'];
+  saveConfig(cfg);
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  script.push({ fail: 'quota' }, { text: 'xong' });
+  const res = await call('POST', `/api/chats/${chat.id}/send`, { body: { text: 'làm việc này' } });
+  const events = res.text.trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(events.some((e) => e.type === 'warn' && /codex-main/.test(e.text)));
+  const done = events.at(-1);
+  assert.equal(done.type, 'done');
+  assert.equal(done.result.ok, true);
+  assert.equal(done.result.profile, 'codex-main');
+  const after = (await call('GET', `/api/chats/${chat.id}`)).json();
+  assert.equal(after.transcript.length, 2);
+  assert.equal(after.chat.current, 'codex-main');
+  const ov = (await call('POST', '/api/reset', { body: { names: ['claude-main'] } })).json();
+  assert.equal(ov.profiles.find((p) => p.name === 'claude-main').unavailable, null);
+});
+
+test('a turn outlives the page that started it; another page attaches and follows it', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  let release;
+  script.push({ text: 'xong', gate: new Promise((ok) => { release = ok; }) });
+  // send, read the first event, then drop the connection (window closed / reloaded)
+  await new Promise((ok, fail) => {
+    const req = request({ host: '127.0.0.1', port, method: 'POST', path: `/api/chats/${chat.id}/send`, headers: { 'x-acm-token': token, 'content-type': 'application/json' } }, (res) => {
+      res.once('data', () => { req.destroy(); ok(); });
+    });
+    req.on('error', () => {});
+    req.on('error', fail);
+    req.end(JSON.stringify({ text: 'việc dài' }));
+  });
+  await new Promise((ok) => setTimeout(ok, 50));
+  const view = (await call('GET', `/api/chats/${chat.id}`)).json();
+  assert.equal(view.chat.running, true, 'closing the page must not stop the turn');
+  assert.ok(view.chat.runningSince);
+  const listed = (await call('GET', '/api/chats')).json().find((c) => c.id === chat.id);
+  assert.equal(listed.running, true);
+  // a new page attaches: replay (your message first) then the rest
+  const follow = call('GET', `/api/chats/${chat.id}/stream`);
+  await new Promise((ok) => setTimeout(ok, 50));
+  release();
+  const events = (await follow).text.trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(events[0], { ...events[0], type: 'user', text: 'việc dài' });
+  assert.ok(events.some((e) => e.type === 'text'));
+  assert.equal(events.at(-1).type, 'done');
+  assert.equal(events.at(-1).result.ok, true);
+  // nothing running any more
+  const idle = (await call('GET', `/api/chats/${chat.id}/stream`)).text.trim();
+  assert.deepEqual(JSON.parse(idle), { type: 'idle' });
+  assert.equal((await call('GET', `/api/chats/${chat.id}`)).json().chat.running, false);
+});
+
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function settled(chatId) {
+  for (let i = 0; i < 200; i++) {
+    const v = (await call('GET', `/api/chats/${chatId}`)).json().chat;
+    if (!v.running) return v;
+    await sleep(25);
+  }
+  throw new Error('turn did not end');
+}
+async function startGated(chatId, text) {
+  let release;
+  script.push({ text: 'xong', gate: new Promise((ok) => { release = ok; }) });
+  await new Promise((ok) => {
+    const req = request({ host: '127.0.0.1', port, method: 'POST', path: `/api/chats/${chatId}/send`, headers: { 'x-acm-token': token, 'content-type': 'application/json' } }, (res) => {
+      res.once('data', () => { req.destroy(); ok(); });
+    });
+    req.on('error', () => {});
+    req.end(JSON.stringify({ text }));
+  });
+  await sleep(30);
+  return () => release();
+}
+
+test('messages sent while a turn runs wait in the queue and go out as the next turn', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  const release = await startGated(chat.id, 'việc đầu');
+  assert.equal((await call('POST', `/api/chats/${chat.id}/send`, { body: { text: 'x' } })).status, 409, 'send still refuses a running chat');
+  const follow = call('GET', `/api/chats/${chat.id}/stream`);
+  await sleep(30);
+  const a = (await call('POST', `/api/chats/${chat.id}/queue`, { body: { text: 'thêm một' } })).json();
+  assert.equal(a.started, false);
+  const b = (await call('POST', `/api/chats/${chat.id}/queue`, { body: { text: 'bỏ cái này' } })).json();
+  await call('POST', `/api/chats/${chat.id}/queue`, { body: { text: 'thêm hai' } });
+  assert.equal((await call('POST', `/api/chats/${chat.id}/queue`, { body: { text: '  ' } })).status, 400);
+  const left = (await call('DELETE', `/api/chats/${chat.id}/queue?id=${b.item.id}`)).json().queued;
+  assert.deepEqual(left.map((q) => q.text), ['thêm một', 'thêm hai']);
+  assert.deepEqual((await call('GET', `/api/chats/${chat.id}`)).json().chat.queued.map((q) => q.text), ['thêm một', 'thêm hai']);
+  // the next turn starts as soon as this one ends: make it wait so it can be followed
+  let release2;
+  script.push({ text: 'xong 2', gate: new Promise((ok) => { release2 = ok; }) });
+  release();
+  const first = (await follow).text.trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(first.some((e) => e.type === 'queue' && e.queued.length === 2), 'open pages hear about the queue');
+  assert.equal(first.at(-1).type, 'done');
+  const view = (await call('GET', `/api/chats/${chat.id}`)).json().chat;
+  assert.equal(view.running, true, 'the queued messages went out as the next turn');
+  assert.deepEqual(view.queued, []);
+  const next = call('GET', `/api/chats/${chat.id}/stream`);
+  await sleep(30);
+  release2();
+  const events = (await next).text.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(events[0].type, 'user');
+  assert.equal(events[0].text, 'thêm một\n\nthêm hai');
+  assert.equal(events.at(-1).result.ok, true);
+});
+
+test('while Claude runs, a message you send goes in mid-turn (not after the turn)', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  let release;
+  let running;
+  const ran = new Promise((ok) => { running = ok; });
+  script.push({ text: 'xong', injectable: true, onRun: () => running(), gate: new Promise((ok) => { release = ok; }) });
+  await new Promise((ok) => {
+    const req = request({ host: '127.0.0.1', port, method: 'POST', path: `/api/chats/${chat.id}/send`, headers: { 'x-acm-token': token, 'content-type': 'application/json' } }, (res) => {
+      res.once('data', () => { req.destroy(); ok(); });
+    });
+    req.on('error', () => {});
+    req.end(JSON.stringify({ text: 'việc đầu' }));
+  });
+  await ran; // the agent is working
+  const follow = call('GET', `/api/chats/${chat.id}/stream`);
+  try {
+    await sleep(30);
+    const r = (await call('POST', `/api/chats/${chat.id}/queue`, { body: { text: 'chèn vào' } })).json();
+    assert.equal(r.item.inject, true, 'handed to the running agent');
+    await sleep(80);
+    assert.deepEqual((await call('GET', `/api/chats/${chat.id}`)).json().chat.queued, [], 'taken in: no longer waiting');
+  } finally {
+    release();
+  }
+  const events = (await follow).text.trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(events.some((e) => e.type === 'inject' && e.text === 'chèn vào'));
+  assert.ok(events.some((e) => e.type === 'queue' && e.queued.length === 0));
+  const view = await settled(chat.id);
+  assert.deepEqual(view.queued, [], 'nothing left for a next turn');
+  const d = (await call('GET', `/api/chats/${chat.id}`)).json();
+  assert.deepEqual(d.transcript.filter((e) => e.role === 'user').map((e) => [e.text, Boolean(e.injected)]), [['việc đầu', false], ['chèn vào', true]]);
+});
+
+test('after Stop the queue waits for you; queue-send sends it, queueing into an idle chat sends at once', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  const release = await startGated(chat.id, 'việc dài');
+  await call('POST', `/api/chats/${chat.id}/queue`, { body: { text: 'sau đó' } });
+  await call('POST', `/api/chats/${chat.id}/abort`);
+  release();
+  let view = await settled(chat.id);
+  await sleep(50);
+  view = (await call('GET', `/api/chats/${chat.id}`)).json().chat;
+  assert.equal(view.running, false, 'a stopped turn does not send the queue');
+  assert.deepEqual(view.queued.map((q) => q.text), ['sau đó']);
+  script.push({ text: 'ok' });
+  assert.equal((await call('POST', `/api/chats/${chat.id}/queue-send`)).status, 200);
+  view = await settled(chat.id);
+  assert.deepEqual(view.queued, []);
+  assert.equal((await call('POST', `/api/chats/${chat.id}/queue-send`)).status, 404, 'nothing left');
+  // the turn ended before the message reached the server: it is sent right away
+  script.push({ text: 'ok' });
+  const r = (await call('POST', `/api/chats/${chat.id}/queue`, { body: { text: 'muộn' } })).json();
+  assert.equal(r.started, true);
+  assert.deepEqual(r.queued, []);
+  await settled(chat.id);
+});
+
+test('"stop and send now" stops the running turn and sends the queue right after', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  assert.equal((await call('POST', `/api/chats/${chat.id}/queue-send?stop=1`)).status, 404, 'nothing to send');
+  const release = await startGated(chat.id, 'việc dài');
+  try {
+    await call('POST', `/api/chats/${chat.id}/queue`, { body: { text: 'tắt replica' } });
+    assert.equal((await call('POST', `/api/chats/${chat.id}/queue-send`)).status, 409, 'without stop=1 it still waits');
+    script.push({ text: 'đã tắt' });
+    const r = await call('POST', `/api/chats/${chat.id}/queue-send?stop=1`);
+    assert.equal(r.status, 200);
+    assert.equal(r.json().stopping, true);
+  } finally { release(); }
+  for (let i = 0; i < 200 && !(await call('GET', `/api/chats/${chat.id}`)).json().transcript.some((e) => e.text === 'tắt replica'); i++) await sleep(25);
+  const view = await settled(chat.id);
+  assert.deepEqual(view.queued, []);
+  const t = (await call('GET', `/api/chats/${chat.id}`)).json().transcript;
+  assert.ok(t.some((e) => e.role === 'user' && e.text === 'tắt replica'), 'sent as the next turn');
+});
+
+test('history search works through the API', async () => {
+  const r = (await call('GET', '/api/history?q=dang%20nhap')).json();
+  assert.equal(typeof r.indexed, 'boolean');
+});
+
+test('healthz is public; status tracks activity', async () => {
+  const r = await call('GET', '/healthz', { auth: false });
+  assert.deepEqual(r.json(), { app: 'acm' });
+  await call('GET', '/api/overview');
+  assert.ok(Date.now() - status().lastSeen < 5000);
+});
+
+test('add an account from the UI starts a web login and shows its identity', async () => {
+  const bad = await call('POST', '/api/profiles', { body: { name: '../x', provider: 'claude' } });
+  assert.equal(bad.status, 400);
+  const ov = (await call('POST', '/api/profiles', { body: { name: 'codex-2', provider: 'codex', login: true } })).json();
+  const p = ov.profiles.find((x) => x.name === 'codex-2');
+  assert.equal(p.loggedIn, false);
+  assert.equal(p.loggingIn, true);
+  assert.equal(logins.at(-1).name, 'codex-2');
+  assert.equal(status().busy, true);
+  // the login window writes auth.json, then exits
+  const home = join(process.env.ACM_HOME, 'profiles', 'codex-2');
+  const payload = Buffer.from(JSON.stringify({ email: 'b@example.test', 'https://api.openai.com/auth': { chatgpt_plan_type: 'team' } })).toString('base64url');
+  writeFileSync(join(home, 'auth.json'), JSON.stringify({ tokens: { id_token: `h.${payload}.s`, access_token: 'x' } }));
+  logins.at(-1).onExit(0);
+  const after = (await call('GET', '/api/overview')).json().profiles.find((x) => x.name === 'codex-2');
+  assert.equal(after.loggedIn, true);
+  assert.equal(after.loggingIn, false);
+  assert.deepEqual(after.identity, { email: 'b@example.test', org: 'team' });
+  assert.equal((await call('DELETE', '/api/profiles/codex-main')).status, 400); // base account is refused
+  const removed = (await call('DELETE', '/api/profiles/codex-2')).json();
+  assert.ok(!removed.profiles.some((x) => x.name === 'codex-2'));
+});
+
+test('app icon is a valid multi-size .ico', () => {
+  const ico = makeIco();
+  assert.equal(ico.readUInt16LE(2), 1);
+  const n = ico.readUInt16LE(4);
+  assert.equal(n, 6);
+  assert.equal(ico.readUInt8(6), 16); // first entry: 16 px for the tray
+  const last = 6 + 16 * (n - 1);
+  assert.equal(ico.readUInt32LE(last + 12) + ico.readUInt32LE(last + 8), ico.length);
+});
+
+test('model lists: Codex catalogue from models_cache.json, effort clamped to the model', async () => {
+  writeFileSync(join(process.env.ACM_CODEX_BASE, 'models_cache.json'), JSON.stringify({ models: [
+    { slug: 'gpt-big', display_name: 'GPT Big', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'max' }, { effort: 'ultra' }] },
+    { slug: 'gpt-small', display_name: 'GPT Small', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }] },
+    { slug: 'gpt-hidden', visibility: 'hide', supported_reasoning_levels: [] },
+  ] }));
+  const ov = (await call('GET', '/api/overview')).json();
+  assert.deepEqual(ov.models.codex.map((m) => m.id), ['gpt-big', 'gpt-small']);
+  assert.ok(ov.models.claude.some((m) => m.id === 'opus'));
+  assert.ok(ov.providers.codex.efforts.includes('ultra'));
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  await call('PATCH', `/api/chats/${chat.id}`, { body: { profile: 'codex-main', overrides: { codex: { model: 'gpt-small', effort: 'ultra' } } } });
+  const r = (await call('GET', `/api/chats/${chat.id}`)).json();
+  assert.equal(r.chat.next.model, 'gpt-small');
+  assert.equal(r.chat.next.effort, 'high'); // gpt-small stops at high
+});
+
+test('rename an account: config, quota state, pool order and chats follow; login folder stays', async () => {
+  const cfg = loadConfig();
+  cfg.pool.order = ['claude-main', 'codex-main'];
+  saveConfig(cfg);
+  const home = loadConfig().profiles['codex-main'].home;
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  await call('PATCH', `/api/chats/${chat.id}`, { body: { profile: 'codex-main' } });
+  assert.equal((await call('POST', '/api/profiles/codex-main/rename', { body: { name: 'bad name!' } })).status, 400);
+  assert.equal((await call('POST', '/api/profiles/codex-main/rename', { body: { name: 'claude-main' } })).status, 400);
+  const ov = (await call('POST', '/api/profiles/codex-main/rename', { body: { name: 'codex-work' } })).json();
+  assert.ok(ov.profiles.some((p) => p.name === 'codex-work' && p.base));
+  assert.ok(!ov.profiles.some((p) => p.name === 'codex-main'));
+  const after = loadConfig();
+  assert.equal(after.profiles['codex-work'].home, home);
+  assert.deepEqual(after.pool.order, ['claude-main', 'codex-work']);
+  assert.equal((await call('GET', `/api/chats/${chat.id}`)).json().chat.current, 'codex-work');
+  await call('POST', '/api/profiles/codex-work/rename', { body: { name: 'codex-main' } });
+});
+
+test('team mode in settings: auto lets the planner hand a small message to one agent; /solo skips the team', async () => {
+  assert.equal((await call('PATCH', '/api/team', { body: { mode: 'sometimes' } })).status, 400);
+  assert.equal((await call('PATCH', '/api/team', { body: { preset: 'nope' } })).status, 400);
+  const ov = (await call('PATCH', '/api/team', { body: { mode: 'auto', preset: 'web' } })).json();
+  assert.deepEqual(ov.team, { mode: 'auto', preset: 'web' });
+  try {
+    const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+    const view = (await call('GET', `/api/chats/${chat.id}`)).json().chat;
+    assert.equal(view.team.mode, 'inherit');
+    assert.equal(view.team.effective, 'auto');
+    assert.ok(view.team.roles.some((r) => r.id === 'artist'), 'starts from the template chosen in settings');
+    // the planner answers {"simple":true}, then one agent does the message as a normal turn
+    script.length = 0;
+    script.push({ text: '```json\n{"simple":true}\n```' }, { text: 'câu trả lời' });
+    const res = await call('POST', `/api/chats/${chat.id}/send`, { body: { text: 'giải thích hàm này' } });
+    const events = res.text.trim().split('\n').map((l) => JSON.parse(l));
+    assert.ok(events.some((e) => e.type === 'team' && e.phase === 'plan' && e.status === 'skipped'));
+    assert.equal(events.at(-1).result.ok, true);
+    let tr = (await call('GET', `/api/chats/${chat.id}`)).json().transcript;
+    assert.equal(tr.at(-1).text, 'câu trả lời');
+    // /solo: straight to one agent, the prefix is not part of the message
+    script.push({ text: 'một mình' });
+    await call('POST', `/api/chats/${chat.id}/send`, { body: { text: '/solo sửa typo' } });
+    tr = (await call('GET', `/api/chats/${chat.id}`)).json().transcript;
+    assert.equal(tr.at(-2).text, 'sửa typo');
+    assert.equal(tr.at(-1).text, 'một mình');
+    assert.equal(script.length, 0);
+    // a chat's own choice wins over settings
+    const patched = (await call('PATCH', `/api/chats/${chat.id}`, { body: { team: { mode: 'off' } } })).json().chat;
+    assert.equal(patched.team.effective, 'off');
+    assert.equal((await call('PATCH', `/api/chats/${chat.id}`, { body: { team: { mode: 'x' } } })).status, 400);
+  } finally {
+    await call('PATCH', '/api/team', { body: { mode: 'off', preset: 'default' } });
+  }
+});

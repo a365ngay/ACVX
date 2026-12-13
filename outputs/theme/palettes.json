@@ -1,0 +1,130 @@
+{
+  "themes": [
+    {
+      "id": "graphite",
+      "name": "Than chì",
+      "scheme": "dark",
+      "colors": {
+        "desk": "#141719",
+        "panel": "#1B1F22",
+        "raised": "#242A2E",
+        "line": "#343C42",
+        "line-strong": "#7A8992",
+        "ink": "#F1F5F5",
+        "ink-soft": "#C2CED1",
+        "mute": "#9AAAB1",
+        "accent": "#65D6C4",
+        "accent-hover": "#8BE3D5",
+        "accent-ink": "#102724",
+        "ok": "#7AD7AB",
+        "warn": "#E8BE70",
+        "bad": "#F19A98"
+      }
+    },
+    {
+      "id": "midnight",
+      "name": "Đêm xanh",
+      "scheme": "dark",
+      "colors": {
+        "desk": "#101827",
+        "panel": "#172236",
+        "raised": "#202E45",
+        "line": "#33435C",
+        "line-strong": "#8293AE",
+        "ink": "#EEF3FC",
+        "ink-soft": "#C4CEE0",
+        "mute": "#9CAEC7",
+        "accent": "#8AB9FF",
+        "accent-hover": "#AACDFF",
+        "accent-ink": "#12233D",
+        "ok": "#7CD9B1",
+        "warn": "#EDC77B",
+        "bad": "#F5A3AF"
+      }
+    },
+    {
+      "id": "ink",
+      "name": "Mực tím",
+      "scheme": "dark",
+      "colors": {
+        "desk": "#191622",
+        "panel": "#211D2D",
+        "raised": "#2D273B",
+        "line": "#433A53",
+        "line-strong": "#9788A5",
+        "ink": "#F5F0FA",
+        "ink-soft": "#D3C8E0",
+        "mute": "#B1A2C1",
+        "accent": "#C5A3F5",
+        "accent-hover": "#D7BEFA",
+        "accent-ink": "#29183F",
+        "ok": "#8DD7BA",
+        "warn": "#E8C17D",
+        "bad": "#F1A0B7"
+      }
+    },
+    {
+      "id": "paper",
+      "name": "Giấy",
+      "scheme": "light",
+      "colors": {
+        "desk": "#F3F0E9",
+        "panel": "#FAF8F3",
+        "raised": "#FFFFFF",
+        "line": "#DCD7CD",
+        "line-strong": "#7C756B",
+        "ink": "#272B29",
+        "ink-soft": "#4E5752",
+        "mute": "#666E68",
+        "accent": "#086F63",
+        "accent-hover": "#05594F",
+        "accent-ink": "#FFFFFF",
+        "ok": "#216943",
+        "warn": "#865900",
+        "bad": "#B13E3E"
+      }
+    },
+    {
+      "id": "mist",
+      "name": "Sương",
+      "scheme": "light",
+      "colors": {
+        "desk": "#EEF2F6",
+        "panel": "#F7F9FC",
+        "raised": "#FFFFFF",
+        "line": "#D6DEE8",
+        "line-strong": "#6D798A",
+        "ink": "#202C3D",
+        "ink-soft": "#47586B",
+        "mute": "#606F82",
+        "accent": "#285EA8",
+        "accent-hover": "#214D8A",
+        "accent-ink": "#FFFFFF",
+        "ok": "#236B4B",
+        "warn": "#865D13",
+        "bad": "#B63F50"
+      }
+    },
+    {
+      "id": "amber",
+      "name": "Hổ phách",
+      "scheme": "dark",
+      "colors": {
+        "desk": "#201914",
+        "panel": "#292019",
+        "raised": "#35291F",
+        "line": "#4D3D30",
+        "line-strong": "#A18A74",
+        "ink": "#FAF2E8",
+        "ink-soft": "#DFCCB8",
+        "mute": "#C0A78F",
+        "accent": "#ECAF7D",
+        "accent-hover": "#F4C39C",
+        "accent-ink": "#332014",
+        "ok": "#A5CF9A",
+        "warn": "#EDCA7C",
+        "bad": "#F0A099"
+      }
+    }
+  ]
+}

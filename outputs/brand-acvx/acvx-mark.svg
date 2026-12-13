@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>ACVX</title>
+  <!-- A: left leg + apex + upper right leg (ivory) -->
+  <path fill="#F1EDE4" d="M4 49 L25.9 15 L35 15 L47.8 33.1 L38.7 33.9 L30.7 23.9 L14.6 49 Z"/>
+  <!-- A crossbar (ivory) -->
+  <path fill="#F1EDE4" d="M27.4 34.6 L35.6 34.3 L31.6 41.6 L22.9 41.6 Z"/>
+  <!-- X: the second stroke, a chevron (mint) -->
+  <path fill="#65D6C4" d="M50.1 15 L59.9 15 L47.1 33.1 L59.4 49 L48.8 49 L37.9 33.6 Z"/>
+</svg>

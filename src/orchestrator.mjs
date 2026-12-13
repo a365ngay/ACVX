@@ -1,0 +1,468 @@
+import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat } from './chats.mjs';
+import { attachmentNote } from './attachments.mjs';
+import { listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
+import { prepareProfile } from './mcp.mjs';
+import { dropDuplicateChats, projectAccounts } from './projects.mjs';
+import { provider } from './providers.mjs';
+import { blockingWindow, fetchQuota, maxUsed } from './quota.mjs';
+import { runTurn as defaultRunTurn } from './runners.mjs';
+
+/* ---------------- picking an account ---------------- */
+
+export function poolProfiles(cfg) {
+  const all = listProfiles(cfg).filter((p) => p.enabled !== false);
+  if (cfg.pool.order?.length) {
+    return cfg.pool.order.map((n) => all.find((p) => p.name === n)).filter(Boolean);
+  }
+  return all.sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
+}
+
+/**
+ * The pool as seen from one project folder: its own accounts first (in the project's order), then
+ * the rest of the pool unless the project uses only its own.
+ */
+export function projectPool(cfg, cwd, list = poolProfiles(cfg)) {
+  const rule = cwd ? projectAccounts(cfg, cwd) : null;
+  if (!rule) return list;
+  const mine = rule.use.map((n) => list.find((p) => p.name === n)).filter(Boolean);
+  return rule.only ? mine : [...mine, ...list.filter((p) => !rule.use.includes(p.name))];
+}
+
+/**
+ * "Use it before it resets": how much quota this account would waste, per hour left, if unused.
+ * Taken from its longest window (the weekly one); unknown quota scores 0.
+ */
+export function resetSoonScore(quota, now = Date.now()) {
+  const ws = (quota?.windows ?? []).filter((w) => w.usedPercent != null && w.resetsAt && w.resetsAt > now);
+  if (!ws.length) return 0;
+  const w = ws.sort((a, b) => b.resetsAt - a.resetsAt)[0];
+  const hours = Math.max(1, (w.resetsAt - now) / 3_600_000);
+  return Math.max(0, 100 - w.usedPercent) / hours;
+}
+
+/** Why this account cannot take a turn now, or null when it can. */
+export function unavailableReason(cfg, state, profile, now = Date.now()) {
+  const ps = state.profiles?.[profile.name];
+  if (!ps) return null;
+  if (ps.needsLogin) return 'cần đăng nhập lại';
+  if (ps.cooldownUntil && ps.cooldownUntil > now) return `hết quota tới ${fmtTime(ps.cooldownUntil)}`;
+  const w = blockingWindow(ps.quota, cfg.pool.switchAtPercent, now);
+  if (w) return `đã dùng ${Math.round(w.usedPercent)}% (${w.name})${w.resetsAt ? `, reset ${fmtTime(w.resetsAt)}` : ''}`;
+  return null;
+}
+
+/**
+ * Next account for this chat. Order of preference:
+ *  1. the chat's current account (sticky, keeps the native session warm)
+ *  2. other accounts of the same platform (same native history, true resume)
+ *  3. accounts of the other platform (caught up with a handoff brief), when crossProvider is on
+ * Within a group: pool order, least known usage ("least-used"), or the account whose quota would
+ * be wasted soonest by its reset ("reset-soon"). A project folder can put its own accounts first,
+ * or allow only those (see projectPool).
+ */
+export function pickProfile(cfg, state, chat, { exclude = new Set(), now = Date.now() } = {}) {
+  let candidates = projectPool(cfg, chat.cwd).filter((p) => !exclude.has(p.name) && !unavailableReason(cfg, state, p, now));
+  const current = candidates.find((p) => p.name === chat.current);
+  const currentProvider = chat.current ? cfg.profiles[chat.current]?.provider : null;
+  if (currentProvider && !cfg.pool.crossProvider) candidates = candidates.filter((p) => p.provider === currentProvider);
+  if (cfg.pool.strategy === 'least-used') {
+    const used = (p) => maxUsed(state.profiles?.[p.name]?.quota) ?? 50;
+    candidates = [...candidates].sort((a, b) => used(a) - used(b));
+  } else if (cfg.pool.strategy === 'reset-soon') {
+    const score = (p) => resetSoonScore(state.profiles?.[p.name]?.quota, now);
+    candidates = [...candidates].sort((a, b) => score(b) - score(a));
+  }
+  if (current) return current;
+  if (currentProvider && cfg.pool.preferSameProvider) {
+    const same = candidates.find((p) => p.provider === currentProvider);
+    if (same) return same;
+  }
+  return candidates[0] ?? null;
+}
+
+export function earliestRecovery(cfg, state, now = Date.now()) {
+  let best = null;
+  for (const p of poolProfiles(cfg)) {
+    const ps = state.profiles?.[p.name];
+    if (!ps || ps.needsLogin) continue;
+    const w = blockingWindow(ps.quota, cfg.pool.switchAtPercent, now);
+    const t = Math.max(ps.cooldownUntil ?? 0, w?.resetsAt ?? 0);
+    if (t > now && (!best || t < best.at)) best = { at: t, profile: p.name };
+  }
+  return best;
+}
+
+export function markLimited(cfg, state, profileName, error, now = Date.now()) {
+  const ps = profileState(state, profileName);
+  if (error.kind === 'auth') {
+    ps.needsLogin = true;
+    ps.cooldownReason = error.message;
+  } else {
+    ps.cooldownUntil = error.resetAt && error.resetAt > now ? error.resetAt : now + cfg.pool.defaultCooldownMinutes * 60_000;
+    ps.cooldownReason = error.message;
+  }
+}
+
+export function resetProfiles(state, names) {
+  for (const name of names) {
+    const ps = profileState(state, name);
+    ps.cooldownUntil = 0;
+    ps.cooldownReason = null;
+    ps.needsLogin = false;
+    ps.quota = null;
+  }
+}
+
+// How often one account is asked at most. Claude's usage endpoint answers 429 quickly (the Claude
+// app asks it too), so Claude accounts are asked every 5 minutes, Codex every minute.
+export const QUOTA_MIN_GAP_MS = { claude: 5 * 60_000 - 10_000, codex: 60_000 - 10_000 };
+const QUOTA_BACKOFF_MS = [5, 10, 20, 40, 60].map((m) => m * 60_000);
+
+/**
+ * Refresh live quota of every pooled account (quiet; failures are recorded, not thrown).
+ * The providers' usage endpoints are rate limited (HTTP 429), so: an account asked less than a
+ * minute ago is skipped, a 429 pauses that account (Retry-After, else 5 → 10 → 20 → 40 → 60 min)
+ * and the last known numbers stay on screen, marked as old.
+ */
+export async function refreshQuotas(cfg, state, { names, fetchImpl, now = Date.now(), force = false } = {}) {
+  const targets = poolProfiles(cfg).filter((p) => !names || names.includes(p.name));
+  await Promise.all(targets.map(async (p) => {
+    const ps = profileState(state, p.name);
+    if (ps.quotaPause?.until > now) return;
+    const gap = force ? 15_000 : (QUOTA_MIN_GAP_MS[p.provider] ?? 60_000);
+    if (ps.quota?.askedAt && now - ps.quota.askedAt < gap) return;
+    const asked = Date.now();
+    try {
+      const q = await fetchQuota(p, fetchImpl);
+      ps.quota = { ...q, fetchedAt: asked, askedAt: asked, error: null };
+      delete ps.quotaPause;
+    } catch (error) {
+      const keep = ps.quota?.windows?.length ? ps.quota : null;
+      if (error.kind === 'rate') {
+        const n = (ps.quotaPause?.n ?? 0) + 1;
+        const until = Math.max(error.retryAt ?? 0, asked + QUOTA_BACKOFF_MS[Math.min(n, QUOTA_BACKOFF_MS.length) - 1]);
+        ps.quotaPause = { until, n };
+        const note = `máy chủ đang giới hạn lượt hỏi quota, tự hỏi lại lúc ${new Date(until).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`;
+        ps.quota = keep ? { ...keep, askedAt: asked, stale: true, note, error: null } : { windows: [], askedAt: asked, fetchedAt: null, error: note, errorKind: 'rate' };
+      } else if (error.kind === 'expired' && keep) {
+        // An expired token only means "not refreshed yet": keep the last known numbers, marked stale.
+        ps.quota = { ...keep, askedAt: asked, stale: true, note: error.message, error: null };
+      } else {
+        ps.quota = { windows: [], fetchedAt: asked, askedAt: asked, error: error.message, errorKind: error.kind ?? null };
+      }
+    }
+  }));
+  return state;
+}
+
+/* ---------------- catching an agent up ---------------- */
+
+export function renderEntries(entries, maxChars) {
+  const blocks = entries.map((e) => {
+    const who = e.role === 'user' ? 'Người dùng' : e.role === 'browser' ? `Người dùng tự thao tác trình duyệt${e.browser ? ` ${e.browser}` : ''}` : `Assistant${e.profile ? ` (${e.profile})` : ''}`;
+    const files = e.attachments?.length ? `\n(Tệp đính kèm: ${e.attachments.map((a) => a.path ?? a.name).join(', ')})` : '';
+    return `### ${who}\n${e.text}${files}`;
+  });
+  const kept = [];
+  let size = 0;
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    if (size + blocks[i].length > maxChars && kept.length > 0) break;
+    const block = blocks[i].length > maxChars ? `${blocks[i].slice(0, maxChars)} …` : blocks[i];
+    kept.unshift(block);
+    size += block.length;
+  }
+  return { text: kept.join('\n\n'), omitted: blocks.length - kept.length };
+}
+
+/**
+ * Prompt for one turn on one platform.
+ * - platform already in this chat and fully caught up: the message as is
+ * - platform in this chat but other agents spoke since: the missed turns, then the message
+ * - platform new to this chat with earlier history: a handoff brief, then the message
+ */
+/**
+ * acm runs agents headless, where they cannot pop up a question. This note tells them how to ask
+ * you to decide: a fenced acm-ask block that the acm chat shows as a card with buttons.
+ */
+export const ASK_NOTE = '[acm] Khi cần người dùng chọn hoặc quyết định trước khi làm tiếp, hãy hỏi rồi kết thúc lượt, và thêm ở cuối câu trả lời một khối ```acm-ask chứa JSON {"questions":[{"question":"…","header":"nhãn ngắn","options":[{"label":"…","description":"…"}],"multiSelect":false}]} (2–4 lựa chọn, lựa chọn nên dùng để đầu tiên). Giao diện ACVX hiện các nút để người dùng bấm chọn.';
+
+/**
+ * Like the next-prompt suggestion of the Claude / Codex apps: the agent ends its reply with what you
+ * will likely send next (a fenced acm-next block); the acm chat hides it and offers it in the
+ * message box, Tab to take it.
+ */
+export const NEXT_NOTE = '[acm] Gợi ý bước tiếp: cuối câu trả lời (trừ khi đã hỏi bằng acm-ask), thêm một khối ```acm-next chứa đúng một câu người dùng nhiều khả năng sẽ nhắn tiếp, viết như chính họ gõ, ngắn (dưới 15 từ), cùng ngôn ngữ với họ; không đoán được thì bỏ qua. Giao diện acm ẩn khối này và cho người dùng bấm Tab để dùng.';
+
+export const UI_PREVIEW_NOTE = '[acm] Xem trước trong chat: Tự quyết định theo kết quả của lượt này. Khi hình ảnh giúp người dùng duyệt thay đổi, dùng công cụ kiểm tra ứng dụng thật và chụp đúng vùng cần xem. Dùng ảnh cho bố cục hoặc trạng thái tĩnh, cặp ảnh trước/sau khi cần so sánh, video ngắn MP4/WebM cho luồng thao tác, chuyển động hoặc thay đổi theo thời gian. Nếu đã tạo ảnh hoặc video theo yêu cầu, chủ động đưa bản đó vào câu trả lời. Bỏ qua việc chụp cho câu hỏi hoặc thay đổi không có kết quả trực quan cần duyệt. Lưu tệp trong thư mục dự án của chat và đặt ![Mô tả](đường-dẫn-tương-đối) trên một dòng riêng cho mỗi tệp. Chỉ gửi tệp có thật và phần nội dung liên quan. Nếu bản xem trước cần thiết nhưng không thể tạo, nêu lý do.';
+
+export const browserNote = (b) => (b.real
+  ? `[acm] Trình duyệt của chat này: ${b.name}, trình duyệt hằng ngày của người dùng (đã đăng nhập sẵn các trang). Khi cần dùng web, điều khiển nó bằng các công cụ MCP "${b.mcpName}"; ${b.workTab
+    ? `tab làm việc của chat này${b.profileName ? ` (profile "${b.profileName}")` : ''} đang ở ${b.workTab.url}${b.workTab.title ? ` — "${b.workTab.title.slice(0, 80)}"` : ''}: list_pages rồi select_page đúng tab đó (so địa chỉ, đừng dựa vào số thứ tự vì nó đổi khi có tab mới) và làm trong tab đó; không dùng new_page (có thể mở ở profile khác)`
+    : 'mở tab mới cho việc của bạn'}, không đóng hay sửa các tab người dùng đang mở, không đổi cài đặt trình duyệt; không mở trình duyệt khác.`
+  : `[acm] Trình duyệt của chat này: ${b.name} (đã mở sẵn, cổng ${b.port}). Khi cần dùng web, điều khiển nó bằng các công cụ MCP "${b.mcpName}"; không mở trình duyệt khác.`);
+
+export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, attachments = [] } = {}) {
+  const vendor = chat.vendors[providerId];
+  const max = cfg.handoff?.maxChars ?? 16000;
+  const file = chatPaths(cfg, chat.id).transcript;
+  const ask = (browser ? `\n\n${browserNote(browser)}` : '') + (cfg.ui?.askCards === false ? '' : `\n\n${ASK_NOTE}`)
+    + (cfg.ui?.nextSuggest === false ? '' : `\n\n${NEXT_NOTE}`) + `\n\n${UI_PREVIEW_NOTE}`;
+  const body = (interrupted
+    ? `(Lượt trước bị ngắt giữa chừng vì tài khoản hết quota/đăng nhập. Kiểm tra lại những gì đã làm dở rồi hoàn thành yêu cầu.)\n${userText}`
+    : userText) + (attachments.length ? `\n\n${attachmentNote(attachments)}` : '') + ask;
+  if (vendor) {
+    const missed = transcript.slice(vendor.synced ?? transcript.length);
+    if (missed.length === 0) return body;
+    const { text, omitted } = renderEntries(missed, max);
+    const onlyBrowser = missed.every((e) => e.role === 'browser');
+    return [
+      onlyBrowser
+        ? '[acm] Từ lượt trước tới giờ, người dùng đã tự thao tác trong trình duyệt của chat (trang đang mở có thể đã khác):'
+        : '[acm] Trong lúc bạn vắng mặt, cuộc trò chuyện này được tiếp tục bởi agent khác. Các lượt đã diễn ra:',
+      omitted ? `(lược bớt ${omitted} lượt cũ hơn; toàn văn ở ${file})` : '',
+      text,
+      '[acm] Tin nhắn mới của người dùng:',
+      body,
+    ].filter(Boolean).join('\n\n');
+  }
+  if (transcript.length === 0) return body;
+  const { text, omitted } = renderEntries(transcript, max);
+  const others = [...new Set(transcript.map((e) => e.provider).filter(Boolean))].join(', ') || 'agent khác';
+  return [
+    `[acm] Bạn đang tiếp nối một cuộc trò chuyện đã làm với ${others}. Thư mục làm việc: ${chat.cwd}.`,
+    `Toàn văn lịch sử (đọc khi cần chi tiết): ${file}`,
+    omitted ? `Các lượt gần nhất (đã lược ${omitted} lượt cũ hơn):` : 'Lịch sử:',
+    text,
+    '[acm] Tin nhắn mới của người dùng:',
+    body,
+  ].join('\n\n');
+}
+
+/* ---------------- one user turn with failover ---------------- */
+
+export function fmtTime(ms) {
+  const d = new Date(ms);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  const hm = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  return sameDay ? hm : `${hm} ${d.toLocaleDateString('vi-VN')}`;
+}
+
+const FLOW_MAX_ITEMS = 400;
+const FLOW_MAX_THINKING = 12_000;
+
+/**
+ * The order of one turn as the agent worked: thinking, tool steps and text, kept with the reply in
+ * the transcript so the chat shows them again later. Only `text` is ever sent to another agent.
+ */
+export function recordFlow() {
+  const flow = [];
+  let hasSteps = false;
+  return {
+    add(ev) {
+      if (!ev || flow.length >= FLOW_MAX_ITEMS) return;
+      const last = flow.at(-1);
+      if (ev.type === 'thinking' && ev.text) {
+        hasSteps = true;
+        if (last?.k === 'think') last.text = `${last.text}\n\n${ev.text}`.slice(0, FLOW_MAX_THINKING);
+        else flow.push({ k: 'think', text: String(ev.text).slice(0, FLOW_MAX_THINKING) });
+      } else if (ev.type === 'tool') {
+        hasSteps = true;
+        flow.push({ k: 'tool', name: String(ev.name ?? '').slice(0, 120), ...(ev.detail ? { detail: String(ev.detail).slice(0, 300) } : {}), ...(ev.sub ? { sub: true } : {}) });
+      } else if (ev.type === 'todos' && Array.isArray(ev.todos)) {
+        // one checklist per turn, kept where it first appeared, always its latest state
+        hasSteps = true;
+        const todos = ev.todos.slice(0, 50).map((t) => ({ text: String(t.text ?? '').slice(0, 300), status: ['completed', 'in_progress'].includes(t.status) ? t.status : 'pending' }));
+        const prev = flow.find((f) => f.k === 'todos');
+        if (prev) prev.todos = todos; else flow.push({ k: 'todos', todos });
+      } else if (ev.type === 'approval' && ev.tool) {
+        hasSteps = true;
+        flow.push({
+          k: 'approval', tool: String(ev.tool).slice(0, 120), detail: String(ev.detail ?? '').slice(0, 600), allow: Boolean(ev.allow),
+          ...(ev.auto ? { auto: true } : {}), ...(ev.always ? { always: true } : {}), ...(ev.note ? { note: String(ev.note).slice(0, 200) } : {}),
+        });
+      } else if (ev.type === 'ask' && Array.isArray(ev.questions)) {
+        hasSteps = true;
+        flow.push({ k: 'ask', questions: ev.questions.slice(0, 6) });
+      } else if (ev.type === 'text' && ev.text) {
+        if (last?.k === 'text') last.text = `${last.text}\n\n${ev.text}`;
+        else flow.push({ k: 'text', text: ev.text });
+      }
+    },
+    /** Fields for the assistant transcript entry (nothing when the turn had no steps). */
+    entry(ms) {
+      return hasSteps ? { flow, ms } : { ms };
+    },
+  };
+}
+
+/**
+ * Send one message. On quota/auth failure the account is parked until its reset and the same
+ * message goes to the next account (same platform first, then the other platform).
+ *
+ * ui: { status(text), warn(text), event(ev) }
+ */
+/** Chat name from the first message: pasted blocks and markup dropped, cut at a word, ~60 chars. */
+export function titleFrom(text) {
+  let s = String(text ?? '');
+  const pasted = [...s.matchAll(/<pasted_content[^>]*>([\s\S]*?)<\/pasted_content>/g)].map((m) => m[1]);
+  s = s.replace(/<pasted_content[^>]*>[\s\S]*?<\/pasted_content>/g, ' ').replace(/<[^>]+>/g, ' ');
+  s = s.replace(/```[\s\S]*?```/g, ' ').replace(/[#*`>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s && pasted.length) s = pasted[0].split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+  if (s.length <= 60) return s || null;
+  const cut = s.slice(0, 60);
+  const sp = cut.lastIndexOf(' ');
+  return `${(sp > 30 ? cut.slice(0, sp) : cut).replace(/[\s,.;:–-]+$/, '')}…`;
+}
+
+/**
+ * Save the chat at the end of (part of) a turn without undoing what you changed meanwhile in the
+ * app: "always allow" rules, permission mode, browser, model, account pin, title, team.
+ */
+const USER_FIELDS = ['allowRules', 'browser', 'browserTab', 'overrides', 'team', 'pinned', 'title', 'checkpoints', 'schedules'];
+function saveTurnChat(cfg, chat) {
+  let disk = null;
+  try { disk = loadChat(cfg, chat.id); } catch { /* gone */ }
+  if (disk) {
+    for (const k of USER_FIELDS) { if (k in disk) chat[k] = disk[k]; else delete chat[k]; }
+    if (disk.pinned) chat.current = disk.current;
+  }
+  saveChat(cfg, chat);
+}
+
+export async function sendMessage(cfg, chat, userText, opts = {}) {
+  // Name the chat now, so it shows while the first turn is running.
+  chat.title ??= titleFrom(userText);
+  // Mark the chat busy so the native-session mirror does not copy this turn in as well.
+  chat.turnAt = Date.now();
+  saveChat(cfg, chat);
+  try {
+    return await sendMessageOnce(cfg, chat, userText, opts);
+  } finally {
+    delete chat.turnAt;
+    // the native session now also holds this turn: recount instead of copying it
+    chat.native ??= {};
+    for (const v of Object.values(chat.vendors ?? {})) if (v?.id) chat.native[v.id] = 'rebase';
+    saveTurnChat(cfg, chat);
+    // a chat made from this turn's session by an older acm (or a race) is a copy of this one: drop it
+    try { dropDuplicateChats(cfg); } catch { /* best effort */ }
+  }
+}
+
+async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, answers = null, attachments = [], inject = null } = {}) {
+  const state = loadState(env);
+  const tried = new Set();
+  let interrupted = false;
+  let resumeRetried = false;
+  let profile = pickProfile(cfg, state, chat, { exclude: tried });
+  const startedAt = Date.now();
+  while (profile) {
+    const transcript = readChatTranscript(cfg, chat.id);
+    const vendor = chat.vendors[profile.provider];
+    const settings = resolveRunSettings(cfg, profile, chat.overrides);
+    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, attachments });
+    try {
+      prepareProfile(cfg, profile);
+    } catch (error) {
+      ui.warn?.(`Không đồng bộ được cấu hình cho ${profile.name}: ${error.message}`);
+    }
+    ui.status?.(`${profile.name} · ${provider(profile.provider).label}${settings.model ? ` · ${settings.model}` : ''}${settings.effort ? ` · effort ${settings.effort}` : ''}${vendor ? '' : transcript.length ? ' · nạp ngữ cảnh' : ' · phiên mới'}`);
+    // Parts of the turn: a message you sent mid-turn (event 'inject') starts a new part, so the
+    // history keeps it where the agent took it in: you, agent, you, agent.
+    const segs = [{ flow: recordFlow(), text: '', at: Date.now() }];
+    const onEvent = (ev) => {
+      if (ev?.type === 'session') {
+        // The native session this turn writes belongs to this chat from its first line, and stays
+        // so even if the turn fails or is stopped: lists and import never show it as another chat.
+        const id = String(ev.id ?? '');
+        if (id && !chat.ownSessions?.includes(id)) { chat.ownSessions = [...(chat.ownSessions ?? []), id].slice(-100); saveTurnChat(cfg, chat); }
+        return;
+      }
+      if (ev?.type === 'inject') {
+        segs.push({ flow: recordFlow(), text: '', at: Date.now(), user: String(ev.text ?? ''), ts: new Date().toISOString() });
+      } else {
+        const seg = segs.at(-1);
+        seg.flow.add(ev);
+        if (ev?.type === 'text' && ev.text) seg.text += `${seg.text ? '\n' : ''}${ev.text}`;
+      }
+      ui.event?.(ev);
+    };
+    if (approval) approval.record = (ev) => segs.at(-1).flow.add(ev); // your Allow / Deny answers are saved with the turn
+    const res = await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, signal, approval, browser, attachments, inject });
+
+    if (res.rateLimit?.utilization != null) {
+      const ps = profileState(state, profile.name);
+      ps.lastRateLimit = { ...res.rateLimit, at: Date.now() };
+    }
+
+    if (res.ok) {
+      const now = new Date().toISOString();
+      const who = { profile: profile.name, provider: profile.provider };
+      const entries = [
+        { ts: now, role: 'user', text: userText, ...who, ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path }) => ({ id, name, mime, size, image, path })) } : {}) },
+      ];
+      segs.forEach((seg, i) => {
+        if (i > 0) entries.push({ ts: seg.ts, role: 'user', text: seg.user, ...who, injected: true });
+        const end = segs[i + 1]?.at ?? Date.now();
+        entries.push({ ts: now, role: 'assistant', text: segs.length > 1 ? seg.text : res.text, ...who, ...seg.flow.entry(end - (i ? seg.at : startedAt)) });
+      });
+      if (Number.isFinite(res.cost)) {
+        entries.at(-1).cost = res.cost; // for the usage stats
+        // the turn's own cost (not the session's running total, see cost-fix.mjs)
+        if (profile.provider === 'claude') entries.at(-1).costTurn = true;
+      }
+      if (res.tokens) entries.at(-1).tokens = res.tokens;
+      appendChatTranscript(cfg, chat.id, entries);
+      chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: transcript.length + entries.length };
+      if (res.context) chat.context = { ...res.context, provider: profile.provider, profile: profile.name, at: Date.now() };
+      chat.current = profile.name;
+      chat.title ??= titleFrom(userText);
+      saveTurnChat(cfg, chat);
+      const ps = profileState(state, profile.name);
+      ps.lastUsedAt = Date.now();
+      ps.needsLogin = false;
+      saveState(state, env);
+      return { ok: true, profile: profile.name, text: res.text, cost: res.cost, tokens: res.tokens ?? null };
+    }
+
+    const { kind, message, resetAt } = res.error;
+    // messages you added mid-turn go with the request when it is sent again (next account)
+    if (segs.length > 1) userText = [userText, ...segs.slice(1).map((x) => x.user)].join('\n\n');
+    if (kind === 'aborted') {
+      saveState(state, env);
+      return { ok: false, aborted: true, profile: profile.name };
+    }
+    if (kind === 'resume-missing' && vendor && !resumeRetried) {
+      ui.warn?.(`${profile.name}: không mở lại được phiên ${vendor.id} của ${profile.provider}, tạo phiên mới kèm ngữ cảnh.`);
+      delete chat.vendors[profile.provider];
+      saveTurnChat(cfg, chat);
+      resumeRetried = true;
+      continue;
+    }
+    if (kind === 'quota' || kind === 'auth') {
+      markLimited(cfg, state, profile.name, res.error);
+      saveState(state, env);
+      tried.add(profile.name);
+      if (res.text) interrupted = true;
+      const next = pickProfile(cfg, state, { ...chat, current: chat.current ?? profile.name }, { exclude: tried });
+      const why = kind === 'auth' ? 'mất đăng nhập' : `hết quota${resetAt ? ` (reset ${fmtTime(resetAt)})` : ''}`;
+      ui.warn?.(`${profile.name} ${why}${next ? ` → chuyển sang ${next.name}` : ''}`);
+      // Keep stickiness on the platform that failed so same-platform accounts are tried first.
+      if (!chat.current) chat.current = profile.name;
+      profile = next;
+      continue;
+    }
+    saveState(state, env);
+    return { ok: false, profile: profile.name, error: res.error };
+  }
+  saveState(state, env);
+  const rec = earliestRecovery(cfg, state);
+  return {
+    ok: false,
+    exhausted: true,
+    error: { kind: 'exhausted', message: (() => {
+      const rule = projectAccounts(cfg, chat.cwd);
+      if (rule?.only) return `Các tài khoản của dự án này (${rule.use.join(', ')}) đều đang hết quota hoặc cần đăng nhập. Đổi trong "Tài khoản của dự án" nếu muốn dùng tài khoản khác.`;
+      return `Mọi tài khoản đều đang hết quota hoặc cần đăng nhập.${rec ? ` Sớm nhất: ${rec.profile} lúc ${fmtTime(rec.at)}.` : ''}`;
+    })() },
+  };
+}

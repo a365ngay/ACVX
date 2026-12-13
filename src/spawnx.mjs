@@ -1,0 +1,115 @@
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { delimiter, dirname, extname, join } from 'node:path';
+
+const cache = new Map();
+
+function pathDirs(env) {
+  const raw = env.PATH ?? env.Path ?? '';
+  return raw.split(delimiter).filter(Boolean);
+}
+
+/**
+ * npm on Windows installs `.cmd` shims. Node refuses to spawn .cmd without a shell, and a shell
+ * mangles prompts with quotes or newlines, so read the shim and run its real target directly.
+ */
+export function parseCmdShim(shimPath) {
+  const text = readFileSync(shimPath, 'utf8');
+  const dir = dirname(shimPath);
+  const matches = [...text.matchAll(/"%dp0%\\([^"]+?\.(?:js|cjs|mjs|exe))"/gi)];
+  if (matches.length === 0) return null;
+  const target = join(dir, matches.at(-1)[1]);
+  if (!existsSync(target)) return null;
+  if (extname(target).toLowerCase() === '.exe') return { command: target, prefix: [] };
+  const localNode = join(dir, 'node.exe');
+  return { command: existsSync(localNode) ? localNode : process.execPath, prefix: [target] };
+}
+
+/** Resolve a CLI name (or explicit path) to {command, prefix} runnable with shell:false. */
+export function resolveBin(nameOrPath, env = process.env) {
+  const key = `${nameOrPath}|${env.PATH ?? env.Path ?? ''}`;
+  if (cache.has(key)) return cache.get(key);
+  let found = null;
+  if (/[\\/]/.test(nameOrPath)) {
+    found = nameOrPath.toLowerCase().endsWith('.cmd') ? parseCmdShim(nameOrPath) : { command: nameOrPath, prefix: [] };
+  } else if (process.platform === 'win32') {
+    for (const dir of pathDirs(env)) {
+      const exe = join(dir, `${nameOrPath}.exe`);
+      if (existsSync(exe)) { found = { command: exe, prefix: [] }; break; }
+      const cmd = join(dir, `${nameOrPath}.cmd`);
+      if (existsSync(cmd)) { found = parseCmdShim(cmd); if (found) break; }
+    }
+  } else {
+    for (const dir of pathDirs(env)) {
+      const p = join(dir, nameOrPath);
+      if (existsSync(p)) { found = { command: p, prefix: [] }; break; }
+    }
+  }
+  if (!found) throw new Error(`Không tìm thấy lệnh "${nameOrPath}" trong PATH. Cài nó, hoặc đặt providers.<tên>.bin trong acm.json`);
+  cache.set(key, found);
+  return found;
+}
+
+/** Spawn with inherited terminal (interactive login, plain run). Resolves with the exit code. */
+export function runInteractive(bin, args, { env, cwd } = {}) {
+  const { command, prefix } = resolveBin(bin, env);
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(command, [...prefix, ...args], { env, cwd, stdio: 'inherit', windowsHide: false });
+    child.on('error', reject);
+    child.on('exit', (code) => resolvePromise(code ?? 1));
+  });
+}
+
+/**
+ * Spawn headless: prompt on stdin, JSON lines from stdout handed to onLine, stderr collected.
+ * Returns {child, done} where done resolves to {code, stderr}.
+ */
+export function runJsonLines(bin, args, { env, cwd, stdin, keepStdin = false, onLine } = {}) {
+  const { command, prefix } = resolveBin(bin, env);
+  const child = spawn(command, [...prefix, ...args], { env, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  let buffer = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk;
+    let nl;
+    while ((nl = buffer.indexOf('\n')) !== -1) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (!line) continue;
+      let event = null;
+      try { event = JSON.parse(line); } catch { event = { type: '_text', text: line }; }
+      onLine?.(event);
+    }
+  });
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+    if (stderr.length > 200_000) stderr = stderr.slice(-100_000);
+  });
+  const done = new Promise((resolvePromise) => {
+    child.on('error', (error) => resolvePromise({ code: -1, stderr: `${stderr}\n${error.message}` }));
+    child.on('close', (code) => {
+      const rest = buffer.trim();
+      if (rest) {
+        try { onLine?.(JSON.parse(rest)); } catch { onLine?.({ type: '_text', text: rest }); }
+      }
+      resolvePromise({ code: code ?? 1, stderr });
+    });
+  });
+  if (stdin !== undefined) {
+    child.stdin.on('error', () => {});
+    if (keepStdin) child.stdin.write(stdin); // the caller writes more and ends it
+    else child.stdin.end(stdin);
+  }
+  return { child, done };
+}
+
+export function killTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  } else {
+    child.kill('SIGTERM');
+  }
+}

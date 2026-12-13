@@ -1,0 +1,71 @@
+/*
+ * Usage stats from acm's own chat history: turns, time, tokens and cost, by day, account and project.
+ * Only turns acm ran are counted (not history imported from, or mirrored back from, the native
+ * apps). Cost is what the CLI reports: for Claude the API-equivalent price of the turn (a
+ * subscription is not billed extra); Codex reports none, so its turns count with cost 0.
+ * Tokens are what each CLI reports per turn (input, cache reads, output); turns recorded before
+ * acm kept them count with 0 tokens.
+ */
+import { listChats, readChatTranscript } from './chats.mjs';
+import { normCwd, projectNames } from './projects.mjs';
+
+const dayOf = (ts) => {
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const noTokens = () => ({ input: 0, cached: 0, output: 0, total: 0 });
+const tokensOf = (t) => {
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const r = { input: n(t?.input), cached: n(t?.cached), output: n(t?.output) };
+  return { ...r, total: r.input + r.cached + r.output };
+};
+const addTokens = (a, b) => { for (const k of ['input', 'cached', 'output', 'total']) a[k] += b[k]; };
+
+export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
+  const since = now - Math.max(1, Math.min(365, days)) * 86_400_000;
+  const byDay = new Map();
+  const byProfile = new Map();
+  const byProject = new Map();
+  const names = projectNames(cfg);
+  const totals = { turns: 0, cost: 0, ms: 0, tokens: noTokens() };
+  const bump = (map, key, init, add) => {
+    const v = map.get(key) ?? { ...init, turns: 0, cost: 0, ms: 0, tokens: noTokens() };
+    v.turns += add.turns; v.cost += add.cost; v.ms += add.ms; addTokens(v.tokens, add.tokens);
+    map.set(key, v);
+  };
+  for (const chat of listChats(cfg)) {
+    let entries;
+    try { entries = readChatTranscript(cfg, chat.id); } catch { continue; }
+    const key = normCwd(chat.cwd) || '(không rõ)';
+    for (const e of entries) {
+      if (e.role !== 'assistant' || e.imported || e.external || e.injected) continue;
+      const t = new Date(e.ts).getTime();
+      if (!(t >= since && t <= now)) continue;
+      const cost = Number.isFinite(e.cost) ? e.cost : 0;
+      const ms = Number.isFinite(e.ms) ? e.ms : 0;
+      const add = { turns: 1, cost, ms, tokens: tokensOf(e.tokens) };
+      totals.turns += 1; totals.cost += cost; totals.ms += ms; addTokens(totals.tokens, add.tokens);
+      bump(byDay, dayOf(e.ts), { date: dayOf(e.ts) }, add);
+      bump(byProject, key, { key, cwd: chat.cwd ?? null, name: names[key]?.name ?? null }, add);
+      if (e.provider === 'team' && Array.isArray(e.usage)) {
+        // a team turn: each account's own runs, cost and tokens
+        for (const u of e.usage) bump(byProfile, u.profile, { profile: u.profile, provider: cfg.profiles?.[u.profile]?.provider ?? null }, { turns: u.runs ?? 1, cost: u.cost ?? 0, ms: 0, tokens: tokensOf(u.tokens) });
+      } else if (e.profile) {
+        bump(byProfile, e.profile, { profile: e.profile, provider: e.provider ?? cfg.profiles?.[e.profile]?.provider ?? null }, add);
+      }
+    }
+  }
+  const dayList = [];
+  for (let t = now - (Math.min(days, 60) - 1) * 86_400_000; t <= now; t += 86_400_000) {
+    const d = dayOf(t);
+    dayList.push(byDay.get(d) ?? { date: d, turns: 0, cost: 0, ms: 0, tokens: noTokens() });
+  }
+  const sortCost = (a, b) => b.cost - a.cost || b.turns - a.turns;
+  return {
+    days, since: new Date(since).toISOString(), totals,
+    byDay: dayList,
+    byProfile: [...byProfile.values()].sort(sortCost),
+    byProject: [...byProject.values()].sort(sortCost).slice(0, 50),
+  };
+}

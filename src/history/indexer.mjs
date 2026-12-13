@@ -1,0 +1,210 @@
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+import { readTranscript, sessionIdFromFile } from './parse.mjs';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS sessions (
+  key TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  file TEXT NOT NULL,
+  cwd TEXT,
+  title TEXT,
+  first_ts TEXT,
+  last_ts TEXT,
+  n_msgs INTEGER,
+  file_size INTEGER,
+  file_mtime REAL,
+  external_ts INTEGER
+);
+CREATE INDEX IF NOT EXISTS sessions_id ON sessions(id);
+CREATE INDEX IF NOT EXISTS sessions_last ON sessions(last_ts);
+CREATE TABLE IF NOT EXISTS msgs (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL,
+  role TEXT,
+  ts TEXT,
+  seq INTEGER,
+  text TEXT
+);
+CREATE INDEX IF NOT EXISTS msgs_key ON msgs(key);
+-- Contentless: only the search index is stored; the readable text lives in msgs.
+CREATE VIRTUAL TABLE IF NOT EXISTS msgs_fts USING fts5(
+  folded, content = '', contentless_delete = 1,
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+`;
+
+/**
+ * unicode61 strips accents (ă, ơ, ê...) but treats đ as its own letter, so fold it by hand:
+ * "dang nhap" then finds "đăng nhập".
+ */
+export function fold(text) {
+  return String(text).replace(/đ/g, 'd').replace(/Đ/g, 'D');
+}
+
+export function openIndex(dbPath) {
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+  db.exec(SCHEMA);
+  migrate(db);
+  return db;
+}
+
+/** Columns added after the first release; rows indexed before them are re-read once. */
+function migrate(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name));
+  if (!cols.has('external_ts')) {
+    try {
+      db.exec('ALTER TABLE sessions ADD COLUMN external_ts INTEGER');
+      db.exec("UPDATE sessions SET file_size = NULL WHERE provider = 'codex'"); // re-read to find imported copies
+    } catch (error) {
+      if (!/duplicate column/i.test(error.message)) throw error; // another process migrated first
+    }
+  }
+}
+
+function listJsonl(root, { recursive, match }) {
+  if (!existsSync(root)) return [];
+  const real = realpathSync(root);
+  const entries = readdirSync(real, { recursive, withFileTypes: true });
+  const out = [];
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.endsWith('.jsonl') || (match && !match.test(e.name))) continue;
+    out.push(join(e.parentPath ?? e.path, e.name));
+  }
+  return out;
+}
+
+/** Every transcript file reachable from the hub. */
+export function discoverTranscripts(hub) {
+  const files = [];
+  const claudeProjects = join(hub, 'claude', 'projects');
+  if (existsSync(claudeProjects)) {
+    for (const dir of readdirSync(realpathSync(claudeProjects), { withFileTypes: true })) {
+      if (!dir.isDirectory()) continue;
+      // Top level of each project only: sub-folders hold subagent transcripts.
+      for (const f of listJsonl(join(realpathSync(claudeProjects), dir.name), { recursive: false })) files.push({ provider: 'claude', file: f });
+    }
+  }
+  for (const sub of ['sessions', 'archived_sessions']) {
+    for (const f of listJsonl(join(hub, 'codex', sub), { recursive: true, match: /^rollout-.*\.jsonl$/ })) files.push({ provider: 'codex', file: f });
+  }
+  return files;
+}
+
+/**
+ * Incremental: a file whose size and mtime did not change is skipped; a changed file is
+ * re-read whole (transcripts are append-only, but re-reading keeps the logic simple and exact).
+ */
+export async function indexAll(db, hub, { onProgress, limit = Infinity, provider, files: only } = {}) {
+  // `files`: index just these ({ provider, file }), e.g. the ones a file watcher saw change.
+  let files = only ? only.filter((f) => existsSync(f.file)) : discoverTranscripts(hub);
+  if (provider) files = files.filter((f) => f.provider === provider);
+  files = files
+    .map((f) => ({ ...f, st: statSync(f.file) }))
+    .sort((a, b) => b.st.mtimeMs - a.st.mtimeMs)
+    .slice(0, limit);
+  const getRow = db.prepare('SELECT file_size, file_mtime FROM sessions WHERE key = ?');
+  const delFts = db.prepare('DELETE FROM msgs_fts WHERE rowid IN (SELECT id FROM msgs WHERE key = ?)');
+  const delMsgs = db.prepare('DELETE FROM msgs WHERE key = ?');
+  const upsert = db.prepare(`INSERT OR REPLACE INTO sessions
+    (key, id, provider, file, cwd, title, first_ts, last_ts, n_msgs, file_size, file_mtime, external_ts)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insMsg = db.prepare('INSERT INTO msgs (key, role, ts, seq, text) VALUES (?, ?, ?, ?, ?)');
+  const insFts = db.prepare('INSERT INTO msgs_fts (rowid, folded) VALUES (?, ?)');
+  const stats = { total: files.length, indexed: 0, skipped: 0, failed: 0, messages: 0 };
+  let i = 0;
+  for (const f of files) {
+    i += 1;
+    const key = `${f.provider}:${f.file}`; // file, not id: the same id can exist in two project folders
+    const row = getRow.get(key);
+    if (row && row.file_size === f.st.size && row.file_mtime === f.st.mtimeMs) {
+      stats.skipped += 1;
+      continue;
+    }
+    try {
+      const t = await readTranscript(f.provider, f.file);
+      db.exec('BEGIN');
+      try {
+        delFts.run(key);
+        delMsgs.run(key);
+        upsert.run(key, t.id, f.provider, f.file, t.cwd, t.title, t.firstTs, t.lastTs, t.messages.length, f.st.size, f.st.mtimeMs, t.external);
+        t.messages.forEach((m, seq) => {
+          const { lastInsertRowid } = insMsg.run(key, m.role, m.ts, seq, m.text);
+          insFts.run(lastInsertRowid, fold(m.text));
+        });
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+      stats.indexed += 1;
+      stats.messages += t.messages.length;
+    } catch {
+      stats.failed += 1;
+    }
+    onProgress?.(i, files.length, f.file);
+  }
+  return stats;
+}
+
+function queryTokens(q) {
+  return fold(q).match(/[\p{L}\p{N}_]+/gu) ?? [];
+}
+
+const strip = (s) => fold(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/** Short excerpt around the first query word, with the original accents kept. */
+export function makeSnippet(text, tokens, width = 90, [open, close] = ['[', ']']) {
+  const flat = text.replace(/\s+/g, ' ');
+  const hay = strip(flat);
+  let at = -1;
+  let len = 0;
+  for (const t of tokens) {
+    const i = hay.indexOf(strip(t));
+    if (i !== -1 && (at === -1 || i < at)) { at = i; len = t.length; }
+  }
+  if (at === -1) return flat.slice(0, width * 2);
+  const start = Math.max(0, at - width);
+  const end = Math.min(flat.length, at + len + width);
+  return `${start > 0 ? '… ' : ''}${flat.slice(start, at)}${open}${flat.slice(at, at + len)}${close}${flat.slice(at + len, end)}${end < flat.length ? ' …' : ''}`;
+}
+
+export function searchMessages(db, q, { provider, cwd, limit = 20, marks } = {}) {
+  const tokens = queryTokens(q);
+  if (tokens.length === 0) return [];
+  const where = ['msgs_fts MATCH ?'];
+  const args = [tokens.map((t) => `"${t}"`).join(' ')];
+  if (provider) { where.push('s.provider = ?'); args.push(provider); }
+  if (cwd) { where.push('lower(s.cwd) = lower(?)'); args.push(cwd); }
+  args.push(limit);
+  const rows = db.prepare(`
+    SELECT s.id, s.provider, s.cwd, s.title, m.role, m.ts, m.text
+    FROM msgs_fts f JOIN msgs m ON m.id = f.rowid JOIN sessions s ON s.key = m.key
+    WHERE ${where.join(' AND ')}
+    ORDER BY f.rank LIMIT ?`).all(...args);
+  return rows.map(({ text, ...r }) => ({ ...r, snip: makeSnippet(text, tokens, 90, marks) }));
+}
+
+export function recentSessions(db, { provider, cwd, limit = 20 } = {}) {
+  const where = ['n_msgs > 0'];
+  const args = [];
+  if (provider) { where.push('provider = ?'); args.push(provider); }
+  if (cwd) { where.push('lower(cwd) = lower(?)'); args.push(cwd); }
+  args.push(limit);
+  return db.prepare(`SELECT id, provider, cwd, title, last_ts, n_msgs, file FROM sessions
+    WHERE ${where.join(' AND ')} ORDER BY last_ts DESC LIMIT ?`).all(...args);
+}
+
+export function findSession(db, idOrPrefix) {
+  const rows = db.prepare('SELECT * FROM sessions WHERE id LIKE ? ORDER BY last_ts DESC LIMIT 2').all(`${idOrPrefix}%`);
+  if (rows.length > 1 && rows[0].id !== idOrPrefix) throw new Error(`Id "${idOrPrefix}" khớp nhiều phiên, gõ dài hơn`);
+  return rows[0] ?? null;
+}
+
+export function indexStats(db) {
+  return db.prepare('SELECT provider, COUNT(*) AS sessions, SUM(n_msgs) AS messages FROM sessions GROUP BY provider').all();
+}
