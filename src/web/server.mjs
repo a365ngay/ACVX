@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { desktopRemote } from '../../remote/desktop.mjs';
 
 import { chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, listBrowsers, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
@@ -262,7 +263,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         turn.emit({ type: 'approval-done', id, allow: !!d.allow });
         done(d);
       }
-      approvals.set(id, { chatId: turn.chatId, rule, finish });
+      const full = JSON.stringify(input);
+      approvals.set(id, { chatId: turn.chatId, rule, finish, tool, input: full.slice(0, 6000), truncated: full.length > 6000 });
+      remote.notify(chat, 'approval');
       turn.emit({ type: 'approval', id, tool, detail, rule, input: JSON.stringify(input).slice(0, 6000) });
     });
   }
@@ -418,12 +421,99 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
   /* ---------- routes ---------- */
 
+  // Remote devices receive a narrow projection of one chat. Never forward
+  // HTTP requests, file handles, account settings or raw tool/approval events.
+  const recent = new WeakMap();
+  const remote = desktopRemote({
+    env,
+    activity: (chat, canApprove) => ({
+      running: running.has(chat), waiting: !!canApprove && [...approvals.values()].some(a => a.chatId === chat),
+    }),
+    describe(record, known, pairing, canApprove) {
+      if (!/^[0-9a-f]{8}$/.test(record.chat)) throw Error('Chọn một chat trên PC trước khi ghép nối');
+      const c = cfg();
+      const chat = loadChat(c, record.chat);
+      if (chat.id !== record.chat) throw Error('Chat không tồn tại');
+      const title = String(chat.title || chat.id).slice(0, 100);
+      if (pairing) return { chat: chat.id, title, createdAt: chat.createdAt };
+      if (record.createdAt !== chat.createdAt) throw Error();
+      const turn = turns.get(chat.id);
+      const queue = readQueue(c, chat.id);
+      const pending = canApprove && [...approvals.entries()].find(([, a]) => a.chatId === chat.id);
+      const approval = pending ? { id: pending[0], tool: pending[1].tool, input: pending[1].input, truncated: pending[1].truncated } : null;
+      const version = [chat.id, chat.updatedAt, turn?.startedAt, turn?.events.length, approval?.id, queue.map(q => q.id).join(',')].join('/');
+      if (known === version) return { version };
+      const messages = [];
+      let left = 32000;
+      function add(role, text) {
+        if (!['user', 'assistant'].includes(role) || typeof text !== 'string' || !text || !left || messages.length >= 60) return;
+        const part = text.slice(-left);
+        messages.unshift({ role, text: part.length < text.length ? '…' + part : part });
+        left -= part.length;
+      }
+      for (const e of (turn?.events ?? []).slice(-100).reverse()) {
+        if (e.type === 'user' || e.type === 'inject') add('user', e.text);
+        if (e.type === 'text') add('assistant', e.text);
+      }
+      let history = recent.get(record);
+      if (!history || history.updatedAt !== chat.updatedAt) {
+        const entries = readChatTranscript(c, chat.id).slice(-61).reverse()
+          .map(e => ({ role: e.role, text: String(e.text ?? '').slice(-32001) }));
+        history = { updatedAt: chat.updatedAt, entries };
+        recent.set(record, history);
+      }
+      for (const e of history.entries) add(e.role, e.text);
+      return { version, title, messages, approval, queued: queue.length, turn: turn?.startedAt ?? null,
+        agent: chat.current || 'Tự chọn', partial: !left || messages.length >= 60 || history.entries.length > 60 };
+    },
+    act(record, request, image) {
+      const c = cfg();
+      const chat = loadChat(c, record.chat);
+      if (chat.id !== record.chat || record.createdAt !== chat.createdAt) throw Error();
+      if (request.op === 'approve') {
+        const pending = approvals.get(request.approvalId);
+        if (!pending || pending.chatId !== chat.id || (request.allow && pending.truncated) ||
+            !request.turn || turns.get(chat.id)?.startedAt !== request.turn || running.get(chat.id)?.signal.aborted) throw Error();
+        pending.finish(request.allow ? { allow: true, byUser: true } :
+          { allow: false, byUser: true, message: 'Người dùng từ chối từ điện thoại.' });
+        return;
+      }
+      if (request.op === 'stop') {
+        if (!request.turn || turns.get(chat.id)?.startedAt !== request.turn) throw Error();
+        running.get(chat.id)?.abort();
+        return;
+      }
+      if (request.op !== 'send' || typeof request.text !== 'string' || (!image && !request.text.trim()) || request.text.length > 8000) throw Error();
+      const port = server.address().port;
+      if (!running.has(chat.id) && readQueue(c, chat.id).length) throw Error();
+      const saved = image && saveAttachment(c, chat.id, 'mobile.jpg', image);
+      try {
+        enqueue(c, chat, { text: request.text, attachments: saved ? [saved.id] : [] }, '127.0.0.1:' + port, port);
+      } catch (error) {
+        if (saved && !readQueue(c, chat.id).some(q => q.attachments?.includes(saved.id))) {
+          const file = attachmentPath(c, chat.id, saved.id);
+          if (file) unlinkSync(file);
+        }
+        throw error;
+      }
+    },
+  });
+
   async function api(req, res, url) {
     const parts = url.pathname.split('/').filter(Boolean).slice(1) // drop "api"
       .map((x) => { try { return decodeURIComponent(x); } catch { throw new HttpError(400, 'Đường dẫn không hợp lệ'); } });
     const method = req.method;
     const [a, b, c2] = parts;
 
+    if (a === 'remote') {
+      if (!b && method === 'GET') return sendJson(res, 200, remote.state());
+      if (b && method === 'POST') {
+        const body = await readBody(req);
+        try { return sendJson(res, 200, await remote.command(b, body)); }
+        catch (error) { throw new HttpError(400, error.message); }
+      }
+      throw new HttpError(404, 'Không có API này');
+    }
     if (a === 'overview' && method === 'GET') return sendJson(res, 200, overview());
 
     if (a === 'quota' && b === 'refresh' && method === 'POST') {
@@ -1121,30 +1211,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // Sent while a turn runs: wait in the queue, go out as the next turn when this one ends.
       if (c2 === 'queue' && method === 'POST') {
         const body = await readBody(req);
-        const text = typeof body.text === 'string' ? body.text.trim() : '';
-        const ids = Array.isArray(body.attachments) ? body.attachments.filter((x) => typeof x === 'string').slice(0, 20) : [];
-        try { resolveAttachments(c, chat.id, ids); } catch (e) { throw new HttpError(400, e.message); }
-        if (!text && !ids.length) throw new HttpError(400, 'Tin nhắn trống');
-        const q = readQueue(c, chat.id);
-        if (q.length >= QUEUE_MAX) throw new HttpError(429, `Hàng chờ đã đủ ${QUEUE_MAX} tin, đợi lượt này xong`);
-        if (q.reduce((n, x) => n + x.text.length, 0) + text.length > 190_000) throw new HttpError(413, 'Hàng chờ quá dài');
-        const item = { id: randomBytes(4).toString('hex'), text: text || 'Xem các tệp đính kèm.', at: new Date().toISOString(), ...(ids.length ? { attachments: ids } : {}) };
-        writeQueue(c, chat.id, [...q, item]);
-        // Hand text to the active runner. It stays in
-        // the queue, marked, until the runner takes it in; if it never does, it goes out next turn.
-        const t = turns.get(chat.id);
-        if (!ids.length && t?.inject?.fn) {
-          try {
-            if (t.inject.fn(item.text, item.id)) {
-              item.inject = true;
-              writeQueue(c, chat.id, readQueue(c, chat.id).map((x) => (x.id === item.id ? item : x)));
-            }
-          } catch { /* stays queued */ }
-        }
-        queueChanged(chat.id);
-        // the turn ended meanwhile: send it now
-        const started = !running.has(chat.id) && flushQueue(chat.id, String(req.headers.host), req.socket.localPort);
-        return sendJson(res, 200, { item, started, queued: readQueue(c, chat.id) });
+        return sendJson(res, 200, enqueue(c, chat, body, String(req.headers.host), req.socket.localPort));
       }
       if (c2 === 'queue' && method === 'DELETE') {
         const id = str(url.searchParams.get('id'), 40);
@@ -1189,6 +1256,34 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const req = { acmBody: { text, attachments: files }, acmResume: { text: it.text, auto: it.auto ?? 0 }, headers: { host }, socket: { localPort } };
     streamTurn(req, null, c, chat).catch(() => {});
     return true;
+  }
+
+  /** Desktop and paired phones go through the same queue and active-turn injection path. */
+  function enqueue(c, chat, body, host, localPort) {
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    const ids = Array.isArray(body.attachments) ? body.attachments.filter((x) => typeof x === 'string').slice(0, 20) : [];
+    try { resolveAttachments(c, chat.id, ids); } catch (e) { throw new HttpError(400, e.message); }
+    if (!text && !ids.length) throw new HttpError(400, 'Tin nhắn trống');
+    const q = readQueue(c, chat.id);
+    if (q.length >= QUEUE_MAX) throw new HttpError(429, `Hàng chờ đã đủ ${QUEUE_MAX} tin, đợi lượt này xong`);
+    if (q.reduce((n, x) => n + x.text.length, 0) + text.length > 190_000) throw new HttpError(413, 'Hàng chờ quá dài');
+    const item = { id: randomBytes(4).toString('hex'), text: text || 'Xem các tệp đính kèm.', at: new Date().toISOString(), ...(ids.length ? { attachments: ids } : {}) };
+    writeQueue(c, chat.id, [...q, item]);
+    // Hand text to the active runner. It stays in
+    // the queue, marked, until the runner takes it in; if it never does, it goes out next turn.
+    const t = turns.get(chat.id);
+    if (!ids.length && t?.inject?.fn) {
+      try {
+        if (t.inject.fn(item.text, item.id)) {
+          item.inject = true;
+          writeQueue(c, chat.id, readQueue(c, chat.id).map((x) => (x.id === item.id ? item : x)));
+        }
+      } catch { /* stays queued */ }
+    }
+    queueChanged(chat.id);
+    // the turn ended meanwhile: send it now
+    const started = !running.has(chat.id) && flushQueue(chat.id, host, localPort);
+    return { item, started, queued: readQueue(c, chat.id) };
   }
 
   /** Tell the pages following this chat's turn that its queue changed. */
@@ -1370,9 +1465,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
       await recordCheckpoint(result?.ok);
       emit({ type: 'done', result });
+      if (!controller.signal.aborted) remote.notify(chat, result?.ok ? 'done' : 'failed');
     } catch (error) {
       await recordCheckpoint(false);
       emit({ type: 'done', result: { ok: false, error: { kind: 'error', message: error.message } } });
+      if (!controller.signal.aborted) remote.notify(chat, 'failed');
     } finally {
       turnsByToken.delete(approveToken);
       if (relayToken) relay.revoke(relayToken);
@@ -1518,7 +1615,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     scheduleCount = count;
     return started;
   }
-  const status = () => ({ lastSeen, turns: running.size, logins: logins.size, busy: running.size > 0 || logins.size > 0 || (scheduleCount ?? 0) > 0 });
+  server.on('close', remote.close);
+  const status = () => ({ lastSeen, turns: running.size, logins: logins.size, busy: remote.active() || running.size > 0 || logins.size > 0 || (scheduleCount ?? 0) > 0 });
   /** Stop every running turn (quitting from the tray): resolves once they ended, or after waitMs. */
   async function stopAll(waitMs = 10_000) {
     for (const ctl of running.values()) ctl.abort();

@@ -2,6 +2,7 @@
  * through the escaping markdown renderer below, never as raw HTML. */
 
 import { icon, toolIcon } from './icons.js';
+import { remoteSettings } from './remote.js';
 import { markdown } from './markdown.js';
 import { initLayout } from './layout.js';
 import { initViewer } from './viewer.js';
@@ -2961,6 +2962,7 @@ const SETTINGS_TABS = [
   { id: 'pool', label: 'Điều phối', icon: 'listChecks' },
   { id: 'library', label: 'Skill & MCP', icon: 'plug' },
   { id: 'browsers', label: 'Trình duyệt', icon: 'globe' },
+  { id: 'remote', label: 'Điện thoại', icon: 'phone' },
   { id: 'transfer', label: 'Dữ liệu & chuyển máy', icon: 'copy' },
   { id: 'appearance', label: 'Giao diện', icon: 'eye' },
   { id: 'stats', label: 'Báo cáo', icon: 'gauge' },
@@ -3008,6 +3010,14 @@ function renderSettings() {
   // stats keep their own range and only reload when asked: polls must not wipe them
   if (tab.id === 'stats') {
     if (body.dataset.tab !== 'stats') { body.dataset.tab = 'stats'; body.replaceChildren(h('p', { class: 'hint' }, 'Đang tải…')); renderStats(body, S.statsDays ?? 30); }
+    return;
+  }
+  if (tab.id === 'remote') {
+    if (body.dataset.tab === 'remote' && body.firstElementChild) return;
+    body.dataset.tab = 'remote';
+    const panel = h('div', { class: 'fs-inner fs-remote' });
+    body.replaceChildren(panel);
+    remoteSettings(panel, { h, api, guard, chat: S.chat });
     return;
   }
   body.dataset.tab = tab.id;

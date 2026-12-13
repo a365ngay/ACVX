@@ -1,0 +1,18 @@
+{
+  "name": "acvx-remote",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node relay.mjs",
+    "test": "node --test remote.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "image-size": "2.3.0",
+    "qrcode-generator": "2.0.4",
+    "web-push": "3.6.7",
+    "ws": "8.23.2"
+  }
+}
