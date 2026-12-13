@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { REAL_BROWSERS, browserMcp, browserPoint, realEndpoint } from '../src/chrome.mjs';
-import { browserNote } from '../src/orchestrator.mjs';
+import { browserNote, buildPrompt } from '../src/orchestrator.mjs';
 
 test('everyday browser: port read from DevToolsActivePort only when debugging is on', () => {
   const root = mkdtempSync(join(tmpdir(), 'acm-real-'));
@@ -27,6 +27,16 @@ test('agent tools reach the everyday browser by its socket, and are told to leav
   assert.ok(browserMcp(9222).args.includes('--browser-url=http://127.0.0.1:9222'));
   assert.match(browserNote({ name: 'Chrome của bạn', real: true, mcpName: 'acm_browser' }), /không đóng hay sửa các tab người dùng/);
   assert.match(browserNote({ name: 'Chrome · Hồng', real: true, profileName: 'Hồng', workTab: { url: 'https://www.youtube.com/', title: 'YouTube' }, mcpName: 'acm_browser' }), /đang ở https:\/\/www\.youtube\.com\/ — "YouTube"/);
+});
+
+test('a chat browser that could not be reached is explained to the agent, not left out', () => {
+  const cfg = { ui: {}, handoff: {}, hub: mkdtempSync(join(tmpdir(), 'acm-hub-')) };
+  const chat = { id: 'x', cwd: '.', vendors: { claude: { id: 's', synced: 0 } } };
+  const issue = { name: 'Chrome của bạn', reason: 'chưa bật Remote debugging' };
+  const p = buildPrompt(cfg, chat, [], 'claude', 'mở trang', { browserIssue: issue });
+  assert.match(p, /gắn trình duyệt Chrome của bạn nhưng ACVX không nối được ở lượt này \(chưa bật Remote debugging\)/);
+  const ok = buildPrompt(cfg, chat, [], 'claude', 'mở trang', { browser: { name: 'Edge', port: 9223, mcpName: 'acm_browser' }, browserIssue: issue });
+  assert.doesNotMatch(ok, /không nối được/, 'a connected browser wins');
 });
 
 test('profiles of your everyday browser: listed by name, and you can name one', async () => {

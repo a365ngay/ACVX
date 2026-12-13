@@ -3487,6 +3487,20 @@ async function renderBrowserSettings(box) {
       toast(`Đã nối ${b.name} · ${r.tabs} tab`);
       reload();
     });
+    // "Kiểm tra": is the browser reachable for an agent right now (waits for an extension that is waking up)
+    const checkIt = (b, btn) => guard(async () => {
+      if (btn) { btn.disabled = true; btn.textContent = 'Đang kiểm tra…'; }
+      try {
+        if (b.real && !b.named) toast(`Đang nối ${b.name}: bấm "Cho phép" nếu trình duyệt hỏi…`);
+        else if (b.ext && !b.enabled) toast(`Đang đợi ${b.name} nối lại (tối đa 35 giây)…`);
+        const r = await api(`browsers/${encodeURIComponent(b.id)}/test`, { method: 'POST' });
+        toast(`${b.name}: kết nối tốt · ${r.tabs} tab${r.tool === 'download' ? ' · công cụ trình duyệt sẽ được tải ở lần agent dùng đầu tiên' : ''}`);
+      } finally { reload(); }
+    });
+    const checkBtn = (b) => {
+      const btn = h('button', { class: 'btn small', title: 'Thử nối ngay tới trình duyệt này, như khi agent dùng nó', onclick: () => checkIt(b, btn) }, 'Kiểm tra');
+      return btn;
+    };
     const cutIt = (b) => guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}/disconnect`, { method: 'POST' }); toast(`Đã ngắt ${b.name}. Lần dùng sau sẽ hỏi cho phép lại.`); reload(); });
     const drop = (b) => { if (confirm(b.real ? `Bỏ tên "${b.name}"? Profile trong trình duyệt không bị đụng tới.` : `Bỏ ${b.name} khỏi ACVX? Hồ sơ (đăng nhập) vẫn giữ trên máy.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); };
     const nameTd = (b) => h('td', { class: 'bname' }, icon('globe', { size: 14 }), ' ', h('strong', {}, b.name));
@@ -3503,7 +3517,7 @@ async function renderBrowserSettings(box) {
     const steps = h('ol', { class: 'ext-steps', hidden: true });
     const extRows = browsers.filter((b) => b.ext).map((b) => h('tr', {}, nameTd(b), h('td', { class: 'hint' }, `${kinds[b.kind] ?? b.kind} · có extension ACVX`),
       h('td', { class: b.enabled ? 'ok' : 'hint' }, b.enabled ? 'Đang nối' : 'Chưa mở'),
-      h('td', { class: 'bactions' }, h('button', { class: 'btn small ghost', onclick: () => renameExt(b) }, 'Đổi tên'), ' ',
+      h('td', { class: 'bactions' }, checkBtn(b), ' ', h('button', { class: 'btn small ghost', onclick: () => renameExt(b) }, 'Đổi tên'), ' ',
         h('button', { class: 'btn small ghost', onclick: () => { if (confirm(`Bỏ "${b.name}" khỏi ACVX? Gỡ cả extension trong profile đó để nó không nối lại.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); } }, 'Bỏ'))));
     const extBox = h('div', { class: 'ext-box' },
       h('p', {}, h('strong', {}, 'Cách khuyên dùng: extension acm.'), ' Cài một lần ở mỗi profile Chrome/Edge; sau đó không phải bật Remote debugging và không bị hỏi cho phép. Agent chỉ thấy tab của chat, không thấy các tab khác của bạn.'),
@@ -3522,11 +3536,11 @@ async function renderBrowserSettings(box) {
       if (b.named) {
         return h('tr', {}, nameTd(b), h('td', { class: 'hint' }, `${kinds[b.kind] ?? b.kind} của bạn · ${b.profileName}`),
           h('td', { class: b.enabled ? 'ok' : 'hint' }, b.enabled ? 'Đã bật kết nối' : 'Chưa bật kết nối'),
-          h('td', {}, h('button', { class: 'btn small ghost', onclick: () => drop(b) }, 'Bỏ')));
+          h('td', { class: 'bactions' }, b.enabled ? [checkBtn(b), ' '] : null, h('button', { class: 'btn small ghost', onclick: () => drop(b) }, 'Bỏ')));
       }
       return h('tr', {}, nameTd(b), h('td', { class: 'hint' }, `${kinds[b.kind] ?? b.kind} · hồ sơ riêng · cổng ${b.port}`),
         h('td', { class: b.running ? 'ok' : 'hint' }, !b.installed ? 'Chưa cài trên máy' : b.running ? 'Đang mở' : 'Chưa mở'),
-        h('td', {}, h('button', { class: 'btn small', disabled: !b.installed, onclick: () => openIt(b) }, 'Mở'), ' ', h('button', { class: 'btn small ghost', onclick: () => drop(b) }, 'Bỏ')));
+        h('td', { class: 'bactions' }, b.running ? checkBtn(b) : h('button', { class: 'btn small', disabled: !b.installed, onclick: () => openIt(b) }, 'Mở'), ' ', h('button', { class: 'btn small ghost', onclick: () => drop(b) }, 'Bỏ')));
     });
 
     // add: a profile you already have (Chrome/Edge của bạn), or a separate acm profile

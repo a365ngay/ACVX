@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ACVX – điều khiển trình duyệt",
   "description": "Cho ACVX (chạy trên máy bạn) điều khiển profile trình duyệt này khi bạn chọn nó trong một chat.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "minimum_chrome_version": "125",
   "permissions": [
     "debugger",
