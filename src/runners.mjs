@@ -553,7 +553,26 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
  * Gemini account can resume them. Events (packages/cli nonInteractiveCli): init, message (assistant
  * text comes in deltas), tool_use, tool_result, error, result (with token stats).
  */
-export function runGeminiTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, signal, attachments = [] }) {
+// Keep the chat-specific browser relay out of persistent Gemini account settings.
+// Preserve system defaults and leave the higher-priority admin settings untouched.
+export async function runGeminiTurn(opts) {
+  const env = profileEnv(opts.profile);
+  if (!opts.browser) return runGeminiProcess(opts, env);
+  const systemDir = env.GEMINI_CLI_SYSTEM_SETTINGS_PATH ? dirname(env.GEMINI_CLI_SYSTEM_SETTINGS_PATH)
+    : process.platform === 'win32' ? 'C:\\ProgramData\\gemini-cli'
+      : process.platform === 'darwin' ? '/Library/Application Support/GeminiCli' : '/etc/gemini-cli';
+  const defaults = readJson(env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH || join(systemDir, 'system-defaults.json'), {});
+  const file = join(tmpdir(), 'acvx-gemini-' + randomUUID() + '.json');
+  try {
+    const mcpServers = { ...defaults.mcpServers, [opts.browser.mcpName]: opts.browser.mcp };
+    writeFileSync(file, JSON.stringify({ ...defaults, mcpServers }), { flag: 'wx', mode: 0o600 });
+    return await runGeminiProcess(opts, { ...env, GEMINI_CLI_SYSTEM_DEFAULTS_PATH: file });
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
+
+function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent, signal, attachments = [] }, env) {
   const isNew = !vendorSessionId;
   const sessionId = vendorSessionId ?? randomUUID();
   // --skip-trust: an untrusted folder would quietly drop the approval mode back to "default"
@@ -579,7 +598,7 @@ export function runGeminiTurn({ cfg, profile, settings, vendorSessionId, prompt,
   };
   const bin = cfg.providers.gemini?.bin || 'gemini';
   const { child, done } = runJsonLines(bin, args, {
-    env: profileEnv(profile), cwd, stdin: prompt,
+    env, cwd, stdin: prompt,
     onLine: (ev) => {
       switch (ev.type) {
         case 'init':
@@ -636,7 +655,39 @@ export function runGeminiTurn({ cfg, profile, settings, vendorSessionId, prompt,
   });
 }
 
+// One-shot CLIs close stdin after the prompt. Stop only this child, wait for its
+// exit, then resume the same native conversation inside the existing ACVX turn.
+async function runInterruptible(run, opts) {
+  const { inject, signal, onEvent } = opts;
+  let { vendorSessionId, prompt } = opts;
+  const pending = [];
+  for (;;) {
+    const step = new AbortController();
+    const combined = signal ? AbortSignal.any([signal, step.signal]) : step.signal;
+    inject.fn = (text, id) => {
+      if (signal?.aborted) return false;
+      pending.push({ text, id });
+      step.abort();
+      return true;
+    };
+    let result;
+    try {
+      result = await run({ ...opts, vendorSessionId, prompt, signal: combined });
+    } finally {
+      inject.fn = null;
+    }
+    if (signal?.aborted || !pending.length) return result;
+    vendorSessionId = result.vendorSessionId || vendorSessionId;
+    const batch = pending.splice(0);
+    for (const item of batch) onEvent?.({ type: 'inject', ...item });
+    // Before the first thread.started there is no native context to resume.
+    prompt = [...(vendorSessionId ? [] : [prompt]), ...batch.map(item => item.text)].join('\n\n');
+  }
+}
+
 export function runTurn(opts) {
   const p = opts.profile.provider;
-  return p === 'claude' ? runClaudeTurn(opts) : p === 'gemini' ? runGeminiTurn(opts) : runCodexTurn(opts);
+  if (p === 'claude') return runClaudeTurn(opts);
+  const run = p === 'gemini' ? runGeminiTurn : runCodexTurn;
+  return opts.inject ? runInterruptible(run, opts) : run(opts);
 }

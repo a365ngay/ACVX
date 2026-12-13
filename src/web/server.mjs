@@ -998,7 +998,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (c2 === 'env' && method === 'GET') {
         // the "Environment" box: instruction files, Claude memory, files the agents wrote
         const has = (p) => { try { return existsSync(join(chat.cwd, p)); } catch { return false; } };
-        const instructions = ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md'].map((name) => ({ name, exists: has(name) })).filter((x, i) => x.exists || i < 2);
+        const instructions = ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/CLAUDE.md'].map((name) => ({ name, exists: has(name) })).filter((x, i) => x.exists || i < 2);
         const memDir = join(c.hub, 'claude', 'projects', String(chat.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-'), 'memory');
         let memory = [];
         try { memory = readdirSync(memDir).filter((f) => f.endsWith('.md')); } catch { /* none */ }
@@ -1130,8 +1130,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (q.reduce((n, x) => n + x.text.length, 0) + text.length > 190_000) throw new HttpError(413, 'Hàng chờ quá dài');
         const item = { id: randomBytes(4).toString('hex'), text: text || 'Xem các tệp đính kèm.', at: new Date().toISOString(), ...(ids.length ? { attachments: ids } : {}) };
         writeQueue(c, chat.id, [...q, item]);
-        // Claude is working: hand it over now (its current step is interrupted, it reads this next). It stays in
-        // the queue, marked, until Claude takes it in; if it never does, it goes out next turn.
+        // Hand text to the active runner. It stays in
+        // the queue, marked, until the runner takes it in; if it never does, it goes out next turn.
         const t = turns.get(chat.id);
         if (!ids.length && t?.inject?.fn) {
           try {
@@ -1233,7 +1233,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     browserLog.flush(chat.id); // your browser steps so far go before this message
     const controller = new AbortController();
     running.set(chat.id, controller);
-    const inject = { fn: null }; // set by the Claude runner while it takes messages mid-turn
+    const inject = { fn: null }; // set by the active runner while it takes messages mid-turn
     const turn = { inject, events: [{ type: 'user', text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], subs: new Set(), startedAt: Date.now() };
     turns.set(chat.id, turn);
     const emit = (ev) => {
@@ -1258,7 +1258,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       event: (ev) => {
         emit(ev);
         if (ev?.type === 'inject') {
-          // Claude took it in: it is part of this turn now, not waiting any more
+          // The runner took it in: it is part of this turn now, not waiting any more
           try { writeQueue(c, chat.id, readQueue(c, chat.id).filter((x) => x.id !== ev.id)); } catch { /* chat gone */ }
           queueChanged(chat.id);
         }

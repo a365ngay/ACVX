@@ -54,7 +54,7 @@ export function addServer(cfg, server, env) {
   const { name, ...rest } = server;
   if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error('Tên MCP chỉ gồm chữ, số, _ và -');
   if (!rest.command && !rest.url) throw new Error('Cần --command hoặc --url');
-  cfg.mcp.servers[name] = { enabled: true, targets: ['claude', 'codex'], ...rest };
+  cfg.mcp.servers[name] = { enabled: true, targets: ['claude', 'codex', 'gemini'], ...rest };
   saveConfig(cfg, env);
 }
 
@@ -180,13 +180,41 @@ export function syncCodexProfile(cfg, profile) {
   return { changed: entries.map(([n]) => `+${n}`), skipped: [...own].filter((n) => cfg.mcp.servers[n]) };
 }
 
+function syncGeminiProfile(cfg, profile) {
+  const tracked = readJson(trackFile(profile), {});
+  const owned = new Set(tracked.gemini ?? []);
+  const entries = managedFor(cfg, 'gemini');
+  if (!entries.length && !owned.size) return { changed: [], skipped: [] };
+  const file = join(profile.home, 'settings.json');
+  const settings = readJson(file, {});
+  const servers = { ...settings.mcpServers };
+  const changed = [], skipped = [], names = [];
+  for (const name of owned) {
+    if (!entries.some(([n]) => n === name)) {
+      delete servers[name];
+      changed.push('-' + name);
+    }
+  }
+  for (const [name, s] of entries) {
+    if (!owned.has(name) && Object.hasOwn(servers, name)) { skipped.push(name); continue; }
+    const def = s.url
+      ? { [s.type === 'sse' ? 'url' : 'httpUrl']: s.url, ...(s.headers ? { headers: s.headers } : {}) }
+      : { command: s.command, args: s.args ?? [], env: s.env ?? {} };
+    if (!sameJson(servers[name], def)) changed.push('+' + name);
+    servers[name] = def;
+    names.push(name);
+  }
+  if (changed.length) writeJsonAtomic(file, { ...settings, mcpServers: servers });
+  if (!sameJson(tracked.gemini ?? [], names)) writeJsonAtomic(trackFile(profile), { ...tracked, gemini: names });
+  return { changed, skipped };
+}
+
 /** Everything one account needs right before it runs: copied config files + MCP. */
 export function prepareProfile(cfg, profile) {
   const base = listProfiles(cfg).find((p) => p.provider === profile.provider && p.base);
   syncCopiedFiles(cfg, profile, base);
   if (profile.provider === 'claude') return syncClaudeProfile(cfg, profile, base);
-  // Gemini CLI keeps MCP servers in its own settings.json: acm leaves them to the account for now
-  if (profile.provider === 'gemini') return { changed: [], skipped: [] };
+  if (profile.provider === 'gemini') return syncGeminiProfile(cfg, profile);
   return syncCodexProfile(cfg, profile);
 }
 

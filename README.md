@@ -54,7 +54,7 @@ git clone https://github.com/a365ngay/ACVX.git
 cd ACVX
 npm link            # để gõ được lệnh `acm` ở mọi nơi (hoặc dùng: node bin/acm.mjs ...)
 acm init            # nhận tài khoản Claude/Codex đang đăng nhập sẵn, dựng ~/.acm/shared
-acm index           # nạp toàn bộ lịch sử Claude + Codex vào chỉ mục (lần đầu vài phút)
+acm index           # nạp toàn bộ lịch sử Claude + Codex + Gemini vào chỉ mục (lần đầu vài phút)
 ```
 
 `acm init` **không di chuyển hay copy** dữ liệu: `~/.acm/shared/...` là junction trỏ về `~/.claude`, `~/.codex`.
@@ -268,13 +268,13 @@ bản còn lại cất ở `~/.acm/shared/_conflicts/`, không xoá gì).
 
 ```powershell
 acm chat                         # chat mới ở thư mục hiện tại
-acm chat --resume 01a254c8       # nạp một phiên Claude/Codex cũ rồi chat tiếp
+acm chat --resume 01a254c8       # nạp một phiên Claude/Codex/Gemini cũ rồi chat tiếp
 acm ask "tóm tắt repo này"       # một lượt, không vào giao diện chat
 ```
 
 Trong chat: `/pool`, `/quota`, `/use <tài khoản>`, `/auto`, `/model <tên>`, `/effort <mức>`,
 `/search <từ>`, `/resume <id>`, `/chats`, `/open <id>`, `/history`, `/reset`, `/help`.
-Dán prompt nhiều dòng thoải mái; gõ tin mới khi agent đang chạy thì tin được xếp hàng. Ctrl+C dừng lượt đang chạy.
+Trong chat một agent, bạn có thể gửi thêm văn bản khi agent đang làm việc. Claude Code, GLM, DeepSeek và API tuỳ chỉnh nhận tin ngay trong tiến trình đang chạy. Codex và Gemini dừng bước hiện tại rồi mở lại cùng phiên với tin mới. Lệnh đang thực thi có thể bị ngắt. Tin có tệp đính kèm và tin gửi cho nhóm vẫn vào hàng chờ. Ctrl+C dừng lượt trong terminal.
 
 ### Tác vụ chạy ngầm
 
@@ -343,7 +343,7 @@ Trong app: **Cài đặt → Chuyển máy**. Hoặc dòng lệnh:
 
 ```powershell
 acm export D:\acm-export.acm.tar.gz            # chat, nhóm dự án (tên/thứ tự/tài khoản), đính kèm, chat đã xoá
-acm export D:\acm-export.acm.tar.gz --native   # kèm lịch sử gốc Claude/Codex (có thể vài GB)
+acm export D:\acm-export.acm.tar.gz --native   # kèm lịch sử gốc Claude/Codex/Gemini (có thể vài GB)
 acm import D:\acm-export.acm.tar.gz --inspect  # xem trong file có gì, các thư mục gốc của dự án
 acm import D:\acm-export.acm.tar.gz --map "D:\Code=E:\Work;C:\Users\cu=C:\Users\moi"
 ```
@@ -433,7 +433,7 @@ src/web/server.mjs     server web local (API + luồng chat NDJSON, token, đăn
 src/web/public/        giao diện web (HTML/CSS/JS thuần, không build)
 src/app.mjs            app Windows: cửa sổ Edge riêng, tự tắt, icon + shortcut
 src/chats.mjs          lưu chat + lịch sử chung (~/.acm/shared/chats)
-src/history/           đọc transcript Claude/Codex, chỉ mục SQLite FTS5 (+ worker cập nhật nền)
+src/history/           đọc transcript Claude/Codex/Gemini, chỉ mục SQLite FTS5 (+ worker cập nhật nền)
 src/projects.mjs       nhóm chat + phiên mọi tài khoản theo thư mục dự án
 src/models.mjs         danh sách model Claude/Codex và mức effort theo model
 src/mcp.mjs            registry MCP chung, đồng bộ vào từng tài khoản

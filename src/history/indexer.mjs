@@ -78,6 +78,23 @@ function listJsonl(root, { recursive, match }) {
   return out;
 }
 
+export function geminiFiles(hub) {
+  const root = join(hub, 'gemini', 'tmp');
+  if (!existsSync(root)) return [];
+  const files = [];
+  const base = realpathSync(root);
+  for (const project of readdirSync(base, { withFileTypes: true })) {
+    if (!project.isDirectory()) continue;
+    const dir = join(base, project.name, 'chats');
+    if (!existsSync(dir)) continue;
+    const names = new Set(readdirSync(dir, { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name));
+    for (const name of names) {
+      if (/^session-.*\.jsonl?$/.test(name) && !names.has(name + 'l')) files.push(join(dir, name));
+    }
+  }
+  return files;
+}
+
 /** Every transcript file reachable from the hub. */
 export function discoverTranscripts(hub) {
   const files = [];
@@ -92,6 +109,7 @@ export function discoverTranscripts(hub) {
   for (const sub of ['sessions', 'archived_sessions']) {
     for (const f of listJsonl(join(hub, 'codex', sub), { recursive: true, match: /^rollout-.*\.jsonl$/ })) files.push({ provider: 'codex', file: f });
   }
+  for (const file of geminiFiles(hub)) files.push({ provider: 'gemini', file });
   return files;
 }
 
@@ -110,6 +128,7 @@ export async function indexAll(db, hub, { onProgress, limit = Infinity, provider
   const getRow = db.prepare('SELECT file_size, file_mtime FROM sessions WHERE key = ?');
   const delFts = db.prepare('DELETE FROM msgs_fts WHERE rowid IN (SELECT id FROM msgs WHERE key = ?)');
   const delMsgs = db.prepare('DELETE FROM msgs WHERE key = ?');
+  const delSession = db.prepare('DELETE FROM sessions WHERE key = ?');
   const upsert = db.prepare(`INSERT OR REPLACE INTO sessions
     (key, id, provider, file, cwd, title, first_ts, last_ts, n_msgs, file_size, file_mtime, external_ts)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -129,6 +148,16 @@ export async function indexAll(db, hub, { onProgress, limit = Infinity, provider
       const t = await readTranscript(f.provider, f.file);
       db.exec('BEGIN');
       try {
+        // Gemini upgrades a legacy .json to .jsonl on resume. Retire the
+        // previous index entry only once the replacement parsed successfully.
+        if (f.provider === 'gemini' && f.file.endsWith('.jsonl')) {
+          const legacy = key.slice(0, -1);
+          if (getRow.get(legacy)) {
+            delFts.run(legacy);
+            delMsgs.run(legacy);
+            delSession.run(legacy);
+          }
+        }
         delFts.run(key);
         delMsgs.run(key);
         upsert.run(key, t.id, f.provider, f.file, t.cwd, t.title, t.firstTs, t.lastTs, t.messages.length, f.st.size, f.st.mtimeMs, t.external);

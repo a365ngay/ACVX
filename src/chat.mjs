@@ -9,6 +9,7 @@ import {
   fmtTime, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, unavailableReason,
 } from './orchestrator.mjs';
 import { normalizeEffort, provider } from './providers.mjs';
+import { closeWarmClaude } from './runners.mjs';
 import { importSession, indexPath, openHubIndex } from './sessions.mjs';
 import { c, pct, table } from './ui.mjs';
 
@@ -74,12 +75,16 @@ export async function runChat({ chatId, profileName, cwd, resumeId, once, env = 
     saveState(fresh, env);
   }).catch(() => {});
 
+  const inject = !once && process.stdin.isTTY ? { fn: null } : null;
+  const handed = new Map();
+  let serial = 0;
   let controller = null;
   let streamedSomething = false;
   const ui = {
     status: (t) => process.stdout.write(`${c.dim(`▸ ${t}`)}\n`),
     warn: (t) => process.stdout.write(`${c.yellow(`⚠ ${t}`)}\n`),
     event: (ev) => {
+      if (ev.type === 'inject') handed.delete(ev.id);
       if (ev.type === 'text') {
         process.stdout.write(`${ev.text}\n`);
         streamedSomething = true;
@@ -96,7 +101,11 @@ export async function runChat({ chatId, profileName, cwd, resumeId, once, env = 
     cfg = loadConfig(env);
     controller = new AbortController();
     streamedSomething = false;
-    const res = await sendMessage(cfg, chat, text, { ui, signal: controller.signal, env });
+    const res = await sendMessage(cfg, chat, text, { ui, signal: controller.signal, env, inject });
+    if (handed.size) {
+      inbox.unshift(...handed.values());
+      handed.clear();
+    }
     controller = null;
     if (res.ok) {
       if (!streamedSomething && res.text) console.log(res.text);
@@ -132,7 +141,7 @@ export async function runChat({ chatId, profileName, cwd, resumeId, once, env = 
   });
 
   // Lines go through a queue: a pasted multi-line prompt (lines arriving within a few ms) becomes
-  // one message, and anything typed while an agent is working waits its turn instead of being lost.
+  // one message. Only interactive text can interrupt a turn. Commands and pipes stay ordered.
   const inbox = [];
   let pasteBuf = [];
   let pasteTimer = null;
@@ -147,7 +156,14 @@ export async function runChat({ chatId, profileName, cwd, resumeId, once, env = 
   };
   const flushPaste = () => {
     pasteTimer = null;
-    if (pasteBuf.length) inbox.push(pasteBuf.join('\n'));
+    if (pasteBuf.length) {
+      const line = pasteBuf.join('\n');
+      const text = line.trim();
+      const id = 'tty-' + ++serial;
+      if (!inbox.length && text && !text.startsWith('/') && !line.endsWith('\\') && inject?.fn?.(text, id)) {
+        handed.set(id, line);
+      } else inbox.push(line);
+    }
     pasteBuf = [];
     deliver();
   };
@@ -253,7 +269,7 @@ export async function runChat({ chatId, profileName, cwd, resumeId, once, env = 
       header();
     },
     resume: async (arg) => {
-      if (!arg) return console.log('Dùng: /resume <id phiên Claude/Codex>');
+      if (!arg) return console.log('Dùng: /resume <id phiên Claude/Codex/Gemini>');
       const r = await importSession(cfg, arg);
       chat = r.chat;
       console.log(c.dim(`Đã nạp ${r.messages} tin nhắn từ phiên ${r.provider}.`));
@@ -308,5 +324,6 @@ export async function runChat({ chatId, profileName, cwd, resumeId, once, env = 
     await send(text);
   }
   if (!closed) rl.close();
+  closeWarmClaude();
   return 0;
 }

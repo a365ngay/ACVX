@@ -1,5 +1,5 @@
-import { createReadStream } from 'node:fs';
-import { basename } from 'node:path';
+import { createReadStream, readFileSync, openSync, readSync, closeSync } from 'node:fs';
+import { basename, dirname, join, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const MAX_TEXT = 4000;
@@ -87,8 +87,80 @@ export function parseCodexLine(line) {
   return { kind: 'msg', role: p.role, text: clip(p.role === 'user' ? stripAcmNotes(text) : text), ts: r.timestamp };
 }
 
-/** Session id from a transcript file name (Claude: <uuid>.jsonl, Codex: rollout-<ts>-<uuid>.jsonl). */
+// Gemini names files with a shortened id. Only the header has the resumable id.
+export function geminiSessionId(file) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const buf = Buffer.alloc(8192);
+    return buf.toString('utf8', 0, readSync(fd, buf)).match(/"sessionId"\s*:\s*"([\w-]+)"/)?.[1] ?? null;
+  } catch { return null; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
+async function readGemini(file, maxMessages) {
+  const rows = new Map();
+  let id, title, cwd = null;
+  const put = m => {
+    if (!m?.id) return;
+    // Keep only visible text, never tool payloads, thoughts or inline media.
+    const content = m.displayContent ?? m.content;
+    const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map(p => p?.text ?? '').join('') : '';
+    rows.set(m.id, { type: m.type, timestamp: m.timestamp, content: text });
+  };
+  function apply(r) {
+    if (typeof r.$rewindTo === 'string') {
+      const keys = [...rows.keys()];
+      for (const key of keys.slice(Math.max(0, keys.indexOf(r.$rewindTo)))) rows.delete(key);
+    } else if (r.$patch) {
+      const p = r.$patch;
+      for (const patch of [p, ...(p.updates ?? [])]) {
+        if (rows.has(patch.id) && patch.content != null) put({ ...rows.get(patch.id), id: patch.id, content: patch.content });
+      }
+      for (const key of p.removeIds ?? []) rows.delete(key);
+      if (Array.isArray(p.orderIds)) {
+        const sorted = new Map();
+        for (const key of p.orderIds) if (rows.has(key)) sorted.set(key, rows.get(key));
+        for (const [key, value] of rows) sorted.set(key, value);
+        rows.clear();
+        for (const [key, value] of sorted) rows.set(key, value);
+      }
+    } else if (r.id) put(r);
+    else {
+      const meta = r.$set ?? r;
+      id = meta.sessionId ?? id;
+      if (typeof meta.summary === 'string') title = meta.summary;
+      if (Array.isArray(meta.messages)) {
+        rows.clear();
+        meta.messages.forEach(put);
+      }
+    }
+  }
+  if (file.endsWith('.json')) apply(JSON.parse(readFileSync(file, 'utf8')));
+  else {
+    const lines = createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity });
+    for await (const line of lines) if (line.trim()) apply(JSON.parse(line));
+  }
+  if (typeof id !== 'string' || !/^[\w-]+$/.test(id)) throw new Error('Invalid Gemini session id');
+  try {
+    const root = readFileSync(join(dirname(dirname(file)), '.project_root'), 'utf8').trim();
+    if (isAbsolute(root)) cwd = root;
+  } catch { /* older project directories may lack a marker */ }
+  const messages = [];
+  for (const m of rows.values()) {
+    if (!['user', 'gemini'].includes(m.type)) continue;
+    const text = clip(m.type === 'user' ? stripAcmNotes(m.content) : m.content);
+    if (!text || (m.type === 'user' && (text.startsWith('<session_context>') || isNoiseUserText(text)))) continue;
+    if (!title && m.type === 'user') title = text.replace(/\s+/g, ' ').slice(0, 80);
+    messages.push({ role: m.type === 'user' ? 'user' : 'assistant', text, ts: m.timestamp ?? null });
+  }
+  return { id, provider: 'gemini', file, cwd, title: title ?? null, external: null,
+    firstTs: messages[0]?.ts ?? null, lastTs: messages.at(-1)?.ts ?? null,
+    messages: messages.slice(Math.max(0, messages.length - maxMessages)) };
+}
+
 export function sessionIdFromFile(provider, file) {
+  if (provider === 'gemini') return geminiSessionId(file);
   const name = basename(file, '.jsonl');
   if (provider === 'claude') return name;
   const m = name.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
@@ -101,6 +173,7 @@ export function sessionIdFromFile(provider, file) {
  * (0 when unknown); null otherwise.
  */
 export async function readTranscript(provider, file, { maxMessages = Infinity } = {}) {
+  if (provider === 'gemini') return readGemini(file, maxMessages);
   const parse = provider === 'claude' ? parseClaudeLine : parseCodexLine;
   const out = { id: sessionIdFromFile(provider, file), provider, file, cwd: null, title: null, firstTs: null, lastTs: null, messages: [], external: null };
   const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
