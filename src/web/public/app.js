@@ -2231,58 +2231,78 @@ function renderAccounts() {
         h('button', { class: 'btn small ghost', 'data-fk': `toggle:${p.name}`, 'aria-label': `${p.enabled ? 'Tắt' : 'Bật'} tài khoản ${p.name}`, onclick: () => toggleAccount(p) }, p.enabled ? 'Tắt' : 'Bật'))));
   }
   if (had) [...box.querySelectorAll('[data-fk]')].find((b) => b.dataset.fk === had && !b.disabled)?.focus();
-  S.addCard ??= addAccountCard(); // reused so a half-typed name survives refreshes
   const slot = $('#acct-add-slot');
-  if (slot && slot.firstChild !== S.addCard) slot.replaceChildren(S.addCard);
+  if (slot && !slot.firstChild) slot.append(h('button', { class: 'btn small primary', type: 'button', onclick: openAddAccountDialog }, '+ Thêm tài khoản'));
 }
 
 const DEFAULT_KINDS = [{ id: 'claude', label: 'Claude', auth: 'login', installed: true }, { id: 'codex', label: 'Codex', auth: 'login', installed: true }];
 
-function addAccountCard() {
+function openAddAccountDialog() {
   const kinds = S.ov?.kinds?.length ? S.ov.kinds : DEFAULT_KINDS;
-  const kind = h('select', { 'aria-label': 'Loại agent' }, ...kinds.map((k) => h('option', { value: k.id }, k.title ?? k.label)));
+  const kind = h('select', {}, ...kinds.map((k) => h('option', { value: k.id }, k.title ?? k.label)));
   const cur = () => kinds.find((k) => k.id === kind.value) ?? kinds[0];
   const suggest = () => {
-    const used = new Set(S.ov.profiles.map((p) => p.name));
-    let i = S.ov.profiles.some((p) => (p.kind ?? p.provider) === kind.value) ? 2 : 1;
+    const used = new Set((S.ov?.profiles ?? []).map((p) => p.name));
+    let i = (S.ov?.profiles ?? []).some((p) => (p.kind ?? p.provider) === kind.value) ? 2 : 1;
     while (used.has(`${kind.value}-${i}`)) i += 1;
     return `${kind.value}-${i}`;
   };
-  const name = h('input', { type: 'text', 'aria-label': 'Tên tài khoản', value: suggest() });
-  const key = h('input', { type: 'password', class: 'acct-key', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'API key' });
-  const url = h('input', { type: 'url', class: 'acct-url', placeholder: 'https://…/anthropic', 'aria-label': 'Địa chỉ API (tương thích Anthropic)' });
-  const model = h('input', { type: 'text', class: 'acct-model', placeholder: 'Tên model', 'aria-label': 'Tên model' });
-  const submit = h('button', { class: 'btn small primary', type: 'submit' });
+  const name = h('input', { type: 'text', required: true, maxlength: 60, autocomplete: 'off', spellcheck: 'false' });
+  const key = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false' });
+  const url = h('input', { type: 'url', placeholder: 'https://…/anthropic', autocomplete: 'off', spellcheck: 'false' });
+  const model = h('input', { type: 'text', placeholder: 'VD: kimi-k2, qwen3-coder', autocomplete: 'off', spellcheck: 'false' });
+  const keyField = h('label', { class: 'field' }, 'API key', key);
+  const urlField = h('label', { class: 'field' }, 'Địa chỉ API (tương thích Anthropic)', url);
+  const modelField = h('label', { class: 'field' }, 'Tên model', model);
+  const submit = h('button', { class: 'btn primary', type: 'submit' });
   const note = h('p', { class: 'hint acct-add-note', role: 'note' });
   const sync = () => {
     const k = cur();
     name.value = suggest();
-    key.hidden = k.auth === 'login';
-    key.placeholder = k.auth === 'login-or-key' ? 'API key (trống = đăng nhập Google)' : 'API key';
-    url.hidden = !k.needsBaseUrl;
-    model.hidden = !k.needsModel;
-    submit.textContent = k.auth === 'key' ? '+ Thêm' : '+ Thêm & đăng nhập';
+    keyField.hidden = k.auth === 'login';
+    key.required = k.auth === 'key';
+    key.placeholder = k.auth === 'login-or-key' ? 'Để trống = đăng nhập Google' : '';
+    urlField.hidden = !k.needsBaseUrl;
+    url.required = !!k.needsBaseUrl;
+    modelField.hidden = !k.needsModel;
+    model.required = !!k.needsModel;
+    submit.textContent = k.auth === 'key' ? 'Thêm' : 'Thêm & đăng nhập';
     const parts = [];
     if (k.installed === false) parts.push(h('span', { class: 'warn-ink' }, `Máy này chưa có ${k.provider === 'claude' ? 'Claude Code' : k.label} CLI${k.install ? `: chạy ${k.install}` : ''}. `));
+    if (k.auth !== 'key') parts.push('Một cửa sổ đăng nhập sẽ mở và tự bật trình duyệt; chọn đúng tài khoản muốn thêm. ');
     if (k.keyHint) parts.push(k.keyHint, ' ');
     if (k.keyUrl) parts.push(h('a', { href: k.keyUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Lấy API key'));
     if (k.backend) parts.push(h('span', {}, ' · chạy qua Claude Code, chung lịch sử với các tài khoản Claude'));
     note.replaceChildren(...parts);
     note.hidden = !parts.length;
   };
-  kind.addEventListener('change', sync);
-  const tip = 'Claude/Codex/Gemini: một cửa sổ đăng nhập sẽ mở và tự bật trình duyệt; chọn đúng tài khoản muốn thêm. GLM, DeepSeek: dán API key.';
+  kind.addEventListener('change', () => { sync(); (keyField.hidden ? name : key).focus(); });
+  const dlg = h('dialog', { class: 'small-dialog acct-add-dlg', 'aria-labelledby': 'acct-add-title' });
+  const close = () => dlg.close();
   const form = h('form', {
-    class: 'acct-add', 'aria-label': 'Thêm tài khoản', title: tip,
-    onsubmit: (e) => {
+    class: 'dialog-form',
+    onsubmit: async (e) => {
       e.preventDefault();
       const k = cur();
-      addAccount({ kind: k.id, name: name.value.trim(), apiKey: key.hidden ? '' : key.value.trim(), baseUrl: url.hidden ? '' : url.value.trim(), model: model.hidden ? '' : model.value.trim() }, k)
-        .then((ok) => { if (ok) { key.value = ''; sync(); } });
+      submit.disabled = true;
+      const ok = await addAccount({ kind: k.id, name: name.value.trim(), apiKey: keyField.hidden ? '' : key.value.trim(), baseUrl: urlField.hidden ? '' : url.value.trim(), model: modelField.hidden ? '' : model.value.trim() }, k);
+      submit.disabled = false;
+      if (ok) close();
     },
-  }, kind, name, key, url, model, submit, note);
+  },
+  h('div', { class: 'dialog-head' }, h('h2', { id: 'acct-add-title' }, 'Thêm tài khoản'), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': 'Đóng', onclick: close }, icon('x', { size: 16 }))),
+  h('label', { class: 'field' }, 'Loại agent', kind),
+  h('label', { class: 'field' }, 'Tên tài khoản', name),
+  keyField, urlField, modelField, note,
+  h('div', { class: 'dialog-actions' },
+    h('button', { type: 'button', class: 'btn', onclick: close }, 'Huỷ'),
+    submit));
   sync();
-  return form;
+  dlg.append(form);
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  kind.focus();
 }
 
 async function addAccount(body, k) {
@@ -3021,8 +3041,6 @@ function renderSettings() {
     return;
   }
   body.dataset.tab = tab.id;
-  const keepAdd = tab.id === 'accounts' && body.contains(S.addCard) && S.addCard.contains(document.activeElement);
-  if (keepAdd) { renderAccounts(); return; } // do not steal focus from the half-typed "add account" form
   body.replaceChildren();
   const inner = h('div', { class: `fs-inner fs-${tab.id}` });
   body.append(inner);

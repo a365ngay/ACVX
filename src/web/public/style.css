@@ -81,7 +81,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.small { padding: 3px 8px; font-size: 12px; }
 .btn.icon { padding: 4px 8px; }
 .btn.block { width: 100%; }
-input[type="text"], input[type="search"], input[type="number"], select, textarea {
+input[type="text"], input[type="search"], input[type="number"], input[type="password"], input[type="url"], select, textarea {
   background: var(--desk); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 8px; min-width: 0;
 }
 input:focus, select:focus, textarea:focus { border-color: var(--line-hover); outline: none; }
@@ -890,14 +890,10 @@ dialog.fullscreen::backdrop { background: var(--desk); }
 .acct-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 10px; }
 .acct-head h3 { margin-bottom: 2px !important; }
 .acct-head .acct-summary { margin: 0; }
-.acct-add { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; align-items: center; max-width: 560px; }
-.acct-add [hidden] { display: none; }
-.acct-add .acct-key, .acct-add .acct-url { width: 200px; }
-.acct-add-note { flex-basis: 100%; margin: 0; text-align: right; font-size: 12px; }
+.acct-add-dlg [hidden] { display: none; }
+.acct-add-dlg label.field input, .acct-add-dlg label.field select { width: 100%; }
+.acct-add-note { margin: 0; font-size: 12px; line-height: 1.5; }
 .acct-add-note .warn-ink { color: var(--warn-ink, var(--warn)); }
-.acct-add select, .acct-add input { height: 30px; padding-top: 0; padding-bottom: 0; font-size: 13px; }
-.acct-add select { width: auto; }
-.acct-add input { width: 140px; }
 /* sections that fit side by side on a wide screen */
 .fs-inner.fs-transfer { grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); align-items: start; gap: 22px 32px; }
 .fs-inner.fs-transfer > section:first-child { grid-column: 1 / -1; }
@@ -1032,7 +1028,7 @@ label.field .hint, .field-help { color: var(--mute); font-size: 11.5px; }
 .fs-body label.field input, .fs-body label.field select, .fs-body label.field textarea { width: 100%; }
 dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
 .dialog-form { display: grid; gap: 14px; padding: 0 18px 18px; }
-.dialog-form .dialog-head { margin: 0 -18px; }
+.dialog-form .dialog-head { margin: 0 -18px; padding: 14px 18px 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* toasts: above drawers, never over the composer */
