@@ -32,6 +32,25 @@ dependency is shared).
                                        index.sqlite     (full-text index of all history)
 ```
 
+## Screenshots
+
+<p align="center"><img src="docs/screenshots/main-graphite.png" width="900" alt="ACVX: chats grouped by project, Claude and Codex in one history"></p>
+
+<table>
+<tr>
+<td width="33%"><img src="docs/screenshots/main-paper.png" alt="Paper light theme"></td>
+<td width="33%"><img src="docs/screenshots/settings-accounts.png" alt="Quota per account"></td>
+<td width="33%"><img src="docs/screenshots/settings-appearance.png" alt="Appearance settings"></td>
+</tr>
+<tr>
+<td align="center"><b>Paper</b> light theme</td>
+<td align="center">Quota per account, paused automatically when used up</td>
+<td align="center">Appearance: 7 themes, accent colour, text size</td>
+</tr>
+</table>
+
+<sub>Captured on a demo machine with made-up data (projects, chats and accounts are samples). The UI is in Vietnamese.</sub>
+
 ## Install
 
 ```powershell

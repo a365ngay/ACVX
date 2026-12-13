@@ -28,6 +28,25 @@ Node.js ≥ 22.13, không cần cài thư viện nào (dùng `node:sqlite` có s
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
+## Ảnh giao diện
+
+<p align="center"><img src="docs/screenshots/main-graphite.png" width="900" alt="ACVX: chat theo dự án, Claude và Codex chung một lịch sử"></p>
+
+<table>
+<tr>
+<td width="33%"><img src="docs/screenshots/main-paper.png" alt="Chủ đề sáng Giấy"></td>
+<td width="33%"><img src="docs/screenshots/settings-accounts.png" alt="Quota từng tài khoản"></td>
+<td width="33%"><img src="docs/screenshots/settings-appearance.png" alt="Cài đặt giao diện"></td>
+</tr>
+<tr>
+<td align="center">Chủ đề sáng <b>Giấy</b></td>
+<td align="center">Quota từng tài khoản, tự tạm nghỉ khi hết</td>
+<td align="center">Giao diện: 7 chủ đề, màu nhấn, cỡ chữ</td>
+</tr>
+</table>
+
+<sub>Ảnh chụp từ một máy demo với dữ liệu giả (dự án, chat và tài khoản đều là mẫu).</sub>
+
 ## Cài đặt
 
 ```powershell
