@@ -1455,6 +1455,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
             }
           }
           browser = { id: chat.browser, name: b.name, port: b.port ?? null, real: Boolean(b.real || b.ext), profileName: b.profileName ?? null, workTab, mcpName: BROWSER_MCP_NAME, mcp: browserMcp(agentPoint) };
+          // The Codex browser bridge only gets the relay's per-turn capability.
+          if (relayToken) {
+            browser.approvalRelay = true;
+            turnsByToken.set(relayToken, { chatId: chat.id, emit, approval, browserOnly: true });
+          }
         } catch (e) {
           ui.warn(`Không mở được ${b.name}: ${e.message}. Lượt này chạy không có trình duyệt.`);
         }
@@ -1486,7 +1491,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!controller.signal.aborted) remote.notify(chat, 'failed');
     } finally {
       turnsByToken.delete(approveToken);
-      if (relayToken) relay.revoke(relayToken);
+      if (relayToken) {
+        turnsByToken.delete(relayToken);
+        relay.revoke(relayToken);
+      }
       for (const a of [...approvals.values()]) if (a.chatId === chat.id) a.finish({ allow: false, message: 'Lượt đã kết thúc.' });
       try { const fresh = loadChat(c, chat.id); if (fresh.pendingTurn) { delete fresh.pendingTurn; saveChat(c, fresh); } } catch { /* chat deleted */ }
       running.delete(chat.id);
@@ -1575,7 +1583,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (url.pathname === '/api/approvals' && req.method === 'POST' && req.headers['x-acm-approve-token']) {
           const turn = turnsByToken.get(String(req.headers['x-acm-approve-token']));
           if (!turn) throw new HttpError(401, 'Lượt này đã kết thúc');
-          return sendJson(res, 200, await requestApproval(turn, await readBody(req)));
+          const body = await readBody(req);
+          if (turn.browserOnly && !/^mcp__acm_browser__[a-z_]+$/.test(body?.tool_name)) {
+            throw new HttpError(403, 'Invalid browser tool');
+          }
+          return sendJson(res, 200, await requestApproval(turn, body));
         }
         if (!tokenOk(req.headers['x-acm-token'])) throw new HttpError(401, 'Sai token');
         await api(req, res, url);

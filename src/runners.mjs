@@ -444,13 +444,27 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
 
 /* ---------------- Codex (codex exec --json) ---------------- */
 
+export function codexBrowserArgs({ mcpName, mcp, approvalRelay }) {
+  const key = `mcp_servers.${mcpName}`;
+  const bridge = approvalRelay && mcpName === 'acm_browser';
+  const command = bridge ? process.execPath : mcp.command;
+  const args = bridge
+    ? [join(dirname(APPROVE_MCP), 'codex-browser.mjs'), mcp.command, ...mcp.args]
+    : mcp.args;
+  const flags = ['-c', `${key}.command=${JSON.stringify(command)}`, '-c', `${key}.args=${JSON.stringify(args)}`];
+  if (bridge) {
+    // exec has no interactive prompt. Only the gated stdio bridge handles these requests.
+    flags.push('-c', `${key}.default_tools_approval_mode="approve"`, '-c', `${key}.tool_timeout_sec=1860`);
+  }
+  return flags;
+}
+
 export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, signal, browser, attachments = [] }) {
   // pictures go in as images (the "=" form so the flag never swallows the next argument)
   const common = [...attachments.filter((a) => a.image).map((a) => `--image=${a.path}`), '--json', '--skip-git-repo-check'];
   if (browser) {
     // TOML values for this run only: the chat's browser as an MCP server.
-    common.push('-c', `mcp_servers.${browser.mcpName}.command=${JSON.stringify(browser.mcp.command)}`);
-    common.push('-c', `mcp_servers.${browser.mcpName}.args=${JSON.stringify(browser.mcp.args)}`);
+    common.push(...codexBrowserArgs(browser));
   }
   if (settings.model) common.push('-m', settings.model);
   if (settings.effort) common.push('-c', `model_reasoning_effort="${settings.effort}"`);
