@@ -2,6 +2,7 @@ import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat
 import { loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { earliestRecovery, fmtTime, markLimited, projectPool, renderEntries, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
+import { BACKENDS, PROVIDERS, kindOf } from './providers.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
 import { applyWorktree, createWorktree, folderLock, removeWorktree, worktreeBlocker } from './worktree.mjs';
 
@@ -269,9 +270,9 @@ export function normalizeTeam(input, cfg) {
   };
 }
 
-/** 'auto' | 'claude' | 'codex' | an account name */
+/** 'auto' | a platform (claude, codex, gemini) | an API service (glm, deepseek, custom) | an account name */
 function validAgent(cfg, a) {
-  return a === 'auto' || a === 'claude' || a === 'codex' || (typeof a === 'string' && !!cfg.profiles?.[a]);
+  return a === 'auto' || (typeof a === 'string' && (Boolean(PROVIDERS[a]) || Boolean(BACKENDS[a]) || Boolean(cfg.profiles?.[a])));
 }
 
 /* ---------------- one agent run with failover ---------------- */
@@ -283,8 +284,10 @@ function validAgent(cfg, a) {
  */
 function candidatesFor(cfg, state, agent, busy, exclude, cwd = null) {
   const all = projectPool(cfg, cwd).filter((p) => !exclude.has(p.name) && !unavailableReason(cfg, state, p));
-  const wantProvider = agent === 'claude' || agent === 'codex' ? agent : cfg.profiles[agent]?.provider ?? null;
-  const rank = (p) => (p.name === agent ? 0 : wantProvider && p.provider === wantProvider ? 1 : 2);
+  // a service (glm…) runs on Claude Code: its accounts first, then the other Claude accounts
+  const wantKind = PROVIDERS[agent] || BACKENDS[agent] ? agent : cfg.profiles[agent] ? kindOf(cfg.profiles[agent]) : null;
+  const wantProvider = PROVIDERS[agent] ? agent : BACKENDS[agent] ? 'claude' : cfg.profiles[agent]?.provider ?? null;
+  const rank = (p) => (p.name === agent ? 0 : wantKind && kindOf(p) === wantKind ? 1 : wantProvider && p.provider === wantProvider ? 2 : 3);
   const allowed = all.filter((p) => !wantProvider || cfg.pool.crossProvider || p.provider === wantProvider);
   return allowed
     .map((p, i) => ({ p, i }))
@@ -335,6 +338,7 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
     if (readOnly) {
       // headless "default" mode: reading is allowed, edits are refused (nobody to approve them)
       if (profile.provider === 'claude') settings.permissionMode = 'default';
+      else if (profile.provider === 'gemini') settings.permissionMode = 'plan';
       else settings.sandbox = 'read-only';
     } else if (profile.provider === 'claude' && commands.length) {
       // the role's own commands run without asking; anything else still goes through the Allow/Deny card

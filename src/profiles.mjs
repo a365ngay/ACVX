@@ -6,7 +6,7 @@ import {
   copyIfNewer, ensureDir, isLink, readJson, writeJsonAtomic, linkDir, linkFile, linkTarget, lstatOrNull, mergeMoveDir, removeLink, sameFile,
 } from './fsx.mjs';
 import { acmHome, claudeGlobalConfigFile, defaultProviderHome } from './paths.mjs';
-import { PROVIDER_IDS, provider } from './providers.mjs';
+import { API_KEY_FILE, BACKENDS, PROVIDER_IDS, agentKind, homeEnvValue, kindLabel, loginFiles, provider } from './providers.mjs';
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,40}$/i;
 
@@ -58,7 +58,9 @@ export function initAcm({ hub, adopt = true, env = process.env, log = console.lo
       const home = defaultProviderHome(providerId, env);
       const name = `${providerId}-main`;
       if (!existsSync(home) || baseProfile(cfg, providerId)) continue;
-      cfg.profiles[name] = { provider: providerId, home, base: true, enabled: true, priority: providerId === 'claude' ? 10 : 50 };
+      // ~/.gemini is made by other tools too: adopt it only when it holds a Gemini CLI login
+      if (providerId === 'gemini' && !homeHasLogin({ provider: providerId, home })) continue;
+      cfg.profiles[name] = { provider: providerId, home, base: true, enabled: true, priority: { claude: 10, codex: 50 }[providerId] ?? 70 };
       log(`Nhận tài khoản đang đăng nhập sẵn: ${name} (${home})`);
     }
   }
@@ -69,23 +71,70 @@ export function initAcm({ hub, adopt = true, env = process.env, log = console.lo
   return cfg;
 }
 
-export function addProfile(cfg, { name, providerId, model, effort, priority }, { env = process.env, log = console.log } = {}) {
+/**
+ * Add an account. `kind` may be a platform (claude, codex, gemini) or an API backend run through
+ * Claude Code (glm, deepseek, custom); `providerId` is the older way to name the platform.
+ * An API key (and, for custom, the service address) can be given at once.
+ */
+export function addProfile(cfg, { name, providerId, kind, model, effort, priority, apiKey, baseUrl }, { env = process.env, log = console.log } = {}) {
   if (!NAME_RE.test(name)) throw new Error('Tên profile chỉ gồm chữ, số, . _ - (tối đa 41 ký tự)');
   if (cfg.profiles[name]) throw new Error(`Profile "${name}" đã tồn tại`);
-  provider(providerId);
-  const home = join(acmHome(env), 'profiles', name);
+  const { provider: platform, backend } = agentKind(kind ?? providerId);
+  const desc = provider(platform);
+  const url = backend ? cleanBaseUrl(baseUrl || BACKENDS[backend].baseUrl) : null;
+  if (backend && !url) throw new Error('Cần địa chỉ API dạng https://… (ví dụ https://api.example.com/anthropic)');
+  if (apiKey != null && apiKey !== '') checkApiKey(apiKey);
+  const home = join(acmHome(env), 'profiles', name, ...(desc.homeSub ? [desc.homeSub] : []));
   ensureDir(home);
   const nextPriority = Math.max(0, ...listProfiles(cfg).map((p) => p.priority ?? 0)) + 10;
   cfg.profiles[name] = {
-    provider: providerId, home, base: false, enabled: true,
+    provider: platform, home, base: false, enabled: true,
     priority: priority ?? nextPriority,
+    ...(backend ? { backend, baseUrl: url } : {}),
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
   };
   saveConfig(cfg, env);
   linkProfile(cfg, name, { log });
-  return getProfile(cfg, name);
+  const profile = getProfile(cfg, name);
+  if (apiKey) setApiKey(profile, apiKey);
+  return profile;
 }
+
+/** https://host/path without a trailing slash or the /v1 the CLI adds itself; null when not a usable address. */
+export function cleanBaseUrl(value) {
+  const v = String(value ?? '').trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
+  try {
+    const u = new URL(v);
+    if (u.username || u.password || u.search || u.hash) return null;
+    return u.protocol === 'https:' || (u.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const KEY_RE = /^[!-~]{8,400}$/;
+
+function checkApiKey(key) {
+  const k = String(key ?? '').trim();
+  if (!KEY_RE.test(k)) throw new Error('API key không hợp lệ (8–400 ký tự, không có khoảng trắng)');
+  return k;
+}
+
+/** Save an account's API key: its own file in the account home, never shared, copied or exported. */
+export function setApiKey(profile, key) {
+  const k = checkApiKey(key);
+  ensureDir(profile.home);
+  writeJsonAtomic(join(profile.home, API_KEY_FILE), { key: k, savedAt: new Date().toISOString() });
+}
+
+export function readApiKey(profile) {
+  const k = readJson(join(profile.home, API_KEY_FILE), null)?.key;
+  return typeof k === 'string' && k ? k : null;
+}
+
+/** Accounts that can only sign in with an API key (no browser login). */
+export const usesApiKey = (profile) => Boolean(profile?.backend);
 
 /**
  * Make one account home share the hub: junction each shared dir, hard-link shared files,
@@ -168,7 +217,43 @@ export function profileEnv(profile, env = process.env) {
   const desc = provider(profile.provider);
   const out = { ...env };
   if (profile.base) delete out[desc.homeEnv];
-  else out[desc.homeEnv] = profile.home;
+  else out[desc.homeEnv] = homeEnvValue(profile.provider, profile.home);
+  if (profile.backend) Object.assign(out, backendEnv(profile));
+  else if (profile.provider === 'gemini') {
+    // signed in with an API key instead of Google: the key goes in for this run only
+    const key = readApiKey(profile);
+    if (key) out.GEMINI_API_KEY = key;
+    else delete out.GEMINI_API_KEY;
+  }
+  for (const [k, v] of Object.entries(out)) if (v === undefined) delete out[k];
+  return out;
+}
+
+const BACKEND_VARS = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL'];
+
+/**
+ * Claude Code pointed at an Anthropic-compatible service: its address, the account's key, and the
+ * service's models in Claude Code's opus / sonnet / haiku slots (so aliases and subagents work).
+ * The machine's own Anthropic key or cloud switches must not reach these runs.
+ */
+function backendEnv(profile) {
+  const b = BACKENDS[profile.backend];
+  if (!b) throw new Error(`${profile.name}: không rõ dịch vụ ${profile.backend}`);
+  const out = { ...b.env };
+  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', ...BACKEND_VARS]) out[k] = undefined;
+  out.ANTHROPIC_BASE_URL = profile.baseUrl || b.baseUrl;
+  out.ANTHROPIC_AUTH_TOKEN = readApiKey(profile) ?? '';
+  const slots = { ...b.slots, ...(profile.slots ?? {}) };
+  // a custom service with one model: every slot uses it
+  if (!slots.sonnet && profile.model) slots.opus = slots.sonnet = slots.haiku = profile.model;
+  if (slots.opus) out.ANTHROPIC_DEFAULT_OPUS_MODEL = slots.opus;
+  if (slots.sonnet) out.ANTHROPIC_DEFAULT_SONNET_MODEL = slots.sonnet;
+  if (slots.haiku) {
+    out.ANTHROPIC_DEFAULT_HAIKU_MODEL = slots.haiku;
+    out.CLAUDE_CODE_SUBAGENT_MODEL = slots.haiku;
+  }
+  // no telemetry or update checks to Anthropic from an account that does not use it
+  out.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
   return out;
 }
 
@@ -181,8 +266,7 @@ export function doctor(cfg) {
       continue;
     }
     const desc = provider(profile.provider);
-    const secret = desc.secrets[0];
-    if (!existsSync(join(profile.home, secret))) problems.push(`${profile.name}: chưa đăng nhập (thiếu ${secret}). Chạy: acm login ${profile.name}`);
+    if (!homeHasLogin(profile)) problems.push(`${profile.name}: chưa đăng nhập (thiếu ${(profile.backend ? [API_KEY_FILE] : loginFiles(profile.provider)).join(' hoặc ')}). Chạy: acm login ${profile.name}`);
     if (profile.base) {
       ok.push(`${profile.name}: tài khoản gốc`);
       continue;
@@ -212,12 +296,15 @@ export function doctor(cfg) {
 }
 
 export function homeHasLogin(profile) {
-  const secret = provider(profile.provider).secrets[0];
-  try {
-    return statSync(join(profile.home, secret)).size > 0;
-  } catch {
-    return false;
-  }
+  // an API account needs its key: a browser login left in its folder would not be used
+  const files = profile.backend ? [API_KEY_FILE] : loginFiles(profile.provider);
+  return files.some((f) => {
+    try {
+      return statSync(join(profile.home, f)).size > 0;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
@@ -226,6 +313,15 @@ export function homeHasLogin(profile) {
  */
 export function accountIdentity(profile, env = process.env) {
   try {
+    if (profile.backend) {
+      const key = readApiKey(profile);
+      return { email: null, org: `${kindLabel(profile)} · API key${key ? ` …${key.slice(-4)}` : ''}` };
+    }
+    if (profile.provider === 'gemini') {
+      const accounts = readJson(join(profile.home, 'google_accounts.json'), {});
+      if (typeof accounts.active === 'string' && accounts.active) return { email: accounts.active, org: 'Google' };
+      return { email: null, org: readApiKey(profile) ? 'Gemini API key' : null };
+    }
     if (profile.provider === 'claude') {
       const json = readJson(claudeGlobalConfigFile(profile, env), {});
       const a = json.oauthAccount ?? {};

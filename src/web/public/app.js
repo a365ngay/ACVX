@@ -127,7 +127,9 @@ function ago(v) {
   return `${Math.floor(s / 86400)} ngày trước`;
 }
 
-const appName = (prov) => (prov === 'codex' ? 'Codex' : 'Claude');
+const appName = (prov) => ({ codex: 'Codex', gemini: 'Gemini' }[prov] ?? 'Claude');
+/** Dot classes of an account or message: its platform, plus its API service (glm, deepseek…) when it has one. */
+const dotOf = (x) => `dot ${x?.provider ?? ''}${x?.kind && x.kind !== x.provider ? ` ${x.kind}` : ''}`;
 /** The run state of a chat in the lists: running in acm, or its linked session running outside acm. */
 function runMark(c) {
   if (c.running) return h('i', { class: 'pulse', title: 'Đang chạy trong ACVX' });
@@ -426,7 +428,7 @@ function editProjectAccounts(cwd, current, label = baseName(cwd)) {
   const order = [...profiles].sort((a, b) => (picked.get(a.name) ?? 1e3) - (picked.get(b.name) ?? 1e3));
   const boxes = order.map((p) => {
     const el = h('input', { type: 'checkbox', checked: picked.has(p.name), value: p.name });
-    return h('label', { class: 'check' }, el, h('i', { class: `dot ${p.provider}` }), p.name, p.email ? h('span', { class: 'hint' }, ` · ${p.email}`) : null);
+    return h('label', { class: 'check' }, el, h('i', { class: dotOf(p) }), p.name, p.email ? h('span', { class: 'hint' }, ` · ${p.email}`) : null);
   });
   const only = h('input', { type: 'checkbox', checked: Boolean(current?.only) });
   const dlg = h('dialog', { class: 'mem-dialog proj-acc-dialog', 'aria-label': `Tài khoản của dự án ${label}` });
@@ -1427,7 +1429,7 @@ function messageEl(e, { last = false, reply = null } = {}) {
   if (parsed.questions) asks.push(...parsed.questions);
   if (asks.length) body.append(askCard(asks, { active: last && e.role === 'assistant', profile: e.profile, answered: answersFor(asks, reply) }));
   return h('div', { class: `msg assistant ${prov ?? ''}` },
-    h('div', { class: 'msg-who' }, h('i', { class: `dot ${prov ?? ''}` }), e.profile ?? (prov === 'codex' ? 'Codex' : 'Claude')),
+    h('div', { class: 'msg-who' }, h('i', { class: dotOf({ provider: prov, kind: e.kind }) }), e.profile ?? appName(prov)),
     body,
     h('div', { class: 'msg-actions' }, copyButton(() => parsed.clean), h('span', { class: 'msg-time' }, `${fmtTime(e.ts)}${e.ms ? ` · ${fmtDuration(e.ms)}` : ''}`)));
 }
@@ -2207,7 +2209,7 @@ function renderAccounts() {
     const q = p.quota;
     box.append(h('div', { class: `card acct${p.enabled ? '' : ' off'}` },
       h('div', { class: 'acct-top' },
-        h('i', { class: `dot ${p.provider}` }),
+        h('i', { class: dotOf(p), title: p.kindLabel ?? '' }),
         h('span', { class: 'acct-name', title: p.name }, p.name),
         renameButton(p.name),
         h('span', { class: `state ${cls}` }, label)),
@@ -2215,7 +2217,7 @@ function renderAccounts() {
       p.unavailable ? h('div', { class: 'acct-detail' }, p.unavailable) : null,
       q?.windows?.length
         ? h('div', { class: 'gauge' }, ...q.windows.map(gauge))
-        : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? `Quota: ${q.error}` : 'Chưa lấy quota'),
+        : q?.note && !q?.error ? null : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? `Quota: ${q.error}` : 'Chưa lấy quota'),
       q?.note ? h('div', { class: 'acct-detail muted' }, q.note) : null,
       resetCreditsLine(q?.resetCredits),
       q?.newFields?.length ? h('div', { class: 'acct-detail muted', title: q.newFields.map((f) => `${f.key}: ${f.preview}`).join('\n') },
@@ -2223,7 +2225,8 @@ function renderAccounts() {
       h('div', { class: 'acct-detail' }, `${q?.plan ? `gói ${q.plan} · ` : ''}${p.effective.model ?? 'model mặc định'} · ${p.effective.effort ?? 'effort mặc định'}${q?.fetchedAt ? ` · ${q.stale ? 'số liệu cũ từ' : 'cập nhật'} ${fmtTime(q.fetchedAt)}` : ''}`),
       h('div', { class: 'acct-actions' },
         (p.unavailable || p.needsLogin) ? h('button', { class: 'btn small', 'data-fk': `reset:${p.name}`, onclick: () => resetAccount(p.name) }, 'Reset') : null,
-        h('button', { class: `btn small${!p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `login:${p.name}`, disabled: p.loggingIn, onclick: () => loginAccount(p.name) }, p.loggedIn ? 'Đăng nhập lại' : 'Đăng nhập'),
+        p.apiKey ? null : h('button', { class: `btn small${!p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `login:${p.name}`, disabled: p.loggingIn, onclick: () => loginAccount(p.name) }, p.loggedIn && !p.hasKey ? 'Đăng nhập lại' : p.provider === 'gemini' ? 'Đăng nhập Google' : 'Đăng nhập'),
+        p.apiKey || p.provider === 'gemini' ? h('button', { class: `btn small${p.apiKey && (!p.loggedIn || p.needsLogin) ? '' : ' ghost'}`, 'data-fk': `key:${p.name}`, onclick: () => setAccountKey(p) }, p.hasKey ? 'Đổi API key' : 'Nhập API key') : null,
         h('button', { class: 'btn small ghost', 'data-fk': `toggle:${p.name}`, 'aria-label': `${p.enabled ? 'Tắt' : 'Bật'} tài khoản ${p.name}`, onclick: () => toggleAccount(p) }, p.enabled ? 'Tắt' : 'Bật'))));
   }
   if (had) [...box.querySelectorAll('[data-fk]')].find((b) => b.dataset.fk === had && !b.disabled)?.focus();
@@ -2232,26 +2235,72 @@ function renderAccounts() {
   if (slot && slot.firstChild !== S.addCard) slot.replaceChildren(S.addCard);
 }
 
+const DEFAULT_KINDS = [{ id: 'claude', label: 'Claude', auth: 'login', installed: true }, { id: 'codex', label: 'Codex', auth: 'login', installed: true }];
+
 function addAccountCard() {
-  const prov = h('select', { 'aria-label': 'Nền tảng' }, h('option', { value: 'claude' }, 'Claude'), h('option', { value: 'codex' }, 'Codex'));
+  const kinds = S.ov?.kinds?.length ? S.ov.kinds : DEFAULT_KINDS;
+  const kind = h('select', { 'aria-label': 'Loại agent' }, ...kinds.map((k) => h('option', { value: k.id }, k.title ?? k.label)));
+  const cur = () => kinds.find((k) => k.id === kind.value) ?? kinds[0];
   const suggest = () => {
     const used = new Set(S.ov.profiles.map((p) => p.name));
-    let i = 2;
-    while (used.has(`${prov.value}-${i}`)) i += 1;
-    return `${prov.value}-${i}`;
+    let i = S.ov.profiles.some((p) => (p.kind ?? p.provider) === kind.value) ? 2 : 1;
+    while (used.has(`${kind.value}-${i}`)) i += 1;
+    return `${kind.value}-${i}`;
   };
   const name = h('input', { type: 'text', 'aria-label': 'Tên tài khoản', value: suggest() });
-  prov.addEventListener('change', () => { name.value = suggest(); });
-  const tip = 'Một cửa sổ đăng nhập sẽ mở và tự bật trình duyệt. Chọn đúng tài khoản muốn thêm (đăng xuất tài khoản cũ trên web nếu cần).';
-  const form = h('form', { class: 'acct-add', 'aria-label': 'Thêm tài khoản', title: tip, onsubmit: (e) => { e.preventDefault(); addAccount(prov.value, name.value.trim()); } },
-    prov, name, h('button', { class: 'btn small primary', type: 'submit' }, '+ Thêm & đăng nhập'));
+  const key = h('input', { type: 'password', class: 'acct-key', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'API key' });
+  const url = h('input', { type: 'url', class: 'acct-url', placeholder: 'https://…/anthropic', 'aria-label': 'Địa chỉ API (tương thích Anthropic)' });
+  const model = h('input', { type: 'text', class: 'acct-model', placeholder: 'Tên model', 'aria-label': 'Tên model' });
+  const submit = h('button', { class: 'btn small primary', type: 'submit' });
+  const note = h('p', { class: 'hint acct-add-note', role: 'note' });
+  const sync = () => {
+    const k = cur();
+    name.value = suggest();
+    key.hidden = k.auth === 'login';
+    key.placeholder = k.auth === 'login-or-key' ? 'API key (trống = đăng nhập Google)' : 'API key';
+    url.hidden = !k.needsBaseUrl;
+    model.hidden = !k.needsModel;
+    submit.textContent = k.auth === 'key' ? '+ Thêm' : '+ Thêm & đăng nhập';
+    const parts = [];
+    if (k.installed === false) parts.push(h('span', { class: 'warn-ink' }, `Máy này chưa có ${k.provider === 'claude' ? 'Claude Code' : k.label} CLI${k.install ? `: chạy ${k.install}` : ''}. `));
+    if (k.keyHint) parts.push(k.keyHint, ' ');
+    if (k.keyUrl) parts.push(h('a', { href: k.keyUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Lấy API key'));
+    if (k.backend) parts.push(h('span', {}, ' · chạy qua Claude Code, chung lịch sử với các tài khoản Claude'));
+    note.replaceChildren(...parts);
+    note.hidden = !parts.length;
+  };
+  kind.addEventListener('change', sync);
+  const tip = 'Claude/Codex/Gemini: một cửa sổ đăng nhập sẽ mở và tự bật trình duyệt; chọn đúng tài khoản muốn thêm. GLM, DeepSeek: dán API key.';
+  const form = h('form', {
+    class: 'acct-add', 'aria-label': 'Thêm tài khoản', title: tip,
+    onsubmit: (e) => {
+      e.preventDefault();
+      const k = cur();
+      addAccount({ kind: k.id, name: name.value.trim(), apiKey: key.hidden ? '' : key.value.trim(), baseUrl: url.hidden ? '' : url.value.trim(), model: model.hidden ? '' : model.value.trim() }, k)
+        .then((ok) => { if (ok) { key.value = ''; sync(); } });
+    },
+  }, kind, name, key, url, model, submit, note);
+  sync();
   return form;
 }
 
-async function addAccount(provider, name) {
+async function addAccount(body, k) {
+  let ok = false;
   await guard(async () => {
-    S.ov = await api('profiles', { method: 'POST', body: { provider, name, login: true } });
-    toast(`Đã thêm ${name}, đang mở cửa sổ đăng nhập`);
+    S.ov = await api('profiles', { method: 'POST', body: { ...body, login: true } });
+    ok = true;
+    toast(body.apiKey ? `Đã thêm ${body.name} (${k?.title ?? k?.label ?? body.kind})` : `Đã thêm ${body.name}, đang mở cửa sổ đăng nhập`);
+    renderAccounts();
+  });
+  return ok;
+}
+
+async function setAccountKey(p) {
+  const v = prompt(`API key mới cho "${p.name}" (${p.kindLabel ?? p.provider}):`, '');
+  if (!v || !v.trim()) return;
+  await guard(async () => {
+    S.ov = await api(`profiles/${encodeURIComponent(p.name)}/key`, { method: 'POST', body: { apiKey: v.trim() } });
+    toast(`Đã lưu API key cho ${p.name}`);
     renderAccounts();
   });
 }
@@ -2511,8 +2560,10 @@ function renderChatSettings() {
 const KIND_LABEL = { planner: 'lập kế hoạch', worker: 'làm việc', reviewer: 'review' };
 
 function agentOptions(value) {
-  const opts = [['auto', 'Tự chọn'], ['claude', 'Claude (mọi tài khoản)'], ['codex', 'Codex (mọi tài khoản)'],
-    ...S.ov.profiles.filter((p) => p.enabled).map((p) => [p.name, `Tài khoản ${p.name}`])];
+  const on = S.ov.profiles.filter((p) => p.enabled);
+  const kinds = (S.ov.kinds ?? DEFAULT_KINDS).filter((k) => k.id === 'claude' || k.id === 'codex' || on.some((p) => (p.kind ?? p.provider) === k.id) || k.id === value);
+  const opts = [['auto', 'Tự chọn'], ...kinds.map((k) => [k.id, `${k.title ?? k.label} (mọi tài khoản)`]),
+    ...on.map((p) => [p.name, `Tài khoản ${p.name}`])];
   return opts.map(([v, l]) => h('option', { value: v, selected: v === value }, l));
 }
 
@@ -2570,7 +2621,7 @@ function teamSettings(chat) {
   return wrap;
 }
 
-const AGENT_NAME = { auto: 'tự chọn', claude: 'Claude', codex: 'Codex' };
+const AGENT_NAME = { auto: 'tự chọn', claude: 'Claude', codex: 'Codex', gemini: 'Gemini', glm: 'GLM', deepseek: 'DeepSeek', custom: 'API tuỳ chỉnh' };
 const agentName = (a) => AGENT_NAME[a] ?? `tài khoản ${a}`;
 
 /** How a team works, step by step, in plain words. */
@@ -2841,15 +2892,16 @@ function renderAgentMenu() {
     const meter = used == null ? null : h('span', { class: `am-quota${used >= 90 ? ' high' : used >= 70 ? ' mid' : ''}`, title: 'Quota đã dùng (cửa sổ cao nhất)' },
       h('span', { class: 'am-bar' }, h('i', { style: `width:${Math.min(100, Math.round(used))}%` })), `${Math.round(used)}%`);
     agents.push(item(chat.pinned && chat.current === p.name, p.name,
-      cls === 'ok' ? [S.ov.providers[p.provider]?.label, p.identity?.email].filter(Boolean).join(' · ') : label,
-      () => { closeAgentMenu(); setChatAccount(p.name); }, meter, h('i', { class: `dot ${p.provider}` })));
+      cls === 'ok' ? [p.kindLabel ?? S.ov.providers[p.provider]?.label, p.identity?.email].filter(Boolean).join(' · ') : label,
+      () => { closeAgentMenu(); setChatAccount(p.name); }, meter, h('i', { class: dotOf(p) })));
   }
 
   // Model + effort for one platform (chosen agent's by default)
   const prov = pickerProvider();
   const pinfo = S.ov.providers[prov] ?? {};
   const o = chat.overrides?.byProvider?.[prov] ?? {};
-  const provIds = Object.keys(S.ov.providers);
+  const withAcct = Object.keys(S.ov.providers).filter((id) => S.ov.profiles.some((p) => p.provider === id));
+  const provIds = withAcct.length ? withAcct : Object.keys(S.ov.providers);
   const provSeg = provIds.length > 1 ? h('span', { class: 'seg am-prov', role: 'group', 'aria-label': 'Nền tảng' }, ...provIds.map((id) =>
     h('button', { type: 'button', class: id === prov ? 'on' : '', 'aria-pressed': String(id === prov), onclick: (e) => { e.stopPropagation(); S.pickProv = id; renderAgentMenu(); } }, S.ov.providers[id].label))) : null;
   const list = S.ov.models?.[prov] ?? [];
@@ -3060,7 +3112,7 @@ function settingsAccounts(body, tools) {
         const on = h('input', { type: 'checkbox', checked: p.enabled, 'aria-label': `Bật ${p.name}` });
         on.addEventListener('change', () => patchAndRefresh(path, { enabled: on.checked }));
         return h('tr', {},
-          h('td', {}, h('span', { class: 'sub' }, h('i', { class: `dot ${p.provider}` }), p.name, renameButton(p.name))),
+          h('td', {}, h('span', { class: 'sub' }, h('i', { class: dotOf(p), title: p.kindLabel ?? '' }), p.name, renameButton(p.name))),
           h('td', {}, prio), h('td', {}, model),
           h('td', {}, effortSelect(p.provider, p.effort, (v) => patchAndRefresh(path, { effort: v }), 'theo nền tảng', p.model ?? ov.providers[p.provider]?.model)),
           h('td', {}, on),

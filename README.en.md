@@ -4,7 +4,7 @@
 
 [Tiếng Việt](README.md) · **English**
 
-**ACVX** (formerly *acm*, AI Control Multi-agent) is one chat window for **Claude Code** and **Codex** that uses
+**ACVX** (formerly *acm*, AI Control Multi-agent) is one chat window for **Claude Code, Codex, Gemini, GLM and DeepSeek** that uses
 **many accounts**, keeps **one shared history**, and **switches account / platform automatically when a quota runs
 out** — carrying the full context along. Written from scratch (the mechanism was inspired by *happier*, no code or
 dependency is shared).
@@ -63,6 +63,21 @@ npm test            # optional: runs the test suite against throw-away folders
 ```
 
 `acm init` **does not move or copy** your data: `~/.acm/shared/...` are junctions pointing at `~/.claude` and `~/.codex`.
+
+## Connect more agents
+
+Open **Settings → Accounts** (Cài đặt → Tài khoản), select an agent and give each account a unique name.
+
+| Agent | Setup |
+| --- | --- |
+| Gemini | Install `npm install -g @google/gemini-cli`. Enter a Google AI Studio API key or leave it blank to sign in with Google through Gemini CLI. |
+| GLM | Install Claude Code and enter a Z.ai API key. |
+| DeepSeek | Install Claude Code and enter a DeepSeek API key. |
+| Custom | Install Claude Code and enter an Anthropic-compatible API base URL, model name and API key. |
+
+GLM, DeepSeek and custom services use Claude Code to run tools. Switching agents can send chat context to another service. Enable only accounts approved for your project data.
+
+ACVX stores each key in the account’s local `acvx-key.json`. Protect that directory and re-enter keys after moving machines. Prefer the UI to keep keys out of shell history. The CLI supports `acm profile add <name> --provider gemini|glm|deepseek|custom` and `acm profile key <name> <key>`. For custom services, include `--base-url` and `--model`.
 
 ## Windows app
 

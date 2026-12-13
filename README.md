@@ -7,7 +7,7 @@
 **ACVX** (trước đây là acm, AI Control Multi-agent). Tên mới chỉ đổi phần nhìn thấy: logo, tên cửa sổ, icon khay hệ thống, shortcut **ACVX** và extension. Lệnh `acm` (thêm bí danh `acvx` sau `npm link`), thư mục `~/.acm` và biến `ACM_*` giữ nguyên để không mất dữ liệu.
 
 
-Một cửa chat duy nhất cho **Claude Code** và **Codex**, dùng **nhiều tài khoản**, **chung một lịch sử**,
+Một cửa chat duy nhất cho **Claude Code, Codex, Gemini, GLM và DeepSeek**, dùng **nhiều tài khoản**, **chung một lịch sử**,
 tự **chuyển tài khoản / nền tảng khi hết quota**. Tự viết, không phụ thuộc happier (chỉ tham khảo cơ chế).
 Node.js ≥ 22.13, không cần cài thư viện nào (dùng `node:sqlite` có sẵn).
 
@@ -58,6 +58,21 @@ acm index           # nạp toàn bộ lịch sử Claude + Codex vào chỉ m�
 ```
 
 `acm init` **không di chuyển hay copy** dữ liệu: `~/.acm/shared/...` là junction trỏ về `~/.claude`, `~/.codex`.
+
+## Kết nối thêm agent
+
+Mở **Cài đặt → Tài khoản**, chọn loại agent và đặt tên riêng cho từng tài khoản.
+
+| Agent | Cách kết nối |
+| --- | --- |
+| Gemini | Cài `npm install -g @google/gemini-cli`. Nhập API key từ Google AI Studio hoặc để trống để đăng nhập Google qua Gemini CLI. |
+| GLM | Cài Claude Code và nhập API key của Z.ai. |
+| DeepSeek | Cài Claude Code và nhập API key của DeepSeek. |
+| Tuỳ chỉnh | Cài Claude Code, nhập URL gốc của API tương thích Anthropic, tên model và API key. |
+
+GLM, DeepSeek và dịch vụ tuỳ chỉnh dùng Claude Code để chạy công cụ. Khi chuyển agent, nội dung chat có thể được gửi đến dịch vụ mới. Chỉ bật các tài khoản được phép xử lý dữ liệu dự án.
+
+ACVX lưu key trong tệp `acvx-key.json` của từng tài khoản. Bảo vệ thư mục này và nhập lại key sau khi chuyển máy. Nên nhập key trên giao diện để tránh lưu trong lịch sử lệnh. CLI hỗ trợ `acm profile add <tên> --provider gemini|glm|deepseek|custom` và `acm profile key <tên> <key>`. Với dịch vụ tuỳ chỉnh, thêm `--base-url` và `--model`.
 
 ## Ứng dụng Windows
 
