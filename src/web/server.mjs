@@ -169,6 +169,14 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
    * has streamed so far and follow the rest. Only the Stop button (or the app quitting) aborts. */
   const turns = new Map(); // chat id -> { events: [], subs: Set<res>, startedAt }
   const sendAfterStop = new Set(); // chat ids stopped by "send now": their queue goes out once the turn ends
+  /* What a running agent was started with and cannot change mid-run: the chosen account, model /
+   * effort / permission overrides and the chat's browser. A message sent after one of these changed
+   * must not go into the old run (it would ignore the change), it starts a new turn instead. */
+  const runKey = (chat) => JSON.stringify({
+    account: chat.pinned ? chat.current ?? null : null,
+    overrides: chat.overrides ?? null,
+    browser: chat.browser ?? null,
+  });
   const TURN_EVENTS_MAX = 20_000;
   const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
   /** A linked Claude/Codex session is being written outside acm right now (app, terminal). */
@@ -1272,7 +1280,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     // Hand text to the active runner. It stays in
     // the queue, marked, until the runner takes it in; if it never does, it goes out next turn.
     const t = turns.get(chat.id);
-    if (!ids.length && t?.inject?.fn) {
+    if (t?.inject?.fn && t.runKey !== runKey(chat) && running.has(chat.id)) {
+      // account / model / browser changed since this run started: stop it (like Enter would cut
+      // its step) and send the queue as a new turn, which starts with the new settings
+      t.emit?.({ type: 'status', text: 'Đã đổi agent, model hoặc trình duyệt: dừng bước đang chạy, gửi tin này ở lượt mới với thiết lập mới' });
+      sendAfterStop.add(chat.id);
+      running.get(chat.id).abort();
+    } else if (!ids.length && t?.inject?.fn) {
       try {
         if (t.inject.fn(item.text, item.id)) {
           item.inject = true;
@@ -1329,7 +1343,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const controller = new AbortController();
     running.set(chat.id, controller);
     const inject = { fn: null }; // set by the active runner while it takes messages mid-turn
-    const turn = { inject, events: [{ type: 'user', text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], subs: new Set(), startedAt: Date.now() };
+    const turn = { inject, runKey: runKey(chat), events: [{ type: 'user', text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], subs: new Set(), startedAt: Date.now() };
     turns.set(chat.id, turn);
     const emit = (ev) => {
       if (turn.events.length < TURN_EVENTS_MAX || ev.type === 'done') turn.events.push(ev);
