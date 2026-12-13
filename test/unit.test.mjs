@@ -6,6 +6,7 @@ import { parseClaudeLine, parseCodexLine } from '../src/history/parse.mjs';
 import { renderCodexBlock, stripCodexBlock, userCodexServers } from '../src/mcp.mjs';
 import { normalizeEffort } from '../src/providers.mjs';
 import { blockingWindow, claudeNewFields, claudeWindows, classifyFailure, fetchClaudeQuota, fetchCodexQuota, parseResetAt, refreshClaudeToken } from '../src/quota.mjs';
+import { limitReply } from '../src/runners.mjs';
 import { parseCmdShim } from '../src/spawnx.mjs';
 import { makeSandbox } from './helpers.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -32,6 +33,16 @@ test('model/effort: chat override > account > platform', () => {
   assert.equal(s.model, 'opus');
   assert.equal(s.effort, 'max');
   assert.equal(s.permissionMode, 'acceptEdits');
+});
+
+test('a limit notice sent back as a normal reply counts as out of quota, a real answer does not', () => {
+  assert.equal(limitReply("You've hit your limit · resets 3pm (Asia/Saigon)"), true);
+  assert.equal(limitReply('You’re out of extra usage · resets 10am'), true);
+  assert.equal(limitReply('Claude AI usage limit reached|1765400000'), true);
+  assert.equal(limitReply('xong', { rejected: true }), true, 'the CLI said the request was refused');
+  assert.equal(limitReply('Mình đã sửa xong. Lưu ý: rate limit của API là 60/phút.'), false);
+  assert.equal(limitReply(`You've hit your limit on retries, so I changed the loop.${' x'.repeat(250)}`), false, 'a long real answer');
+  assert.equal(limitReply(''), false);
 });
 
 test('limit messages are classified, normal errors are not', () => {
