@@ -8,7 +8,7 @@
 
 
 Một cửa chat duy nhất cho **Claude Code, Codex, Gemini, GLM và DeepSeek**, dùng **nhiều tài khoản**, **chung một lịch sử**,
-tự **chuyển tài khoản / nền tảng khi hết quota**. Tự viết, không phụ thuộc happier (chỉ tham khảo cơ chế).
+tự **chuyển tài khoản / nền tảng khi hết quota**.
 Node.js ≥ 22.13, không cần cài thư viện nào (dùng `node:sqlite` có sẵn).
 
 ```
