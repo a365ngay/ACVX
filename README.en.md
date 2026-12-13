@@ -64,6 +64,10 @@ npm test            # optional: runs the test suite against throw-away folders
 
 `acm init` **does not move or copy** your data: `~/.acm/shared/...` are junctions pointing at `~/.claude` and `~/.codex`.
 
+## Phone access
+
+[ACVX Remote (experimental)](remote/README.md) pairs a phone with up to 20 selected chats using a self-hosted relay and a PWA. Run `npm ci --prefix remote` and configure a dedicated HTTPS relay. Open **Settings → Phone** (Cài đặt → Điện thoại), scan the QR code and compare both codes before approving on the PC. Access is read-only by default. Optional control allows sending images and follow-ups and stopping the current turn with the chat's existing privileges. Tool approval is a separate grant for one-off decisions. Push notifications are opt-in. Use a trusted relay, as it also serves the phone's JavaScript.
+
 ## Connect more agents
 
 Open **Settings → Accounts** (Cài đặt → Tài khoản), select an agent and give each account a unique name.

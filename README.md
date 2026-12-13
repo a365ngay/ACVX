@@ -59,6 +59,10 @@ acm index           # nạp toàn bộ lịch sử Claude + Codex + Gemini vào 
 
 `acm init` **không di chuyển hay copy** dữ liệu: `~/.acm/shared/...` là junction trỏ về `~/.claude`, `~/.codex`.
 
+## Điều khiển từ điện thoại
+
+[ACVX Remote (thử nghiệm)](remote/README.md) dùng Relay riêng và PWA. Trên PC, mở chat rồi vào **Cài đặt → Điện thoại** để tạo QR và duyệt thiết bị. Mặc định chỉ xem. Chọn tối đa 20 chat. Có thể cấp riêng quyền điều khiển (gửi tin, ảnh, dừng lượt) và quyền duyệt công cụ từng lần. Điện thoại có thể bật thông báo đẩy. Cần cài riêng bằng `npm ci --prefix remote` và có máy chủ HTTPS để dùng từ điện thoại.
+
 ## Kết nối thêm agent
 
 Mở **Cài đặt → Tài khoản**, chọn loại agent và đặt tên riêng cho từng tài khoản.

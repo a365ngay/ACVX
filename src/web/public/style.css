@@ -1341,3 +1341,19 @@ html[data-scheme="dark"] .brand-mark rect { fill: color-mix(in srgb, var(--desk)
 .brand-mark .bm-a { fill: #F1EDE4; }
 .brand-mark .bm-x { fill: #65D6C4; }
 .side .brand-name { font-weight: 800; letter-spacing: .08em; font-size: 15px; }
+
+.fs-remote { max-width: 660px; overflow-wrap: anywhere; }
+.remote-form:not([hidden]), .remote-list { display: grid; gap: 12px; }
+.fs-remote :is(p, h3) { margin: 0; }
+.remote-form input:not([type=checkbox]) { display: block; width: 100%; margin-top: 6px; }
+.remote-control, .remote-device, .remote-pair:not([hidden]) { display: flex; align-items: center; gap: 12px; }
+.remote-pair { flex-wrap: wrap; }
+.remote-pair img { image-rendering: pixelated; }
+.remote-pair .remote-form { flex: 1 1 220px; }
+.remote-code { font: 600 26px monospace; letter-spacing: .18em; }
+.remote-device { border-top: 1px solid var(--line); padding-top: 12px; justify-content: space-between; }
+.remote-device .btn { flex-shrink: 0; }
+.fs-remote summary { cursor: pointer; font-weight: 600; }
+.remote-chats { max-height: 230px; overflow-y: auto; margin-top: 8px; }
+.remote-chats label:not([hidden]) { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+.remote-chats small { display: block; }

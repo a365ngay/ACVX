@@ -1,0 +1,372 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { makeSandbox, silent } from '../test/helpers.mjs';
+import { initAcm } from '../src/profiles.mjs';
+import { appendChatTranscript, createChat, loadChat, readChatTranscript } from '../src/chats.mjs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { createAcmServer } from '../src/web/server.mjs';
+import { desktopRemote } from './desktop.mjs';
+import { createRelay } from './relay.mjs';
+import { remoteImage, subscriptionOf, webPush } from './capabilities.mjs';
+import { agree, endpoint, identity, importKey, inviteRoom, nonce, open, seal } from './public/wire.js';
+
+test('local tunnel only supplies its key to the matching origin on explicit request', async t => {
+  const { root, env } = makeSandbox();
+  const dir = join(root, 'ACVX', 'relay');
+  mkdirSync(dir, { recursive: true });
+  const url = 'https://demo.trycloudflare.com';
+  const key = randomBytes(32).toString('hex');
+  writeFileSync(join(dir, 'relay.json'), '\uFEFF' + JSON.stringify({ url, relayPid: process.pid, tunnelPid: process.pid }));
+  writeFileSync(join(dir, 'relay-token.txt'), key);
+  const remote = desktopRemote({ env: { ...env, LOCALAPPDATA: root }, describe() { throw Error('validated'); } });
+  t.after(() => remote.close());
+  assert.equal(remote.state().localOrigin, url);
+  assert.ok(!JSON.stringify(remote.state()).includes(key));
+  await assert.rejects(remote.command('pair', { origin: url }), /Relay/);
+  await assert.rejects(remote.command('pair', { origin: 'https://other.trycloudflare.com', useLocal: true }), /Relay/);
+  await assert.rejects(remote.command('pair', { origin: url, useLocal: true }), /validated/);
+  writeFileSync(join(dir, 'relay.json'), '{');
+  assert.equal(remote.state().localOrigin, undefined);
+});
+
+async function serve(t, server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return 'http://127.0.0.1:' + server.address().port;
+}
+async function wait(check) {
+  for (let i = 0; i < 100; i++) {
+    const value = await check();
+    if (value) return value;
+    await delay(30);
+  }
+  assert.fail('Timed out waiting for state');
+}
+async function dial(t, origin, room) {
+  const socket = new WebSocket(endpoint(origin, room, 'phone'));
+  t.after(() => socket.close());
+  await once(socket, 'open');
+  return socket;
+}
+async function setup(t, relayToken) {
+  const { root, env } = makeSandbox();
+  const cfg = initAcm({ log: silent });
+  const chat = createChat(cfg, { cwd: root, title: 'Demo', profile: 'codex-main' });
+  appendChatTranscript(cfg, chat.id, [{ role: 'user', text: 'hello', attachments: [{ path: 'SECRET' }] }]);
+  const other = createChat(cfg, { cwd: root, title: 'SECRET' });
+  const calls = [], decisions = [], uploads = [];
+  const app = createAcmServer({ env, runTurn: async opts => {
+    calls.push(opts.prompt);
+    uploads.push(opts.attachments);
+    if (opts.prompt.includes('approval-fixture-123')) {
+      for (const command of ['echo demo', 'echo again', 'x'.repeat(6010)]) {
+        const result = await fetch(opts.approval.url, {
+          method: 'POST', headers: { 'x-acm-approve-token': opts.approval.token, 'content-type': 'application/json' },
+          body: JSON.stringify({ tool_name: 'Shell', input: { command } }),
+        });
+        decisions.push(await result.json());
+      }
+    }
+    opts.onEvent({ type: 'text', text: 'working' });
+    if (opts.prompt.startsWith('long')) {
+      opts.inject.fn = (text, id) => {
+        setTimeout(() => opts.onEvent({ type: 'inject', text, id }), 10);
+        return true;
+      };
+      await once(opts.signal, 'abort');
+      return { ok: false, error: { kind: 'aborted' } };
+    }
+    return { ok: true, text: 'answer', vendorSessionId: 'demo-session' };
+  } });
+  const base = await serve(t, app.server);
+  const origin = await serve(t, createRelay({ token: relayToken }));
+  const api = async (path = '', body, status = 200) => {
+    const res = await fetch(base + '/api/remote' + path, {
+      method: body ? 'POST' : 'GET', headers: { 'x-acm-token': app.token, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(res.status, status);
+    return res.json();
+  };
+  async function pair(control, options = {}) {
+    const { invite } = await api('/pair', { origin, token: relayToken, chat: chat.id, control, ...options });
+    if (relayToken) assert.ok(!JSON.stringify(invite).includes(relayToken));
+    assert.match(invite.qr, /^data:image\/gif;base64,/);
+    const pub = invite.url.split('#pair=')[1];
+    const phone = await identity();
+    const shared = await agree(phone.privateKey, pub);
+    const key = await importKey(shared.secret);
+    await wait(async () => (await api()).invite.connected);
+    const candidate = await dial(t, origin, await inviteRoom(pub));
+    candidate.send(phone.pub);
+    assert.equal(await wait(async () => (await api()).invite.code), shared.code);
+    await api('/approve', { id: invite.id, code: 'wrong' }, 400);
+    const state = await api('/approve', { id: invite.id, code: shared.code });
+    assert.ok(!JSON.stringify(state).includes(shared.secret));
+    assert.ok(!state.invite);
+    await api('/approve', { id: invite.id, code: shared.code }, 400);
+    await delay(50);
+    const ws = await dial(t, origin, shared.room);
+    let challenge;
+    let lastFrame;
+    async function request(op, fields = {}) {
+      const id = nonce();
+      lastFrame = await seal(key, 'phone', { op, id, challenge, ...fields });
+      ws.send(lastFrame);
+      const [event] = await once(ws, 'message', { signal: AbortSignal.timeout(2500) })
+        .catch(() => assert.fail('No reply to ' + op + ' after ' + calls.length + ' agent runs'));
+      assert.ok(!event.data.includes('hello'));
+      const answer = await open(key, 'desktop', event.data);
+      assert.equal(answer.id, id);
+      assert.ok(!JSON.stringify(answer).includes('SECRET'));
+      challenge = answer.challenge;
+      return answer;
+    }
+    return { request, ws, replay: () => ws.send(lastFrame), id: invite.id, room: shared.room, key };
+  }
+  return { cfg, base, app, chat, other, origin, api, pair, calls, env, decisions, uploads };
+}
+
+test('private relay rejects anonymous PCs, keeps its token private and reconnects after a desktop restart', { timeout: 15000 }, async t => {
+  const token = randomBytes(32).toString('base64url');
+  assert.throws(() => createRelay({ origin: 'https://example.org' }));
+  const { origin, pair, app, api, env } = await setup(t, token);
+  const anonymous = new WebSocket(endpoint(origin, 'A'.repeat(43), 'pc'));
+  await once(anonymous, 'error');
+  const phone = await pair(false);
+  assert.ok(!JSON.stringify(await api()).includes(token));
+  assert.equal((await phone.request('hello')).title, 'Demo');
+  const closed = once(phone.ws, 'close');
+  app.server.closeAllConnections();
+  app.server.close();
+  await closed;
+  const next = createAcmServer({ env });
+  const base = await serve(t, next.server);
+  await delay(100);
+  const ws = await dial(t, origin, phone.room);
+  ws.send(await seal(phone.key, 'phone', { op: 'hello', id: nonce() }));
+  const [e] = await once(ws, 'message');
+  assert.equal((await open(phone.key, 'desktop', e.data)).title, 'Demo');
+  const gone = once(ws, 'close');
+  const res = await fetch(base + '/api/remote/revoke', {
+    method: 'POST', headers: { 'x-acm-token': next.token, 'content-type': 'application/json' },
+    body: JSON.stringify({ id: phone.id }),
+  });
+  assert.equal(res.status, 200);
+  await gone;
+  assert.equal(next.status().busy, false);
+});
+
+test('relay serves only the PWA and the desktop API requires local authentication', async t => {
+  const { origin, base, api, chat } = await setup(t);
+  for (const path of ['/', '/mobile.js', '/wire.js', '/actions.js', '/sw.js', '/manifest.webmanifest', '/192.png', '/512.png']) {
+    const res = await fetch(origin + path);
+    assert.equal(res.status, 200);
+    assert.ok(res.headers.get('content-security-policy'));
+    assert.ok((await res.arrayBuffer()).byteLength);
+  }
+  assert.equal((await fetch(origin + '/api/overview')).status, 404);
+  assert.equal((await fetch(base + '/api/remote')).status, 401);
+  await api('/pair', { origin: 'http://example.org', chat: chat.id }, 400);
+  await api('/pair', { origin, chat: '../bad' }, 400);
+  await api('/pair', { origin, chat: chat.id });
+  assert.ok(!(await api('/cancel', {})).invite);
+});
+
+test('read-only pairing, single-use approval, chat scoping and revocation', { timeout: 15000 }, async t => {
+  const { pair, api, calls, app, other } = await setup(t);
+  const phone = await pair(false);
+  assert.equal(app.status().busy, true);
+  const state = await phone.request('hello', { chat: other.id });
+  assert.deepEqual(state.messages, [{ role: 'user', text: 'hello' }]);
+  assert.equal(state.control, false);
+  assert.ok((await phone.request('send', { text: 'blocked' })).error);
+  assert.ok((await phone.request('stop')).error);
+  assert.equal((await phone.request('read', { version: state.version })).messages, undefined);
+  await api('/revoke', { id: phone.id });
+  assert.equal(app.status().busy, false);
+  assert.deepEqual((await api()).devices, []);
+  assert.equal(calls.length, 0);
+});
+
+test('control sends once, rejects replay, follows a running turn and stops only the matching turn', { timeout: 20000 }, async t => {
+  const { pair, calls, cfg, chat, other, api } = await setup(t);
+  const phone = await pair(true);
+  await phone.request('hello');
+  await phone.request('send', { text: 'short', chat: other.id });
+  phone.replay();
+  await wait(() => readChatTranscript(cfg, chat.id).some(m => m.text === 'answer'));
+  await wait(async () => {
+    await delay(300);
+    return !(await phone.request('read')).turn;
+  });
+  assert.equal(readChatTranscript(cfg, other.id).length, 0);
+  assert.equal(calls.length, 1);
+  const state = await phone.request('send', { text: 'long' });
+  assert.ok(state.turn);
+  await wait(() => calls.length === 2);
+  assert.ok((await phone.request('stop', { turn: 'stale' })).error);
+  await phone.request('send', { text: 'more' });
+  await delay(80);
+  const live = await phone.request('read');
+  assert.equal(live.turn, state.turn);
+  assert.ok(live.messages.some(m => m.text === 'more'));
+  assert.equal(live.queued, 0);
+  assert.ok(!(await phone.request('stop', { turn: state.turn })).error);
+  await wait(async () => {
+    await delay(300);
+    return !(await phone.request('read')).turn;
+  });
+  await api('/revoke', { id: phone.id });
+});
+
+test('expired invite cannot be approved, wrong keys and reflected packets are rejected', async t => {
+  const { env } = makeSandbox();
+  const origin = await serve(t, createRelay());
+  const remote = desktopRemote({ env, describe: () => ({ chat: 'demo' }), ttl: 60 });
+  t.after(remote.close);
+  const { invite } = await remote.command('pair', { origin });
+  await delay(100);
+  assert.ok(!remote.active());
+  await assert.rejects(remote.command('approve', { id: invite.id }));
+  const key = await importKey('A'.repeat(43));
+  const frame = await seal(key, 'phone', { text: 'hello' });
+  await assert.rejects(open(key, 'desktop', frame));
+  await assert.rejects(open(await importKey('B'.repeat(43)), 'phone', frame));
+});
+
+// 1 x 1 JPEG fixture
+const pixel = '_9j_4AAQSkZJRgABAQEAYABgAAD_2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT_2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT_wAARCAABAAEDASIAAhEBAxEB_8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL_8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4-Tl5ufo6erx8vP09fb3-Pn6_8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL_8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3-Pn6_9oADAMBAAIRAxEAPwD8qqKKKAP_2Q';
+
+test('PC adds recent chats to a paired phone without changing control rights', async t => {
+  const { cfg, chat, pair, api } = await setup(t);
+  const phone = await pair(false);
+  const { id } = (await api()).devices[0];
+  const chats = Array.from({ length: 10 }, (_, i) => createChat(cfg, { cwd: chat.cwd, title: 'Recent ' + i, profile: 'codex-main' }).id);
+  await phone.request('hello');
+  await api('/extend', { id, chats: [...chats, 'invalid'] }, 400);
+  assert.equal((await api()).devices[0].titles.length, 1);
+  await api('/extend', { id, chats: [...chats, chat.id] });
+  const result = await phone.request('read', { scope: chats[9] });
+  assert.equal(result.scopes.length, 11);
+  assert.equal(result.title, 'Recent 9');
+  assert.ok((await phone.request('send', { scope: chats[9], text: 'blocked' })).error);
+});
+
+test('a phone switches only between approved chats and attaches a validated JPEG to the chosen chat', { timeout: 20000 }, async t => {
+  const { cfg, chat, other, pair, calls, uploads, api } = await setup(t);
+  const second = createChat(cfg, { cwd: chat.cwd, title: 'Second', profile: 'codex-main' });
+  const phone = await pair(true, { chats: [second.id] });
+  const home = await phone.request('hello');
+  assert.deepEqual(home.scopes.map(s => s.chat), [chat.id, second.id]);
+  assert.ok((await phone.request('send', { scope: other.id, text: 'blocked' })).error);
+  assert.ok((await phone.request('read', { scope: other.id })).error);
+  const selected = await phone.request('read', { scope: second.id, version: home.version });
+  assert.equal(selected.title, 'Second');
+  assert.ok((await phone.request('send', { scope: second.id, text: 'bad', image: 'AAA' })).error);
+  assert.throws(() => remoteImage('x'.repeat(1400000)));
+  assert.equal(calls.length, 0);
+  const sent = await phone.request('send', { scope: second.id, text: 'picture', image: pixel });
+  assert.ok(sent.turn);
+  await wait(() => uploads.length);
+  assert.equal(uploads[0][0].mime, 'image/jpeg');
+  assert.equal(uploads[0][0].image, true);
+  assert.equal(uploads[0][0].size, Buffer.from(pixel, 'base64url').length);
+  await wait(() => readChatTranscript(cfg, second.id).some(m => m.attachments?.length));
+  assert.equal(readChatTranscript(cfg, chat.id).length, 1);
+  assert.equal(readChatTranscript(cfg, other.id).length, 0);
+  await api('/revoke', { id: phone.id });
+});
+
+test('approval is a separate grant, scoped, single use and never permanent', { timeout: 20000 }, async t => {
+  const { pair, chat, api, decisions, cfg } = await setup(t);
+  const sender = await pair(true);
+  const reviewer = await pair(false, { approval: true });
+  await sender.request('hello');
+  await reviewer.request('hello');
+  const started = await sender.request('send', { text: 'approval-fixture-123' });
+  assert.ok(started.turn, JSON.stringify(started));
+  const readApproval = () => wait(async () => {
+    await delay(180);
+    const state = await reviewer.request('read');
+    if (!state.turn || state.error) assert.fail(JSON.stringify({ state, decisions }));
+    return state.approval && { approvalId: state.approval.id, turn: state.turn, info: state.approval };
+  });
+  const first = await readApproval();
+  assert.match(first.info.input, /echo demo/);
+  assert.equal((await sender.request('read')).approval, null);
+  assert.ok((await sender.request('approve', { ...first, allow: true })).error);
+  assert.ok((await reviewer.request('approve', { ...first, always: true, allow: true })).error);
+  assert.ok((await reviewer.request('approve', { ...first, turn: 1, allow: true })).error);
+  assert.ok((await reviewer.request('send', { text: 'forbidden' })).error);
+  assert.ok(!(await reviewer.request('approve', { ...first, allow: true })).error);
+  const second = await readApproval();
+  assert.notEqual(first.approvalId, second.approvalId);
+  assert.ok((await reviewer.request('approve', { ...first, allow: true })).error);
+  assert.ok(!(await reviewer.request('approve', { ...second, allow: false })).error);
+  const third = await readApproval();
+  assert.ok(third.info.truncated);
+  assert.ok((await reviewer.request('approve', { ...third, allow: true })).error);
+  assert.ok(!(await reviewer.request('approve', { ...third, allow: false })).error);
+  await wait(() => decisions.length === 3);
+  assert.deepEqual(decisions.map(d => d.allow), [true, false, false]);
+  assert.ok(!decisions[0].always);
+  assert.equal(loadChat(cfg, chat.id).allowRules, undefined);
+  await api('/revoke', { id: reviewer.id });
+  await api('/revoke', { id: sender.id });
+});
+
+test('background notifications show generic labels and focus an existing PWA', async () => {
+  const handlers = {}, messages = [];
+  let focused = false;
+  const self = {
+    addEventListener: (name, fn) => { handlers[name] = fn; },
+    registration: { showNotification: async (title, opts) => messages.push({ title, ...opts }) },
+    clients: { matchAll: async () => [{ focus: () => { focused = true; } }] },
+  };
+  runInNewContext(readFileSync(new URL('./public/sw.js', import.meta.url), 'utf8'), { self });
+  let pending;
+  const waitUntil = promise => { pending = promise; };
+  for (const kind of ['approval', 'done', 'failed']) {
+    handlers.push({ waitUntil, data: { json: () => ({ kind, text: 'private content' }) } });
+    await pending;
+  }
+  assert.deepEqual(messages.map(m => m.body), ['Có thao tác đang chờ bạn duyệt.', 'Agent đã hoàn thành.', 'Lượt chạy gặp lỗi.']);
+  assert.ok(!JSON.stringify(messages).includes('private content'));
+  handlers.notificationclick({ waitUntil, notification: { close() {} } });
+  await pending;
+  assert.ok(focused);
+});
+
+test('Web Push opt-in uses validated endpoints, generic content and stops after unsubscribe', { timeout: 20000 }, async t => {
+  const { pair, api } = await setup(t);
+  const sender = await pair(true);
+  const state = await sender.request('hello');
+  const messages = [];
+  const push = webPush();
+  t.mock.method(push, 'sendNotification', async (sub, payload, options) => {
+    messages.push({ sub, payload, options });
+  });
+  const keys = { auth: randomBytes(16).toString('base64url'), p256dh: (await identity()).pub };
+  for (const endpoint of ['https://127.0.0.1/private', 'https://fcm.googleapis.com.attacker.invalid/', 'http://fcm.googleapis.com/path']) {
+    assert.throws(() => subscriptionOf({ endpoint, keys }));
+  }
+  const subscription = { endpoint: 'https://fcm.googleapis.com/fcm/send/demo', keys };
+  assert.ok((await sender.request('push', { subscription })).subscribed);
+  await sender.request('send', { text: 'private message' });
+  await wait(() => messages.length);
+  assert.equal(messages[0].payload, '{"kind":"done"}');
+  assert.equal(messages[0].options.vapidDetails.publicKey, state.pushKey);
+  assert.ok(!JSON.stringify(await api()).includes(keys.auth));
+  assert.equal((await sender.request('push', { subscription: null })).subscribed, false);
+  await sender.request('send', { text: 'another message' });
+  await wait(async () => { await delay(300); return !(await sender.request('read')).turn; });
+  assert.equal(messages.length, 1);
+  await api('/revoke', { id: sender.id });
+});

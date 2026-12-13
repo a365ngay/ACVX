@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#121616">
+  <title>ACVX Remote</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/192.png">
+  <link rel="stylesheet" href="/mobile.css">
+  <script type="module" src="/mobile.js"></script>
+</head>
+<body>
+  <header>
+    <img width="40" height="40" src="/192.png" alt="">
+    <div><h1 id="title">ACVX Remote</h1><p id="status" role="status">Đang kết nối…</p></div>
+    <button id="push" hidden>Thông báo</button>
+    <button id="forget" hidden>Ngắt</button>
+  </header>
+  <main id="pair">
+    <div class="symbol" aria-hidden="true"><svg viewBox="0 0 80 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M42 46H10a4 4 0 0 1-4-4V11a4 4 0 0 1 4-4h52a4 4 0 0 1 4 4v6M28 46v9m-11 0h24"/>
+      <rect x="49" y="23" width="25" height="37" rx="4"/><path d="M60 54h3M19 25l7 6 12-13"/>
+    </svg></div>
+    <h2 id="heading">Kết nối với PC</h2>
+    <p id="guide">Mở chat trên PC, vào Cài đặt → Điện thoại và tạo mã QR. Quét mã bằng camera hoặc dán liên kết bên dưới.</p>
+    <output id="code"></output>
+    <form id="join">
+      <input id="link" type="url" autocomplete="off" required placeholder="Liên kết ghép nối" aria-label="Liên kết ghép nối">
+      <button class="primary">Kết nối</button>
+    </form>
+    <p id="tip">Để dùng như ứng dụng, thêm trang này vào màn hình chính rồi mở từ biểu tượng ACVX trước khi dán liên kết.</p>
+  </main>
+  <select id="chats" hidden aria-label="Đổi chat"></select>
+  <section id="thread" hidden aria-label="Tin nhắn"></section>
+  <footer id="controls" hidden>
+    <section id="approval" hidden>
+      <strong id="tool"></strong>
+      <pre id="input"></pre>
+      <p id="limit" hidden>Yêu cầu quá dài. Hãy xem và duyệt trên PC.</p>
+      <button id="deny">Từ chối</button>
+      <button id="allow" class="primary">Cho phép một lần</button>
+    </section>
+    <p id="activity" role="status"></p>
+    <div id="preview" hidden><img alt="Ảnh sắp gửi"><button id="remove">Bỏ ảnh</button></div>
+    <form id="compose" hidden>
+      <input type="file" id="file" hidden accept="image/jpeg,image/png,image/webp">
+      <button type="button" id="pick" aria-label="Đính kèm ảnh">+</button>
+      <textarea id="text" rows="1" maxlength="8000" placeholder="Nhắn cho agent…" aria-label="Tin nhắn"></textarea>
+      <button id="stop" type="button" hidden>Dừng</button>
+      <button id="send" class="primary" aria-label="Gửi tin"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+    </form>
+  </footer>
+  <p id="notice" role="alert" hidden></p>
+</body>
+</html>
