@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { createChat, readChatTranscript } from '../src/chats.mjs';
+import { loadConfig } from '../src/config.mjs';
+import { sendMessage } from '../src/orchestrator.mjs';
+import { initAcm } from '../src/profiles.mjs';
+import { backgroundTask, closeWarmClaude, runClaudeTurn, warmClaudeInfo } from '../src/runners.mjs';
+
+import { makeSandbox, silent } from './helpers.mjs';
+
+makeSandbox();
+initAcm({ log: silent });
+
+/*
+ * A stand-in for `claude -p --input-format stream-json --replay-user-messages`: it echoes each
+ * message it takes in, runs one "tool" (300 ms), takes in what arrived meanwhile after that step,
+ * answers, and stays until stdin ends (then exits). A message after the result starts another turn.
+ * A prompt with "[bg]" also leaves a background task running for 500 ms: when it ends, claude wakes
+ * on its own to report it (another result), as with run_in_background. A prompt with "[slow]" runs
+ * its tool for 5 s. An interrupt control_request cuts the running tool at once, ends that turn with
+ * an error_during_execution result (as the real CLI does) and claude goes on with what is queued.
+ */
+const FAKE = `
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+const args = process.argv.slice(2);
+if (!args.includes('stream-json') || !args.includes('--replay-user-messages')) { console.error('bad args ' + args.join(' ')); process.exit(3); }
+const inbox = []; let busy = false; let buf = ''; let cut = null;
+const textOf = (m) => m.message.content.map((c) => c.text).join('');
+async function turn() {
+  busy = true;
+  const first = inbox.shift();
+  out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(first) }] } });
+  out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'sleep' } }] } });
+  const interrupted = await new Promise((r) => { const t = setTimeout(() => r(false), textOf(first).includes('[slow]') ? 5000 : 300); cut = () => { clearTimeout(t); r(true); }; });
+  cut = null;
+  if (interrupted) {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'The tool use was rejected.' }] } });
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } });
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: 'sess-fake' });
+    busy = false;
+    if (inbox.length) setTimeout(turn, 20);
+    return;
+  }
+  out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });
+  const seen = [textOf(first)];
+  while (inbox.length) { const m = inbox.shift(); seen.push(textOf(m)); out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(m) }] } }); }
+  if (seen[0].includes('[bg]')) {
+    out({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash' }] });
+    setTimeout(async () => {
+      out({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+      while (busy) await new Promise((r) => setTimeout(r, 20));
+      busy = true;
+      out({ type: 'assistant', message: { content: [{ type: 'text', text: 'bg xong' }] } });
+      out({ type: 'result', subtype: 'success', is_error: false, result: 'bg xong', session_id: 'sess-fake' });
+      busy = false;
+      if (inbox.length) turn();
+    }, 500);
+  }
+  out({ type: 'assistant', message: { content: [{ type: 'text', text: 'saw: ' + seen.join(' + ') }] } });
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'saw: ' + seen.join(' + '), session_id: 'sess-fake' });
+  busy = false;
+  if (inbox.length) turn();
+}
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (!l.trim()) continue; const m = JSON.parse(l);
+  if (m.type === 'control_request') { out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { still_queued: [] } } }); if (m.request?.subtype === 'interrupt') cut?.(); continue; }
+  inbox.push(m); if (!busy) turn(); } });
+process.stdin.on('end', () => { const wait = () => (busy ? setTimeout(wait, 20) : process.exit(0)); wait(); });
+`;
+
+function fakeClaude() {
+  const dir = mkdtempSync(join(tmpdir(), 'acm-fake-claude-'));
+  const script = join(dir, 'fake-claude.mjs');
+  writeFileSync(script, `#!/usr/bin/env node\n${FAKE}`);
+  if (process.platform === 'win32') {
+    // an npm-style shim, as `claude` is installed on Windows
+    const shim = join(dir, 'claude.cmd');
+    writeFileSync(shim, '@ECHO off\r\n"%dp0%\\fake-claude.mjs" %*\r\n');
+    return shim;
+  }
+  chmodSync(script, 0o755);
+  return script;
+}
+
+const bin = fakeClaude();
+const baseOpts = () => {
+  const cfg = loadConfig();
+  return {
+    cfg: { ...cfg, providers: { ...cfg.providers, claude: { ...cfg.providers.claude, bin } } },
+    profile: { name: 'claude-main', provider: 'claude', base: true },
+    settings: { extraArgs: [] },
+    vendorSessionId: null,
+    cwd: process.cwd(),
+  };
+};
+
+test('claude: a message sent mid-turn cuts the running step and goes in at once, in the same run', async () => {
+  const events = [];
+  const inject = { fn: null };
+  const p = runClaudeTurn({ ...baseOpts(), prompt: 'việc dài [slow]', inject, onEvent: (ev) => events.push(ev) });
+  assert.equal(typeof inject.fn, 'function', 'mid-turn messages are possible while it runs');
+  while (!events.some((e) => e.type === 'tool')) await new Promise((r) => setTimeout(r, 20));
+  const sentAt = Date.now();
+  assert.equal(inject.fn('thêm việc', 'q1'), true);
+  const res = await p;
+  assert.ok(Date.now() - sentAt < 3000, 'the 5 s step did not run to its end');
+  assert.equal(res.ok, true, res.error?.message);
+  assert.equal(res.text, 'saw: thêm việc', 'it answered your message');
+  const i = events.findIndex((e) => e.type === 'inject');
+  assert.deepEqual(events[i], { type: 'inject', id: 'q1', text: 'thêm việc' });
+  assert.ok(events.findIndex((e) => e.type === 'text') > i);
+  assert.equal(inject.fn, null, 'closed once the turn ended');
+});
+
+test('claude: messages sent together interrupt once and are read together', async () => {
+  const events = [];
+  const inject = { fn: null };
+  const p = runClaudeTurn({ ...baseOpts(), prompt: 'việc dài [slow]', inject, onEvent: (ev) => events.push(ev) });
+  while (!events.some((e) => e.type === 'tool')) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(inject.fn('A', 'q1'), true);
+  assert.equal(inject.fn('B', 'q2'), true);
+  const res = await p;
+  assert.equal(res.ok, true, res.error?.message);
+  assert.equal(res.text, 'saw: A + B', 'the second did not cut the reply to the first');
+  assert.deepEqual(events.filter((e) => e.type === 'inject').map((e) => e.id), ['q1', 'q2']);
+});
+
+test('claude: without mid-turn messages the run ends at its result', async () => {
+  const inject = { fn: null };
+  const res = await runClaudeTurn({ ...baseOpts(), prompt: 'một việc', inject });
+  assert.equal(res.ok, true, res.error?.message);
+  assert.equal(res.text, 'saw: một việc');
+  assert.equal(inject.fn, null);
+});
+
+test('claude: while background work runs after the result, a message still goes in', async () => {
+  const events = [];
+  const inject = { fn: null };
+  const p = runClaudeTurn({ ...baseOpts(), prompt: 'deploy [bg]', inject, onEvent: (ev) => events.push(ev) });
+  // claude gave its result but its background task still runs: the turn is not over
+  while (!events.some((e) => e.type === 'text')) await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(typeof inject.fn, 'function', 'still open after the first result');
+  assert.equal(inject.fn('tắt replica nhé', 'q2'), true);
+  const res = await p;
+  assert.equal(res.ok, true, res.error?.message);
+  assert.deepEqual(events.filter((e) => e.type === 'inject'), [{ type: 'inject', id: 'q2', text: 'tắt replica nhé' }]);
+  const texts = events.filter((e) => e.type === 'text').map((e) => e.text);
+  assert.deepEqual(texts, ['saw: deploy [bg]', 'saw: tắt replica nhé', 'bg xong'], 'it answered you, then reported the background work');
+  assert.equal(inject.fn, null, 'closed once nothing is left');
+});
+
+test('claude: background tasks are reported to the chat as they start and end', async () => {
+  const events = [];
+  const res = await runClaudeTurn({ ...baseOpts(), prompt: 'build [bg]', inject: { fn: null }, onEvent: (ev) => events.push(ev) });
+  assert.equal(res.ok, true, res.error?.message);
+  const bg = events.filter((e) => e.type === 'background');
+  assert.deepEqual(bg, [
+    { type: 'background', tasks: [{ id: 'b1', kind: 'command', label: '' }] },
+    { type: 'background', tasks: [] },
+  ]);
+});
+
+test('claude: a chat turn leaves its process warm and the next message of the session reuses it', async () => {
+  closeWarmClaude();
+  const opts = () => ({ ...baseOpts(), vendorSessionId: 'sess-fake', inject: { fn: null } });
+  const a = await runClaudeTurn({ ...opts(), prompt: 'một' });
+  assert.equal(a.ok, true, a.error?.message);
+  const [w1] = warmClaudeInfo();
+  assert.equal(w1?.sessionId, 'sess-fake', 'parked under the session id claude reported');
+  const b = await runClaudeTurn({ ...opts(), prompt: 'hai' });
+  assert.equal(b.ok, true, b.error?.message);
+  assert.equal(b.text, 'saw: hai', 'the warm process answered only the new message');
+  assert.deepEqual(warmClaudeInfo().map((w) => w.pid), [w1.pid], 'same process');
+  // started differently (another model): the warm one ends and a new one runs
+  const c = await runClaudeTurn({ ...opts(), settings: { extraArgs: [], model: 'other' }, prompt: 'ba' });
+  assert.equal(c.ok, true, c.error?.message);
+  assert.equal(warmClaudeInfo().length, 1);
+  assert.notEqual(warmClaudeInfo()[0].pid, w1.pid);
+  closeWarmClaude();
+  assert.deepEqual(warmClaudeInfo(), []);
+});
+
+test('claude: no warm process without a chat turn or with keepWarm.max 0', async () => {
+  closeWarmClaude();
+  const none = await runClaudeTurn({ ...baseOpts(), vendorSessionId: 'sess-fake', prompt: 'x' });
+  assert.equal(none.ok, true, none.error?.message);
+  assert.deepEqual(warmClaudeInfo(), [], 'a turn you cannot add to (team agents) exits as before');
+  const o = baseOpts();
+  o.cfg.providers.claude.keepWarm = { max: 0, idleMinutes: 10 };
+  const off = await runClaudeTurn({ ...o, vendorSessionId: 'sess-fake', prompt: 'y', inject: { fn: null } });
+  assert.equal(off.ok, true, off.error?.message);
+  assert.deepEqual(warmClaudeInfo(), []);
+});
+
+test('backgroundTask: keeps an id, a kind and a short label', () => {
+  assert.deepEqual(backgroundTask({ task_id: 'x9', task_type: 'local_agent', description: '  review\n the diff ' }), { id: 'x9', kind: 'agent', label: 'review the diff' });
+  assert.deepEqual(backgroundTask({ task_id: 'c1', task_type: 'local_bash', command: 'npm run dev' }), { id: 'c1', kind: 'command', label: 'npm run dev' });
+  assert.equal(backgroundTask({ task_type: 'other', description: 'x'.repeat(500) }).label.length, 200);
+  assert.deepEqual(backgroundTask(null), { id: '', kind: 'task', label: '' });
+});
+
+test('history keeps a mid-turn message where the agent took it in', async () => {
+  const cfg = loadConfig();
+  const chat = createChat(cfg, { cwd: process.cwd() });
+  const runTurn = async (opts) => {
+    opts.onEvent({ type: 'text', text: 'phần một' });
+    opts.onEvent({ type: 'tool', name: 'Bash', detail: 'ls' });
+    opts.onEvent({ type: 'inject', id: 'q1', text: 'nhân tiện sửa luôn README' });
+    opts.onEvent({ type: 'text', text: 'phần hai' });
+    return { ok: true, text: 'phần một\nphần hai', vendorSessionId: 'sess-x' };
+  };
+  const r = await sendMessage(cfg, chat, 'làm việc A', { runTurn });
+  assert.equal(r.ok, true);
+  const t = readChatTranscript(cfg, chat.id);
+  assert.deepEqual(t.map((e) => [e.role, e.text, Boolean(e.injected)]), [
+    ['user', 'làm việc A', false],
+    ['assistant', 'phần một', false],
+    ['user', 'nhân tiện sửa luôn README', true],
+    ['assistant', 'phần hai', false],
+  ]);
+  assert.equal(t[1].flow.some((f) => f.k === 'tool'), true, 'steps stay with their part');
+  assert.equal(chat.vendors.claude?.synced ?? Object.values(chat.vendors)[0].synced, 4);
+});
+
+test('a mid-turn message goes with the request when the turn moves to another account', async () => {
+  const cfg = loadConfig();
+  const chat = createChat(cfg, { cwd: process.cwd() });
+  const prompts = [];
+  let n = 0;
+  const runTurn = async (opts) => {
+    prompts.push(opts.prompt);
+    if (n++ === 0) {
+      opts.onEvent({ type: 'inject', id: 'q1', text: 'thêm B' });
+      return { ok: false, text: '', error: { kind: 'quota', message: 'usage limit', resetAt: Date.now() + 3_600_000 } };
+    }
+    return { ok: true, text: 'xong', vendorSessionId: 'sess-y' };
+  };
+  const r = await sendMessage(cfg, chat, 'việc A', { runTurn });
+  assert.equal(r.ok, true, r.error?.message);
+  assert.match(prompts[1], /việc A\n\nthêm B/);
+});

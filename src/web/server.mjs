@@ -1,0 +1,1580 @@
+import { spawn } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
+import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, listBrowsers, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
+import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState } from '../config.mjs';
+import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
+import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, teamPresets, turnTeamMode, globalTeamMode, updateTeamPreset } from '../team.mjs';
+import { usageStats } from '../stats.mjs';
+import { MAX_SCHEDULES, describeSchedule, isDue, nextRun, normalizeSchedule } from '../schedule.mjs';
+import { watchTranscripts } from '../history/watch.mjs';
+import { activeNativeChats, nativeActivity, syncChatFromNative, syncLinkedChats } from '../native-sync.mjs';
+import { sessionIdFromFile } from '../history/parse.mjs';
+import { claudeAppTitles } from '../claude-app.mjs';
+import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
+import { addProject, chatForSession, createFolder, deleteFolder, dropDuplicateChats, listFolders, listProjects, originalOf, normCwd, projectAccounts, projectItems, setFolderOrder, setHidden, setProjectAccounts, setProjectFolder, setProjectName, setProjectOrder, updateFolder } from '../projects.mjs';
+import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
+import {
+  earliestRecovery, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, unavailableReason,
+} from '../orchestrator.mjs';
+import { accountIdentity, addProfile, homeHasLogin, removeProfile, renameProfile, validProfileName } from '../profiles.mjs';
+import { listModels } from '../models.mjs';
+import { readXlsx } from '../xlsx.mjs';
+import { MAX_ATTACHMENT, attachmentNote, attachmentPath, resolveAttachments, saveAttachment } from '../attachments.mjs';
+import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, snapshotAllowed, undo as cpUndo } from '../checkpoint.mjs';
+import { officePart, readDocx, readPptx } from '../office.mjs';
+import { cleanUrl, createBrowserLog } from '../browser-log.mjs';
+import { createRelay } from '../cdp-relay.mjs';
+import { createExtHub, extensionDir, writeExtension } from '../ext-hub.mjs';
+import { act as browserAct, activateTab, closeTab, disconnect as disconnectCdp, listTabs, newTab, screenshot, setExtHub } from '../cdp.mjs';
+import { describe, resolveInside, saveText, sendFile } from './files.mjs';
+import { projectFiles, suggest } from './complete.mjs';
+import { PROVIDERS, normalizeEffort } from '../providers.mjs';
+import { importSession, indexPath, openHubIndex } from '../sessions.mjs';
+import { fixClaudeCosts } from '../cost-fix.mjs';
+import { startMemoryTrim } from '../memtrim.mjs';
+import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
+
+/*
+ * Local web UI for acm. Same core as the terminal chat; this file only maps HTTP to it.
+ *
+ * Safety: the server listens on 127.0.0.1 only, accepts only Host 127.0.0.1/localhost (stops DNS
+ * rebinding) and every /api call must carry the per-run token that is embedded in the page. Other
+ * websites cannot read that page (no CORS), so they cannot drive the agents.
+ */
+
+const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), 'public');
+const ACM_BIN = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'acm.mjs');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const MAX_BODY = 2 * 1024 * 1024;
+
+/**
+ * Windows folder picker, shown on this computer by the local app server (the page itself cannot
+ * read real folder paths). Resolves to the chosen path, or null when cancelled / not on Windows.
+ */
+function pickFolder(start = '') {
+  if (process.platform !== 'win32') return Promise.resolve(null);
+  const ps = [
+    '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+    'Add-Type -AssemblyName System.Windows.Forms',
+    '$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 }',
+    '$owner.Show(); $owner.Activate()',
+    '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
+    "$d.Description = 'Chọn thư mục dự án cho ACVX'",
+    '$d.UseDescriptionForTitle = $true',
+    '$d.ShowNewFolderButton = $true',
+    `$start = '${start.replace(/'/g, "''")}'`,
+    'if ($start -and (Test-Path -LiteralPath $start)) { $d.SelectedPath = $start }',
+    "if ($d.ShowDialog($owner) -eq 'OK') { $d.SelectedPath }",
+    '$owner.Close()',
+  ].join('\n');
+  const encoded = Buffer.from(ps, 'utf16le').toString('base64');
+  return new Promise((resolveP) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    const timer = setTimeout(() => child.kill(), 10 * 60_000);
+    child.on('close', () => { clearTimeout(timer); resolveP(out.trim().split(/\r?\n/).pop() || null); });
+    child.on('error', () => { clearTimeout(timer); resolveP(null); });
+  });
+}
+
+/**
+ * Windows open/save dialog for an acm export pack (.acm.tar.gz). Resolves to the chosen path, or
+ * null when cancelled / not on Windows (the page then lets you type the path).
+ */
+function pickPackFile({ save = false, name = '' } = {}) {
+  if (process.platform !== 'win32') return Promise.resolve(null);
+  const ps = [
+    '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+    'Add-Type -AssemblyName System.Windows.Forms',
+    '$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 }',
+    '$owner.Show(); $owner.Activate()',
+    save ? '$d = New-Object System.Windows.Forms.SaveFileDialog' : '$d = New-Object System.Windows.Forms.OpenFileDialog',
+    save ? "$d.Title = 'Lưu file chuyển máy của ACVX'" : "$d.Title = 'Chọn file chuyển máy của ACVX'",
+    "$d.Filter = 'File acm (*.tar.gz)|*.tar.gz;*.tgz|Tất cả (*.*)|*.*'",
+    "$d.InitialDirectory = [Environment]::GetFolderPath('UserProfile') + '\\Downloads'",
+    save ? `$d.FileName = '${String(name).replace(/'/g, "''")}'` : '',
+    save ? '$d.OverwritePrompt = $true' : '$d.CheckFileExists = $true',
+    "if ($d.ShowDialog($owner) -eq 'OK') { $d.FileName }",
+    '$owner.Close()',
+  ].filter(Boolean).join('\n');
+  const encoded = Buffer.from(ps, 'utf16le').toString('base64');
+  return new Promise((resolveP) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    const timer = setTimeout(() => child.kill(), 10 * 60_000);
+    child.on('close', () => { clearTimeout(timer); resolveP(out.trim().split(/\r?\n/).pop() || null); });
+    child.on('error', () => { clearTimeout(timer); resolveP(null); });
+  });
+}
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(body);
+}
+
+/** Raw request body (an uploaded file), at most `max` bytes. */
+async function readRaw(req, max) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > max) throw new HttpError(413, 'Tệp lớn hơn 20 MB');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function readBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new HttpError(413, 'Nội dung quá lớn');
+    chunks.push(chunk);
+  }
+  if (!chunks.length) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'JSON không hợp lệ');
+  }
+}
+
+const str = (v, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : null);
+const nullable = (v) => (v === '' || v === null || v === undefined ? null : v);
+
+export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin } = {}) {
+  const running = new Map(); // chat id -> AbortController
+  /* A turn belongs to the server, not to the page that started it: closing or reloading the window
+   * does not stop it, and any page can attach again (GET /api/chats/<id>/stream) to replay what it
+   * has streamed so far and follow the rest. Only the Stop button (or the app quitting) aborts. */
+  const turns = new Map(); // chat id -> { events: [], subs: Set<res>, startedAt }
+  const sendAfterStop = new Set(); // chat ids stopped by "send now": their queue goes out once the turn ends
+  const TURN_EVENTS_MAX = 20_000;
+  const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
+  /** A linked Claude/Codex session is being written outside acm right now (app, terminal). */
+  const externalOf = (chatId) => {
+    if (running.has(chatId)) return null;
+    const a = nativeActivity(chatId);
+    if (!a || a.at <= (turnEndedAt.get(chatId) ?? 0) + 3000) return null;
+    return { provider: a.provider, at: new Date(a.at).toISOString() };
+  };
+  const attachTurn = (chatId, res) => {
+    const t = turns.get(chatId);
+    res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+    if (!t) { res.end(`${JSON.stringify({ type: 'idle' })}\n`); return; }
+    for (const ev of t.events) res.write(`${JSON.stringify(ev)}\n`);
+    t.subs.add(res);
+    res.on('close', () => t.subs.delete(res));
+  };
+  // profiles of Chrome / Edge with acm's extension (connect to /ext; no port, no prompt)
+  const hub = createExtHub({ cfg: () => cfg(), saveCfg: (c) => saveConfig(c, env) });
+  setExtHub(hub);
+  setExtBrowsers(() => { try { return hub.browsers(); } catch { return {}; } });
+  const relay = createRelay({ hub }); // agents reach your everyday browser through acm's connection
+  const browserLog = createBrowserLog(() => cfg(), { isRunning: (id) => running.has(id) }); // your own steps in the browser pane
+
+  /* File viewer: /f/<key>/<path> serves files of one chat's folder. A key per chat, random,
+   * kept in memory only, so <img>/<video>/<iframe> can load files without the API token. */
+  const fileKeys = new Map(); // key -> chat id
+  const keyOfChat = new Map(); // chat id -> key
+  const fileKey = (chatId) => {
+    let k = keyOfChat.get(chatId);
+    if (!k) { k = randomBytes(16).toString('hex'); keyOfChat.set(chatId, k); fileKeys.set(k, chatId); }
+    return k;
+  };
+  const fileUrl = (chatId, rel) => `/f/${fileKey(chatId)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+  function serveChatFile(req, res, url) {
+    const [, , key, ...rest] = url.pathname.split('/');
+    const chatId = fileKeys.get(key);
+    const chat = chatId ? loadChat(cfg(), chatId) : null;
+    if (!chat) throw new HttpError(404, 'Liên kết file đã hết hạn, mở lại file trong ACVX');
+    const { abs } = resolveInside(chat.cwd, rest.map(decodeURIComponent).join('/'));
+    if (statSync(abs).isDirectory()) throw new HttpError(400, 'Đây là thư mục');
+    const part = url.searchParams.get('part');
+    if (part) {
+      // a picture inside a Word / PowerPoint / Excel file
+      const p = /\.(docx|pptx|xlsx)$/i.test(abs) ? officePart(readFileSync(abs), part) : null;
+      if (!p) throw new HttpError(404, 'Không có ảnh này trong file');
+      res.writeHead(200, { 'content-type': p.mime, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'" });
+      res.end(p.bytes);
+      return;
+    }
+    sendFile(req, res, abs);
+  }
+
+  /* Tool approvals: Claude's permission prompts arrive from approve-mcp.mjs (one secret per turn),
+   * show as an Allow / Deny card in that chat's stream, and wait for your click. */
+  const turnsByToken = new Map(); // approve token -> { chatId, emit }
+  // one approve token per chat while acm runs: a warm Claude process (runners.mjs) keeps the approval
+  // server it started with, so its next turn must answer to the same token
+  const approveTokens = new Map(); // chat id -> token
+  const approvals = new Map(); // id -> { chatId, finish(decision) }
+  const ruleKey = (tool, input) => {
+    // MCP tools: one rule per server (all tools of the chat's browser, say)
+    const mcp = /^mcp__(.+?)__/.exec(tool);
+    if (mcp) return `mcp:${mcp[1]}`;
+    if (/^(Bash|PowerShell)$/.test(tool)) {
+      const first = String(input?.command ?? '').trim().split(/\s+/)[0]?.replace(/^["']|["']$/g, '').split(/[\\/]/).pop()?.replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
+      return first ? `${tool}:${first}` : tool;
+    }
+    return tool;
+  };
+  const approvalDetail = (tool, input) => {
+    const v = input?.command ?? input?.file_path ?? input?.path ?? input?.url ?? input?.pattern ?? input?.query ?? null;
+    return String(v ?? JSON.stringify(input ?? {})).slice(0, 4000);
+  };
+  function requestApproval(turn, body) {
+    const tool = str(body.tool_name, 200) || 'tool';
+    const input = body.input && typeof body.input === 'object' ? body.input : {};
+    const c = cfg();
+    const chat = loadChat(c, turn.chatId);
+    const rule = ruleKey(tool, input);
+    const detail = approvalDetail(tool, input);
+    const record = (d) => turn.approval?.record?.({ type: 'approval', tool, detail, ...d }); // into the turn's saved steps
+    if (chat?.allowRules?.includes(rule)) { record({ allow: true, auto: true }); return Promise.resolve({ allow: true, auto: true }); }
+    const id = randomBytes(6).toString('hex');
+    return new Promise((done) => {
+      const timer = setTimeout(() => finish({ allow: false, message: 'Hết thời gian chờ duyệt (30 phút).' }), 30 * 60_000);
+      function finish(d) {
+        if (!approvals.has(id)) return;
+        clearTimeout(timer);
+        approvals.delete(id);
+        record({ allow: !!d.allow, always: d.always || undefined, note: d.byUser ? undefined : d.message });
+        turn.emit({ type: 'approval-done', id, allow: !!d.allow });
+        done(d);
+      }
+      approvals.set(id, { chatId: turn.chatId, rule, finish });
+      turn.emit({ type: 'approval', id, tool, detail, rule, input: JSON.stringify(input).slice(0, 6000) });
+    });
+  }
+  const logins = new Map(); // profile name -> started at
+  // version: bumped whenever the index gained or changed a session, so the page knows to refresh.
+  const indexing = { running: false, lastAt: null, last: null, error: null, version: 0 };
+  let queued = null; // files (Map) or 'all' waiting for the running pass to finish
+  // Export / import to another machine: one job at a time, followed by the page through polling.
+  const transfer = { kind: null, running: false, file: null, progress: null, result: null, error: null, startedAt: null, finishedAt: null };
+  function startTransfer(kind, file, job) {
+    if (transfer.running) throw new HttpError(409, transfer.kind === 'export' ? 'Đang xuất dữ liệu, chờ xong đã' : 'Đang nhập dữ liệu, chờ xong đã');
+    Object.assign(transfer, { kind, running: true, file, progress: null, result: null, error: null, startedAt: Date.now(), finishedAt: null });
+    const onProgress = (p) => { transfer.progress = { ...p }; };
+    job(onProgress).then((r) => { transfer.result = r; }, (e) => { transfer.error = e.message; }).finally(() => {
+      transfer.running = false;
+      transfer.finishedAt = Date.now();
+      if (kind === 'import' && !transfer.error) runIndex(); // new history: index it now, not in 5 minutes
+    });
+  }
+
+  /**
+   * Incremental re-index (only new/changed transcript files are read). `files` limits it to those
+   * files (from the live watcher); without it every transcript of every account is checked.
+   */
+  async function runIndex(files) {
+    if (indexing.running) {
+      if (!files || queued === 'all') queued = 'all';
+      else { queued ??= new Map(); for (const f of files) queued.set(f.file, f); }
+      return indexing;
+    }
+    indexing.running = true;
+    try {
+      const c = cfg();
+      // Worker thread: scanning ~10k transcript files would otherwise freeze the UI for seconds.
+      const msg = await new Promise((ok, fail) => {
+        const w = new Worker(new URL('../history/index-worker.mjs', import.meta.url), { workerData: { dbPath: indexPath(c), hub: c.hub, files: files ?? null } });
+        w.once('message', ok);
+        w.once('error', fail);
+        w.once('exit', (code) => { if (code !== 0) fail(new Error(`index worker thoát mã ${code}`)); });
+      });
+      if (!msg.ok) throw new Error(msg.error);
+      indexing.last = msg.stats;
+      indexing.error = null;
+      if (msg.stats.indexed > 0) indexing.version += 1;
+    } catch (error) {
+      indexing.error = error.message;
+    } finally {
+      indexing.running = false;
+      indexing.lastAt = Date.now();
+    }
+    if (queued) {
+      const next = queued === 'all' ? undefined : [...queued.values()];
+      queued = null;
+      return runIndex(next);
+    }
+    return indexing;
+  }
+  /** Changes when an acm chat is created/updated (atomic writes re-create the file in the folder). */
+  const chatsVersion = () => { try { return statSync(chatsDir(cfg())).mtimeMs; } catch { return 0; } };
+  let lastSeen = Date.now();
+  const cfg = () => {
+    const c = loadConfig(env);
+    if (!c) throw new HttpError(409, 'Chưa khởi tạo. Chạy: acm init');
+    return c;
+  };
+
+  /* ---------- views ---------- */
+
+  function profileView(c, state, p, chat) {
+    const ps = state.profiles?.[p.name] ?? {};
+    const s = resolveRunSettings(c, p, chat?.overrides);
+    return {
+      name: p.name,
+      provider: p.provider,
+      enabled: p.enabled !== false,
+      base: Boolean(p.base),
+      priority: p.priority ?? 0,
+      model: p.model ?? null,
+      effort: p.effort ?? null,
+      effective: { model: s.model, effort: s.effort },
+      loggedIn: homeHasLogin(p),
+      identity: accountIdentity(p, env),
+      loggingIn: logins.has(p.name),
+      unavailable: unavailableReason(c, state, p),
+      cooldownUntil: ps.cooldownUntil || null,
+      cooldownReason: ps.cooldownReason ?? null,
+      needsLogin: Boolean(ps.needsLogin),
+      lastUsedAt: ps.lastUsedAt ?? null,
+      quota: ps.quota ?? null,
+    };
+  }
+
+  function chatView(c, chat) {
+    const state = loadState(env);
+    const next = pickProfile(c, state, chat);
+    const settings = next ? resolveRunSettings(c, next, chat.overrides) : null;
+    return {
+      ...chat,
+      team: normalizeTeam(chat.team, c),
+      running: running.has(chat.id),
+      runningSince: turns.get(chat.id)?.startedAt ?? null,
+      queued: readQueue(c, chat.id),
+      external: externalOf(chat.id),
+      next: next ? { name: next.name, provider: next.provider, model: settings.model, effort: settings.effort } : null,
+      permission: chat.overrides?.permission ?? null,
+      attachBase: `/fa/${fileKey(chat.id)}/`,
+      projectAccounts: projectAccounts(c, chat.cwd),
+      allowRules: chat.allowRules ?? [],
+      recovery: next ? null : earliestRecovery(c, state),
+    };
+  }
+
+  function overview() {
+    const c = cfg();
+    const state = loadState(env);
+    const all = Object.entries(c.profiles).map(([name, p]) => ({ name, ...p }));
+    const order = poolProfiles(c).map((p) => p.name);
+    let index = null;
+    if (existsSync(indexPath(c))) {
+      const db = openHubIndex(c);
+      try {
+        index = { stats: indexStats(db), size: statSync(indexPath(c)).size };
+      } finally {
+        db.close();
+      }
+    }
+    return {
+      hub: c.hub,
+      providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, {
+        label: p.label, efforts: p.efforts, model: c.providers[id]?.model ?? null, effort: c.providers[id]?.effort ?? null,
+      }])),
+      profiles: all.sort((a, b) => {
+        const ia = order.indexOf(a.name);
+        const ib = order.indexOf(b.name);
+        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      }).map((p) => profileView(c, state, p)),
+      pool: c.pool,
+      team: { mode: globalTeamMode(c), preset: c.team?.preset ?? 'default' },
+      models: listModels(c, env),
+      // env / headers may hold secrets: never sent to the page
+      mcp: Object.entries(c.mcp.servers).map(([name, s]) => ({ name, url: s.url, command: s.command, args: s.args, targets: s.targets, enabled: s.enabled, imported: !!s.imported, origin: s.origin })),
+      chrome: c.chrome,
+      index: index ? { ...index, indexing: { ...indexing } } : { stats: [], indexing: { ...indexing } },
+    };
+  }
+
+  /* ---------- routes ---------- */
+
+  async function api(req, res, url) {
+    const parts = url.pathname.split('/').filter(Boolean).slice(1) // drop "api"
+      .map((x) => { try { return decodeURIComponent(x); } catch { throw new HttpError(400, 'Đường dẫn không hợp lệ'); } });
+    const method = req.method;
+    const [a, b, c2] = parts;
+
+    if (a === 'overview' && method === 'GET') return sendJson(res, 200, overview());
+
+    if (a === 'quota' && b === 'refresh' && method === 'POST') {
+      await syncQuota({ force: true });
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'reset' && method === 'POST') {
+      const c = cfg();
+      const body = await readBody(req);
+      const names = Array.isArray(body.names) && body.names.length ? body.names.filter((n) => c.profiles[n]) : poolProfiles(c).map((p) => p.name);
+      const st = loadState(env);
+      resetProfiles(st, names);
+      saveState(st, env);
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'profiles' && !b && method === 'POST') {
+      const c = cfg();
+      const body = await readBody(req);
+      const name = str(body.name, 41);
+      if (!validProfileName(name)) throw new HttpError(400, 'Tên chỉ gồm chữ, số, . _ - (tối đa 41 ký tự)');
+      if (!PROVIDERS[body.provider]) throw new HttpError(400, 'Nền tảng phải là claude hoặc codex');
+      addProfile(c, { name, providerId: body.provider }, { env, log: () => {} });
+      autoLibrary(cfg(), { env }); // skills + MCP already installed work for the new account at once
+      if (body.login) startLogin(name);
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'profiles' && b && c2 === 'login' && method === 'POST') {
+      const c = cfg();
+      if (!c.profiles[b]) throw new HttpError(404, `Không có tài khoản ${b}`);
+      startLogin(b);
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'profiles' && b && c2 === 'rename' && method === 'POST') {
+      const c = cfg();
+      if (!c.profiles[b]) throw new HttpError(404, `Không có tài khoản ${b}`);
+      if (logins.has(b)) throw new HttpError(409, `${b} đang đăng nhập, đổi tên sau khi xong`);
+      const busy = [...running.keys()].some((id) => { try { return loadChat(c, id).current === b; } catch { return false; } });
+      if (busy) throw new HttpError(409, `${b} đang chạy một lượt chat, đổi tên sau khi xong`);
+      const body = await readBody(req);
+      try { renameProfile(c, b, str(body.name, 41), { env }); } catch (error) { throw new HttpError(400, error.message); }
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'profiles' && b && !c2 && method === 'DELETE') {
+      const c = cfg();
+      if (!c.profiles[b]) throw new HttpError(404, `Không có tài khoản ${b}`);
+      try { removeProfile(c, b, { env }); } catch (error) { throw new HttpError(400, error.message); }
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'profiles' && b && method === 'PATCH') {
+      const c = cfg();
+      const p = c.profiles[b];
+      if (!p) throw new HttpError(404, `Không có tài khoản ${b}`);
+      const body = await readBody(req);
+      if ('enabled' in body) p.enabled = Boolean(body.enabled);
+      if ('model' in body) p.model = nullable(str(body.model, 100));
+      if ('effort' in body) p.effort = nullable(body.effort) && normalizeEffort(p.provider, String(body.effort));
+      if ('priority' in body && Number.isFinite(Number(body.priority))) p.priority = Number(body.priority);
+      saveConfig(c, env);
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'providers' && b && method === 'PATCH') {
+      const c = cfg();
+      if (!c.providers[b]) throw new HttpError(404, `Không có nền tảng ${b}`);
+      const body = await readBody(req);
+      if ('model' in body) c.providers[b].model = nullable(str(body.model, 100));
+      if ('effort' in body) c.providers[b].effort = nullable(body.effort) && normalizeEffort(b, String(body.effort));
+      saveConfig(c, env);
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'pool' && method === 'PATCH') {
+      const c = cfg();
+      const body = await readBody(req);
+      if (Array.isArray(body.order)) c.pool.order = body.order.filter((n) => c.profiles[n]);
+      if (['priority', 'least-used', 'reset-soon'].includes(body.strategy)) c.pool.strategy = body.strategy;
+      for (const k of ['preferSameProvider', 'crossProvider']) if (k in body) c.pool[k] = Boolean(body[k]);
+      if ('switchAtPercent' in body) c.pool.switchAtPercent = Math.min(100, Math.max(1, Number(body.switchAtPercent) || 98));
+      if ('defaultCooldownMinutes' in body) c.pool.defaultCooldownMinutes = Math.max(1, Number(body.defaultCooldownMinutes) || 60);
+      saveConfig(c, env);
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'team' && !b && method === 'PATCH') {
+      // when chats run as a team (off | auto | always) and the template new chats start from
+      const c = cfg();
+      const body = await readBody(req);
+      c.team = { ...(c.team ?? {}) };
+      if ('mode' in body) {
+        if (!TEAM_MODES.includes(body.mode)) throw new HttpError(400, 'Chế độ phải là off, auto hoặc always');
+        c.team.mode = body.mode;
+      }
+      if ('preset' in body) {
+        if (!teamPresets(c).some((p) => p.id === body.preset)) throw new HttpError(400, 'Không có mẫu nhóm này');
+        c.team.preset = body.preset;
+      }
+      saveConfig(c, env);
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'library') {
+      if (!b && method === 'GET') return sendJson(res, 200, scanLibrary(cfg(), env));
+      const body = method === 'POST' ? await readBody(req) : {};
+      if (b === 'apply' && method === 'POST') {
+        const r = applyLibrary(cfg(), { env });
+        return sendJson(res, 200, { skills: r.skills, mcp: r.mcp, failed: r.failed, warnings: r.warnings, report: r.report });
+      }
+      if (b === 'undo' && method === 'POST') return sendJson(res, 200, { ...undoLibrary(cfg(), { env }), report: scanLibrary(cfg(), env) });
+      if (b === 'unignore' && method === 'POST') { unignoreMcp(cfg(), str(body.name, 100), env); return sendJson(res, 200, scanLibrary(cfg(), env)); }
+      if (b === 'auto' && method === 'POST') return sendJson(res, 200, { auto: setLibraryAuto(cfg(), !!body.on, env) });
+    }
+    if (a === 'mcp') {
+      const c = cfg();
+      if (b === 'preset' && method === 'POST') {
+        const body = await readBody(req);
+        const s = presetServer(String(body.name ?? ''), c);
+        addServer(c, s, env);
+        syncAll(c);
+        return sendJson(res, 200, overview());
+      }
+      if (b === 'sync' && method === 'POST') {
+        syncAll(c);
+        return sendJson(res, 200, overview());
+      }
+      if (b && method === 'DELETE') {
+        removeServer(c, b, env);
+        syncAll(c);
+        return sendJson(res, 200, overview());
+      }
+    }
+
+    if (a === 'browsers' && !b && method === 'GET') {
+      return sendJson(res, 200, {
+        browsers: await browserStatus(cfg(), env),
+        kinds: Object.fromEntries(Object.entries(BROWSER_KINDS).map(([k, v]) => [k, v.label])),
+        // profiles of your everyday Chrome / Edge, to name one (folder + display name only)
+        profiles: Object.fromEntries(Object.entries(REAL_BROWSERS).filter(([, r]) => findBrowserExe(r.kind, env)).map(([k, r]) => [k, { label: r.name, list: realProfiles(r, env) }])),
+      });
+    }
+    if (a === 'browsers' && !b && method === 'POST') {
+      const body = await readBody(req);
+      const c = cfg();
+      let id;
+      try { id = addBrowser(c, { name: body.name, kind: body.kind, profile: body.profile }, env); } catch (e) { throw new HttpError(400, e.message); }
+      saveConfig(c, env);
+      return sendJson(res, 200, { id, browsers: await browserStatus(c, env) });
+    }
+    if (a === 'browsers' && b?.startsWith('ext:') && !c2 && method === 'DELETE') {
+      try { hub.forget(b.slice(4)); } catch (e) { throw new HttpError(404, e.message); }
+      return sendJson(res, 200, { browsers: await browserStatus(cfg(), env) });
+    }
+    if (a === 'browsers' && b?.startsWith('ext:') && !c2 && method === 'PATCH') {
+      const body = await readBody(req);
+      try { hub.rename(b.slice(4), str(body.name ?? '', 60)); } catch (e) { throw new HttpError(404, e.message); }
+      return sendJson(res, 200, { browsers: await browserStatus(cfg(), env) });
+    }
+    if (a === 'extension' && !b && method === 'POST') {
+      // (re)write the extension folder and show it, plus the browser's extensions page
+      const c = cfg();
+      const dir = writeExtension(c, req.socket.localPort, env);
+      saveConfig(c, env);
+      const kind = str((await readBody(req)).kind ?? 'chrome', 10) === 'edge' ? 'edge' : 'chrome';
+      const exe = findBrowserExe(kind, env);
+      if (exe) spawn(exe, [kind === 'edge' ? 'edge://extensions' : 'chrome://extensions'], { detached: true, stdio: 'ignore' }).unref();
+      if (process.platform === 'win32') spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref();
+      return sendJson(res, 200, { dir });
+    }
+    if (a === 'extension' && !b && method === 'GET') return sendJson(res, 200, { dir: extensionDir(env) });
+    if (a === 'browsers' && b && !c2 && method === 'DELETE') {
+      const c = cfg();
+      try { removeBrowser(c, b); } catch (e) { throw new HttpError(404, e.message); }
+      saveConfig(c, env);
+      return sendJson(res, 200, { browsers: await browserStatus(c, env) });
+    }
+    // acm driving a browser itself (the browser pane): tabs, screenshot, click / type / scroll
+    if (a === 'browsers' && b && ['tabs', 'shot', 'act'].includes(c2)) {
+      let br = allBrowsers(cfg(), env)[b];
+      if (!br) throw new HttpError(404, 'Không có trình duyệt này');
+      // a profile already linked to its extension goes through it (no prompt; no probe tab here)
+      const viaExt = br.real && br.profile ? await routeViaExtension(br, hub, { probe: false, env }).catch(() => null) : null;
+      const eb = viaExt ? allBrowsers(cfg(), env)[viaExt] : null;
+      if (eb) br = { ...eb, name: br.name };
+      let pt = browserPoint(br, env); // port, or { ws } for your everyday browser
+      const up = br.real || br.ext ? Boolean(pt) : Boolean(await debugEndpoint(br.port));
+      const off = () => new HttpError(409, br.ext ? `${br.name} chưa nối: mở trình duyệt / profile đó` : br.real ? `${br.name} chưa bật Remote debugging: bấm "Mở" rồi bật trong trang ${br.inspect}` : `${br.name} chưa mở`);
+      try {
+        // one profile of your everyday browser: only its tabs, new tabs open in it
+        const ctx = up && br.profile ? (await profileContext(br, () => listTabs(pt, { all: true }), env)).context : null;
+        const tabsOf = async () => (await listTabs(pt)).filter((t) => !ctx || t.context === ctx).map(({ ws, context, ...t }) => t);
+        if (c2 === 'tabs' && method === 'GET') return sendJson(res, 200, { running: up, real: Boolean(br.real), ext: Boolean(br.ext), tabs: up ? await tabsOf() : [] });
+        if (c2 === 'tabs' && method === 'POST') {
+          const body = await readBody(req);
+          if (!up) {
+            if (br.real || br.ext) throw off();
+            const r = await startBrowser(cfg(), b, env);
+            if (!r.browser) throw new HttpError(502, r.warning ?? 'Trình duyệt chưa sẵn sàng');
+          }
+          const url = str(body.url ?? '', 4000);
+          const tab = await newTab(pt, /^(https?:|about:blank$)/i.test(url) ? url : 'about:blank', { context: ctx });
+          browserLog.add(str(body.chat, 40), br.name, { a: 'newtab', url: cleanUrl(tab.url || url) });
+          return sendJson(res, 200, { tab });
+        }
+        if (!up) throw off();
+        if (c2 === 'shot' && method === 'GET') return sendJson(res, 200, await screenshot(pt, str(url.searchParams.get('tab'), 100)));
+        if (c2 === 'act' && method === 'POST') {
+          const body = await readBody(req);
+          const tab = str(body.tab, 100);
+          const chatId = str(body.chat, 40);
+          const pageOf = async () => {
+            const t = (await listTabs(pt).catch(() => [])).find((x) => x.id === tab);
+            return t ? { title: String(t.title ?? '').slice(0, 80) || undefined, url: cleanUrl(t.url) || undefined } : {};
+          };
+          if (body.action === 'close') {
+            const ok = await closeTab(pt, tab);
+            browserLog.add(chatId, br.name, { a: 'close' });
+            return sendJson(res, 200, { ok });
+          }
+          if (body.action === 'activate') {
+            const ok = await activateTab(pt, tab);
+            browserLog.add(chatId, br.name, { a: 'activate', ...(await pageOf()) });
+            return sendJson(res, 200, { ok });
+          }
+          const r = await browserAct(pt, tab, body);
+          if (chatId) {
+            const a = body.action;
+            const step = a === 'navigate' ? { a, url: cleanUrl(r.url) }
+              : a === 'type' ? { a, n: String(body.text ?? '').length }
+                : a === 'key' ? { a, key: str(body.key, 20), ...(Array.isArray(body.mods) && body.mods.length ? { mods: body.mods.filter((m) => typeof m === 'string').slice(0, 4) } : {}) }
+                  : a === 'click' ? { a, ...(Number(body.count) > 1 ? { count: 2 } : {}), ...(await pageOf()) }
+                    : a === 'scroll' ? { a, ...(await pageOf()) }
+                      : { a };
+            browserLog.add(chatId, br.name, step);
+          }
+          return sendJson(res, 200, r);
+        }
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        throw new HttpError(400, e.message);
+      }
+    }
+    if (a === 'browsers' && b && c2 === 'disconnect' && method === 'POST') {
+      // drop acm's link to your everyday browser; the next use connects (and asks you) again
+      const br = allBrowsers(cfg(), env)[b];
+      if (!br?.real) throw new HttpError(400, 'Chỉ dùng cho trình duyệt hằng ngày');
+      const pt = browserPoint(br, env);
+      if (pt) disconnectCdp(pt);
+      forgetContexts(br.parent ?? br.id);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (a === 'browsers' && b && c2 === 'test' && method === 'POST') {
+      // connect now (the browser asks you to allow) and count the tabs
+      const br = allBrowsers(cfg(), env)[b];
+      if (!br?.real) throw new HttpError(400, 'Chỉ dùng cho trình duyệt hằng ngày');
+      const pt = browserPoint(br, env);
+      if (!pt) throw new HttpError(409, `${br.name} chưa bật Remote debugging (trang ${br.inspect})`);
+      try { return sendJson(res, 200, { ok: true, tabs: (await listTabs(pt)).length }); } catch (e) { throw new HttpError(502, e.message); }
+    }
+    if (a === 'browsers' && b && c2 === 'open' && method === 'POST') {
+      try { return sendJson(res, 200, await startBrowser(cfg(), b, env)); } catch (e) { throw new HttpError(400, e.message); }
+    }
+    if (a === 'chrome' && method === 'POST') {
+      const c = cfg();
+      const r = await startChrome(c, env);
+      return sendJson(res, 200, r);
+    }
+    if (a === 'chrome' && method === 'GET') {
+      const info = await debugEndpoint(cfg().chrome?.port ?? 9222);
+      return sendJson(res, 200, { running: Boolean(info), browser: info?.Browser ?? null });
+    }
+
+    if (a === 'history') {
+      const c = cfg();
+      if (!existsSync(indexPath(c))) return sendJson(res, 200, { indexed: false, rows: [] });
+      const db = openHubIndex(c);
+      try {
+        const q = url.searchParams.get('q')?.trim();
+        const provider = url.searchParams.get('provider') || undefined;
+        const rows = q ? searchMessages(db, q, { provider, limit: 40, marks: ['\u0001', '\u0002'] }) : recentSessions(db, { provider, limit: 40 });
+        const titles = claudeAppTitles(env);
+        for (const r of rows) { const t = r.provider === 'claude' ? titles.get(r.id) : null; if (t) r.title = t.title; }
+        return sendJson(res, 200, { indexed: true, rows });
+      } finally {
+        db.close();
+      }
+    }
+
+    if (a === 'stats' && method === 'GET') {
+      const days = Number(url.searchParams.get('days')) || 30;
+      return sendJson(res, 200, usageStats(cfg(), { days: Math.min(365, Math.max(1, days)) }));
+    }
+    if (a === 'team-presets') {
+      // workflow templates for agent teams: built-in ones and yours (acm.json teamPresets)
+      const c = cfg();
+      if (!b && method === 'GET') return sendJson(res, 200, { presets: teamPresets(c) });
+      if (!b && method === 'POST') {
+        const body = await readBody(req);
+        let preset;
+        try { preset = saveTeamPreset(c, body.name, body.team); } catch (e) { throw new HttpError(400, e.message); }
+        saveConfig(c, env);
+        return sendJson(res, 200, { preset, presets: teamPresets(c) });
+      }
+      if (b && method === 'PUT') {
+        const body = await readBody(req);
+        let preset;
+        try { preset = updateTeamPreset(c, b, { name: body.name, team: body.team }); } catch (e) { throw new HttpError(400, e.message); }
+        saveConfig(c, env);
+        return sendJson(res, 200, { preset, presets: teamPresets(c) });
+      }
+      if (b && method === 'DELETE') {
+        try { deleteTeamPreset(c, b); } catch (e) { throw new HttpError(400, e.message); }
+        saveConfig(c, env);
+        return sendJson(res, 200, { presets: teamPresets(c) });
+      }
+    }
+    if (a === 'projects' && !b && method === 'GET') {
+      return sendJson(res, 200, listProjects(cfg(), { includeTemp: url.searchParams.get('temp') === '1', includeHidden: url.searchParams.get('hidden') === '1' }));
+    }
+    // the user's own tree of nhóm (cha › con › …) that project folders are filed under
+    if (a === 'projects' && b === 'folders') {
+      const id = c2 ? str(c2, 40) : null;
+      const bad = (fn) => { try { return fn(); } catch (e) { throw new HttpError(400, e.message); } };
+      if (!id && method === 'GET') return sendJson(res, 200, { folders: listFolders(cfg()) });
+      if (!id && method === 'POST') {
+        const body = await readBody(req);
+        return sendJson(res, 200, bad(() => createFolder(cfg(), { name: str(body.name, 200) ?? '', parent: body.parent ? str(body.parent, 40) : null })));
+      }
+      if (!id && method === 'PATCH') {
+        const body = await readBody(req);
+        if (!Array.isArray(body.order)) throw new HttpError(400, 'Thiếu thứ tự nhóm');
+        return sendJson(res, 200, { order: setFolderOrder(cfg(), body.order.slice(0, 1000).map((x) => str(x, 40))) });
+      }
+      if (id && method === 'PATCH') {
+        const body = await readBody(req);
+        const patch = {};
+        if ('name' in body) patch.name = str(body.name, 200) ?? '';
+        if ('parent' in body) patch.parent = body.parent ? str(body.parent, 40) : null;
+        return sendJson(res, 200, bad(() => updateFolder(cfg(), id, patch)));
+      }
+      if (id && method === 'DELETE') return sendJson(res, 200, bad(() => deleteFolder(cfg(), id)));
+    }
+    if (a === 'projects' && !b && method === 'PATCH') {
+      const body = await readBody(req);
+      if ('hidden' in body && (body.cwd || body.session)) {
+        const c = cfg();
+        let removed = 0;
+        // hiding a group can also delete its acm chats (moved to the trash, restorable)
+        if (body.cwd && body.hidden && body.deleteChats) {
+          const key = normCwd(str(body.cwd, 1000));
+          for (const ch of listChats(c).filter((x) => normCwd(x.cwd) === key)) {
+            if (running.has(ch.id)) continue;
+            deleteChat(c, ch.id);
+            removed++;
+          }
+        }
+        return sendJson(res, 200, { hidden: setHidden(c, { cwd: body.cwd ? str(body.cwd, 1000) : null, session: body.session ? str(body.session, 100) : null, hidden: !!body.hidden }), removed });
+      }
+      if (Array.isArray(body.order)) return sendJson(res, 200, { order: setProjectOrder(cfg(), body.order.slice(0, 2000).map((x) => str(x, 1000))) });
+      const cwd = str(body.cwd, 1000);
+      if (!cwd) throw new HttpError(400, 'Thiếu thư mục');
+      if ('folder' in body) {
+        try { return sendJson(res, 200, { folder: setProjectFolder(cfg(), cwd, body.folder ? str(body.folder, 40) : null) }); } catch (e) { throw new HttpError(400, e.message); }
+      }
+      if (body.accounts && typeof body.accounts === 'object') {
+        const use = Array.isArray(body.accounts.use) ? body.accounts.use.map((n) => str(n, 100)) : [];
+        return sendJson(res, 200, { accounts: setProjectAccounts(cfg(), cwd, { use, only: !!body.accounts.only }) });
+      }
+      return sendJson(res, 200, { name: setProjectName(cfg(), cwd, body.name ?? '') });
+    }
+    if (a === 'projects' && !b && method === 'POST') {
+      const body = await readBody(req);
+      return sendJson(res, 200, addProject(cfg(), str(body.cwd, 1000), body.name ?? ''));
+    }
+    if (a === 'transfer') {
+      if (!b && method === 'GET') return sendJson(res, 200, transfer);
+      if (b === 'pick' && method === 'POST') {
+        const body = await readBody(req);
+        return sendJson(res, 200, { path: await pickPackFile({ save: Boolean(body.save), name: str(body.name ?? '', 200) ?? '' }) });
+      }
+      if (b === 'export' && method === 'POST') {
+        const body = await readBody(req);
+        const path = str(body.path, 1000);
+        if (!path || !isAbsolute(path)) throw new HttpError(400, 'Cần đường dẫn đầy đủ của file sẽ lưu');
+        const c = cfg();
+        startTransfer('export', path, (onProgress) => exportPack(c, path, { native: Boolean(body.native), overwrite: Boolean(body.overwrite), onProgress }));
+        return sendJson(res, 202, transfer);
+      }
+      if (b === 'inspect' && method === 'POST') {
+        const body = await readBody(req);
+        const path = str(body.path, 1000);
+        if (!path || !isAbsolute(path)) throw new HttpError(400, 'Cần đường dẫn đầy đủ của file');
+        const man = await inspectPack(path).catch((e) => { throw new HttpError(400, e.message); });
+        const c = cfg();
+        const profiles = (man.profiles ?? []).map((p) => {
+          if (c.profiles[p.name]) return { name: p.name, provider: p.provider, action: 'same' };
+          const base = p.base ? Object.entries(c.profiles).find(([, x]) => x.provider === p.provider && x.base) : null;
+          return base ? { name: p.name, provider: p.provider, action: 'map', to: base[0] } : { name: p.name, provider: p.provider, action: 'create' };
+        });
+        const { claudeDirs, roots, ...rest } = man;
+        return sendJson(res, 200, { ...rest, profiles, map: suggestMap(man) });
+      }
+      if (b === 'import' && method === 'POST') {
+        const body = await readBody(req);
+        const path = str(body.path, 1000);
+        if (!path || !isAbsolute(path)) throw new HttpError(400, 'Cần đường dẫn đầy đủ của file');
+        const map = (Array.isArray(body.map) ? body.map : []).slice(0, 200).map((m) => ({ from: str(m?.from, 1000) ?? '', to: str(m?.to, 1000) ?? '' }));
+        const c = cfg();
+        startTransfer('import', path, (onProgress) => importPack(c, path, { map, native: body.native !== false, env, onProgress }));
+        return sendJson(res, 202, transfer);
+      }
+    }
+    if (a === 'pick-folder' && method === 'POST') {
+      const body = await readBody(req);
+      return sendJson(res, 200, { path: await pickFolder(str(body.start ?? '', 1000)) });
+    }
+    if (a === 'projects' && b === 'items' && method === 'GET') {
+      const cwd = url.searchParams.get('cwd');
+      if (!cwd) throw new HttpError(400, 'Thiếu thư mục');
+      const lim = Number.parseInt(url.searchParams.get('limit') ?? '', 10);
+      const r = projectItems(cfg(), cwd, { includeHidden: url.searchParams.get('hidden') === '1', ...(lim > 0 ? { limit: Math.min(lim, 300) } : {}) });
+      for (const it of r.items) if (it.type === 'chat') { it.running = running.has(it.id); it.external = externalOf(it.id); }
+      return sendJson(res, 200, r);
+    }
+    if (a === 'index' && b === 'status' && method === 'GET') {
+      // cheap: the page polls this every few seconds to follow history live
+      return sendJson(res, 200, { version: indexing.version, running: indexing.running, lastAt: indexing.lastAt, chats: chatsVersion(),
+        // which chats run now (here or outside acm): the page refreshes its lists when this changes
+        live: [...[...running.keys()].map((id) => `r:${id}`), ...activeNativeChats().filter((id) => externalOf(id)).map((id) => `x:${id}`)].sort().join(',') });
+    }
+    if (a === 'index' && method === 'POST') {
+      const body = await readBody(req);
+      if (body.wait) await runIndex(); else runIndex();
+      return sendJson(res, 200, { ...indexing });
+    }
+
+    if (a === 'import' && method === 'POST') {
+      const body = await readBody(req);
+      const id = str(body.id, 80);
+      if (!id) throw new HttpError(400, 'Thiếu id phiên');
+      const existing = chatForSession(cfg(), id);
+      if (existing) return sendJson(res, 200, { chat: chatView(cfg(), existing), messages: 0, existing: true });
+      // a Codex copy of a Claude session: open the original (full history, resumes natively)
+      const r = await importSession(cfg(), originalOf(cfg(), id) ?? id);
+      return sendJson(res, 200, { chat: chatView(cfg(), r.chat), messages: r.messages });
+    }
+
+    if (a === 'chats' && !b) {
+      const c = cfg();
+      if (method === 'GET') return sendJson(res, 200, listChats(c).map((x) => ({ id: x.id, title: x.title, cwd: x.cwd, current: x.current, updatedAt: x.updatedAt, running: running.has(x.id), external: externalOf(x.id) })));
+      if (method === 'POST') {
+        const body = await readBody(req);
+        const cwd = resolve(str(body.cwd, 1000) || process.cwd());
+        if (!existsSync(cwd)) throw new HttpError(400, `Thư mục không tồn tại: ${cwd}`);
+        const chat = createChat(c, { cwd, profile: null });
+        return sendJson(res, 200, chatView(c, chat));
+      }
+    }
+
+    if (a === 'trash' && !b && method === 'GET') return sendJson(res, 200, listTrash(cfg()));
+    if (a === 'trash' && b === 'restore' && method === 'POST') {
+      const body = await readBody(req);
+      const chat = restoreChat(cfg(), str(body.key, 80));
+      return sendJson(res, 200, { chat: chatView(cfg(), chat) });
+    }
+    if (a === 'chats' && b) {
+      const c = cfg();
+      const chat = loadChat(c, b);
+      if (!c2 && method === 'GET') {
+        if (!running.has(chat.id)) await syncChatFromNative(c, chat).catch(() => 0); // latest native messages
+        return sendJson(res, 200, { chat: chatView(c, chat), transcript: readChatTranscript(c, chat.id) });
+      }
+      if (!c2 && method === 'PATCH') {
+        const body = await readBody(req);
+        if ('title' in body) chat.title = nullable(str(body.title, 120));
+        if ('profile' in body) {
+          if (body.profile && !c.profiles[body.profile]) throw new HttpError(400, `Không có tài khoản ${body.profile}`);
+          chat.pinned = Boolean(body.profile);
+          if (body.profile) chat.current = body.profile;
+        }
+        if ('permission' in body) {
+          if (PERMISSION_MODES[body.permission]) chat.overrides.permission = body.permission; else delete chat.overrides.permission;
+        }
+        if ('browser' in body) {
+          if (body.browser && allBrowsers(c, env)[body.browser]) chat.browser = body.browser; else delete chat.browser;
+        }
+        if (Array.isArray(body.allowRules)) chat.allowRules = body.allowRules.map((r) => str(r, 200)).filter(Boolean).slice(0, 100);
+        if (body.team && typeof body.team === 'object') {
+          if ('mode' in body.team && !['inherit', ...TEAM_MODES].includes(body.team.mode)) throw new HttpError(400, 'Chế độ nhóm không hợp lệ');
+          if ('preset' in body.team) {
+            // a chat picks a team by name; its setup lives in settings. null: settings' default team
+            const id = body.team.preset || null;
+            if (id && !teamPresets(c).some((p) => p.id === id)) throw new HttpError(400, 'Không có nhóm này');
+            chat.team = { mode: body.team.mode ?? 'inherit', ...(id ? { preset: id } : {}) };
+          } else {
+            // saved without what is worked out from settings (effective, enabled): those follow settings
+            const { effective, enabled, custom, preset, ...t } = normalizeTeam({ ...normalizeTeam(chat.team, c), ...body.team }, c);
+            chat.team = preset ? { mode: t.mode, preset } : t;
+          }
+        }
+        if (body.overrides && typeof body.overrides === 'object') {
+          for (const [prov, o] of Object.entries(body.overrides)) {
+            if (!PROVIDERS[prov] || !o || typeof o !== 'object') continue;
+            const cur = (chat.overrides.byProvider[prov] ??= {});
+            if ('model' in o) { const m = nullable(str(o.model, 100)); if (m) cur.model = m; else delete cur.model; }
+            if ('effort' in o) { if (nullable(o.effort)) cur.effort = normalizeEffort(prov, String(o.effort)); else delete cur.effort; }
+          }
+        }
+        saveChat(c, chat);
+        return sendJson(res, 200, { chat: chatView(c, chat) });
+      }
+      if (!c2 && method === 'DELETE') {
+        if (running.has(chat.id)) throw new HttpError(409, 'Chat đang chạy, dừng nó trước');
+        return sendJson(res, 200, deleteChat(c, chat.id));
+      }
+      if (c2 === 'approval' && method === 'POST') {
+        const body = await readBody(req);
+        const a = approvals.get(str(body.id, 40));
+        if (!a || a.chatId !== chat.id) throw new HttpError(404, 'Yêu cầu duyệt này đã hết hạn');
+        if (body.allow && body.always && a.rule) {
+          const fresh = loadChat(c, chat.id);
+          fresh.allowRules = [...new Set([...(fresh.allowRules ?? []), a.rule])].slice(0, 100);
+          saveChat(c, fresh);
+        }
+        a.finish(body.allow ? { allow: true, always: Boolean(body.always), byUser: true } : { allow: false, byUser: true, message: str(body.message ?? '', 500) || 'Người dùng đã từ chối thao tác này.' });
+        return sendJson(res, 200, { ok: true });
+      }
+      if (c2 === 'fs' && method === 'GET') {
+        const d = describe(chat.cwd, url.searchParams.get('path') ?? '');
+        return sendJson(res, 200, { ...d, root: chat.cwd, url: d.dir ? null : fileUrl(chat.id, d.rel) });
+      }
+      if (c2 === 'sheet' && method === 'GET') {
+        const { abs } = resolveInside(chat.cwd, url.searchParams.get('path') ?? '');
+        if (statSync(abs).size > 40 * 1024 * 1024) throw new HttpError(413, 'File Excel quá lớn để xem trước (trên 40 MB)');
+        try { return sendJson(res, 200, { sheets: readXlsx(readFileSync(abs)) }); } catch (e) { throw new HttpError(422, `Không đọc được file Excel: ${e.message}`); }
+      }
+      if (c2 === 'file' && method === 'PUT') {
+        // the viewer's editor (and "Add instructions"): text files inside the project only
+        if (running.has(chat.id)) throw new HttpError(409, 'Agent đang chạy trong chat này, đợi xong rồi sửa');
+        const body = await readBody(req);
+        return sendJson(res, 200, saveText(chat.cwd, str(body.path, 1000) ?? '', body.text, { mtime: body.mtime ?? null, create: Boolean(body.create) }));
+      }
+      if (c2 === 'env' && method === 'GET') {
+        // the "Environment" box: instruction files, Claude memory, files the agents wrote
+        const has = (p) => { try { return existsSync(join(chat.cwd, p)); } catch { return false; } };
+        const instructions = ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md'].map((name) => ({ name, exists: has(name) })).filter((x, i) => x.exists || i < 2);
+        const memDir = join(c.hub, 'claude', 'projects', String(chat.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-'), 'memory');
+        let memory = [];
+        try { memory = readdirSync(memDir).filter((f) => f.endsWith('.md')); } catch { /* none */ }
+        const seen = new Map();
+        for (const e of readChatTranscript(c, chat.id)) {
+          for (const f of e.flow ?? []) {
+            if (f.k !== 'tool' || !f.detail || !/^(Write|Edit|MultiEdit|NotebookEdit|edit)$/.test(f.name)) continue;
+            for (const p of (f.name === 'edit' ? f.detail.split(', ') : [f.detail])) {
+              if (!p || p.endsWith('…')) continue;
+              seen.delete(p);
+              seen.set(p, { path: p, tool: f.name, at: e.ts });
+            }
+          }
+        }
+        return sendJson(res, 200, { instructions, memory: { count: memory.length, dir: memDir }, outputs: [...seen.values()].reverse().slice(0, 100) });
+      }
+      if (c2 === 'memory' && method === 'GET') {
+        const memDir = join(c.hub, 'claude', 'projects', String(chat.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-'), 'memory');
+        let files = [];
+        try {
+          const names = readdirSync(memDir).filter((f) => f.endsWith('.md'));
+          names.sort((a, b) => (a === 'MEMORY.md' ? -1 : b === 'MEMORY.md' ? 1 : a.localeCompare(b)));
+          files = names.slice(0, 100).map((name) => ({ name, text: readFileSync(join(memDir, name), 'utf8').slice(0, 20_000) }));
+        } catch { /* none */ }
+        return sendJson(res, 200, { files });
+      }
+      if (c2 === 'office' && method === 'GET') {
+        const { abs, rel } = resolveInside(chat.cwd, url.searchParams.get('path') ?? '');
+        if (statSync(abs).size > 80 * 1024 * 1024) throw new HttpError(413, 'File quá lớn để xem trước (trên 80 MB)');
+        const imgUrl = (part) => `${fileUrl(chat.id, rel)}?part=${encodeURIComponent(part)}`;
+        try {
+          const buf = readFileSync(abs);
+          return sendJson(res, 200, /\.pptx$/i.test(abs) ? readPptx(buf, { imgUrl }) : readDocx(buf, { imgUrl }));
+        } catch (e) { throw new HttpError(422, `Không đọc được file: ${e.message}`); }
+      }
+      if (c2 === 'open' && method === 'POST') {
+        const body = await readBody(req);
+        const { abs } = resolveInside(chat.cwd, body.path);
+        // Open with the default app (documents and media only, never programs), or show it in Explorer.
+        const isDir = statSync(abs).isDirectory();
+        if (!body.reveal && !isDir && !/\.(docx?|xlsx?|xlsm|pptx?|pdf|odt|ods|odp|rtf|csv|txt|md|png|jpe?g|gif|webp|bmp|svg|mp4|webm|mov|mkv|avi|mp3|wav|m4a|flac|html?)$/i.test(abs)) {
+          throw new HttpError(400, 'Chỉ mở được tài liệu, ảnh và video bằng ứng dụng ngoài');
+        }
+        const args = body.reveal && !isDir ? [`/select,${abs}`] : [abs];
+        spawn('explorer.exe', args, { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+        return sendJson(res, 200, { ok: true });
+      }
+      if (c2 === 'schedules') {
+        // scheduled messages of this chat: POST adds, PATCH <id> changes or switches, DELETE <id> removes
+        const fresh = loadChat(c, chat.id);
+        const list = Array.isArray(fresh.schedules) ? fresh.schedules : [];
+        const body = method === 'POST' || method === 'PATCH' ? await readBody(req) : {};
+        try {
+          if (method === 'POST' && !parts[3]) {
+            if (list.length >= MAX_SCHEDULES) throw new Error(`Tối đa ${MAX_SCHEDULES} lịch mỗi chat`);
+            list.push(normalizeSchedule(body));
+          } else if (method === 'PATCH' && parts[3]) {
+            const i = list.findIndex((s) => s.id === parts[3]);
+            if (i < 0) throw new HttpError(404, 'Không còn lịch này');
+            list[i] = normalizeSchedule({ ...list[i], ...body }, list[i]);
+          } else if (method === 'DELETE' && parts[3]) {
+            const i = list.findIndex((s) => s.id === parts[3]);
+            if (i < 0) throw new HttpError(404, 'Không còn lịch này');
+            list.splice(i, 1);
+          } else throw new HttpError(405, 'Method không hỗ trợ');
+        } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, e.message); }
+        fresh.schedules = list;
+        saveChat(c, fresh);
+        scheduleCount = null; // recount for the idle check
+        return sendJson(res, 200, { chat: chatView(c, fresh) });
+      }
+      if (c2 === 'complete' && method === 'GET') {
+        // suggestions for the message box: "@" project files, "/" skills
+        const q = str(url.searchParams.get('q') ?? '', 200);
+        if (url.searchParams.get('kind') === 'skill') {
+          if (!skillCache || Date.now() - skillCache.at > 60_000) {
+            const items = scanLibrary(c, env).skills.map((s) => ({ name: s.name, description: String(s.description ?? '').slice(0, 200) }));
+            skillCache = { at: Date.now(), items };
+          }
+          return sendJson(res, 200, { items: suggest(skillCache.items, q, (s) => s.name, 20) });
+        }
+        if (!chat.cwd || !existsSync(chat.cwd)) return sendJson(res, 200, { items: [] });
+        return sendJson(res, 200, { items: suggest(projectFiles(chat.cwd), q).map((path) => ({ path })) });
+      }
+      if (c2 === 'attachments' && method === 'POST') {
+        const bytes = await readRaw(req, MAX_ATTACHMENT);
+        let name = 'tep';
+        try { name = decodeURIComponent(String(req.headers['x-file-name'] ?? 'tep')); } catch { /* keep default */ }
+        try { return sendJson(res, 200, saveAttachment(c, chat.id, name, bytes)); } catch (e) { throw new HttpError(400, e.message); }
+      }
+      if (c2 === 'checkpoints' && parts[3]) {
+        const cp = (chat.checkpoints ?? []).find((x) => x.id === parts[3]);
+        if (!cp) throw new HttpError(404, 'Không còn mốc này');
+        if (parts[4] === 'diff' && method === 'GET') {
+          const path = url.searchParams.get('path');
+          if (!path) return sendJson(res, 200, { files: await cpChanges(c, chat.cwd, cp.pre, cp.post) });
+          return sendJson(res, 200, await cpDiff(c, chat.cwd, cp.pre, cp.post, path));
+        }
+        if (parts[4] === 'undo' && method === 'POST') {
+          if (running.has(chat.id)) throw new HttpError(409, 'Agent đang chạy trong chat này, đợi xong rồi hoàn tác');
+          const r = await cpUndo(c, chat.cwd, cp.pre, cp.post);
+          const fresh = loadChat(c, chat.id);
+          const mine = (fresh.checkpoints ?? []).find((x) => x.id === cp.id);
+          if (mine) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts };
+          saveChat(c, fresh);
+          return sendJson(res, 200, { ...r, chat: chatView(c, fresh) });
+        }
+      }
+      if (c2 === 'resume' && method === 'POST') {
+        if (running.has(chat.id)) throw new HttpError(409, 'Chat này đang chạy một lượt khác');
+        if (!chat.interrupted?.text) throw new HttpError(404, 'Không có lượt bị ngắt để tiếp tục');
+        resumeInterrupted(chat.id, String(req.headers.host), req.socket.localPort);
+        return sendJson(res, 200, { ok: true });
+      }
+      if (c2 === 'abort' && method === 'POST') {
+        running.get(chat.id)?.abort();
+        return sendJson(res, 200, { ok: true });
+      }
+      if (c2 === 'send' && method === 'POST') return streamTurn(req, res, c, chat);
+      // Sent while a turn runs: wait in the queue, go out as the next turn when this one ends.
+      if (c2 === 'queue' && method === 'POST') {
+        const body = await readBody(req);
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        const ids = Array.isArray(body.attachments) ? body.attachments.filter((x) => typeof x === 'string').slice(0, 20) : [];
+        try { resolveAttachments(c, chat.id, ids); } catch (e) { throw new HttpError(400, e.message); }
+        if (!text && !ids.length) throw new HttpError(400, 'Tin nhắn trống');
+        const q = readQueue(c, chat.id);
+        if (q.length >= QUEUE_MAX) throw new HttpError(429, `Hàng chờ đã đủ ${QUEUE_MAX} tin, đợi lượt này xong`);
+        if (q.reduce((n, x) => n + x.text.length, 0) + text.length > 190_000) throw new HttpError(413, 'Hàng chờ quá dài');
+        const item = { id: randomBytes(4).toString('hex'), text: text || 'Xem các tệp đính kèm.', at: new Date().toISOString(), ...(ids.length ? { attachments: ids } : {}) };
+        writeQueue(c, chat.id, [...q, item]);
+        // Claude is working: hand it over now (its current step is interrupted, it reads this next). It stays in
+        // the queue, marked, until Claude takes it in; if it never does, it goes out next turn.
+        const t = turns.get(chat.id);
+        if (!ids.length && t?.inject?.fn) {
+          try {
+            if (t.inject.fn(item.text, item.id)) {
+              item.inject = true;
+              writeQueue(c, chat.id, readQueue(c, chat.id).map((x) => (x.id === item.id ? item : x)));
+            }
+          } catch { /* stays queued */ }
+        }
+        queueChanged(chat.id);
+        // the turn ended meanwhile: send it now
+        const started = !running.has(chat.id) && flushQueue(chat.id, String(req.headers.host), req.socket.localPort);
+        return sendJson(res, 200, { item, started, queued: readQueue(c, chat.id) });
+      }
+      if (c2 === 'queue' && method === 'DELETE') {
+        const id = str(url.searchParams.get('id'), 40);
+        writeQueue(c, chat.id, id === 'all' ? [] : readQueue(c, chat.id).filter((x) => x.id !== id));
+        queueChanged(chat.id);
+        return sendJson(res, 200, { queued: readQueue(c, chat.id) });
+      }
+      // left in the queue (you stopped the turn, or acm restarted): send it now
+      if (c2 === 'queue-send' && method === 'POST') {
+        if (running.has(chat.id)) {
+          // ?stop=1: stop the running turn and send the queue as soon as it has ended
+          if (url.searchParams.get('stop') !== '1') throw new HttpError(409, 'Chat đang chạy: hàng chờ sẽ tự gửi khi lượt này xong');
+          if (!readQueue(c, chat.id).length) throw new HttpError(404, 'Hàng chờ trống');
+          sendAfterStop.add(chat.id);
+          running.get(chat.id).abort();
+          return sendJson(res, 200, { ok: true, stopping: true });
+        }
+        if (!flushQueue(chat.id, String(req.headers.host), req.socket.localPort)) throw new HttpError(404, 'Hàng chờ trống');
+        return sendJson(res, 200, { ok: true });
+      }
+      if (c2 === 'stream' && method === 'GET') return attachTurn(chat.id, res);
+    }
+
+    throw new HttpError(404, 'Không có API này');
+  }
+
+  /*
+   * Recovery: while a turn runs its request is kept on the chat (pendingTurn). If acm stops
+   * mid-turn (crash, restart, the computer shutting down), the next start turns it into
+   * chat.interrupted and resumes it once by itself; the chat also offers "Tiếp tục" for it.
+   */
+  function resumeInterrupted(chatId, host, localPort) {
+    const c = cfg();
+    let chat;
+    try { chat = loadChat(c, chatId); } catch { return false; }
+    const it = chat.interrupted;
+    if (!it?.text || running.has(chatId)) return false;
+    const when = new Date(it.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+    const text = `[acm] Lượt trước (gửi lúc ${when}) bị ngắt giữa chừng vì acm đã tắt. Yêu cầu của lượt đó:\n\n${String(it.text).slice(0, 190_000)}\n\nHãy kiểm tra những gì đã làm xong (file đã sửa, lệnh đã chạy) rồi làm tiếp phần còn lại, đừng làm lại từ đầu.`;
+    let files = it.attachments;
+    try { resolveAttachments(c, chatId, files); } catch { files = undefined; } // attachments gone: go on without them
+    const req = { acmBody: { text, attachments: files }, acmResume: { text: it.text, auto: it.auto ?? 0 }, headers: { host }, socket: { localPort } };
+    streamTurn(req, null, c, chat).catch(() => {});
+    return true;
+  }
+
+  /** Tell the pages following this chat's turn that its queue changed. */
+  function queueChanged(chatId) {
+    const t = turns.get(chatId);
+    if (!t) return;
+    let queued = [];
+    try { queued = readQueue(cfg(), chatId); } catch { /* chat gone */ }
+    t.emit?.({ type: 'queue', queued });
+  }
+
+  /** Send everything waiting in a chat's queue as one turn (your messages, in order). */
+  function flushQueue(chatId, host, localPort) {
+    if (running.has(chatId)) return false;
+    const c = cfg();
+    let chat;
+    let items;
+    try { chat = loadChat(c, chatId); items = readQueue(c, chatId); } catch { return false; }
+    if (!items.length) return false;
+    let files = items.flatMap((x) => x.attachments ?? []).slice(0, 20);
+    try { resolveAttachments(c, chatId, files); } catch { files = []; } // attachments gone: send the text
+    writeQueue(c, chatId, []);
+    const text = items.map((x) => x.text).join('\n\n');
+    const req = { acmBody: { text, attachments: files }, headers: { host }, socket: { localPort } };
+    streamTurn(req, null, c, chat).catch(() => { writeQueue(c, chatId, items); }); // not started: keep them
+    return true;
+  }
+
+  let skillCache = null; // skills for "/" suggestions, refreshed each minute
+
+  async function streamTurn(req, res, c, chat) {
+    const body = req.acmBody ?? await readBody(req);
+    let text = typeof body.text === 'string' ? body.text.trim() : '';
+    let attachments = [];
+    try { attachments = resolveAttachments(c, chat.id, body.attachments); } catch (e) { throw new HttpError(400, e.message); }
+    if (!text && !attachments.length) throw new HttpError(400, 'Tin nhắn trống');
+    if (!text) text = 'Xem các tệp đính kèm.';
+    if (text.length > 200_000) throw new HttpError(413, 'Tin nhắn quá dài');
+    if (running.has(chat.id)) throw new HttpError(409, 'Chat này đang chạy một lượt khác');
+    const shownFiles = attachments.map(({ id, name, mime, size, image }) => ({ id, name, mime, size, image }));
+
+    browserLog.flush(chat.id); // your browser steps so far go before this message
+    const controller = new AbortController();
+    running.set(chat.id, controller);
+    const inject = { fn: null }; // set by the Claude runner while it takes messages mid-turn
+    const turn = { inject, events: [{ type: 'user', text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], subs: new Set(), startedAt: Date.now() };
+    turns.set(chat.id, turn);
+    const emit = (ev) => {
+      if (turn.events.length < TURN_EVENTS_MAX || ev.type === 'done') turn.events.push(ev);
+      const line = `${JSON.stringify(ev)}\n`;
+      for (const r of turn.subs) if (!r.writableEnded) r.write(line);
+    };
+    turn.emit = emit;
+    // kept until the turn ends, so a turn cut off by acm stopping can be resumed on the next start
+    chat.pendingTurn = {
+      text: req.acmResume?.text ?? text, at: Date.now(), auto: req.acmResume ? (req.acmResume.auto ?? 0) + 1 : 0,
+      ...(Array.isArray(body.attachments) && body.attachments.length ? { attachments: body.attachments.slice(0, 20) } : {}),
+    };
+    delete chat.interrupted;
+    try { saveChat(c, chat); } catch { /* recovery only */ }
+    if (req.acmResume) emit({ type: 'warn', text: 'ACVX tự tiếp tục lượt bị ngắt lần trước (ACVX đã tắt giữa chừng).' });
+    if (res) attachTurn(chat.id, res); // the page that sent it follows like any other (closing it does not abort)
+
+    const ui = {
+      status: (t) => emit({ type: 'status', text: t }),
+      warn: (t) => emit({ type: 'warn', text: t }),
+      event: (ev) => {
+        emit(ev);
+        if (ev?.type === 'inject') {
+          // Claude took it in: it is part of this turn now, not waiting any more
+          try { writeQueue(c, chat.id, readQueue(c, chat.id).filter((x) => x.id !== ev.id)); } catch { /* chat gone */ }
+          queueChanged(chat.id);
+        }
+      },
+    };
+    let approveToken = approveTokens.get(chat.id);
+    if (!approveToken) { approveToken = randomBytes(24).toString('hex'); approveTokens.set(chat.id, approveToken); }
+    const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null };
+    turnsByToken.set(approveToken, { chatId: chat.id, emit, approval });
+    let relayToken = null;
+    // Checkpoint: the folder before the turn, so its changes can be shown and undone afterwards.
+    let pre = null;
+    const recordCheckpoint = async (ok) => {
+      if (!pre) return;
+      try {
+        const post = await cpSnapshot(c, chat.cwd, `acm: sau lượt ở chat ${chat.id}`);
+        const files = await cpChanges(c, chat.cwd, pre, post);
+        if (!files.length) return;
+        const fresh = loadChat(c, chat.id);
+        const cp = {
+          id: randomBytes(4).toString('hex'), at: new Date().toISOString(), pre, post, ok: Boolean(ok),
+          idx: readChatTranscript(c, chat.id).length - 1,
+          files: files.length, add: files.reduce((n, f) => n + f.add, 0), del: files.reduce((n, f) => n + f.del, 0),
+          list: files.slice(0, 200),
+        };
+        fresh.checkpoints = [...(fresh.checkpoints ?? []), cp].slice(-50);
+        saveChat(c, fresh);
+        emit({ type: 'checkpoint', checkpoint: cp });
+      } catch (e) {
+        emit({ type: 'note', text: `Không ghi được thay đổi của lượt này: ${e.message}` });
+      }
+    };
+    try {
+      if (c.checkpoints?.enabled !== false && chat.overrides?.permission !== 'plan' && snapshotAllowed(chat.cwd)) {
+        pre = await cpSnapshot(c, chat.cwd, `acm: trước lượt ở chat ${chat.id}`).catch((e) => {
+          emit({ type: 'note', text: `Không chụp được trạng thái thư mục (sẽ không hoàn tác được lượt này): ${e.message}` });
+          return null;
+        });
+      }
+      // The chat's browser: open it if needed and give the agent its tools for this turn.
+      let browser = null;
+      let bid = chat.browser;
+      let b = bid ? allBrowsers(c, env)[bid] : null;
+      if (b?.real && b.profile) {
+        // that profile has acm's extension: go through it (no "Allow" prompt on every connection)
+        try {
+          const viaExt = await routeViaExtension(b, hub, { probeBase: `http://${req.headers.host}/ext-probe`, env });
+          const eb = viaExt ? allBrowsers(cfg(), env)[viaExt] : null;
+          if (eb) { ui.status(`${b.name}: điều khiển qua extension ACVX`); bid = viaExt; b = { ...eb, name: b.name, profileName: b.profileName }; }
+        } catch { /* keep Remote debugging */ }
+      }
+      if (b) {
+        try {
+          const r = await startBrowser(cfg(), bid, env);
+          const pt = browserPoint(b, env);
+          if (b.real && !pt) throw new Error(`chưa bật Remote debugging (trang ${b.inspect} vừa được mở để bạn bật)`);
+          if (r.warning) ui.warn(r.warning); else if (!r.already) ui.status(`Đã mở ${b.name}`);
+          let workTab = null;
+          let agentPoint = pt;
+          if (b.ext && !pt) throw new Error('profile có extension ACVX chưa nối (mở trình duyệt đó)');
+          if (b.real || b.ext) {
+            // acm's one allowed connection carries the agent too: the browser asks you once
+            await listTabs(pt); // connects now (first time: the browser asks you to allow)
+            // the chat's own tab, kept by its id across turns (its address changes as the agent works)
+            const listT = () => listTabs(pt, { all: true });
+            const found = b.profile ? await profileContext(b, listT, env) : { context: null };
+            const all = await listT();
+            const saved = chat.browserTab?.browser === bid ? all.find((t) => t.id === chat.browserTab.id) : null;
+            let tab = saved;
+            if (!tab && found.tab) tab = all.find((t) => t.id === found.tab); // the "New tab" acm just opened in that profile
+            if (!tab) { const n = await newTab(pt, 'about:blank', { context: found.context }); tab = { id: n.id, url: 'about:blank', title: '' }; }
+            const fresh = loadChat(c, chat.id);
+            fresh.browserTab = { browser: bid, id: tab.id };
+            saveChat(c, fresh);
+            chat.browserTab = fresh.browserTab;
+            workTab = { url: tab.url || 'about:blank', title: tab.title || '' };
+            relayToken = relay.open(pt, { workTab: b.ext ? { tabId: Number(tab.id), url: tab.url || 'about:blank', title: tab.title || '' } : null });
+            agentPoint = { ws: `ws://127.0.0.1:${req.socket.localPort}/cdp/${relayToken}` };
+          } else if (typeof pt === 'number') {
+            // an acm profile: through the relay too, so its pages show what the agent does
+            const v = await debugEndpoint(pt);
+            if (v?.webSocketDebuggerUrl && /^ws:\/\/(127\.0\.0\.1|localhost):\d+\/devtools\/browser\/[\w-]+$/.test(v.webSocketDebuggerUrl)) {
+              relayToken = relay.open({ ws: v.webSocketDebuggerUrl });
+              agentPoint = { ws: `ws://127.0.0.1:${req.socket.localPort}/cdp/${relayToken}` };
+            }
+          }
+          browser = { id: chat.browser, name: b.name, port: b.port ?? null, real: Boolean(b.real || b.ext), profileName: b.profileName ?? null, workTab, mcpName: BROWSER_MCP_NAME, mcp: browserMcp(agentPoint) };
+        } catch (e) {
+          ui.warn(`Không mở được ${b.name}: ${e.message}. Lượt này chạy không có trình duyệt.`);
+        }
+      }
+      // answers picked on a question card: saved with your message (strings only, bounded)
+      const answers = Array.isArray(body.answers) ? body.answers.slice(0, 6).map((a) => (a && typeof a === 'object' ? {
+        picks: (Array.isArray(a.picks) ? a.picks : []).filter((p) => typeof p === 'string').slice(0, 12).map((p) => p.slice(0, 300)),
+        ...(typeof a.other === 'string' && a.other.trim() ? { other: a.other.trim().slice(0, 2000) } : {}),
+      } : null)) : null;
+      const opts = { ui, signal: controller.signal, env, approval, browser, answers, attachments, inject, ...(runTurn ? { runTurn } : {}) };
+      // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
+      const how = turnTeamMode(c, chat, text);
+      let result;
+      if (how.mode === 'solo') result = await sendMessage(c, chat, how.text, opts);
+      else {
+        result = await runTeam(c, chat, attachments.length ? `${how.text}\n\n${attachmentNote(attachments)}` : how.text, { ...opts, auto: how.mode === 'auto' });
+        // auto: the planner found it small, so one agent does it like a normal turn
+        if (result?.simple && !controller.signal.aborted) {
+          ui.status('Việc nhỏ: một agent làm');
+          result = await sendMessage(c, chat, how.text, opts);
+        }
+      }
+      await recordCheckpoint(result?.ok);
+      emit({ type: 'done', result });
+    } catch (error) {
+      await recordCheckpoint(false);
+      emit({ type: 'done', result: { ok: false, error: { kind: 'error', message: error.message } } });
+    } finally {
+      turnsByToken.delete(approveToken);
+      if (relayToken) relay.revoke(relayToken);
+      for (const a of [...approvals.values()]) if (a.chatId === chat.id) a.finish({ allow: false, message: 'Lượt đã kết thúc.' });
+      try { const fresh = loadChat(c, chat.id); if (fresh.pendingTurn) { delete fresh.pendingTurn; saveChat(c, fresh); } } catch { /* chat deleted */ }
+      running.delete(chat.id);
+      turns.delete(chat.id);
+      turnEndedAt.set(chat.id, Date.now());
+      // messages you sent meanwhile go out now (not after Stop: they wait for you to send or drop them)
+      if (sendAfterStop.delete(chat.id) || !controller.signal.aborted) flushQueue(chat.id, String(req.headers?.host), req.socket?.localPort);
+      for (const r of turn.subs) r.end();
+      turn.subs.clear();
+    }
+  }
+
+  function startLogin(name) {
+    if (logins.has(name)) return;
+    logins.set(name, Date.now());
+    spawnLogin(name, env, () => logins.delete(name));
+  }
+
+  function serveStatic(res, pathname) {
+    const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
+    const file = resolve(PUBLIC, rel);
+    if (!file.startsWith(PUBLIC) || !existsSync(file) || !statSync(file).isFile()) {
+      res.writeHead(404).end('Not found');
+      return;
+    }
+    let body = readFileSync(file);
+    if (rel === 'index.html') body = Buffer.from(body.toString('utf8').replace('__ACM_TOKEN__', token));
+    res.writeHead(200, {
+      'content-type': MIME[extname(file)] ?? 'application/octet-stream',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; media-src 'self' https:; frame-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+    });
+    res.end(body);
+  }
+
+  const tokenBuf = Buffer.from(token);
+  const tokenOk = (v) => {
+    const got = Buffer.from(String(v ?? ''));
+    return got.length === tokenBuf.length && timingSafeEqual(got, tokenBuf);
+  };
+
+  const server = createServer(async (req, res) => {
+    try {
+      const host = String(req.headers.host ?? '').replace(/:\d+$/, '');
+      if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) throw new HttpError(403, 'Host không được phép');
+      const url = new URL(req.url, 'http://127.0.0.1');
+      if (url.pathname === '/healthz') return sendJson(res, 200, { app: 'acm' });
+      if (url.pathname === '/ext-probe' && req.method === 'GET') {
+        // the marked tab acm opens to learn which extension lives in a browser profile (closed by acm)
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        res.end('<!doctype html><meta charset="utf-8"><title>acm</title><p style="font:14px system-ui;margin:2em">acm đang nhận diện profile này để điều khiển qua extension. Tab sẽ tự đóng; nếu không, bạn có thể đóng nó.</p>');
+        return;
+      }
+      if (url.pathname.startsWith('/api/')) {
+        lastSeen = Date.now();
+        if (url.pathname === '/api/approvals' && req.method === 'POST' && req.headers['x-acm-approve-token']) {
+          const turn = turnsByToken.get(String(req.headers['x-acm-approve-token']));
+          if (!turn) throw new HttpError(401, 'Lượt này đã kết thúc');
+          return sendJson(res, 200, await requestApproval(turn, await readBody(req)));
+        }
+        if (!tokenOk(req.headers['x-acm-token'])) throw new HttpError(401, 'Sai token');
+        await api(req, res, url);
+      } else if (url.pathname.startsWith('/fa/') && (req.method === 'GET' || req.method === 'HEAD')) {
+        // an attachment of a chat (shown in your message); same per-chat key as /f/
+        const [, , key, id] = url.pathname.split('/');
+        const chatId = fileKeys.get(key);
+        const p = chatId ? attachmentPath(cfg(), chatId, decodeURIComponent(id ?? '')) : null;
+        if (!p) throw new HttpError(404, 'Không có tệp đính kèm này');
+        sendFile(req, res, p);
+      } else if (url.pathname.startsWith('/f/') && (req.method === 'GET' || req.method === 'HEAD')) {
+        serveChatFile(req, res, url);
+      } else if (req.method === 'GET') {
+        serveStatic(res, url.pathname);
+      } else {
+        throw new HttpError(405, 'Method không hỗ trợ');
+      }
+    } catch (error) {
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      sendJson(res, error.status ?? 500, { error: error.message });
+    }
+  });
+  /* ---------- scheduled messages ---------- */
+  let scheduleCount = null; // switched-on schedules, counted on each tick (null: count again)
+  /** Start every due schedule whose chat is free. Called every 30 s by the app (and by tests). */
+  function tickSchedules(now = Date.now()) {
+    let c;
+    try { c = cfg(); } catch { return []; }
+    const port = server.address()?.port;
+    const started = [];
+    let count = 0;
+    for (const meta of listChats(c)) {
+      if (!Array.isArray(meta.schedules) || !meta.schedules.length) continue;
+      count += meta.schedules.filter((s) => s.enabled).length;
+      const due = meta.schedules.filter((s) => isDue(s, now));
+      if (!due.length || running.has(meta.id) || !port) continue; // busy: next tick
+      const chat = loadChat(c, meta.id);
+      const s = chat.schedules.find((x) => x.id === due[0].id);
+      if (!s) continue;
+      // one run even when several slots were missed while acm was closed
+      s.lastAt = new Date(now).toISOString();
+      s.nextAt = nextRun(s, now);
+      saveChat(c, chat);
+      const req = { acmBody: { text: `[Lịch hẹn · ${describeSchedule(s)}] ${s.prompt}` }, headers: { host: `127.0.0.1:${port}` }, socket: { localPort: port } };
+      streamTurn(req, null, c, chat).catch(() => {});
+      started.push({ chat: chat.id, schedule: s.id });
+    }
+    scheduleCount = count;
+    return started;
+  }
+  const status = () => ({ lastSeen, turns: running.size, logins: logins.size, busy: running.size > 0 || logins.size > 0 || (scheduleCount ?? 0) > 0 });
+  /** Stop every running turn (quitting from the tray): resolves once they ended, or after waitMs. */
+  async function stopAll(waitMs = 10_000) {
+    for (const ctl of running.values()) ctl.abort();
+    const until = Date.now() + waitMs;
+    while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  }
+  /** Ask the providers for quota (rate-limit aware, see refreshQuotas) and save it. One at a time. */
+  let quotaRun = null;
+  function syncQuota({ force = false } = {}) {
+    quotaRun ??= (async () => {
+      try {
+        const fresh = await refreshQuotas(cfg(), loadState(env), { force });
+        const st = loadState(env); // merge: a turn may have saved state meanwhile
+        for (const [name, ps] of Object.entries(fresh.profiles)) {
+          st.profiles[name] = { ...(st.profiles[name] ?? {}), quota: ps.quota, quotaPause: ps.quotaPause };
+          if (!ps.quotaPause) delete st.profiles[name].quotaPause;
+        }
+        saveState(st, env);
+      } catch { /* next round */ } finally { quotaRun = null; }
+    })();
+    return quotaRun;
+  }
+
+  /** Mirror native sessions into their acm chats (all, or those touched by these transcript files). */
+  async function syncNative(files) {
+    const ids = files ? files.map((f) => sessionIdFromFile(f.provider, f.file)).filter(Boolean) : null;
+    try { return await syncLinkedChats(cfg(), { sessionIds: ids, skip: new Set(running.keys()) }); } catch { return []; }
+  }
+
+  // the agent side of the browser relay: ws://127.0.0.1:<port>/cdp/<turn token>
+  server.on('upgrade', (req, socket) => {
+    const host = String(req.headers.host ?? '').replace(/:\d+$/, '');
+    if (new URL(req.url, 'http://127.0.0.1').pathname === '/ext') {
+      // acm's extension in one of your browser profiles (it proves itself with its key)
+      if (!['127.0.0.1', 'localhost'].includes(host) || !/^chrome-extension:\/\/[a-p]{32}$/.test(String(req.headers.origin ?? ''))) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+      hub.handle(req, socket);
+      return;
+    }
+    const m = /^\/cdp\/([0-9a-f]{48})$/.exec(new URL(req.url, 'http://127.0.0.1').pathname);
+    if (!['127.0.0.1', 'localhost'].includes(host) || !m || req.headers.origin) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+    relay.handle(req, socket, m[1]).catch(() => socket.destroy());
+  });
+  return { server, token, status, stopAll, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules };
+}
+
+/**
+ * Sign-in runs in its own console window (the CLIs open the browser and may ask to paste a code),
+ * through "start /wait" so the server learns when it finished.
+ */
+function defaultSpawnLogin(name, env, onExit) {
+  if (!validProfileName(name)) throw new Error('Tên tài khoản không hợp lệ');
+  const cmd = process.platform === 'win32'
+    ? spawn('cmd.exe', ['/d', '/s', '/c', `start "acm login ${name}" /wait "${process.execPath}" "${ACM_BIN}" login ${name} --pause`], { env, windowsVerbatimArguments: true, stdio: 'ignore' })
+    : spawn(process.execPath, [ACM_BIN, 'login', name], { env, stdio: 'inherit' });
+  cmd.on('exit', onExit);
+  cmd.on('error', onExit);
+}
+
+/**
+ * After acm (re)starts: turns left running by the previous run were cut off. Clear their marks,
+ * keep their request as chat.interrupted, and return the chats to resume by themselves: recent
+ * ones (24 h), once per request (a resumed turn cut off again waits for you), unless
+ * cfg.resumeInterrupted is false.
+ */
+export function recoverInterrupted(c, now = Date.now()) {
+  const out = [];
+  for (const chat of listChats(c)) {
+    if (!chat.turnAt && !chat.pendingTurn) continue;
+    const full = loadChat(c, chat.id);
+    delete full.turnAt;
+    if (full.pendingTurn) { full.interrupted = { ...full.pendingTurn, stoppedAt: now }; delete full.pendingTurn; }
+    saveChat(c, full);
+    const it = full.interrupted;
+    if (it && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000) out.push(full.id);
+  }
+  return out;
+}
+
+export async function startWebUi({ port = 4317, env = process.env } = {}) {
+  const { server, token, status, stopAll, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules } = createAcmServer({ env });
+  // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
+  // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
+  // such a turn becomes chat.interrupted; recent ones are resumed once the server listens.
+  let toResume = [];
+  try { const c = loadConfig(env); if (c) toResume = recoverInterrupted(c); } catch { /* nothing to clear */ }
+  // Claude turns saved by an older acm with the session's running total as their cost (once; backed up)
+  try { const c = loadConfig(env); if (c) fixClaudeCosts(c); } catch { /* stats only */ }
+  // chats an older acm made by importing another chat's own session (shown twice): to the trash
+  try { const c = loadConfig(env); if (c) dropDuplicateChats(c); } catch { /* best effort */ }
+  // Live history: index a transcript as soon as any account/agent writes to it.
+  let watcher = null;
+  try { const c = loadConfig(env); if (c) watcher = watchTranscripts(c.hub, (files) => { runIndex(files); syncNative(files); }); } catch { /* periodic pass still runs */ }
+  server.on('close', () => watcher?.close());
+  // Share newly installed skills/MCP with every account and platform (unless turned off).
+  try { const c = loadConfig(env); if (c) autoLibrary(c, { env }); } catch { /* reported in the UI scan */ }
+  // Keep the shared history index current while the app runs: once at start, then every 5 minutes.
+  setTimeout(() => runIndex(), 1500).unref();
+  setInterval(() => runIndex(), 5 * 60_000).unref();
+  // Safety net when a file watch event is missed: check linked native sessions every 8 s (stat only
+  // unless the file changed).
+  setInterval(() => syncNative(), 8000).unref();
+  // Give back heap V8 kept after bursts (indexing, long transcripts): see memtrim.mjs
+  const stopTrim = startMemoryTrim();
+  server.on('close', stopTrim);
+  // Quota: once a minute in the background, so the page only reads it (no request per page load).
+  syncQuota();
+  setInterval(() => syncQuota(), 60_000).unref();
+  await new Promise((ok, fail) => {
+    server.once('error', fail);
+    server.listen(port, '127.0.0.1', ok);
+  });
+  const actual = server.address().port;
+  // scheduled messages: check every 30 s (a run missed while acm was closed goes now, once)
+  setTimeout(() => tickSchedules(), 5000).unref();
+  setInterval(() => tickSchedules(), 30_000).unref();
+  if (toResume.length) setTimeout(() => { for (const id of toResume) resumeInterrupted(id, `127.0.0.1:${actual}`, actual); }, 2000).unref();
+  // keep an installed extension pointing at this acm (same folder: the browser reloads it)
+  try { const c = loadConfig(env); if (c?.extension?.key && existsSync(extensionDir(env))) writeExtension(c, actual, env); } catch { /* shown in Settings */ }
+  return { server, token, status, stopAll, url: `http://127.0.0.1:${actual}/` };
+}

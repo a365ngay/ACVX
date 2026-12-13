@@ -1,0 +1,16 @@
+node_modules/
+*.log
+.ua/
+.understand-anything/
+.acm-preview/
+
+# local scratch, editor and agent settings (may hold machine paths / permissions)
+.scratch/
+.claude/settings.local.json
+.claude/launch.json
+
+# generated previews: only the brand and theme design assets are published
+outputs/*
+!outputs/brand-acvx/
+!outputs/theme/
+outputs/theme/shots/

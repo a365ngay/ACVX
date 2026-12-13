@@ -1,0 +1,58 @@
+/*
+ * Which of an account's MCP servers acm hands to Claude as lazy stand-ins (lazy-mcp.mjs), for one
+ * folder. Claude loads the user-scope `mcpServers` of the account's .claude.json and the folder's
+ * own (projects[<folder>].mcpServers, which win on a name), minus projects[<folder>].
+ * disabledMcpServers. A server passed with --mcp-config under the same name replaces the configured
+ * one (checked with claude 2.1: only the stand-in starts), so nothing in .claude.json changes.
+ *
+ * Only stdio servers are wrapped (http/sse ones run no process here). A project's .mcp.json servers
+ * are left to Claude: they need your approval there, which acm must not grant. acm's own small
+ * servers (desktop-mcp, approve) are not wrapped: the stand-in would cost what they cost.
+ * cfg.mcp.lazy = false turns it off; cfg.mcp.eager lists server names that always start.
+ */
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { acmHome, claudeGlobalConfigFile } from './paths.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const LAZY_MCP = join(HERE, 'lazy-mcp.mjs');
+
+const folderKey = (cwd) => resolve(cwd).replace(/\\/g, '/');
+
+/** The stdio servers Claude would start for this account in this folder: { name: config }. */
+export function configuredServers(profile, cwd, env = process.env) {
+  let j;
+  try { j = JSON.parse(readFileSync(claudeGlobalConfigFile(profile, env), 'utf8')); } catch { return {}; }
+  const key = folderKey(cwd).toLowerCase();
+  const proj = Object.entries(j.projects ?? {}).find(([k]) => k.replace(/\\/g, '/').toLowerCase() === key)?.[1] ?? {};
+  const all = { ...(j.mcpServers ?? {}), ...(proj.mcpServers ?? {}) };
+  const off = new Set(proj.disabledMcpServers ?? []);
+  const out = {};
+  for (const [name, s] of Object.entries(all)) {
+    if (off.has(name) || !s || typeof s.command !== 'string' || (s.type && s.type !== 'stdio')) continue;
+    out[name] = s;
+  }
+  return out;
+}
+
+/** acm's own servers: already small, a stand-in saves nothing. */
+const isAcmOwn = (s) => [s.command, ...(s.args ?? [])].some((a) => typeof a === 'string' && resolve(a).startsWith(HERE));
+
+/** Stand-ins for --mcp-config: { name: { type, command, args, env } }, empty when turned off. */
+export function lazyServers(cfg, profile, cwd, env = process.env) {
+  if (cfg?.mcp?.lazy === false) return {};
+  const eager = new Set(cfg?.mcp?.eager ?? []);
+  const out = {};
+  for (const [name, s] of Object.entries(configuredServers(profile, cwd, env))) {
+    if (eager.has(name) || isAcmOwn(s)) continue;
+    const args = (s.args ?? []).map(String);
+    // the cache follows the server's command line (not its env, which may hold secrets)
+    const id = createHash('sha256').update(JSON.stringify([profile.name, name, s.command, args])).digest('hex').slice(0, 16);
+    const cache = join(acmHome(env), 'mcp-cache', `${name.replace(/[^\w.-]/g, '_')}-${id}.json`);
+    out[name] = { type: 'stdio', command: process.execPath, args: [LAZY_MCP, cache, s.command, ...args], ...(s.env ? { env: s.env } : {}) };
+  }
+  return out;
+}

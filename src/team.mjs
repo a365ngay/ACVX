@@ -1,0 +1,710 @@
+import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat } from './chats.mjs';
+import { loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
+import { prepareProfile } from './mcp.mjs';
+import { earliestRecovery, fmtTime, markLimited, projectPool, renderEntries, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
+import { runTurn as defaultRunTurn } from './runners.mjs';
+import { applyWorktree, createWorktree, folderLock, removeWorktree, worktreeBlocker } from './worktree.mjs';
+
+/*
+ * Agent team mode for one chat. One user message becomes:
+ *   1. plan    - the planner agent reads the project (read-only) and splits the work into tasks;
+ *   2. work    - worker agents run the tasks, independent ones in parallel, each on its own
+ *                account (spread across accounts and platforms, same quota failover as a chat);
+ *   3. review  - the reviewer agent checks the real result in the folder and lists fixes;
+ *   4. fix     - each fix goes back to the agent session that did the task, then one more review.
+ * Every agent gets its role, the request, the plan and what the others reported. The team's
+ * outcome is written to the chat transcript, so single-agent turns later see it too.
+ */
+
+export const DEFAULT_ROLES = [
+  { id: 'planner', label: 'Lập kế hoạch', agent: 'claude', kind: 'planner', instructions: '' },
+  { id: 'coder', label: 'Viết code', agent: 'codex', kind: 'worker', instructions: '' },
+  { id: 'reviewer', label: 'Review & test', agent: 'claude', kind: 'reviewer', instructions: '' },
+];
+
+export function defaultTeam() {
+  return { mode: 'inherit', roles: DEFAULT_ROLES.map((r) => ({ ...r })), parallel: 2, maxTasks: 4, reviewRounds: 1, stream: false };
+}
+
+/*
+ * When a message runs as a team:
+ *   off    - never: one agent, like a normal chat
+ *   auto   - the planner looks first; a question or small change goes back to one agent
+ *   always - every message runs as a team
+ * A chat's own mode wins; 'inherit' takes the one in settings (cfg.team.mode). One message can
+ * still choose with "/team ..." or "/solo ..." at its start.
+ */
+export const TEAM_MODES = ['off', 'auto', 'always'];
+
+export function globalTeamMode(cfg) {
+  return TEAM_MODES.includes(cfg.team?.mode) ? cfg.team.mode : 'off';
+}
+
+/**
+ * The chat's mode after 'inherit' is resolved: off | auto | always. A chat that picked a team
+ * (chat.team.preset) runs as one: as settings say, or 'auto' when settings say 'off'.
+ */
+export function chatTeamMode(cfg, chat) {
+  const m = chat?.team?.mode ?? (chat?.team?.enabled ? 'always' : 'inherit');
+  if (TEAM_MODES.includes(m)) return m;
+  const g = globalTeamMode(cfg);
+  return g === 'off' && chosenPreset(cfg, chat?.team) ? 'auto' : g;
+}
+
+/** The team a chat picked by name, if it still exists. */
+function chosenPreset(cfg, team) {
+  return team?.preset ? teamPresets(cfg).find((p) => p.id === team.preset) ?? null : null;
+}
+
+/** How this one message runs: { mode: 'solo' | 'team' | 'auto', text } (a /team or /solo prefix removed). */
+export function turnTeamMode(cfg, chat, text) {
+  const m = /^\/(team|solo)(?:\s+|$)/i.exec(String(text ?? ''));
+  if (m) {
+    const rest = String(text).slice(m[0].length);
+    // "/team" alone is not a message: keep the word so the agent still gets something to do
+    return { mode: m[1].toLowerCase() === 'team' ? 'team' : 'solo', text: rest.trim() ? rest : String(text) };
+  }
+  const mode = chatTeamMode(cfg, chat);
+  return { mode: mode === 'always' ? 'team' : mode === 'auto' ? 'auto' : 'solo', text };
+}
+
+/*
+ * Ready-made team setups (workflow templates). Built-in ones follow the usual Claude = controller /
+ * reviewer, Codex = implementer split; your own are saved in acm.json (teamPresets).
+ */
+const ASSEMBLE_LAST = 'Task ghép (nối mọi phần thành sản phẩm cuối và chạy lệnh build/xuất) luôn là task cuối, "after" mọi task khác.';
+// Browser tools for checking a page, one by one: never the whole server (its run_code_unsafe runs any code on this machine).
+const BROWSER_TOOLS = ['navigate', 'resize', 'snapshot', 'take_screenshot', 'click', 'press_key', 'evaluate', 'close'].map((t) => `mcp__playwright__browser_${t}`);
+const USE_ASSETS = 'Ảnh do agent Vẽ ảnh tạo nằm trong assets/: dùng đúng đường dẫn họ báo; ảnh chưa có thì chừa chỗ rõ ràng, không tự vẽ.';
+
+export const BUILTIN_PRESETS = [
+  {
+    id: 'default', name: 'Mặc định: Claude chia việc → Codex code → Claude review', builtin: true,
+    team: { roles: DEFAULT_ROLES, parallel: 2, maxTasks: 4, reviewRounds: 1 },
+  },
+  {
+    id: 'jira', name: 'Ticket Jira: BA → Dev → Test', builtin: true,
+    team: {
+      parallel: 2, maxTasks: 4, reviewRounds: 1,
+      roles: [
+        { id: 'ba', label: 'BA phân tích ticket', agent: 'claude', kind: 'planner', instructions: 'Đọc ticket Jira được nêu trong yêu cầu bằng MCP Jira đúng đích (jira.ioc.com.vn → jira-ioc, jira.fsel.edu.vn → mcp_atlassian), cả mô tả, comment và tệp đính kèm. Viết acceptance criteria rõ ràng, kiểm được, rồi mới chia task. Dùng skill senior-business-analyst nếu có. Không sửa ticket.' },
+        { id: 'dev', label: 'Dev', agent: 'codex', kind: 'worker', instructions: 'Làm đúng acceptance criteria của BA, theo quy ước sẵn có của dự án. Viết hoặc cập nhật test cho phần mình sửa.' },
+        { id: 'tester', label: 'Tester', agent: 'claude', kind: 'reviewer', instructions: 'Kiểm từng acceptance criteria trên kết quả thật: đọc code, chạy test và build hiện có. Dùng skill senior-test-engineer nếu có. Ghi rõ criteria nào đạt, criteria nào chưa.' },
+      ],
+    },
+  },
+  {
+    id: 'bugfix', name: 'Sửa lỗi: tái hiện bằng test trước', builtin: true,
+    team: {
+      parallel: 1, maxTasks: 3, reviewRounds: 2,
+      roles: [
+        { id: 'planner', label: 'Khoanh vùng lỗi', agent: 'claude', kind: 'planner', instructions: 'Tìm nguyên nhân gốc trước khi chia việc: đọc log, mã liên quan, lịch sử git nếu cần. Task đầu tiên luôn là viết test tái hiện lỗi.' },
+        { id: 'fixer', label: 'Sửa lỗi', agent: 'codex', kind: 'worker', instructions: 'Viết test tái hiện lỗi và chạy cho thấy nó hỏng, rồi sửa tối thiểu cho test qua. Không sửa lan sang phần không liên quan.' },
+        { id: 'reviewer', label: 'Kiểm tra hồi quy', agent: 'claude', kind: 'reviewer', instructions: 'Chạy toàn bộ test hiện có. Kiểm tra bản sửa xử lý nguyên nhân gốc chứ không che triệu chứng, và không gây hồi quy.' },
+      ],
+    },
+  },
+  {
+    id: 'ui', name: 'Giao diện: thiết kế → code → kiểm trên trình duyệt', builtin: true,
+    team: {
+      parallel: 2, maxTasks: 4, reviewRounds: 1,
+      roles: [
+        { id: 'designer', label: 'Thiết kế', agent: 'claude', kind: 'planner', instructions: 'Đọc design token, component và quy ước UI sẵn có của dự án. Dùng skill interface-design (dashboard/admin) hoặc frontend-design (trang marketing). Mô tả bố cục, trạng thái (loading/rỗng/lỗi) và yêu cầu accessibility cho từng task.' },
+        { id: 'frontend', label: 'Frontend', agent: 'codex', kind: 'worker', instructions: 'Dùng lại component và token sẵn có, không tự thêm style lệch hệ thống. Có trạng thái loading/rỗng/lỗi và hỗ trợ bàn phím.' },
+        { id: 'reviewer', label: 'Kiểm giao diện', agent: 'claude', kind: 'reviewer', instructions: 'Mở trang bằng công cụ trình duyệt nếu có, xem ở màn rộng và hẹp, thử bàn phím. Chạy lint/test sẵn có.' },
+      ],
+    },
+  },
+  // Codex thinks and draws, Claude builds, assembles and runs the commands. Tasks start while the
+  // plan is still being written (stream), the assembly task runs last.
+  {
+    id: 'web', name: 'Làm web: Codex nghĩ + vẽ ảnh → Claude code, ghép, build', builtin: true,
+    team: {
+      parallel: 3, maxTasks: 8, reviewRounds: 1, stream: true,
+      roles: [
+        { id: 'idea', label: 'Ý tưởng & kế hoạch', agent: 'codex', kind: 'planner', instructions: `Nghĩ hướng thiết kế, cấu trúc trang và nội dung từng section trước khi chia việc. Dùng skill frontend-design nếu có. Ảnh giao cho vai artist, mỗi ảnh ghi rõ nội dung, phong cách, kích thước và tên file trong assets/. Code chia theo section hoặc file, giao cho builder. ${ASSEMBLE_LAST}` },
+        artistRole(),
+        { id: 'builder', label: 'Code & ghép', agent: 'claude', kind: 'worker', commands: ['npm', 'npx', 'node', 'pnpm', 'yarn', ...BROWSER_TOOLS], instructions: `Code đúng phần được giao, theo quy ước sẵn có của dự án. ${USE_ASSETS} Task ghép: nối mọi phần lại, chạy build/test có sẵn và sửa lỗi build.` },
+        { id: 'reviewer', label: 'Kiểm trang', agent: 'claude', kind: 'reviewer', commands: ['npm', 'npx', 'node', 'pnpm', 'yarn', ...BROWSER_TOOLS], instructions: 'Chạy build, mở trang bằng công cụ trình duyệt nếu có, xem ở màn rộng và hẹp. Kiểm ảnh hiển thị đúng, link, bàn phím và tương phản chữ.' },
+      ],
+    },
+  },
+  {
+    id: 'slides', name: 'Làm slide: Codex dàn ý + vẽ ảnh → Claude dựng, ghép deck', builtin: true,
+    team: {
+      parallel: 3, maxTasks: 8, reviewRounds: 1, stream: true,
+      roles: [
+        { id: 'idea', label: 'Dàn ý & nội dung', agent: 'codex', kind: 'planner', instructions: `Dựng mạch câu chuyện theo người nghe, mỗi slide một ý chính. Chia task theo nhóm slide: ghi số slide, tiêu đề, nội dung, ghi chú người nói và ảnh cần. Ảnh giao cho vai artist. ${ASSEMBLE_LAST}` },
+        artistRole(),
+        { id: 'builder', label: 'Dựng slide & ghép', agent: 'claude', kind: 'worker', commands: ['node', 'npx', 'npm', 'python', 'py'], instructions: `Dựng nhóm slide được giao bằng skill professional-slides (hoặc pptx) nếu có, đúng nội dung của kế hoạch, mỗi nhóm một file riêng trong slides/. ${USE_ASSETS} Task ghép: gộp thành một deck, kiểm thứ tự, xuất file cuối và báo đường dẫn.` },
+        { id: 'reviewer', label: 'Kiểm deck', agent: 'claude', kind: 'reviewer', commands: ['node', 'python', 'py'], instructions: 'Mở deck cuối, kiểm từng slide: đúng dàn ý, chữ không tràn khung, ảnh hiển thị, phong cách thống nhất.' },
+      ],
+    },
+  },
+  {
+    id: 'video', name: 'Làm video: Codex kịch bản + vẽ cảnh → Claude giọng, dựng, render', builtin: true,
+    team: {
+      parallel: 3, maxTasks: 8, reviewRounds: 1, stream: true,
+      roles: [
+        { id: 'idea', label: 'Kịch bản & phân cảnh', agent: 'codex', kind: 'planner', instructions: `Viết kịch bản và danh sách cảnh trước: mỗi cảnh có lời đọc, thời lượng, hình ảnh. Dùng skill cartoon-explainer-video nếu có. Ảnh từng cảnh giao cho vai artist; giọng đọc và dựng cảnh giao cho builder, chia theo cảnh. ${ASSEMBLE_LAST}` },
+        artistRole(),
+        { id: 'builder', label: 'Giọng, dựng & render', agent: 'claude', kind: 'worker', commands: ['ffmpeg', 'ffprobe', 'node', 'npx', 'npm', 'python', 'py', 'edge-tts'], instructions: `Làm phần được giao (giọng đọc, cảnh, phụ đề) trong thư mục video/, đặt tên theo cảnh. ${USE_ASSETS} Task ghép: nối các cảnh theo kịch bản, trộn âm thanh, render bằng ffmpeg, kiểm thời lượng bằng ffprobe và báo đường dẫn file cuối.` },
+        { id: 'reviewer', label: 'Kiểm video', agent: 'claude', kind: 'reviewer', commands: ['ffprobe', 'ffmpeg'], instructions: 'Kiểm video cuối bằng ffprobe (thời lượng, độ phân giải, có tiếng), đối chiếu từng cảnh với kịch bản; trích vài khung hình bằng ffmpeg để xem nếu cần.' },
+      ],
+    },
+  },
+];
+
+function artistRole() {
+  return { id: 'artist', label: 'Vẽ ảnh', agent: 'codex', kind: 'worker', instructions: 'Tạo ảnh bằng công cụ tạo ảnh có sẵn của Codex (image generation). Lưu mỗi ảnh thành file trong thư mục assets/ của dự án, đúng tên mà task yêu cầu; công cụ lưu ảnh ở nơi khác thì chép vào assets/. Nén mỗi ảnh xuống dưới 500 KB, giữ đúng tên và định dạng file mà task yêu cầu: ưu tiên thu nhỏ kích thước (cạnh dài khoảng 1600 px), với PNG thì giảm còn 256 màu có dithering; tránh nén tới mức ảnh bệt màu thấy rõ. Đo lại dung lượng sau khi nén. Không sửa code. Cuối câu trả lời liệt kê đường dẫn, kích thước (px) và dung lượng từng ảnh.' };
+}
+
+/** Built-in and saved templates: [{ id, name, builtin, team }]. */
+export function teamPresets(cfg) {
+  const own = (Array.isArray(cfg.teamPresets) ? cfg.teamPresets : []).filter((p) => p && p.id && p.team);
+  return [...BUILTIN_PRESETS, ...own.map((p) => ({ ...p, builtin: false }))];
+}
+
+const presetName = (name) => String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+// a template is the setup only: when to run as a team stays a choice of each chat / settings
+function presetTeam(cfg, team) {
+  const { enabled, mode, effective, preset, custom, ...t } = normalizeTeam({ ...(team ?? {}), preset: undefined }, cfg);
+  return t;
+}
+
+/** Save the given team (roles + numbers) as a template of yours; same name replaces it and keeps its id. */
+export function saveTeamPreset(cfg, name, team) {
+  const clean = presetName(name);
+  if (!clean) throw new Error('Đặt tên cho mẫu');
+  const t = presetTeam(cfg, team);
+  const all = Array.isArray(cfg.teamPresets) ? cfg.teamPresets : [];
+  const id = all.find((p) => p.name === clean)?.id ?? `mine-${Date.now().toString(36)}`;
+  cfg.teamPresets = [...all.filter((p) => p.name !== clean), { id, name: clean, team: t }].slice(-30);
+  return { id, name: clean, builtin: false, team: t };
+}
+
+/** Change a team of yours in place (name and/or setup): chats that picked it follow. */
+export function updateTeamPreset(cfg, id, { name, team } = {}) {
+  if (BUILTIN_PRESETS.some((p) => p.id === id)) throw new Error('Nhóm có sẵn không sửa được: nhân bản rồi sửa bản của bạn');
+  const all = Array.isArray(cfg.teamPresets) ? cfg.teamPresets : [];
+  const cur = all.find((p) => p.id === id);
+  if (!cur) throw new Error('Không có nhóm này');
+  const next = { ...cur };
+  if (name !== undefined) {
+    const clean = presetName(name);
+    if (!clean) throw new Error('Đặt tên cho nhóm');
+    if (all.some((p) => p.id !== id && p.name === clean)) throw new Error('Đã có nhóm trùng tên');
+    next.name = clean;
+  }
+  if (team !== undefined) next.team = presetTeam(cfg, team);
+  cfg.teamPresets = all.map((p) => (p.id === id ? next : p));
+  return { ...next, builtin: false };
+}
+
+export function deleteTeamPreset(cfg, id) {
+  if (BUILTIN_PRESETS.some((p) => p.id === id)) throw new Error('Không xoá được mẫu có sẵn');
+  const before = (cfg.teamPresets ?? []).length;
+  cfg.teamPresets = (cfg.teamPresets ?? []).filter((p) => p.id !== id);
+  return before !== cfg.teamPresets.length;
+}
+
+const clampInt = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Math.round(Number(v)))) : d);
+
+/** Validate a team config from the UI/CLI. Exactly one planner and one reviewer, at least one worker. */
+/** The team a chat starts from: the template chosen in settings (cfg.team.preset), else the default. */
+function baseTeam(cfg) {
+  const p = teamPresets(cfg).find((x) => x.id === cfg.team?.preset);
+  return p ? { ...defaultTeam(), ...p.team, roles: p.team.roles.map((r) => ({ ...r })) } : defaultTeam();
+}
+
+/**
+ * Commands a role may run without asking (Claude: --allowedTools "Bash(<prefix> *)"). Plain
+ * program prefixes only, such as "npm" or "npm run build": no wildcards, quotes or separators.
+ * An MCP server or tool name ("mcp__playwright", "mcp__playwright__browser_navigate") allows that tool as is.
+ */
+export function normalizeCommands(input) {
+  const list = Array.isArray(input) ? input : String(input ?? '').split(/[,\n]/);
+  return [...new Set(list.map((c) => String(c).trim().replace(/\s+/g, ' ')).filter((c) => (/^mcp__/i.test(c) ? /^mcp__[a-z0-9-]+(?:__[a-z0-9_-]+)?$/i.test(c) : /^[a-z0-9][a-z0-9._\-/ ]{0,59}$/i.test(c))))].slice(0, 20);
+}
+
+export function normalizeTeam(input, cfg) {
+  // a chat that picked a team by name takes its whole setup from that team
+  const chosen = chosenPreset(cfg, input);
+  const base = chosen ? { ...defaultTeam(), ...chosen.team, roles: chosen.team.roles.map((r) => ({ ...r })) } : baseTeam(cfg);
+  const t = chosen ? { ...base, mode: input.mode, enabled: input.enabled } : { ...base, ...(input ?? {}) };
+  // chats saved before modes existed only had "enabled"
+  const mode = ['inherit', ...TEAM_MODES].includes(t.mode) && input?.mode !== undefined ? t.mode : input?.enabled === true ? 'always' : 'inherit';
+  const roles = (Array.isArray(t.roles) ? t.roles : base.roles).slice(0, 8).map((r, i) => ({
+    id: String(r.id ?? `role${i}`).replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || `role${i}`,
+    label: String(r.label ?? r.id ?? 'Agent').slice(0, 40),
+    kind: ['planner', 'worker', 'reviewer'].includes(r.kind) ? r.kind : 'worker',
+    agent: validAgent(cfg, r.agent) ? r.agent : 'auto',
+    instructions: String(r.instructions ?? '').slice(0, 2000),
+    commands: normalizeCommands(r.commands),
+  }));
+  const ids = new Set();
+  for (const r of roles) { while (ids.has(r.id)) r.id += '_'; ids.add(r.id); }
+  if (!roles.some((r) => r.kind === 'planner')) roles.unshift({ ...base.roles[0] });
+  if (!roles.some((r) => r.kind === 'worker')) roles.push({ ...base.roles[1] });
+  if (!roles.some((r) => r.kind === 'reviewer')) roles.push({ ...base.roles[2] });
+  // one planner, one reviewer
+  let seenP = false; let seenR = false;
+  const out = roles.filter((r) => (r.kind === 'planner' ? !seenP && (seenP = true) : r.kind === 'reviewer' ? !seenR && (seenR = true) : true));
+  const g = globalTeamMode(cfg);
+  const resolved = TEAM_MODES.includes(mode) ? mode : chosen && g === 'off' ? 'auto' : g;
+  return {
+    mode,
+    // the team picked by name (null: settings' default team, or an older chat's own setup)
+    preset: chosen?.id ?? null,
+    custom: !chosen && Array.isArray(input?.roles),
+    // what applies now ('inherit' resolved), and whether this chat can run as a team at all
+    effective: resolved,
+    enabled: resolved !== 'off',
+    stream: Boolean(t.stream),
+    roles: out,
+    parallel: clampInt(t.parallel, 1, 4, base.parallel),
+    isolate: Boolean(t.isolate),
+    maxTasks: clampInt(t.maxTasks, 1, 8, base.maxTasks),
+    reviewRounds: clampInt(t.reviewRounds, 0, 3, base.reviewRounds),
+  };
+}
+
+/** 'auto' | 'claude' | 'codex' | an account name */
+function validAgent(cfg, a) {
+  return a === 'auto' || a === 'claude' || a === 'codex' || (typeof a === 'string' && !!cfg.profiles?.[a]);
+}
+
+/* ---------------- one agent run with failover ---------------- */
+
+/**
+ * Accounts to try for a role, best first: the named account, then its platform, then (when the
+ * pool allows switching platform) the others. Among equals, the one with fewer runs in progress
+ * now, so parallel tasks spread over accounts.
+ */
+function candidatesFor(cfg, state, agent, busy, exclude, cwd = null) {
+  const all = projectPool(cfg, cwd).filter((p) => !exclude.has(p.name) && !unavailableReason(cfg, state, p));
+  const wantProvider = agent === 'claude' || agent === 'codex' ? agent : cfg.profiles[agent]?.provider ?? null;
+  const rank = (p) => (p.name === agent ? 0 : wantProvider && p.provider === wantProvider ? 1 : 2);
+  const allowed = all.filter((p) => !wantProvider || cfg.pool.crossProvider || p.provider === wantProvider);
+  return allowed
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => rank(a.p) - rank(b.p) || (busy.get(a.p.name) ?? 0) - (busy.get(b.p.name) ?? 0) || a.i - b.i)
+    .map((x) => x.p);
+}
+
+/**
+ * The native session each team agent starts belongs to the team's chat from its first line, so the
+ * sidebar lists it under that chat instead of as a conversation of its own. Only ownSessions is
+ * written to disk: fields you change in the UI meanwhile are kept.
+ */
+function ownSession(cfg, chat, onEvent) {
+  return (ev) => {
+    if (ev?.type === 'session') {
+      const id = String(ev.id ?? '');
+      if (!id || chat.ownSessions?.includes(id)) return;
+      chat.ownSessions = [...(chat.ownSessions ?? []), id].slice(-100);
+      try {
+        const disk = loadChat(cfg, chat.id);
+        disk.ownSessions = [...new Set([...(disk.ownSessions ?? []), id])].slice(-100);
+        saveChat(cfg, disk);
+      } catch { /* chat deleted meanwhile */ }
+      return;
+    }
+    onEvent?.(ev);
+  };
+}
+
+/**
+ * Run one prompt for one role. `session` ({ provider, id, profile }) continues that agent's native
+ * session when the same platform is picked again (fix rounds). Returns { ok, text, profile, session }.
+ */
+async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent, cwd = null, commands = [] }) {
+  const { cfg, chat, state, busy, runTurn, signal, ui } = ctx;
+  const tried = new Set();
+  let interrupted = false;
+  for (;;) {
+    if (signal?.aborted) return { ok: false, aborted: true };
+    const preferred = session?.profile && cfg.profiles[session.profile] && !tried.has(session.profile) && projectPool(cfg, chat.cwd).some((p) => p.name === session.profile) && !unavailableReason(cfg, state, { name: session.profile })
+      ? { name: session.profile, ...cfg.profiles[session.profile] } : null;
+    const profile = preferred ?? candidatesFor(cfg, state, agent, busy, tried, chat.cwd)[0];
+    if (!profile) {
+      const rec = earliestRecovery(cfg, state);
+      return { ok: false, error: { kind: 'exhausted', message: `Không còn tài khoản rảnh cho ${label}.${rec ? ` Sớm nhất: ${rec.profile} lúc ${fmtTime(rec.at)}.` : ''}` } };
+    }
+    const settings = resolveRunSettings(cfg, profile, chat.overrides);
+    if (readOnly) {
+      // headless "default" mode: reading is allowed, edits are refused (nobody to approve them)
+      if (profile.provider === 'claude') settings.permissionMode = 'default';
+      else settings.sandbox = 'read-only';
+    } else if (profile.provider === 'claude' && commands.length) {
+      // the role's own commands run without asking; anything else still goes through the Allow/Deny card
+      settings.allowedTools = commands.map((c) => (c.startsWith('mcp__') ? c : `Bash(${c} *)`));
+    }
+    const resume = session && session.provider === profile.provider ? session.id : null;
+    try { prepareProfile(cfg, profile); } catch { /* config sync problems are reported by normal turns */ }
+    onEvent?.({ type: 'agent', profile: profile.name, provider: profile.provider, model: settings.model ?? null });
+    busy.set(profile.name, (busy.get(profile.name) ?? 0) + 1);
+    let res;
+    try {
+      res = await runTurn({
+        cfg, profile, settings, vendorSessionId: resume,
+        prompt: interrupted ? `(Lần chạy trước bị ngắt vì tài khoản hết quota. Kiểm tra phần đã làm dở rồi làm tiếp.)\n${prompt}` : prompt,
+        cwd: cwd ?? chat.cwd, signal, onEvent: ownSession(cfg, chat, onEvent), attachments: ctx.attachments ?? [],
+        // edits and commands outside the role's list are asked on acm's card (never for read-only roles)
+        ...(readOnly || !ctx.approval ? {} : { approval: ctx.approval }),
+      });
+    } finally {
+      busy.set(profile.name, (busy.get(profile.name) ?? 1) - 1);
+    }
+    if (res.ok) {
+      const ps = profileState(state, profile.name);
+      ps.lastUsedAt = Date.now();
+      ps.needsLogin = false;
+      return { ok: true, text: res.text, cost: res.cost ?? 0, tokens: res.tokens ?? null, profile: profile.name, session: { provider: profile.provider, id: res.vendorSessionId, profile: profile.name } };
+    }
+    const { kind } = res.error;
+    if (kind === 'aborted') return { ok: false, aborted: true };
+    if (kind === 'resume-missing' && session) { session = null; continue; }
+    if (kind === 'quota' || kind === 'auth') {
+      markLimited(cfg, state, profile.name, res.error);
+      saveState(state, ctx.env);
+      tried.add(profile.name);
+      if (res.text) interrupted = true;
+      if (session?.profile === profile.name) session = { ...session, profile: null };
+      ui.warn?.(`${label}: ${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'}, chuyển tài khoản khác`);
+      continue;
+    }
+    return { ok: false, profile: profile.name, error: res.error };
+  }
+}
+
+/* ---------------- prompts ---------------- */
+
+function extractJson(text) {
+  const fenced = [...String(text).matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]);
+  for (const cand of [...fenced.reverse(), text]) {
+    const start = cand.indexOf('{');
+    const end = cand.lastIndexOf('}');
+    if (start === -1 || end <= start) continue;
+    try { return JSON.parse(cand.slice(start, end + 1)); } catch { /* try the next one */ }
+  }
+  return null;
+}
+
+function roleLine(r) {
+  return `- ${r.id} (${r.label})${r.instructions ? `: ${r.instructions}` : ''}`;
+}
+
+function contextBlock(cfg, chat) {
+  const transcript = readChatTranscript(cfg, chat.id);
+  if (!transcript.length) return '';
+  const { text, omitted } = renderEntries(transcript, Math.min(cfg.handoff?.maxChars ?? 16000, 12000));
+  return `Lịch sử cuộc trò chuyện trước đó${omitted ? ` (lược ${omitted} lượt cũ; toàn văn: ${chatPaths(cfg, chat.id).transcript})` : ''}:\n${text}`;
+}
+
+/** A task line the planner writes as soon as it settles one task (stream mode). */
+export const TASK_LINE = /^@@task\s+(\{.*\})\s*$/gm;
+
+function plannerPrompt(cfg, chat, team, request, { auto = false } = {}) {
+  const workers = team.roles.filter((r) => r.kind === 'worker');
+  const planner = team.roles.find((r) => r.kind === 'planner');
+  const example = `{"id":"t1","title":"...","role":"${workers[0].id}","detail":"...","files":["..."],"after":[]}`;
+  return [
+    `[acm · nhóm agent] Bạn là agent LẬP KẾ HOẠCH (${planner.label}) của một nhóm agent làm việc trong thư mục ${chat.cwd}.`,
+    planner.instructions ? `Chỉ dẫn riêng cho bạn: ${planner.instructions}` : '',
+    'Chỉ đọc và phân tích, KHÔNG sửa file. Đọc mã nguồn cần thiết để chia việc chính xác.',
+    auto ? 'TRƯỚC HẾT quyết định có cần cả nhóm không. Nếu yêu cầu chỉ là câu hỏi, giải thích, trò chuyện, hoặc một thay đổi nhỏ mà một agent làm nhanh được, thì KHÔNG đọc dự án, KHÔNG lập kế hoạch: trả lời ngay đúng một khối ```json\n{"simple":true}\n``` và dừng. Một agent sẽ làm việc đó.' : '',
+    `Vai làm việc có thể giao:\n${workers.map(roleLine).join('\n')}`,
+    contextBlock(cfg, chat),
+    `Yêu cầu của người dùng:\n${request}`,
+    `Chia thành tối đa ${team.maxTasks} task. Các task chạy song song phải sửa các file KHÁC NHAU; task nào cần kết quả task khác thì ghi "after". Việc nhỏ thì chỉ cần 1 task. Mỗi "detail" phải đủ để một agent khác làm mà không cần hỏi lại (file, hàm, tiêu chí xong).`,
+    team.stream ? `Để nhóm bắt đầu sớm: ngay khi chốt xong MỘT task, viết ngay một tin nhắn ngắn riêng chỉ gồm một dòng\n@@task ${example}\nrồi mới phân tích tiếp các task sau. Agent khác bắt đầu làm task đó ngay lập tức, nên không sửa lại task đã gửi; "after" chỉ được nhắc task đã gửi trước nó hoặc sẽ gửi sau.` : '',
+    `Kết thúc câu trả lời bằng đúng một khối \`\`\`json theo mẫu${team.stream ? ' (liệt kê đủ mọi task, kể cả task đã gửi bằng @@task)' : ''}:`,
+    '```json\n{"summary":"tóm tắt cách làm","tasks":[' + example + ']}\n```',
+  ].filter(Boolean).join('\n\n');
+}
+
+function workerPrompt(chat, team, request, plan, task, role, workdir = null) {
+  const others = plan.tasks.filter((t) => t.id !== task.id).map((t) => `- ${t.id} ${t.title} [${t.role}]${t.files?.length ? ` (file: ${t.files.join(', ')})` : ''}`);
+  return [
+    workdir
+      ? `[acm · nhóm agent] Bạn là agent ${role.label} trong một nhóm agent. Bạn làm trong bản sao riêng của dự án (git worktree) ở ${workdir}: chỉ đọc/sửa trong thư mục này, không đụng ${chat.cwd}, không commit; acm tự gộp thay đổi của bạn vào dự án khi xong.`
+      : `[acm · nhóm agent] Bạn là agent ${role.label} trong một nhóm agent, thư mục ${chat.cwd}.`,
+    role.instructions ? `Chỉ dẫn riêng cho bạn: ${role.instructions}` : '',
+    `Yêu cầu chung của người dùng:\n${request}`,
+    plan.summary ? `Kế hoạch của nhóm: ${plan.summary}` : '',
+    others.length ? `Agent khác đang làm song song (KHÔNG sửa file của họ):\n${others.join('\n')}` : '',
+    task.deps?.length ? `Kết quả các task bạn phụ thuộc:\n${task.deps.join('\n\n')}` : '',
+    `TASK CỦA BẠN: ${task.id} · ${task.title}\n${task.detail}${task.files?.length ? `\nFile dự kiến: ${task.files.join(', ')}` : ''}`,
+    'Làm xong thì kiểm tra nhanh (build/test liên quan nếu có). Cuối câu trả lời tóm tắt ngắn: đã sửa file nào, đã kiểm tra gì, còn gì chưa xong.',
+  ].filter(Boolean).join('\n\n');
+}
+
+function reviewerPrompt(chat, team, request, plan, results, round) {
+  const reviewer = team.roles.find((r) => r.kind === 'reviewer');
+  return [
+    `[acm · nhóm agent] Bạn là agent REVIEW (${reviewer.label}) của nhóm, thư mục ${chat.cwd}.${round ? ` Đây là lần review lại sau khi đã sửa (vòng ${round + 1}).` : ''}`,
+    reviewer.instructions ? `Chỉ dẫn riêng cho bạn: ${reviewer.instructions}` : '',
+    `Yêu cầu của người dùng:\n${request}`,
+    plan.summary ? `Kế hoạch: ${plan.summary}` : '',
+    `Kết quả các agent báo lại:\n${results.map((r) => `### ${r.id} · ${r.title} (${r.profile ?? '?'}) — ${r.ok ? 'xong' : 'LỖI'}\n${String(r.text ?? r.error ?? '').slice(-4000)}`).join('\n\n')}`,
+    'Kiểm tra KẾT QUẢ THẬT trong thư mục (đọc file đã sửa, git diff nếu có, chạy build/test liên quan). Không tự sửa code: lỗi nào cũng ghi thành việc cần sửa, gắn vào task gây ra nó.',
+    UI_PREVIEW_NOTE,
+    'Nếu có bản xem trước phù hợp, đưa các dòng Markdown vào trường "summary" của JSON, sau phần đánh giá, cách nhau bằng dòng trống. Có thể dùng lại tệp agent khác đã tạo nếu kiểm tra thấy tệp còn tồn tại trong dự án.',
+    '"fixes" CHỈ gồm việc BẮT BUỘC sửa để đạt yêu cầu (sai, thiếu, lỗi). Góp ý không bắt buộc ghi vào "suggestions", không giao lại cho agent. Đạt thì "ok":true và "fixes":[].',
+    'Kết thúc bằng đúng một khối ```json:',
+    '```json\n{"ok":true,"summary":"đánh giá ngắn cho người dùng","fixes":[{"task":"t1","detail":"cần sửa gì, ở đâu"}],"suggestions":["góp ý không bắt buộc"]}\n```',
+  ].filter(Boolean).join('\n\n');
+}
+
+/* ---------------- the team run ---------------- */
+
+function normalizeTask(t, i, workers, request) {
+  if (!t || typeof t !== 'object') return null;
+  return {
+    id: String(t.id ?? `t${i + 1}`).replace(/[^\w.-]/g, '').slice(0, 20) || `t${i + 1}`,
+    title: String(t.title ?? `Task ${i + 1}`).slice(0, 160),
+    role: workers.some((w) => w.id === t.role) ? t.role : workers[i % workers.length].id,
+    detail: String(t.detail ?? t.title ?? request).slice(0, 8000),
+    files: Array.isArray(t.files) ? t.files.map(String).slice(0, 30) : [],
+    after: Array.isArray(t.after) ? t.after.map(String) : [],
+  };
+}
+
+/** "@@task {...}" lines in one piece of planner text, parsed (bad JSON is skipped). */
+export function parseTaskLines(text) {
+  const out = [];
+  for (const m of String(text ?? '').matchAll(TASK_LINE)) {
+    try { const t = JSON.parse(m[1]); if (t && typeof t === 'object') out.push(t); } catch { /* not a task */ }
+  }
+  return out;
+}
+
+/**
+ * Runs tasks as they come, respecting "after", at most `parallel` at a time. Tasks can be added
+ * until close(): a task waiting on an id nobody added yet waits; once closed, such ids are dropped.
+ * A dependency cycle runs what is left anyway. `finished` resolves with Map(id → result).
+ */
+export function taskScheduler(parallel, runOne) {
+  const done = new Map();
+  const pending = [];
+  const ids = new Set();
+  let active = 0;
+  let closed = false;
+  let resolveAll;
+  const finished = new Promise((r) => { resolveAll = r; });
+  const pump = () => {
+    if (closed) for (const t of pending) t.after = t.after.filter((a) => ids.has(a));
+    for (const t of [...pending]) {
+      if (active >= parallel) break;
+      if (!t.after.every((a) => done.has(a))) continue;
+      pending.splice(pending.indexOf(t), 1);
+      active++;
+      Promise.resolve()
+        .then(() => runOne(t, t.after.map((a) => done.get(a))))
+        .catch((e) => ({ id: t.id, title: t.title, role: t.role, ok: false, error: e.message }))
+        .then((r) => { done.set(t.id, r); active--; pump(); });
+    }
+    if (!closed || active) return;
+    if (pending.length) { for (const t of pending) t.after = []; pump(); return; }
+    resolveAll(done);
+  };
+  return {
+    add(t) { if (closed || ids.has(t.id)) return false; ids.add(t.id); pending.push(t); pump(); return true; },
+    has: (id) => ids.has(id),
+    close() { if (!closed) { closed = true; pump(); } return finished; },
+    finished,
+  };
+}
+
+/** Run a fixed list of tasks (fix rounds). */
+function runTasks(tasks, parallel, runOne) {
+  const s = taskScheduler(parallel, runOne);
+  for (const t of tasks) s.add(t);
+  return s.close();
+}
+
+/**
+ * ui: { status(text), warn(text), event(ev) } — events: { type:'team', phase, ... } plus agent
+ * events tagged with { task }.
+ * auto: the planner may answer {"simple":true}; then nothing runs and { simple: true } comes back,
+ * for the caller to send the message to one agent instead.
+ */
+export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false } = {}) {
+  const team = normalizeTeam(chat.team, cfg);
+  const state = loadState(env);
+  const ctx = { cfg, chat, state, busy: new Map(), runTurn, signal, ui, env, attachments, approval };
+  const emit = (ev) => ui.event?.({ type: 'team', ...ev });
+  const tagged = (task) => (ev) => ui.event?.({ ...ev, task });
+  const roleOf = (id) => team.roles.find((r) => r.id === id);
+  const planner = team.roles.find((r) => r.kind === 'planner');
+  const reviewer = team.roles.find((r) => r.kind === 'reviewer');
+  const workers = team.roles.filter((r) => r.kind === 'worker');
+  let cost = 0;
+  // runs, cost and tokens per account, kept with the team's reply for the usage stats
+  const usage = new Map();
+  const tokens = { input: 0, cached: 0, output: 0 };
+  const track = (r) => {
+    if (r?.profile && !r.aborted) {
+      const u = usage.get(r.profile) ?? { profile: r.profile, cost: 0, runs: 0, tokens: { input: 0, cached: 0, output: 0 } };
+      u.cost += r.ok ? (r.cost ?? 0) : 0;
+      u.runs += 1;
+      if (r.ok && r.tokens) for (const k of Object.keys(tokens)) { u.tokens[k] += r.tokens[k] ?? 0; tokens[k] += r.tokens[k] ?? 0; }
+      usage.set(r.profile, u);
+    }
+    return r;
+  };
+  const startedAt = Date.now();
+  const finish = (result) => { saveState(state, env); return { ...result, cost }; };
+
+  // The plan grows while the planner writes (stream mode: "@@task" lines start work at once);
+  // its final JSON adds what is missing. Work is set up first so a task can start any time.
+  const plan = { summary: '', tasks: [] };
+  let planClosed = false;
+  const sessions = new Map();
+  const results = new Map();
+  // Parallel tasks in their own git worktrees (team setting), merged back as patches when done.
+  // Decided once, when the first task starts (one task alone, known in full: no worktree).
+  let isoP = null;
+  const isolation = () => (isoP ??= (async () => {
+    if (!team.isolate || (planClosed && plan.tasks.length < 2)) return null;
+    const why = await worktreeBlocker(chat.cwd).catch((e) => e.message);
+    if (why) { ui.warn?.(`Không tách worktree cho từng task: ${why}. Các task chạy chung thư mục.`); return null; }
+    return { lock: folderLock() };
+  })());
+  const work = async (task, deps, fixText) => {
+    const role = roleOf(task.role);
+    const iso = await isolation();
+    emit({ phase: 'task', id: task.id, status: 'running', fix: !!fixText });
+    const depText = deps.filter(Boolean).map((d) => `${d.id}: ${String(d.text ?? '').slice(-2000)}`);
+    let wt = null;
+    if (iso && !fixText) {
+      try { wt = await iso.lock(() => createWorktree(cfg, chat.cwd, task.id, { env })); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), chạy chung thư mục.`); }
+    }
+    // a fix after isolated work: the task's own session lived in a worktree that is gone now,
+    // so a fresh agent gets the task again with what review asked for
+    const prompt = fixText && !iso
+      ? `[acm · nhóm agent] Agent review yêu cầu sửa task ${task.id} (${task.title}):\n${fixText}\n\nSửa xong thì kiểm tra lại và tóm tắt ngắn đã sửa gì.`
+      : fixText
+        ? `${workerPrompt(chat, team, request, plan, { ...task, deps: depText }, role)}\n\nTask này đã được làm một lần. Agent review yêu cầu sửa:\n${fixText}`
+        : workerPrompt(chat, team, request, plan, { ...task, deps: depText }, role, wt?.path ?? null);
+    const r = track(await runAgent(ctx, { agent: role.agent, prompt, session: iso ? undefined : sessions.get(task.id), label: `${role.label} ${task.id}`, onEvent: tagged(task.id), cwd: wt?.path ?? null, commands: role.commands }));
+    if (r.ok) { cost += r.cost; if (!iso) sessions.set(task.id, r.session); }
+    let merge = null;
+    if (wt) {
+      if (r.ok) {
+        merge = await iso.lock(() => applyWorktree(chat.cwd, wt.path, wt.base, { env })).catch((e) => ({ applied: false, error: e.message }));
+        if (merge.applied) await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {});
+        else ui.warn?.(`${task.id}: thay đổi không gộp được vào dự án (${merge.error}). Giữ nguyên worktree ${wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}.`);
+      } else {
+        await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {});
+      }
+    }
+    const ok = r.ok && (!merge || merge.applied);
+    const mergeNote = merge && !merge.applied ? `\n\n[acm] Thay đổi của task này CHƯA được gộp vào dự án vì xung đột: ${merge.error}. Worktree: ${wt.path}${merge.patchFile ? `; bản vá: ${merge.patchFile}` : ''}.` : '';
+    const out = { id: task.id, title: task.title, role: task.role, ok, aborted: r.aborted, profile: r.profile, text: (r.text ?? '') + mergeNote, error: r.error?.message ?? (merge && !merge.applied ? `không gộp được: ${merge.error}` : undefined), ...(merge?.files ? { files: merge.files.slice(0, 50) } : {}) };
+    emit({ phase: 'task', id: task.id, status: ok ? 'done' : r.aborted ? 'aborted' : 'failed', profile: r.profile, error: out.error, fix: !!fixText, ...(wt ? { worktree: true } : {}) });
+    return out;
+  };
+  const sched = taskScheduler(team.parallel, (t, deps) => work(t, deps));
+  const brief = ({ id, title, role, files, after }) => ({ id, title, role, files, after });
+  const addTask = (raw) => {
+    if (planClosed || plan.tasks.length >= team.maxTasks) return;
+    const t = normalizeTask(raw, plan.tasks.length, workers, request);
+    if (!t || sched.has(t.id)) return;
+    t.after = t.after.filter((a) => a !== t.id);
+    plan.tasks.push(t);
+    emit({ phase: 'plan', status: 'task', task: brief(t) });
+    sched.add(t);
+  };
+  const toPlanLane = tagged('plan');
+  const onPlanEvent = (ev) => {
+    toPlanLane(ev);
+    if (team.stream && ev.type === 'text') for (const raw of parseTaskLines(ev.text)) addTask(raw);
+  };
+
+  // 1. plan (stream mode: and the first tasks)
+  emit({ phase: 'plan', status: 'running', role: planner.id, label: planner.label, stream: team.stream });
+  ui.status?.(`Nhóm agent · ${planner.label} đang chia việc`);
+  const p = track(await runAgent(ctx, { agent: planner.agent, prompt: plannerPrompt(cfg, chat, team, request, { auto }), readOnly: true, label: planner.label, onEvent: onPlanEvent }));
+  if (p.aborted || signal?.aborted) { planClosed = true; sched.close(); return finish({ ok: false, aborted: true }); }
+  if (!p.ok && !plan.tasks.length) { emit({ phase: 'plan', status: 'failed', error: p.error?.message }); return finish({ ok: false, error: p.error }); }
+  if (p.ok) cost += p.cost;
+  else ui.warn?.(`${planner.label} dừng giữa chừng (${p.error?.message ?? 'lỗi'}); nhóm làm tiếp ${plan.tasks.length} task đã nhận.`);
+  const raw = p.ok ? extractJson(p.text) : null;
+  if (auto && raw?.simple === true && !plan.tasks.length) {
+    emit({ phase: 'plan', status: 'skipped', profile: p.profile });
+    return finish({ ok: true, simple: true });
+  }
+  if (raw) {
+    plan.summary = String(raw.summary ?? '').slice(0, 2000);
+    for (const t of Array.isArray(raw.tasks) ? raw.tasks : []) addTask(t);
+  }
+  if (!plan.tasks.length) {
+    plan.fallback = true;
+    addTask({ id: 't1', title: 'Thực hiện yêu cầu', role: workers[0].id, detail: request });
+  }
+  const known = new Set(plan.tasks.map((t) => t.id));
+  for (const t of plan.tasks) t.after = t.after.filter((a) => known.has(a));
+  planClosed = true;
+  emit({ phase: 'plan', status: 'done', profile: p.profile, summary: plan.summary, fallback: !!plan.fallback, tasks: plan.tasks.map(brief) });
+
+  // 2. work (stream mode: some tasks are already running or done)
+  ui.status?.(`Nhóm agent · ${plan.tasks.length} task, tối đa ${team.parallel} chạy cùng lúc`);
+  for (const [id, r] of await sched.close()) results.set(id, r);
+  if (signal?.aborted) return finish({ ok: false, aborted: true });
+
+  // 3. review (+ fix rounds)
+  let review = null;
+  for (let round = 0; ; round++) {
+    emit({ phase: 'review', status: 'running', round, label: reviewer.label });
+    ui.status?.(`Nhóm agent · ${reviewer.label} đang kiểm tra${round ? ` (vòng ${round + 1})` : ''}`);
+    const rv = track(await runAgent(ctx, { agent: reviewer.agent, prompt: reviewerPrompt(chat, team, request, plan, [...results.values()], round), session: sessions.get('review'), label: reviewer.label, onEvent: tagged('review'), commands: reviewer.commands }));
+    if (rv.aborted) return finish({ ok: false, aborted: true });
+    if (!rv.ok) { emit({ phase: 'review', status: 'failed', error: rv.error?.message }); review = { ok: null, summary: `Không review được: ${rv.error?.message}`, fixes: [] }; break; }
+    cost += rv.cost;
+    sessions.set('review', rv.session);
+    const parsed = extractJson(rv.text) ?? {};
+    const listed = (Array.isArray(parsed.fixes) ? parsed.fixes : []).filter((f) => f && f.detail).map((f) => ({ task: results.has(f.task) ? f.task : plan.tasks[0].id, detail: String(f.detail).slice(0, 4000) }));
+    // a review that says it passes but still lists things: those are suggestions, not another round
+    const passed = parsed.ok === true;
+    const fixes = passed ? [] : listed;
+    const suggestions = [
+      ...(passed ? listed.map((f) => `[${f.task}] ${f.detail}`) : []),
+      ...(Array.isArray(parsed.suggestions) ? parsed.suggestions.filter(Boolean).map((s) => String(s).slice(0, 1000)) : []),
+    ].slice(0, 10);
+    review = { ok: parsed.ok !== false && fixes.length === 0, summary: String(parsed.summary ?? rv.text.slice(-1500)), fixes, suggestions, profile: rv.profile };
+    emit({ phase: 'review', status: 'done', round, ok: review.ok, summary: review.summary, fixes, suggestions, profile: rv.profile });
+    if (review.ok || round >= team.reviewRounds) break;
+    const byTask = new Map();
+    for (const f of fixes) byTask.set(f.task, [...(byTask.get(f.task) ?? []), f.detail]);
+    const fixTasks = plan.tasks.filter((t) => byTask.has(t.id)).map((t) => ({ ...t, after: [] }));
+    for (const [id, r] of await runTasks(fixTasks, team.parallel, (t) => work(t, [], byTask.get(t.id).map((d, i) => `${i + 1}. ${d}`).join('\n')))) {
+      results.set(id, { ...r, text: `${results.get(id)?.text ?? ''}\n\n[Sau khi sửa]\n${r.text ?? r.error ?? ''}` });
+    }
+    if (signal?.aborted) return finish({ ok: false, aborted: true });
+  }
+
+  // 4. report into the chat
+  const lines = [...results.values()].map((r) => `- ${r.ok ? '✓' : '✗'} ${r.id} · ${r.title} — ${r.profile ?? 'chưa chạy'}${r.ok ? '' : `: ${r.error ?? 'lỗi'}`}`);
+  const verdict = review?.ok === true ? 'Review: đạt.' : review?.ok === false ? `Review: còn ${review.fixes.length} điểm cần sửa.` : 'Review: không hoàn tất.';
+  const summary = [
+    `**Nhóm agent** — ${verdict}`,
+    plan.summary ? `Kế hoạch: ${plan.summary}` : '',
+    lines.join('\n'),
+    review?.summary ? `**Đánh giá của ${reviewer.label}:** ${review.summary}` : '',
+    review?.suggestions?.length ? `**Góp ý không bắt buộc:**\n${review.suggestions.map((s) => `- ${s}`).join('\n')}` : '',
+    review?.ok === false && review.fixes.length ? review.fixes.map((f) => `- [${f.task}] ${f.detail}`).join('\n') : '',
+  ].filter(Boolean).join('\n\n');
+  const now = new Date().toISOString();
+  const details = [...results.values()].map((r) => `### ${r.id} · ${r.title} (${r.profile ?? '?'})\n${String(r.text ?? r.error ?? '').slice(-3000)}`).join('\n\n');
+  appendChatTranscript(cfg, chat.id, [
+    { ts: now, role: 'user', text: request, team: true },
+    { ts: now, role: 'assistant', text: `${summary}\n\n---\n**Chi tiết từng agent**\n\n${details}`, profile: 'nhóm agent', provider: 'team', cost, tokens, ms: Date.now() - startedAt, usage: [...usage.values()], team: { plan, review, results: [...results.values()].map(({ text, ...r }) => r) } },
+  ]);
+  chat.title ??= titleFrom(request);
+  saveChat(cfg, chat);
+  const allOk = [...results.values()].every((r) => r.ok);
+  return finish({ ok: allOk, team: true, text: summary, profile: 'nhóm agent', review, error: allOk ? undefined : { kind: 'team', message: 'Có task chưa hoàn tất' } });
+}
+

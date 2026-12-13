@@ -1,0 +1,132 @@
+import { join } from 'node:path';
+
+import { readJson, writeJsonAtomic } from './fsx.mjs';
+import { acmHome, configFile, stateFile } from './paths.mjs';
+import { modelEfforts } from './models.mjs';
+import { normalizeEffort, provider } from './providers.mjs';
+
+export function defaultConfig(env = process.env) {
+  return {
+    version: 1,
+    hub: join(acmHome(env), 'shared'),
+    providers: {
+      // keepWarm: a chat's claude process stays for its next message (about 2 s faster each), at most
+      // `max` at once, each ended after `idleMinutes`. max 0 = off. A claude process holds its MCP
+      // servers too: 200 MB alone, up to ~1 GB with several user-scope servers (Atlassian, Figma…).
+      claude: { model: null, effort: null, permissionMode: 'acceptEdits', extraArgs: [], bin: null, keepWarm: { max: 1, idleMinutes: 5 } },
+      codex: { model: null, effort: null, sandbox: 'workspace-write', extraArgs: [], bin: null },
+    },
+    profiles: {},
+    pool: {
+      // Profiles in the order acm tries them. Empty = every enabled profile, by `priority`.
+      order: [],
+      // priority: first available in order. least-used: lowest known quota usage first.
+      strategy: 'priority',
+      // Try the other accounts of the same platform before changing platform (keeps native history).
+      preferSameProvider: true,
+      // Allow failing over from Claude to Codex and back.
+      crossProvider: true,
+      // Skip an account whose known usage is at or above this percent.
+      switchAtPercent: 98,
+      // Cooldown when a limit is hit but the reset time is unknown.
+      defaultCooldownMinutes: 60,
+    },
+    handoff: { maxChars: 16000 },
+    // Agent team for every chat that does not choose for itself:
+    //   off = always one agent, auto = the planner decides per message, always = every message as a team.
+    // preset = the team template a chat starts from.
+    team: { mode: 'off', preset: 'default' },
+    chrome: { port: 9222, path: null },
+    // lazy: Claude's stdio MCP servers start only when the agent first uses one (lazy-mcp.mjs);
+    // eager: names that always start with the session.
+    mcp: { servers: {}, lazy: true, eager: [] },
+  };
+}
+
+function mergeDefaults(base, value) {
+  if (Array.isArray(base) || base === null || typeof base !== 'object') return value === undefined ? base : value;
+  const out = { ...base };
+  for (const [key, v] of Object.entries(value ?? {})) out[key] = key in base ? mergeDefaults(base[key], v) : v;
+  return out;
+}
+
+export function loadConfig(env = process.env) {
+  const raw = readJson(configFile(env), null);
+  if (!raw) return null;
+  return mergeDefaults(defaultConfig(env), raw);
+}
+
+export function requireConfig(env = process.env) {
+  const cfg = loadConfig(env);
+  if (!cfg) throw new Error('Chưa khởi tạo. Chạy: acm init');
+  return cfg;
+}
+
+export function saveConfig(cfg, env = process.env) {
+  writeJsonAtomic(configFile(env), cfg);
+}
+
+export function loadState(env = process.env) {
+  return readJson(stateFile(env), null) ?? { profiles: {} };
+}
+
+export function saveState(state, env = process.env) {
+  writeJsonAtomic(stateFile(env), state);
+}
+
+export function profileState(state, name) {
+  state.profiles[name] ??= { cooldownUntil: 0, cooldownReason: null, quota: null, needsLogin: false };
+  return state.profiles[name];
+}
+
+export function getProfile(cfg, name) {
+  const p = cfg.profiles[name];
+  if (!p) throw new Error(`Không có profile "${name}". Xem: acm profile list`);
+  return { name, ...p };
+}
+
+export function listProfiles(cfg) {
+  return Object.entries(cfg.profiles).map(([name, p]) => ({ name, ...p }));
+}
+
+/**
+ * Permission modes, like the Claude app's, chosen per chat:
+ *   ask   – ask before edits and commands      (Claude default,          Codex workspace-write)
+ *   edits – edit files freely, ask for commands (Claude acceptEdits,     Codex workspace-write)
+ *   plan  – read and plan only, change nothing  (Claude plan,            Codex read-only)
+ *   full  – do everything without asking        (Claude bypassPermissions, Codex danger-full-access)
+ * Asking happens through acm's Allow / Deny card (Claude). Codex exec cannot ask: its sandbox
+ * decides instead. No chat mode: the account/platform settings apply.
+ */
+export const PERMISSION_MODES = {
+  ask: { claude: 'default', codex: 'workspace-write' },
+  edits: { claude: 'acceptEdits', codex: 'workspace-write' },
+  plan: { claude: 'plan', codex: 'read-only' },
+  full: { claude: 'bypassPermissions', codex: 'danger-full-access' },
+};
+
+export function permissionSettings(providerId, mode, permissionMode, sandbox) {
+  const m = PERMISSION_MODES[mode];
+  if (!m) return { permissionMode, sandbox };
+  return providerId === 'claude' ? { permissionMode: m.claude, sandbox } : { permissionMode, sandbox: m.codex };
+}
+
+/**
+ * Model and effort for one turn. Most specific wins:
+ * chat override > profile (account) > provider (platform) > the CLI's own default (null).
+ */
+export function resolveRunSettings(cfg, profile, overrides = {}) {
+  const prov = cfg.providers[profile.provider] ?? {};
+  const pick = (key) => {
+    const byProvider = overrides.byProvider?.[profile.provider]?.[key];
+    return byProvider ?? profile[key] ?? prov[key] ?? null;
+  };
+  provider(profile.provider);
+  return {
+    model: pick('model'),
+    // Clamp to what the chosen model accepts (e.g. older Codex models stop at max, not ultra).
+    effort: normalizeEffort(profile.provider, pick('effort'), modelEfforts(cfg, profile.provider, pick('model')) ?? undefined),
+    ...permissionSettings(profile.provider, overrides.permission, pick('permissionMode'), pick('sandbox')),
+    extraArgs: [...(prov.extraArgs ?? []), ...(profile.extraArgs ?? [])],
+  };
+}

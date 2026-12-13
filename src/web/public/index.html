@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="acm-token" content="__ACM_TOKEN__">
+  <title>ACVX</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22 width=%2264%22 height=%2264%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%23141719%22/%3E%3Cg transform=%22translate(6.4 6.4) scale(.8)%22%3E%3Cpath fill=%22%23F1EDE4%22 d=%22M4 49 L25.9 15 L35 15 L47.8 33.1 L38.7 33.9 L30.7 23.9 L14.6 49 Z%22/%3E%3Cpath fill=%22%23F1EDE4%22 d=%22M27.4 34.6 L35.6 34.3 L31.6 41.6 L22.9 41.6 Z%22/%3E%3Cpath fill=%22%2365D6C4%22 d=%22M50.1 15 L59.9 15 L47.1 33.1 L59.4 49 L48.8 49 L37.9 33.6 Z%22/%3E%3C/g%3E%3C/svg%3E">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="side" id="side" aria-label="Dự án, chat và lịch sử">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64" width="24" height="24"><rect width="64" height="64" rx="14"/><g transform="translate(6.4 6.4) scale(.8)"><path class="bm-a" d="M4 49 L25.9 15 L35 15 L47.8 33.1 L38.7 33.9 L30.7 23.9 L14.6 49 Z"/><path class="bm-a" d="M27.4 34.6 L35.6 34.3 L31.6 41.6 L22.9 41.6 Z"/><path class="bm-x" d="M50.1 15 L59.9 15 L47.1 33.1 L59.4 49 L48.8 49 L37.9 33.6 Z"/></g></svg></span>
+        <span class="brand-name" title="Many agents. One workspace.">ACVX</span>
+        <button class="btn ghost icon" id="pin-side" type="button"></button>
+        <button class="btn ghost icon drawer-close" id="close-side" type="button" title="Đóng (Esc)" aria-label="Đóng thanh bên" data-icon="x"></button>
+      </div>
+      <div class="side-actions">
+        <button class="btn primary block with-icon new-chat" id="btn-new" type="button" data-icon="plus" title="Chat mới (Ctrl+Shift+O)">Chat mới<kbd class="kbd-chip" aria-hidden="true">Ctrl ⇧ O</kbd></button>
+        <button class="side-find" id="btn-find" type="button" data-action="search" data-icon="search" data-size="15" title="Tìm trong mọi phiên (Ctrl+K)"><span>Tìm mọi phiên</span><kbd class="kbd-chip" aria-hidden="true">Ctrl K</kbd></button>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Danh sách">
+        <button role="tab" class="tab active" id="tab-projects" data-tab="projects" aria-selected="true" aria-controls="pane-projects" type="button">Dự án</button>
+        <button role="tab" class="tab" id="tab-chats" data-tab="chats" aria-selected="false" aria-controls="pane-chats" type="button">Chat</button>
+        <button role="tab" class="tab" id="tab-history" data-tab="history" aria-selected="false" aria-controls="pane-history" type="button">Lịch sử</button>
+      </div>
+      <section class="tabpane" id="pane-projects" role="tabpanel" aria-labelledby="tab-projects">
+        <div class="search">
+          <input id="project-q" type="search" placeholder="Lọc thư mục dự án" autocomplete="off" aria-label="Lọc thư mục dự án">
+          <button class="btn ghost icon" id="btn-reindex" title="Cập nhật lịch sử mọi tài khoản" aria-label="Cập nhật lịch sử" data-icon="refresh"></button>
+          <button class="btn ghost icon" id="btn-add-folder" title="Tạo nhóm (gom dự án theo cha › con)" aria-label="Tạo nhóm" data-icon="folder"></button>
+          <button class="btn ghost icon" id="btn-add-project" title="Thêm dự án (thư mục)" aria-label="Thêm dự án" data-icon="folderPlus"></button>
+        </div>
+        <div class="project-options">
+          <label class="check small"><input type="checkbox" id="project-temp" aria-label="Hiện thư mục tạm"> Thư mục tạm</label>
+          <label class="check small"><input type="checkbox" id="project-hidden" aria-label="Hiện mục đã ẩn"> Mục ẩn</label>
+          <button class="linkish" id="project-reset-order" type="button" title="Đang xếp thủ công. Quay về thứ tự hoạt động mới nhất" aria-label="Sắp theo hoạt động mới nhất" hidden>Mới nhất</button>
+        </div>
+        <span class="hint" id="index-status" role="status"></span>
+        <ul class="list" id="project-list"></ul>
+      </section>
+      <section class="tabpane" id="pane-chats" role="tabpanel" aria-labelledby="tab-chats" hidden>
+        <ul class="list" id="chat-list"></ul>
+        <details id="trash" class="trash">
+          <summary>Thùng rác <span id="trash-count" class="hint"></span></summary>
+          <ul class="list" id="trash-list"></ul>
+        </details>
+      </section>
+      <section class="tabpane" id="pane-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+        <form id="history-form" class="search">
+          <input id="history-q" type="search" placeholder="Tìm trong mọi phiên (không cần dấu)" autocomplete="off" aria-label="Tìm trong mọi phiên">
+          <select id="history-provider" aria-label="Nền tảng">
+            <option value="">Tất cả</option>
+            <option value="claude">Claude</option>
+            <option value="codex">Codex</option>
+          </select>
+        </form>
+        <p class="hint" id="history-meta"></p>
+        <ul class="list" id="history-list"></ul>
+      </section>
+      <nav class="side-foot" aria-label="Công cụ">
+        <button class="side-link" id="btn-stats" type="button" title="Báo cáo lượt chạy và chi phí" data-icon="gauge"><span>Báo cáo</span></button>
+        <button class="side-link" id="btn-settings" type="button" title="Cài đặt (Ctrl+,)" data-icon="settings"><span>Cài đặt</span></button>
+        <button class="side-link" id="btn-shortcuts" type="button" data-action="shortcuts" title="Bảng phím tắt (Ctrl+/)" data-icon="code"><span>Phím tắt</span><kbd class="kbd-chip" aria-hidden="true">Ctrl /</kbd></button>
+      </nav>
+    </aside>
+    <div class="scrim" id="scrim" aria-hidden="true"></div>
+
+    <main class="main">
+      <header class="chat-head" id="chat-head">
+        <button class="btn ghost icon panel-toggle" id="toggle-side" type="button" title="Thanh bên (Ctrl+B)" aria-label="Đóng/mở thanh bên" aria-controls="side" data-icon="panelLeft"></button>
+        <button class="btn ghost icon new-chat-head" id="btn-new-head" type="button" data-action="new-chat" title="Chat mới (Ctrl+Shift+O)" aria-label="Chat mới" data-icon="plus"></button>
+        <div class="chat-title-wrap">
+          <input id="chat-title" class="chat-title" placeholder="Chat chưa đặt tên" aria-label="Tên chat" spellcheck="false">
+          <div class="chat-meta"><span id="chat-cwd" class="mono"></span></div>
+        </div>
+        <div class="next" id="chat-next"></div>
+        <button class="btn ghost icon panel-toggle" id="toggle-files" type="button" title="Tệp của dự án" aria-label="Đóng/mở khung xem tệp" aria-pressed="false" data-icon="folder"></button>
+        <button class="btn ghost icon panel-toggle" id="toggle-browser" type="button" title="Trình duyệt trong ACVX" aria-label="Đóng/mở khung trình duyệt" aria-pressed="false" data-icon="globe"></button>
+        <button class="btn ghost icon" id="toggle-wide" type="button"></button>
+        <button class="btn ghost icon panel-toggle" id="toggle-rail" type="button" title="Chat này (Ctrl+Alt+B)" aria-label="Đóng/mở cột Chat này" aria-controls="rail" data-icon="panelRight"></button>
+      </header>
+      <div class="messages-wrap">
+        <div class="messages" id="messages" aria-live="polite"></div>
+        <button type="button" class="to-bottom" id="to-bottom" title="Xuống tin mới nhất" aria-label="Xuống tin mới nhất" data-icon="arrowDown" hidden></button>
+      </div>
+      <form class="composer" id="composer">
+        <div class="composer-box">
+          <div class="queue-list" id="queue-list" hidden></div>
+          <div class="suggest" id="suggest" role="listbox" aria-label="Gợi ý" hidden></div>
+          <div class="attach-list" id="attach-list" hidden></div>
+          <textarea id="input" rows="1" placeholder="Nhắn cho agent… (@ chèn tệp, / chọn skill, dán ảnh hoặc kéo thả tệp để đính kèm)" aria-label="Tin nhắn"></textarea>
+          <div class="composer-row">
+            <button type="button" class="perm-btn icon-only" id="attach-btn" data-icon="paperclip" data-size="14" title="Đính kèm tệp: ảnh, PDF, Word, Excel, log… (tối đa 20 MB/tệp)" aria-label="Đính kèm tệp"></button>
+            <input type="file" id="attach-input" multiple hidden>
+            <span class="perm-wrap">
+              <button type="button" class="perm-btn" id="perm-btn" aria-haspopup="menu" aria-expanded="false" title="Chế độ quyền của chat này (Shift+Tab để đổi)"></button>
+              <div class="perm-menu" id="perm-menu" role="menu" hidden></div>
+            </span>
+            <span class="perm-wrap">
+              <button type="button" class="perm-btn" id="browser-btn" aria-haspopup="menu" aria-expanded="false" title="Trình duyệt agent dùng trong chat này"></button>
+              <div class="perm-menu" id="browser-menu" role="menu" hidden></div>
+            </span>
+            <span class="hint" id="composer-hint"></span>
+            <span class="kbd-hint">Enter gửi · Shift+Enter xuống dòng · Ctrl+/ phím tắt</span>
+            <span class="perm-wrap agent-wrap">
+              <button type="button" class="model-btn" id="agent-btn" aria-haspopup="menu" aria-expanded="false" title="Chọn agent, model và effort cho chat này"></button>
+              <div class="perm-menu agent-menu" id="agent-menu" role="menu" aria-label="Agent, model và effort" hidden></div>
+            </span>
+            <button type="button" class="round stop" id="btn-stop" title="Dừng lượt này" aria-label="Dừng" data-icon="stop" data-size="14" hidden></button>
+            <button type="submit" class="round send" id="btn-send" title="Gửi (Enter)" aria-label="Gửi" data-icon="arrowUp" data-size="17" disabled></button>
+          </div>
+        </div>
+      </form>
+    </main>
+
+    <aside class="viewer" id="viewer" hidden tabindex="-1" aria-label="Xem tệp">
+      <div class="grip grip-viewer" id="grip-viewer" role="separator" aria-orientation="vertical" aria-label="Kéo để đổi độ rộng khung xem"></div>
+      <div class="viewer-switch">
+        <span class="viewer-modes" role="tablist" aria-label="Khung bên">
+          <button type="button" class="seg" role="tab" id="vtab-files">Tệp</button>
+          <button type="button" class="seg" role="tab" id="vtab-browser">Trình duyệt</button>
+        </span>
+        <span class="spacer"></span>
+        <button class="btn ghost icon" id="viewer-close" type="button" title="Đóng (Esc)" aria-label="Đóng khung bên" data-icon="x"></button>
+      </div>
+      <div class="viewer-files" id="viewer-files">
+      <div class="viewer-head">
+        <nav class="viewer-path" id="viewer-path" aria-label="Đường dẫn"></nav>
+        <div class="viewer-tools">
+          <span class="viewer-modes" id="viewer-modes"></span>
+          <button class="btn ghost icon" id="viewer-refresh" type="button" title="Tải lại" aria-label="Tải lại" data-icon="refresh"></button>
+          <button class="btn ghost icon" id="viewer-copy" type="button" title="Chép đường dẫn" aria-label="Chép đường dẫn" data-icon="copy"></button>
+          <button class="btn ghost icon" id="viewer-reveal" type="button" title="Hiện trong Explorer" aria-label="Hiện trong Explorer" data-icon="folder"></button>
+          <button class="btn ghost icon" id="viewer-open" type="button" title="Mở bằng ứng dụng" aria-label="Mở bằng ứng dụng" data-icon="expand"></button>
+        </div>
+      </div>
+      <div class="viewer-body" id="viewer-body"></div>
+      </div>
+      <div class="bpane" id="bpane" hidden>
+        <div class="bp-bar">
+          <select id="bp-browser" aria-label="Trình duyệt"></select>
+          <button class="btn ghost icon" id="bp-back" type="button" title="Lùi" aria-label="Lùi" data-icon="arrowLeft"></button>
+          <button class="btn ghost icon" id="bp-fwd" type="button" title="Tiến" aria-label="Tiến" data-icon="arrowRight"></button>
+          <button class="btn ghost icon" id="bp-reload" type="button" title="Tải lại" aria-label="Tải lại trang" data-icon="refresh"></button>
+          <form id="bp-form" class="bp-url-form"><input id="bp-url" class="bp-url" placeholder="Nhập địa chỉ hoặc từ khoá tìm kiếm" aria-label="Địa chỉ" spellcheck="false" autocomplete="off"></form>
+          <button class="btn ghost icon" id="bp-new" type="button" title="Tab mới" aria-label="Mở tab mới" data-icon="plus"></button>
+        </div>
+        <div class="bp-tabs" id="bp-tabs" role="tablist" aria-label="Các tab"></div>
+        <div class="bp-screen" id="bp-screen" tabindex="0" aria-label="Màn hình trình duyệt: bấm để click, gõ phím để nhập, cuộn chuột để cuộn">
+          <img id="bp-img" alt="">
+          <div class="viewer-note" id="bp-note" hidden></div>
+        </div>
+      </div>
+    </aside>
+
+    <aside class="rail" id="rail" aria-label="Chat này">
+      <div class="rail-head">
+        <h2>Chat này</h2>
+        <span class="rail-tools">
+          <button class="btn ghost icon" id="pin-rail" type="button"></button>
+          <button class="btn ghost icon drawer-close" id="close-rail" type="button" title="Đóng (Esc)" aria-label="Đóng cột Chat này" data-icon="x"></button>
+        </span>
+      </div>
+      <div class="env-box" id="chat-env" hidden></div>
+      <div class="card" id="chat-settings"></div>
+    </aside>
+  </div>
+
+  <dialog id="settings" class="fullscreen" aria-labelledby="settings-title">
+    <div class="fs-shell">
+      <nav class="fs-nav" aria-label="Mục cài đặt">
+        <div class="fs-brand">Cài đặt</div>
+        <div class="fs-tabs" id="settings-nav" role="tablist" aria-orientation="vertical"></div>
+      </nav>
+      <div class="fs-main">
+        <div class="fs-head">
+          <h2 id="settings-title"></h2>
+          <span class="fs-tools" id="settings-tools"></span>
+          <button class="btn ghost icon" type="button" id="settings-close" title="Đóng (Esc)" aria-label="Đóng" data-icon="x"></button>
+        </div>
+        <div class="fs-body" id="settings-body"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="add-project" class="small-dialog" aria-labelledby="add-project-title">
+    <form id="add-project-form" class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="add-project-title">Thêm dự án</h2>
+        <button class="btn ghost icon" type="button" id="add-project-close" aria-label="Đóng" data-icon="x"></button>
+      </div>
+      <label class="field">Thư mục dự án
+        <span class="field-row">
+          <input id="add-project-path" type="text" required placeholder="D:\Code\du-an" spellcheck="false" autocomplete="off">
+          <button class="btn with-icon" type="button" id="add-project-pick" data-icon="folder">Chọn…</button>
+        </span>
+      </label>
+      <label class="field">Tên hiển thị (không bắt buộc)
+        <input id="add-project-name" type="text" placeholder="VD: IOC - Cửa khẩu số" maxlength="80" autocomplete="off">
+      </label>
+      <label class="field" id="add-project-folder-field">Thuộc nhóm
+        <select id="add-project-folder"></select>
+      </label>
+      <label class="check small"><input type="checkbox" id="add-project-chat" checked> Mở chat mới ở thư mục này</label>
+      <p class="hint" id="add-project-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn" type="button" id="add-project-cancel">Huỷ</button>
+        <button class="btn primary" type="submit">Thêm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="assertive"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

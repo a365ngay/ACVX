@@ -1,0 +1,185 @@
+import {
+  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync,
+  renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync,
+} from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+
+export function ensureDir(path) {
+  mkdirSync(path, { recursive: true });
+  return path;
+}
+
+export function readJson(path, fallback = null) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return fallback;
+    throw new Error(`Cannot read JSON ${path}: ${error.message}`);
+  }
+}
+
+/** Write via temp file + rename so a crash never leaves a half-written file. */
+export function writeFileAtomic(path, content) {
+  ensureDir(dirname(path));
+  const tmp = `${path}.acm-tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmp, content);
+  // Windows: rename over a file another process briefly holds open (a watcher, antivirus) fails
+  // with EPERM/EBUSY/EACCES; retry a few times before giving up.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(tmp, path);
+      return;
+    } catch (error) {
+      if (attempt < 5 && ['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40 * (attempt + 1));
+        continue;
+      }
+      try { unlinkSync(tmp); } catch { /* ignore */ }
+      throw error;
+    }
+  }
+}
+
+export function writeJsonAtomic(path, value) {
+  writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+export function lstatOrNull(path) {
+  try {
+    return lstatSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Junctions are reported as symbolic links by Node on Windows. */
+export function isLink(path) {
+  return lstatOrNull(path)?.isSymbolicLink() === true;
+}
+
+export function linkTarget(path) {
+  try {
+    return resolve(readlinkSync(path));
+  } catch {
+    return null;
+  }
+}
+
+export function sameFile(a, b) {
+  try {
+    const sa = statSync(a, { bigint: true });
+    const sb = statSync(b, { bigint: true });
+    return sa.ino === sb.ino && sa.dev === sb.dev;
+  } catch {
+    return false;
+  }
+}
+
+/** Directory link that needs no admin rights on Windows (junction), symlink elsewhere. */
+export function linkDir(target, linkPath) {
+  ensureDir(dirname(linkPath));
+  symlinkSync(resolve(target), linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+/** Remove a link (never the data it points to). */
+export function removeLink(linkPath) {
+  if (!isLink(linkPath)) throw new Error(`Refusing to remove non-link ${linkPath}`);
+  try {
+    unlinkSync(linkPath);
+  } catch {
+    rmdirSync(linkPath);
+  }
+}
+
+/**
+ * Hard link a file (no admin rights needed, same volume only). Returns 'hardlink' or 'copy'.
+ * A copy is a degraded mode: the two files then drift and `acm doctor` reports it.
+ */
+export function linkFile(target, linkPath) {
+  ensureDir(dirname(linkPath));
+  try {
+    linkSync(target, linkPath);
+    return 'hardlink';
+  } catch {
+    copyFileSync(target, linkPath);
+    return 'copy';
+  }
+}
+
+function walkFiles(root, base = root, out = []) {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const full = join(root, entry.name);
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) walkFiles(full, base, out);
+    else if (entry.isFile()) out.push(relative(base, full));
+  }
+  return out;
+}
+
+function moveFile(src, dst) {
+  ensureDir(dirname(dst));
+  try {
+    renameSync(src, dst);
+  } catch {
+    copyFileSync(src, dst);
+    unlinkSync(src);
+  }
+}
+
+function removeEmptyDirs(root) {
+  if (!existsSync(root) || isLink(root)) return;
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isDirectory()) removeEmptyDirs(join(root, entry.name));
+  }
+  if (readdirSync(root).length === 0) rmdirSync(root);
+}
+
+/**
+ * Move every file of `src` into `dst` without overwriting anything.
+ * Same path in both: the larger file stays in `dst` (transcripts are append-only, so larger
+ * means more complete) and the other one is kept under `conflictsDir`. Nothing is deleted.
+ */
+export function mergeMoveDir(src, dst, conflictsDir) {
+  const report = { moved: 0, kept: 0, conflicts: [] };
+  for (const rel of walkFiles(src)) {
+    const from = join(src, rel);
+    const to = join(dst, rel);
+    if (!existsSync(to)) {
+      moveFile(from, to);
+      report.moved += 1;
+      continue;
+    }
+    const a = statSync(from);
+    const b = statSync(to);
+    const parking = join(conflictsDir, rel);
+    if (a.size > b.size) {
+      moveFile(to, parking);
+      moveFile(from, to);
+    } else {
+      moveFile(from, parking);
+    }
+    report.kept += 1;
+    report.conflicts.push(rel);
+  }
+  removeEmptyDirs(src);
+  return report;
+}
+
+export function fileMtimeMs(path) {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+/** Copy `src` over `dst` when src is newer (or dst missing). Returns true when copied. */
+export function copyIfNewer(src, dst) {
+  const s = fileMtimeMs(src);
+  if (s === null) return false;
+  const d = fileMtimeMs(dst);
+  if (d !== null && d >= s) return false;
+  ensureDir(dirname(dst));
+  copyFileSync(src, dst);
+  return true;
+}

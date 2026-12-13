@@ -1,0 +1,77 @@
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { readJson } from './fsx.mjs';
+import { claudeGlobalConfigFile, defaultProviderHome } from './paths.mjs';
+import { provider } from './providers.mjs';
+
+/*
+ * Model lists for the pickers.
+ * - Codex keeps the catalogue it fetched (with each model's reasoning levels) in
+ *   <CODEX_HOME>/models_cache.json; read it from the base Codex account.
+ * - Claude Code has no catalogue file: offer its aliases, the current model ids, and any extra
+ *   options the CLI cached in .claude.json. Any other id can still be typed by hand.
+ */
+
+const CLAUDE_EFFORTS = provider('claude').efforts;
+const CLAUDE_MODELS = [
+  { id: 'opus', label: 'Opus (alias, bản mới nhất)' },
+  { id: 'sonnet', label: 'Sonnet (alias, bản mới nhất)' },
+  { id: 'haiku', label: 'Haiku (alias, bản mới nhất)' },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
+];
+
+const memo = new Map();
+function readCached(path) {
+  let mtime = 0;
+  try { mtime = statSync(path).mtimeMs; } catch { return null; }
+  const hit = memo.get(path);
+  if (hit && hit.mtime === mtime) return hit.value;
+  const value = readJson(path, null);
+  memo.set(path, { mtime, value });
+  return value;
+}
+
+function baseHome(cfg, providerId, env) {
+  const base = Object.entries(cfg?.profiles ?? {}).find(([, p]) => p.provider === providerId && p.base);
+  return base ? { name: base[0], ...base[1] } : { provider: providerId, base: true, home: defaultProviderHome(providerId, env) };
+}
+
+export function codexModels(cfg, env = process.env) {
+  const data = readCached(join(baseHome(cfg, 'codex', env).home, 'models_cache.json'));
+  const list = Array.isArray(data?.models) ? data.models : [];
+  return list
+    .filter((m) => m?.slug && m.visibility !== 'hide')
+    .map((m) => ({
+      id: m.slug,
+      label: m.display_name ?? m.slug,
+      description: m.description ?? null,
+      efforts: (m.supported_reasoning_levels ?? []).map((l) => l?.effort ?? l).filter((e) => typeof e === 'string'),
+      defaultEffort: m.default_reasoning_level ?? null,
+    }));
+}
+
+export function claudeModels(cfg, env = process.env) {
+  const out = CLAUDE_MODELS.map((m) => ({ ...m, efforts: CLAUDE_EFFORTS }));
+  const json = readCached(claudeGlobalConfigFile(baseHome(cfg, 'claude', env), env));
+  for (const o of json?.additionalModelOptionsCache ?? []) {
+    const id = typeof o?.value === 'string' ? o.value : null;
+    if (id && !out.some((m) => m.id === id)) out.push({ id, label: `${o.label ?? id}${/\[1m\]$/i.test(id) ? ' (1M ngữ cảnh)' : ''}`, description: o.description ?? null, efforts: CLAUDE_EFFORTS });
+  }
+  return out;
+}
+
+export function listModels(cfg, env = process.env) {
+  return { claude: claudeModels(cfg, env), codex: codexModels(cfg, env) };
+}
+
+/** Reasoning levels this model accepts, when the catalogue knows the model; else null. */
+export function modelEfforts(cfg, providerId, model, env = process.env) {
+  if (!model) return null;
+  const list = providerId === 'codex' ? codexModels(cfg, env) : claudeModels(cfg, env);
+  const hit = list.find((m) => m.id === model);
+  return hit?.efforts?.length ? hit.efforts : null;
+}
