@@ -127,7 +127,8 @@ chrome.tabs.onCreated.addListener((t) => send({ type: 'tab', change: 'created', 
 chrome.tabs.onUpdated.addListener((id, info, t) => { if (info.url || info.title || info.status) send({ type: 'tab', change: 'updated', tab: tabInfo(t) }); });
 chrome.tabs.onRemoved.addListener((tabId) => { attached.delete(tabId); send({ type: 'tab', change: 'removed', tab: { tabId } }); });
 
-chrome.alarms.create('acm-keepalive', { periodInMinutes: 1 });
+// a sleeping service worker reconnects on this alarm: 30 s is the shortest Chrome allows
+chrome.alarms.create('acm-keepalive', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(() => connect());
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);

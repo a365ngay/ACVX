@@ -152,9 +152,9 @@ export function createExtHub({ cfg, saveCfg }) {
     c.extension.links[id] = key;
     saveCfg(c);
   }
-  async function waitFor(id, ms) {
+  async function waitFor(id, ms, signal = null) {
     const end = Date.now() + ms;
-    while (!live.has(id) && Date.now() < end) await new Promise((r) => setTimeout(r, 300));
+    while (!live.has(id) && Date.now() < end && !signal?.aborted) await new Promise((r) => setTimeout(r, 300));
     return live.has(id);
   }
   const missed = new Map(); // key -> when a probe found no extension there (not asked again for a while)

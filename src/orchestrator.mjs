@@ -201,11 +201,14 @@ export const browserNote = (b) => (b.real
     : 'mở tab mới cho việc của bạn'}, không đóng hay sửa các tab người dùng đang mở, không đổi cài đặt trình duyệt; không mở trình duyệt khác.`
   : `[acm] Trình duyệt của chat này: ${b.name} (đã mở sẵn, cổng ${b.port}). Khi cần dùng web, điều khiển nó bằng các công cụ MCP "${b.mcpName}"; không mở trình duyệt khác.`);
 
-export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, attachments = [] } = {}) {
+// the chat has a browser but this turn could not connect to it: say so, so the agent tells the user why
+export const browserIssueNote = (x) => `[acm] Chat này được gắn trình duyệt ${x.name} nhưng ACVX không nối được ở lượt này (${String(x.reason ?? '').slice(0, 300)}), nên lượt này không có công cụ trình duyệt. Nếu việc cần trình duyệt, nói rõ cho người dùng lý do trên và cách khắc phục rồi dừng; đừng tự mở trình duyệt khác.`;
+
+export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [] } = {}) {
   const vendor = chat.vendors[providerId];
   const max = cfg.handoff?.maxChars ?? 16000;
   const file = chatPaths(cfg, chat.id).transcript;
-  const ask = (browser ? `\n\n${browserNote(browser)}` : '') + (cfg.ui?.askCards === false ? '' : `\n\n${ASK_NOTE}`)
+  const ask = (browser ? `\n\n${browserNote(browser)}` : browserIssue ? `\n\n${browserIssueNote(browserIssue)}` : '') +(cfg.ui?.askCards === false ? '' : `\n\n${ASK_NOTE}`)
     + (cfg.ui?.nextSuggest === false ? '' : `\n\n${NEXT_NOTE}`) + `\n\n${UI_PREVIEW_NOTE}`;
   const body = (interrupted
     ? `(Lượt trước bị ngắt giữa chừng vì tài khoản hết quota/đăng nhập. Kiểm tra lại những gì đã làm dở rồi hoàn thành yêu cầu.)\n${userText}`
@@ -348,7 +351,7 @@ export async function sendMessage(cfg, chat, userText, opts = {}) {
   }
 }
 
-async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, answers = null, attachments = [], inject = null } = {}) {
+async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null } = {}) {
   const state = loadState(env);
   const tried = new Set();
   let interrupted = false;
@@ -359,7 +362,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     const transcript = readChatTranscript(cfg, chat.id);
     const vendor = chat.vendors[profile.provider];
     const settings = resolveRunSettings(cfg, profile, chat.overrides);
-    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, attachments });
+    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments });
     try {
       prepareProfile(cfg, profile);
     } catch (error) {

@@ -42,6 +42,7 @@ import { importSession, indexPath, openHubIndex } from '../sessions.mjs';
 import { fixClaudeCosts } from '../cost-fix.mjs';
 import { startMemoryTrim } from '../memtrim.mjs';
 import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
+import { localPackageBin } from '../npx-local.mjs';
 
 /*
  * Local web UI for acm. Same core as the terminal chat; this file only maps HTTP to it.
@@ -178,6 +179,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     browser: chat.browser ?? null,
   });
   const TURN_EVENTS_MAX = 20_000;
+  const EXT_WAIT_MS = 35_000; // an idle extension reconnects within its 30 s alarm
   const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
   /** A linked Claude/Codex session is being written outside acm right now (app, terminal). */
   const externalOf = (chatId) => {
@@ -803,12 +805,20 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       return sendJson(res, 200, { ok: true });
     }
     if (a === 'browsers' && b && c2 === 'test' && method === 'POST') {
-      // connect now (the browser asks you to allow) and count the tabs
-      const br = allBrowsers(cfg(), env)[b];
-      if (!br?.real) throw new HttpError(400, 'Chỉ dùng cho trình duyệt hằng ngày');
+      // "Kiểm tra": connect now and count the tabs (an everyday browser asks you to allow)
+      let br = allBrowsers(cfg(), env)[b];
+      if (!br) throw new HttpError(404, 'Không có trình duyệt này');
+      // the agent's browser tool: already on this machine, or fetched by npx on its first run
+      const tool = localPackageBin('chrome-devtools-mcp@latest', { env }) ? 'ready' : 'download';
+      if (br.ext && !br.connected) {
+        // asleep or just started: give the extension the time it takes to reconnect by itself
+        if (!(await hub.waitFor(br.ext, EXT_WAIT_MS))) throw new HttpError(409, `${br.name} chưa nối với ACVX sau ${EXT_WAIT_MS / 1000} giây: mở trình duyệt / profile đó và kiểm tra extension ACVX đang bật`);
+        br = allBrowsers(cfg(), env)[b] ?? br;
+      }
       const pt = browserPoint(br, env);
-      if (!pt) throw new HttpError(409, `${br.name} chưa bật Remote debugging (trang ${br.inspect})`);
-      try { return sendJson(res, 200, { ok: true, tabs: (await listTabs(pt)).length }); } catch (e) { throw new HttpError(502, e.message); }
+      if (!pt) throw new HttpError(409, br.real ? `${br.name} chưa bật Remote debugging (trang ${br.inspect})` : `${br.name} chưa nối với ACVX`);
+      if (!br.real && !br.ext && !(await debugEndpoint(pt))) throw new HttpError(409, `${br.name} chưa mở: bấm "Mở"`);
+      try { return sendJson(res, 200, { ok: true, tabs: (await listTabs(pt)).length, tool }); } catch (e) { throw new HttpError(502, e.message); }
     }
     if (a === 'browsers' && b && c2 === 'open' && method === 'POST') {
       try { return sendJson(res, 200, await startBrowser(cfg(), b, env)); } catch (e) { throw new HttpError(400, e.message); }
@@ -1409,6 +1419,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
       // The chat's browser: open it if needed and give the agent its tools for this turn.
       let browser = null;
+      let browserIssue = null; // the chat's browser could not be reached this turn: the agent is told why
       let bid = chat.browser;
       let b = bid ? allBrowsers(c, env)[bid] : null;
       if (b?.real && b.profile) {
@@ -1418,6 +1429,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           const eb = viaExt ? allBrowsers(cfg(), env)[viaExt] : null;
           if (eb) { ui.status(`${b.name}: điều khiển qua extension ACVX`); bid = viaExt; b = { ...eb, name: b.name, profileName: b.profileName }; }
         } catch { /* keep Remote debugging */ }
+      }
+      if (b?.ext && !b.connected) {
+        // the extension's service worker may be asleep (Chrome idles it): it reconnects by itself
+        ui.status(`Đợi ${b.name} nối lại với ACVX…`);
+        if (await hub.waitFor(b.ext, EXT_WAIT_MS, controller.signal)) b = allBrowsers(cfg(), env)[bid] ?? b;
       }
       if (b) {
         try {
@@ -1462,6 +1478,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           }
         } catch (e) {
           ui.warn(`Không mở được ${b.name}: ${e.message}. Lượt này chạy không có trình duyệt.`);
+          browser = null;
+          browserIssue = { name: b.name, reason: e.message };
         }
       }
       // answers picked on a question card: saved with your message (strings only, bounded)
@@ -1469,7 +1487,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         picks: (Array.isArray(a.picks) ? a.picks : []).filter((p) => typeof p === 'string').slice(0, 12).map((p) => p.slice(0, 300)),
         ...(typeof a.other === 'string' && a.other.trim() ? { other: a.other.trim().slice(0, 2000) } : {}),
       } : null)) : null;
-      const opts = { ui, signal: controller.signal, env, approval, browser, answers, attachments, inject, ...(runTurn ? { runTurn } : {}) };
+      const opts = { ui, signal: controller.signal, env, approval, browser, browserIssue, answers, attachments, inject, ...(runTurn ? { runTurn } : {}) };
       // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
       const how = turnTeamMode(c, chat, text);
       let result;

@@ -210,3 +210,16 @@ test('extension: frames in their own process reach the agent as child sessions; 
   relay.revoke(token);
   ext.close(); srv.close();
 });
+
+test('extension: a profile that is waking up is waited for; Stop ends the wait', async () => {
+  const { hub, srv, base } = await setup();
+  const stop = new AbortController();
+  const t0 = Date.now();
+  setTimeout(() => stop.abort(), 100);
+  assert.equal(await hub.waitFor(ID, 10_000, stop.signal), false, 'stopped: no 10 s wait');
+  assert.ok(Date.now() - t0 < 2000);
+  // it connects a moment later (its service worker woke up): the wait sees it
+  const later = new Promise((r) => setTimeout(() => r(fakeExtension(base)), 200));
+  assert.equal(await hub.waitFor(ID, 5000), true);
+  (await later).ext.close(); srv.close();
+});
