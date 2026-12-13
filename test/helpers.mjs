@@ -37,6 +37,7 @@ export function makeSandbox() {
     ACM_HOME: join(root, 'acm'),
     ACM_CLAUDE_BASE: claudeBase,
     ACM_CODEX_BASE: codexBase,
+    ACM_GEMINI_BASE: join(root, 'dot-gemini'), // never the real ~/.gemini (absent: no Gemini base account)
     ACM_CLAUDE_GLOBAL_JSON: join(root, 'dot-claude.json'),
     ACM_CLAUDE_APP_DATA: join(root, 'claude-app'), // never the real Claude desktop data
     ACM_AGENTS_SKILLS: join(root, 'dot-agents', 'skills'), // never the real ~/.agents

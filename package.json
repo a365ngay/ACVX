@@ -1,7 +1,7 @@
 {
   "name": "acm",
-  "version": "0.1.0",
-  "description": "ACVX (formerly acm, AI Control Multi-agent): one chat for Claude Code + Codex across many accounts, shared history, quota-aware failover.",
+  "version": "1.2.0",
+  "description": "ACVX (formerly acm, AI Control Multi-agent): one chat for Claude Code, Codex, Gemini, GLM and DeepSeek across many accounts, shared history, quota-aware failover.",
   "type": "module",
   "bin": {
     "acm": "bin/acm.mjs",

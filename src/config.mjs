@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { readJson, writeJsonAtomic } from './fsx.mjs';
 import { acmHome, configFile, stateFile } from './paths.mjs';
 import { modelEfforts } from './models.mjs';
-import { normalizeEffort, provider } from './providers.mjs';
+import { BACKENDS, normalizeEffort, provider } from './providers.mjs';
 
 export function defaultConfig(env = process.env) {
   return {
@@ -15,6 +15,9 @@ export function defaultConfig(env = process.env) {
       // servers too: 200 MB alone, up to ~1 GB with several user-scope servers (Atlassian, Figma…).
       claude: { model: null, effort: null, permissionMode: 'acceptEdits', extraArgs: [], bin: null, keepWarm: { max: 1, idleMinutes: 5 } },
       codex: { model: null, effort: null, sandbox: 'workspace-write', extraArgs: [], bin: null },
+      // permissionMode is Gemini CLI's --approval-mode: auto_edit edits files and asks (refuses,
+      // headless) for commands, like Claude's acceptEdits; yolo does everything.
+      gemini: { model: null, effort: null, permissionMode: 'auto_edit', extraArgs: [], bin: null },
     },
     profiles: {},
     pool: {
@@ -95,20 +98,39 @@ export function listProfiles(cfg) {
  *   edits – edit files freely, ask for commands (Claude acceptEdits,     Codex workspace-write)
  *   plan  – read and plan only, change nothing  (Claude plan,            Codex read-only)
  *   full  – do everything without asking        (Claude bypassPermissions, Codex danger-full-access)
+ * Gemini CLI: default / auto_edit / plan / yolo (headless it refuses what it would have asked).
  * Asking happens through acm's Allow / Deny card (Claude). Codex exec cannot ask: its sandbox
  * decides instead. No chat mode: the account/platform settings apply.
  */
 export const PERMISSION_MODES = {
-  ask: { claude: 'default', codex: 'workspace-write' },
-  edits: { claude: 'acceptEdits', codex: 'workspace-write' },
-  plan: { claude: 'plan', codex: 'read-only' },
-  full: { claude: 'bypassPermissions', codex: 'danger-full-access' },
+  ask: { claude: 'default', codex: 'workspace-write', gemini: 'default' },
+  edits: { claude: 'acceptEdits', codex: 'workspace-write', gemini: 'auto_edit' },
+  plan: { claude: 'plan', codex: 'read-only', gemini: 'plan' },
+  full: { claude: 'bypassPermissions', codex: 'danger-full-access', gemini: 'yolo' },
 };
 
 export function permissionSettings(providerId, mode, permissionMode, sandbox) {
   const m = PERMISSION_MODES[mode];
   if (!m) return { permissionMode, sandbox };
-  return providerId === 'claude' ? { permissionMode: m.claude, sandbox } : { permissionMode, sandbox: m.codex };
+  return providerId === 'codex' ? { permissionMode, sandbox: m.codex } : { permissionMode: m[providerId] ?? permissionMode, sandbox };
+}
+
+/**
+ * Model of an account that runs Claude Code on another service (GLM, DeepSeek…). Claude model ids
+ * mean nothing there: the chat's or account's choice counts only when it is one of the service's
+ * models or a Claude Code alias (opus / sonnet / haiku, mapped to the service's models); else the
+ * service's default (its sonnet slot) applies.
+ */
+function backendModel(profile, overrides) {
+  const b = BACKENDS[profile.backend];
+  const ok = (m) => typeof m === 'string' && m && (/^(opus|sonnet|haiku|default)(\[1m\])?$/i.test(m) || !/^claude-/i.test(m));
+  const byKind = overrides.byKind?.[profile.backend]?.model;
+  for (const m of [byKind, overrides.byProvider?.claude?.model, profile.model]) {
+    if (!ok(m)) continue;
+    // a chat-wide Claude choice is only taken when it is an alias the service maps, or the service's own
+    if (m === profile.model || m === byKind || /^(opus|sonnet|haiku)/i.test(m) || b?.models.some((x) => x.id === m)) return m;
+  }
+  return profile.model || null;
 }
 
 /**
@@ -123,7 +145,7 @@ export function resolveRunSettings(cfg, profile, overrides = {}) {
   };
   provider(profile.provider);
   return {
-    model: pick('model'),
+    model: profile.backend ? backendModel(profile, overrides) : pick('model'),
     // Clamp to what the chosen model accepts (e.g. older Codex models stop at max, not ultra).
     effort: normalizeEffort(profile.provider, pick('effort'), modelEfforts(cfg, profile.provider, pick('model')) ?? undefined),
     ...permissionSettings(profile.provider, overrides.permission, pick('permissionMode'), pick('sandbox')),

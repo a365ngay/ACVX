@@ -11,8 +11,8 @@ import { readTranscript } from '../src/history/parse.mjs';
 import { addServer, presetServer, removeServer, syncAll } from '../src/mcp.mjs';
 import { fmtTime, poolProfiles, refreshQuotas, resetProfiles, unavailableReason } from '../src/orchestrator.mjs';
 import { configFile } from '../src/paths.mjs';
-import { accountIdentity, addProfile, doctor, initAcm, linkProfile, profileEnv, removeProfile, renameProfile } from '../src/profiles.mjs';
-import { normalizeEffort, provider } from '../src/providers.mjs';
+import { accountIdentity, addProfile, doctor, initAcm, linkProfile, profileEnv, removeProfile, renameProfile, setApiKey } from '../src/profiles.mjs';
+import { BACKENDS, agentKind, kindLabel, normalizeEffort, provider } from '../src/providers.mjs';
 import { prepareProfile } from '../src/mcp.mjs';
 import { indexPath, locateTranscript, openHubIndex } from '../src/sessions.mjs';
 import { runInteractive } from '../src/spawnx.mjs';
@@ -27,7 +27,9 @@ const USAGE = `acm — một cửa chat cho Claude Code + Codex, nhiều tài kh
 
 Khởi tạo
   acm init [--hub <thư mục chung>]        nhận tài khoản đang đăng nhập sẵn, tạo thư mục chung
-  acm profile add <tên> --provider claude|codex [--model m] [--effort e] [--priority n] [--login]
+  acm profile add <tên> --provider claude|codex|gemini|glm|deepseek|custom [--key k] [--base-url u]
+                    [--model m] [--effort e] [--priority n] [--login]
+  acm profile key <tên> <api key>          lưu API key (GLM, DeepSeek, dịch vụ tuỳ chỉnh, Gemini)
   acm profile list | link <tên>|--all | remove <tên> | enable <tên> | disable <tên>
   acm profile rename <tên cũ> <tên mới>     đổi tên (thư mục đăng nhập giữ nguyên)
   acm profile set <tên> model=<m> effort=<e> priority=<n>
@@ -121,21 +123,37 @@ async function cmdProfile(pos, flags) {
     case 'list': {
       const st = loadState();
       const rows = listProfiles(cfg).map((p) => [
-        p.name, p.provider, p.base ? 'gốc' : '', p.enabled === false ? c.dim('tắt') : 'bật', p.priority ?? '',
+        p.name, kindLabel(p), p.base ? 'gốc' : '', p.enabled === false ? c.dim('tắt') : 'bật', p.priority ?? '',
         p.model ?? '', p.effort ?? '', unavailableReason(cfg, st, p) ?? c.green('sẵn sàng'), p.home,
       ]);
       log(table(rows, ['tên', 'nền tảng', '', 'pool', 'ưu tiên', 'model', 'effort', 'trạng thái', 'thư mục']));
       return 0;
     }
     case 'add': {
-      if (!name || !flags.provider) throw new Error('Dùng: acm profile add <tên> --provider claude|codex');
-      const effort = flags.effort ? normalizeEffort(flags.provider, flags.effort) : undefined;
-      const p = addProfile(cfg, { name, providerId: flags.provider, model: flags.model, effort, priority: flags.priority ? Number(flags.priority) : undefined }, { log });
+      if (!name || !flags.provider) throw new Error('Dùng: acm profile add <tên> --provider claude|codex|gemini|glm|deepseek|custom');
+      const kind = agentKind(flags.provider);
+      const effort = flags.effort ? normalizeEffort(kind.provider, flags.effort) : undefined;
+      const p = addProfile(cfg, { name, kind: flags.provider, model: flags.model, effort, priority: flags.priority ? Number(flags.priority) : undefined, apiKey: flags.key, baseUrl: flags['base-url'] }, { log });
       log(`Đã tạo ${p.name} (${p.home}), lịch sử dùng chung đã được link.`);
       const lib = autoLibrary(requireConfig(), { log: () => {} });
       if (lib) log(`Skill và MCP sẵn có đã dùng được cho ${p.name}.${lib.warnings.length ? ` ${lib.warnings.length} mục cần xem: acm library` : ''}`);
+      if (kind.backend) {
+        log(flags.key ? `Đã lưu API key cho ${name}.` : `Tiếp theo: acm profile key ${name} <api key>${BACKENDS[kind.backend].keyUrl ? ` (lấy ở ${BACKENDS[kind.backend].keyUrl})` : ''}`);
+        return 0;
+      }
+      if (flags.key) { log(`Đã lưu API key cho ${name}.`); return 0; }
       if (flags.login) return cmdLogin([name]);
       log(`Tiếp theo: acm login ${name}`);
+      return 0;
+    }
+    case 'key': {
+      const [key] = kv;
+      if (!name || !key) throw new Error('Dùng: acm profile key <tên> <api key>');
+      setApiKey(getProfile(cfg, name), key);
+      const st = loadState();
+      resetProfiles(st, [name]);
+      saveState(st);
+      log(`Đã lưu API key cho ${name}.`);
       return 0;
     }
     case 'link': {
@@ -189,11 +207,13 @@ async function cmdLogin([name], flags = {}) {
   const cfg = requireConfig();
   const p = getProfile(cfg, name);
   const desc = provider(p.provider);
+  if (p.backend) throw new Error(`${name} (${kindLabel(p)}) đăng nhập bằng API key: acm profile key ${name} <api key>`);
   log(c.bold(`Đăng nhập ${desc.label} cho tài khoản "${name}"`));
   log(c.dim(desc.loginHint));
   const bin = cfg.providers[p.provider]?.bin || desc.bin;
-  // Both CLIs sign in through the browser: claude auth login / codex login (local callback).
-  const args = p.provider === 'codex' ? ['login', ...(flags['device-auth'] ? ['--device-auth'] : [])] : ['auth', 'login'];
+  // The CLIs sign in through the browser: claude auth login / codex login (local callback); Gemini CLI
+  // has no login command: it starts interactive and asks how to sign in (Login with Google).
+  const args = p.provider === 'codex' ? ['login', ...(flags['device-auth'] ? ['--device-auth'] : [])] : p.provider === 'gemini' ? [] : ['auth', 'login'];
   const code = await runInteractive(bin, args, { env: profileEnv(p) });
   const st = loadState();
   resetProfiles(st, [name]);

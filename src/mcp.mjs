@@ -185,6 +185,8 @@ export function prepareProfile(cfg, profile) {
   const base = listProfiles(cfg).find((p) => p.provider === profile.provider && p.base);
   syncCopiedFiles(cfg, profile, base);
   if (profile.provider === 'claude') return syncClaudeProfile(cfg, profile, base);
+  // Gemini CLI keeps MCP servers in its own settings.json: acm leaves them to the account for now
+  if (profile.provider === 'gemini') return { changed: [], skipped: [] };
   return syncCodexProfile(cfg, profile);
 }
 

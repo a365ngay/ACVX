@@ -10,6 +10,7 @@ export function acmHome(env = process.env) {
 export function defaultProviderHome(provider, env = process.env) {
   if (provider === 'claude') return resolve(env.ACM_CLAUDE_BASE || join(homedir(), '.claude'));
   if (provider === 'codex') return resolve(env.ACM_CODEX_BASE || join(homedir(), '.codex'));
+  if (provider === 'gemini') return resolve(env.ACM_GEMINI_BASE || join(homedir(), '.gemini'));
   throw new Error(`Unknown provider: ${provider}`);
 }
 

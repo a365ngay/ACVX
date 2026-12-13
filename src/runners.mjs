@@ -11,7 +11,7 @@ import { profileEnv } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
 import { killTree, runJsonLines } from './spawnx.mjs';
 
-const RESUME_MISSING = /no conversation found|session not found|no (such )?session|could not find (session|rollout|thread)|no rollout found|thread not found/i;
+const RESUME_MISSING = /no conversation found|session not found|no (such )?session|could not find (session|rollout|thread)|no rollout found|thread not found|failed to find session|no sessions found/i;
 
 function oneLine(value, max = 120) {
   const s = typeof value === 'string' ? value : JSON.stringify(value ?? '');
@@ -22,6 +22,7 @@ function oneLine(value, max = 120) {
 function summarizeToolInput(name, input) {
   if (!input || typeof input !== 'object') return '';
   if (typeof input.file_path === 'string' || typeof input.notebook_path === 'string') return oneLine(input.file_path ?? input.notebook_path, 500);
+  if (typeof input.absolute_path === 'string') return oneLine(input.absolute_path, 500); // Gemini CLI's file tools
   return oneLine(input.command ?? input.file_path ?? input.path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input, 100);
 }
 
@@ -94,7 +95,10 @@ export function turnTokens(provider, u) {
   const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
   const t = provider === 'codex'
     ? { input: Math.max(0, n(u.input_tokens) - n(u.cached_input_tokens)), cached: n(u.cached_input_tokens), output: n(u.output_tokens) }
-    : { input: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), output: n(u.output_tokens) };
+    : provider === 'gemini'
+      // Gemini CLI's result stats: input_tokens includes the cached part
+      ? { input: Math.max(0, n(u.input_tokens) - n(u.cached)), cached: n(u.cached), output: n(u.output_tokens) }
+      : { input: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), output: n(u.output_tokens) };
   return t.input + t.cached + t.output ? t : null;
 }
 
@@ -429,7 +433,8 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       vendorSessionId: result?.session_id ?? sessionId,
       errText: failed && !errText ? `claude thoát với mã ${code}` : errText,
       rateLimit,
-      cost: result ? claudeTurnCost(result.session_id ?? sessionId, result) : null,
+      // on another service (GLM, DeepSeek) claude prices the turn as Anthropic models: not a real cost
+      cost: result && !profile.backend ? claudeTurnCost(result.session_id ?? sessionId, result) : null,
       tokens: turnTokens('claude', result?.usage),
       aborted: signal?.aborted,
       context: claudeContext(lastUsage, result),
@@ -539,6 +544,99 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
   });
 }
 
+/* ---------------- Gemini CLI (gemini --output-format stream-json) ---------------- */
+
+/*
+ * One headless Gemini CLI run per turn, the prompt on stdin. A new session gets its id from acm
+ * (--session-id) so the chat owns it from the start; later turns --resume it. Sessions live in the
+ * account's .gemini/tmp/<project>/chats, which every Gemini account shares (providers.mjs), so any
+ * Gemini account can resume them. Events (packages/cli nonInteractiveCli): init, message (assistant
+ * text comes in deltas), tool_use, tool_result, error, result (with token stats).
+ */
+export function runGeminiTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, signal, attachments = [] }) {
+  const isNew = !vendorSessionId;
+  const sessionId = vendorSessionId ?? randomUUID();
+  // --skip-trust: an untrusted folder would quietly drop the approval mode back to "default"
+  const args = ['--output-format', 'stream-json', '--skip-trust'];
+  if (settings.model) args.push('--model', settings.model);
+  if (settings.permissionMode) args.push('--approval-mode', settings.permissionMode);
+  for (const d of new Set(attachments.map((a) => dirname(a.path)))) args.push('--include-directories', d);
+  args.push(...settings.extraArgs);
+  args.push(isNew ? '--session-id' : '--resume', sessionId);
+  if (isNew) onEvent?.({ type: 'session', id: sessionId });
+
+  let text = '';
+  let segment = ''; // assistant text since the last tool call, sent as one block
+  let result = null;
+  let reported = sessionId;
+  const errors = [];
+  const flush = () => {
+    const t = segment.trim();
+    segment = '';
+    if (!t) return;
+    text += (text ? '\n' : '') + t;
+    onEvent?.({ type: 'text', text: t });
+  };
+  const bin = cfg.providers.gemini?.bin || 'gemini';
+  const { child, done } = runJsonLines(bin, args, {
+    env: profileEnv(profile), cwd, stdin: prompt,
+    onLine: (ev) => {
+      switch (ev.type) {
+        case 'init':
+          if (ev.session_id) reported = ev.session_id;
+          break;
+        case 'message':
+          if (ev.role === 'assistant' && typeof ev.content === 'string') segment += ev.content;
+          break;
+        case 'tool_use': {
+          flush();
+          const p = ev.parameters ?? {};
+          if (ev.tool_name === 'write_todos' && Array.isArray(p.todos)) {
+            onEvent?.({ type: 'todos', todos: p.todos.map((t) => ({ text: String(t.description ?? t.content ?? '').slice(0, 300), status: t.status === 'cancelled' ? 'completed' : t.status })) });
+          } else {
+            onEvent?.({ type: 'tool', name: ev.tool_name ?? 'tool', detail: summarizeToolInput(ev.tool_name, p) });
+          }
+          break;
+        }
+        case 'tool_result':
+          // a refused tool (approval mode) is the agent's to handle; it is not a failed turn
+          break;
+        case 'error':
+          if (ev.severity !== 'warning' && ev.message) errors.push(ev.message);
+          break;
+        case 'result':
+          flush();
+          result = ev;
+          if (ev.status === 'error' && ev.error?.message) errors.push(ev.error.message);
+          break;
+        case '_text':
+          errors.push(ev.text);
+          break;
+        default:
+      }
+    },
+  });
+  const abort = () => killTree(child);
+  signal?.addEventListener('abort', abort, { once: true });
+  return done.then(({ code, stderr }) => {
+    signal?.removeEventListener('abort', abort);
+    flush();
+    const failed = code !== 0 || !result || result.status === 'error';
+    const errText = [...errors, stderr].filter(Boolean).join('\n');
+    const stats = result?.stats ?? null;
+    return finish({
+      ok: !failed,
+      text,
+      vendorSessionId: reported,
+      errText: failed && !errText ? `gemini thoát với mã ${code}` : errText,
+      tokens: turnTokens('gemini', stats),
+      aborted: signal?.aborted,
+      context: stats?.input_tokens ? { used: stats.input_tokens + (stats.output_tokens ?? 0), window: cfg.providers.gemini?.contextWindow ?? 1_000_000, approx: true } : null,
+    });
+  });
+}
+
 export function runTurn(opts) {
-  return opts.profile.provider === 'claude' ? runClaudeTurn(opts) : runCodexTurn(opts);
+  const p = opts.profile.provider;
+  return p === 'claude' ? runClaudeTurn(opts) : p === 'gemini' ? runGeminiTurn(opts) : runCodexTurn(opts);
 }

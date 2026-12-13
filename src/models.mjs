@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { readJson } from './fsx.mjs';
 import { claudeGlobalConfigFile, defaultProviderHome } from './paths.mjs';
-import { provider } from './providers.mjs';
+import { BACKENDS, provider } from './providers.mjs';
 
 /*
  * Model lists for the pickers.
@@ -64,13 +64,38 @@ export function claudeModels(cfg, env = process.env) {
   return out;
 }
 
+/*
+ * Gemini CLI: its aliases (auto picks per request) and the models it names; any other id can be
+ * typed by hand. It has no reasoning-effort setting.
+ */
+const GEMINI_MODELS = [
+  { id: 'auto', label: 'Auto (Gemini CLI tự chọn)' },
+  { id: 'pro', label: 'Pro (alias, bản mới nhất)' },
+  { id: 'flash', label: 'Flash (alias, bản mới nhất)' },
+  { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview)' },
+  { id: 'gemini-3-pro-preview', label: 'Gemini 3 Pro (preview)' },
+  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (preview)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+];
+
+export function geminiModels() {
+  return GEMINI_MODELS.map((m) => ({ ...m, efforts: [] }));
+}
+
+/** Models of each API service run through Claude Code (GLM, DeepSeek), for its accounts' pickers. */
+export function backendModels() {
+  return Object.fromEntries(Object.values(BACKENDS).map((b) => [b.id, b.models.map((m) => ({ ...m, efforts: CLAUDE_EFFORTS }))]));
+}
+
 export function listModels(cfg, env = process.env) {
-  return { claude: claudeModels(cfg, env), codex: codexModels(cfg, env) };
+  return { claude: claudeModels(cfg, env), codex: codexModels(cfg, env), gemini: geminiModels(), ...backendModels() };
 }
 
 /** Reasoning levels this model accepts, when the catalogue knows the model; else null. */
 export function modelEfforts(cfg, providerId, model, env = process.env) {
   if (!model) return null;
+  if (providerId === 'gemini') return null;
   const list = providerId === 'codex' ? codexModels(cfg, env) : claudeModels(cfg, env);
   const hit = list.find((m) => m.id === model);
   return hit?.efforts?.length ? hit.efforts : null;

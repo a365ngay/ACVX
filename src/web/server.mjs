@@ -23,7 +23,7 @@ import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
 import {
   earliestRecovery, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, unavailableReason,
 } from '../orchestrator.mjs';
-import { accountIdentity, addProfile, homeHasLogin, removeProfile, renameProfile, validProfileName } from '../profiles.mjs';
+import { accountIdentity, addProfile, cleanBaseUrl, homeHasLogin, readApiKey, removeProfile, renameProfile, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
 import { MAX_ATTACHMENT, attachmentNote, attachmentPath, resolveAttachments, saveAttachment } from '../attachments.mjs';
@@ -35,7 +35,8 @@ import { createExtHub, extensionDir, writeExtension } from '../ext-hub.mjs';
 import { act as browserAct, activateTab, closeTab, disconnect as disconnectCdp, listTabs, newTab, screenshot, setExtHub } from '../cdp.mjs';
 import { describe, resolveInside, saveText, sendFile } from './files.mjs';
 import { projectFiles, suggest } from './complete.mjs';
-import { PROVIDERS, normalizeEffort } from '../providers.mjs';
+import { BACKENDS, PROVIDERS, agentKind, kindLabel, kindOf, normalizeEffort } from '../providers.mjs';
+import { resolveBin } from '../spawnx.mjs';
 import { importSession, indexPath, openHubIndex } from '../sessions.mjs';
 import { fixClaudeCosts } from '../cost-fix.mjs';
 import { startMemoryTrim } from '../memtrim.mjs';
@@ -336,6 +337,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return {
       name: p.name,
       provider: p.provider,
+      kind: kindOf(p),
+      kindLabel: kindLabel(p),
+      // signs in with an API key only (GLM, DeepSeek…); Gemini may use either
+      apiKey: usesApiKey(p),
+      hasKey: p.provider === 'gemini' || p.backend ? Boolean(readApiKey(p)) : false,
+      ...(p.backend ? { baseUrl: p.baseUrl ?? BACKENDS[p.backend]?.baseUrl ?? null } : {}),
       enabled: p.enabled !== false,
       base: Boolean(p.base),
       priority: p.priority ?? 0,
@@ -401,6 +408,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       pool: c.pool,
       team: { mode: globalTeamMode(c), preset: c.team?.preset ?? 'default' },
       models: listModels(c, env),
+      kinds: agentKinds(c),
       // env / headers may hold secrets: never sent to the page
       mcp: Object.entries(c.mcp.servers).map(([name, s]) => ({ name, url: s.url, command: s.command, args: s.args, targets: s.targets, enabled: s.enabled, imported: !!s.imported, origin: s.origin })),
       chrome: c.chrome,
@@ -438,10 +446,30 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const body = await readBody(req);
       const name = str(body.name, 41);
       if (!validProfileName(name)) throw new HttpError(400, 'Tên chỉ gồm chữ, số, . _ - (tối đa 41 ký tự)');
-      if (!PROVIDERS[body.provider]) throw new HttpError(400, 'Nền tảng phải là claude hoặc codex');
-      addProfile(c, { name, providerId: body.provider }, { env, log: () => {} });
+      const kindId = str(body.kind ?? body.provider, 20);
+      let kind;
+      try { kind = agentKind(kindId); } catch (error) { throw new HttpError(400, error.message); }
+      const apiKey = body.apiKey == null ? '' : String(body.apiKey).trim();
+      if (kind.backend && !apiKey) throw new HttpError(400, `${BACKENDS[kind.backend].label} cần API key`);
+      if (kind.backend === 'custom' && !str(body.model, 100)) throw new HttpError(400, 'Dịch vụ tuỳ chỉnh cần tên model');
+      try {
+        addProfile(c, { name, kind: kindId, apiKey: apiKey || undefined, baseUrl: str(body.baseUrl, 300) || undefined, model: kind.backend ? str(body.model, 100) || undefined : undefined }, { env, log: () => {} });
+      } catch (error) { throw new HttpError(400, error.message); }
       autoLibrary(cfg(), { env }); // skills + MCP already installed work for the new account at once
-      if (body.login) startLogin(name);
+      if (body.login && !kind.backend && !apiKey) startLogin(name);
+      return sendJson(res, 200, overview());
+    }
+
+    if (a === 'profiles' && b && c2 === 'key' && method === 'POST') {
+      const c = cfg();
+      const p = c.profiles[b];
+      if (!p) throw new HttpError(404, `Không có tài khoản ${b}`);
+      if (!p.backend && p.provider !== 'gemini') throw new HttpError(400, `${b} đăng nhập qua trình duyệt, không dùng API key`);
+      const body = await readBody(req);
+      try { setApiKey({ name: b, ...p }, body.apiKey); } catch (error) { throw new HttpError(400, error.message); }
+      const st = loadState(env);
+      resetProfiles(st, [b]); // a new key: the old "needs login" / cooldown no longer applies
+      saveState(st, env);
       return sendJson(res, 200, overview());
     }
 
@@ -479,6 +507,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if ('model' in body) p.model = nullable(str(body.model, 100));
       if ('effort' in body) p.effort = nullable(body.effort) && normalizeEffort(p.provider, String(body.effort));
       if ('priority' in body && Number.isFinite(Number(body.priority))) p.priority = Number(body.priority);
+      if ('baseUrl' in body && p.backend) {
+        const url = cleanBaseUrl(body.baseUrl || BACKENDS[p.backend]?.baseUrl);
+        if (!url) throw new HttpError(400, 'Địa chỉ API phải là https://…');
+        p.baseUrl = url;
+      }
       saveConfig(c, env);
       return sendJson(res, 200, overview());
     }
@@ -1355,7 +1388,35 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     }
   }
 
+  /** What can be added as an account, and how each signs in (overview.kinds). */
+  function agentKinds(c) {
+    const cli = (id) => installed(c.providers[id]?.bin || PROVIDERS[id].bin);
+    return [
+      { id: 'claude', label: 'Claude', provider: 'claude', auth: 'login', installed: cli('claude') },
+      { id: 'codex', label: 'Codex', provider: 'codex', auth: 'login', installed: cli('codex') },
+      { id: 'gemini', label: 'Gemini', provider: 'gemini', auth: 'login-or-key', installed: cli('gemini'), install: 'npm install -g @google/gemini-cli', keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'Đăng nhập Google (miễn phí, có hạn mức theo ngày) hoặc dán API key từ Google AI Studio.' },
+      ...Object.values(BACKENDS).map((b) => ({
+        id: b.id, label: b.short, title: b.label, provider: 'claude', backend: b.id, auth: 'key', installed: cli('claude'),
+        keyUrl: b.keyUrl, keyHint: b.keyHint, baseUrl: b.baseUrl, altBaseUrls: b.altBaseUrls, needsBaseUrl: !b.baseUrl, needsModel: !b.models.length,
+      })),
+    ];
+  }
+
+  // Is a CLI on PATH? Found is cached by resolveBin; not found is asked again at most every 20 s.
+  const missingBins = new Map();
+  function installed(bin) {
+    const t = missingBins.get(bin);
+    if (t && Date.now() - t < 20_000) return false;
+    try { resolveBin(bin, env); missingBins.delete(bin); return true; } catch { missingBins.set(bin, Date.now()); return false; }
+  }
+
   function startLogin(name) {
+    const p = loadConfig(env)?.profiles?.[name];
+    if (p?.backend) throw new HttpError(400, `${name} đăng nhập bằng API key: nhập key thay vì mở cửa sổ đăng nhập`);
+    // (a login window given by the caller, as in tests, needs no CLI on this machine)
+    if (p && spawnLogin === defaultSpawnLogin && !installed(loadConfig(env).providers[p.provider]?.bin || PROVIDERS[p.provider].bin)) {
+      throw new HttpError(409, `Chưa cài ${PROVIDERS[p.provider].label} trên máy này${p.provider === 'gemini' ? ': chạy npm install -g @google/gemini-cli rồi thử lại' : ''}`);
+    }
     if (logins.has(name)) return;
     logins.set(name, Date.now());
     spawnLogin(name, env, () => logins.delete(name));

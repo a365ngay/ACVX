@@ -3,7 +3,7 @@ import { attachmentNote } from './attachments.mjs';
 import { listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { dropDuplicateChats, projectAccounts } from './projects.mjs';
-import { provider } from './providers.mjs';
+import { kindLabel } from './providers.mjs';
 import { blockingWindow, fetchQuota, maxUsed } from './quota.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
 
@@ -365,7 +365,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     } catch (error) {
       ui.warn?.(`Không đồng bộ được cấu hình cho ${profile.name}: ${error.message}`);
     }
-    ui.status?.(`${profile.name} · ${provider(profile.provider).label}${settings.model ? ` · ${settings.model}` : ''}${settings.effort ? ` · effort ${settings.effort}` : ''}${vendor ? '' : transcript.length ? ' · nạp ngữ cảnh' : ' · phiên mới'}`);
+    ui.status?.(`${profile.name} · ${kindLabel(profile)}${settings.model ? ` · ${settings.model}` : ''}${settings.effort ? ` · effort ${settings.effort}` : ''}${vendor ? '' : transcript.length ? ' · nạp ngữ cảnh' : ' · phiên mới'}`);
     // Parts of the turn: a message you sent mid-turn (event 'inject') starts a new part, so the
     // history keeps it where the agent took it in: you, agent, you, agent.
     const segs = [{ flow: recordFlow(), text: '', at: Date.now() }];
@@ -396,7 +396,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
 
     if (res.ok) {
       const now = new Date().toISOString();
-      const who = { profile: profile.name, provider: profile.provider };
+      const who = { profile: profile.name, provider: profile.provider, ...(profile.backend ? { kind: profile.backend } : {}) };
       const entries = [
         { ts: now, role: 'user', text: userText, ...who, ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path }) => ({ id, name, mime, size, image, path })) } : {}) },
       ];

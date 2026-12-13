@@ -246,7 +246,8 @@ export function planExport(cfg, { native = false } = {}) {
     bytes: entries.reduce((s, e) => s + e.size, 0),
     roots: rootsOf(knownFolders(cfg, claudeDirs), home),
     claudeDirs,
-    profiles: listProfiles(cfg).map(({ name, provider, base, enabled, priority, model, effort }) => ({ name, provider, base: Boolean(base), enabled: enabled !== false, priority: priority ?? null, model: model ?? null, effort: effort ?? null })),
+    // API accounts carry their service and address (never the key: it stays in the account home)
+    profiles: listProfiles(cfg).map(({ name, provider, backend, baseUrl, base, enabled, priority, model, effort }) => ({ name, provider, ...(backend ? { backend, baseUrl: baseUrl ?? null } : {}), base: Boolean(base), enabled: enabled !== false, priority: priority ?? null, model: model ?? null, effort: effort ?? null })),
     poolOrder: Array.isArray(cfg.pool?.order) ? cfg.pool.order : [],
   };
   return { entries, manifest };
@@ -428,7 +429,7 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
     const localBase = p.base ? listProfiles(cfg).find((x) => x.provider === p.provider && x.base) : null;
     if (localBase) { rename[p.name] = localBase.name; report.profiles.mapped[p.name] = localBase.name; continue; }
     try {
-      addProfile(cfg, { name: p.name, providerId: p.provider, model: p.model ?? undefined, effort: p.effort ?? undefined, priority: p.priority ?? undefined }, { env, log: () => {} });
+      addProfile(cfg, { name: p.name, ...(p.backend ? { kind: p.backend, baseUrl: p.baseUrl ?? undefined } : { providerId: p.provider }), model: p.model ?? undefined, effort: p.effort ?? undefined, priority: p.priority ?? undefined }, { env, log: () => {} });
       if (p.enabled === false) cfg.profiles[p.name].enabled = false;
       report.profiles.created.push(p.name);
     } catch {

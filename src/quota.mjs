@@ -16,6 +16,9 @@ const QUOTA_PATTERNS = [
   /\b429\b/,
   /credit balance is too low/i,
   /insufficient_quota/i,
+  /resource_exhausted/i,
+  /insufficient (balance|account balance)/i,
+  /402/,
 ];
 
 const AUTH_PATTERNS = [
@@ -29,6 +32,9 @@ const AUTH_PATTERNS = [
   /unauthori[sz]ed/i,
   /refresh token/i,
   /please (log ?in|sign in)/i,
+  /api key not valid/i,
+  /please set an auth method/i,
+  /authentication fails/i,
 ];
 
 /** @returns {'quota'|'auth'|null} */
@@ -276,7 +282,16 @@ export function codexResetCredits(rc) {
   return { available, usable: Number.isFinite(usable) ? usable : null };
 }
 
+/** Accounts with no usage endpoint acm can read: API keys (billed per use) and Gemini CLI. */
+export function quotaUnsupported(profile) {
+  return Boolean(profile.backend) || profile.provider === 'gemini';
+}
+
 export function fetchQuota(profile, fetchImpl = fetch) {
+  if (quotaUnsupported(profile)) {
+    // nothing to ask: limits show up as errors when hit, and the account then waits its cooldown
+    return Promise.resolve({ plan: profile.backend ? 'API key' : null, windows: [], note: profile.backend ? 'Trả theo lượng dùng: không có hạn mức để theo dõi' : 'Gemini CLI không công bố hạn mức: tự chuyển tài khoản khi gặp lỗi hết lượt' });
+  }
   return profile.provider === 'claude' ? fetchClaudeQuota(profile.home, fetchImpl) : fetchCodexQuota(profile.home, fetchImpl);
 }
 
