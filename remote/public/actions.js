@@ -2,10 +2,11 @@ import { decode, encode } from './wire.js';
 
 const $ = id => document.getElementById(id);
 
+const MAX = 20 * 1024 * 1024, CHUNK = 384 * 1024, PHOTO = ['image/jpeg', 'image/png', 'image/webp'];
+const size = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+
+// Phone photos are shrunk to a JPEG before upload; other files go as they are.
 async function photo(file) {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024) {
-    throw Error('Chọn ảnh JPEG, PNG hoặc WebP tối đa 20 MB.');
-  }
   const source = await createImageBitmap(file);
   try {
     const canvas = document.createElement('canvas');
@@ -25,38 +26,69 @@ async function photo(file) {
 }
 
 export function actions(request, notice) {
-  let image = null, preview, preparing = false, permission, pushKey, subscribed;
-  const img = $('preview').querySelector('img');
-  function clearPhoto() {
-    if (preview) URL.revokeObjectURL(preview);
-    preview = image = null;
-    img.removeAttribute('src');
-    $('preview').hidden = true;
-    $('file').value = '';
+  let preparing = false, permission, pushKey, subscribed;
+  // Files of the next message, uploaded at once in chunks (like the desktop's paperclip).
+  // { name, size, bytes, url, got, uploadId, id, state: wait | sending | done | error }
+  let items = [], sending = null;
+  function drop(item) {
+    if (item.url) URL.revokeObjectURL(item.url);
+    items = items.filter(x => x !== item);
+    if (sending === item) sending = null;
+    paint();
   }
-  $('remove').onclick = clearPhoto;
+  function paint() {
+    const list = $('attachments');
+    list.hidden = !items.length;
+    list.replaceChildren(...items.map(item => {
+      const li = document.createElement('li');
+      li.dataset.state = item.state;
+      if (item.url) li.append(Object.assign(document.createElement('img'), { src: item.url, alt: '' }));
+      const pct = item.state === 'done' ? '' : item.state === 'error' ? ' · lỗi' : ' · ' + Math.floor(item.got * 100 / item.size) + '%';
+      li.append(Object.assign(document.createElement('span'), { textContent: item.name + ' · ' + size(item.size) + pct }));
+      if (item.state === 'error') {
+        const again = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Thử lại' });
+        again.onclick = () => { Object.assign(item, { state: 'wait', got: 0, uploadId: null }); paint(); };
+        li.append(again);
+      }
+      const x = Object.assign(document.createElement('button'), { type: 'button', textContent: '×' });
+      x.setAttribute('aria-label', 'Bỏ tệp ' + item.name);
+      x.onclick = () => drop(item);
+      li.append(x);
+      return li;
+    }));
+  }
   $('pick').onclick = () => $('file').click();
   $('file').onchange = async () => {
-    const file = $('file').files[0];
-    if (!file || preparing) return;
-    clearPhoto();
+    const files = [...$('file').files];
+    $('file').value = '';
+    if (!files.length || preparing) return;
     preparing = $('pick').disabled = true;
     try {
-      notice('Đang xử lý ảnh…');
-      const blob = await photo(file);
-      image = encode(await blob.arrayBuffer());
-      preview = URL.createObjectURL(blob);
-      img.src = preview;
-      $('preview').hidden = false;
-      notice();
-    } catch (error) { notice(error.message); }
-    finally { preparing = $('pick').disabled = false; }
+      for (const file of files) {
+        if (items.length >= 10) { notice('Mỗi tin tối đa 10 tệp.'); break; }
+        if (!file.size || file.size > MAX) { notice(file.name + ': chỉ gửi được tệp từ 1 byte đến 20 MB.'); continue; }
+        let blob = file, name = file.name || 'tep';
+        if (PHOTO.includes(file.type)) {
+          notice('Đang xử lý ảnh…');
+          try {
+            blob = await photo(file);
+            name = name.replace(/\.[^.]*$/, '') + '.jpg';
+          } catch { blob = file; } // keep the original picture if it cannot be shrunk
+        }
+        items.push({ name, size: blob.size, bytes: await blob.arrayBuffer(), got: 0, state: 'wait',
+          url: file.type.startsWith('image/') ? URL.createObjectURL(blob) : null });
+        notice();
+      }
+    } catch (error) { notice(error.message || 'Không đọc được tệp.'); }
+    finally { preparing = $('pick').disabled = false; paint(); }
   };
   $('compose').onsubmit = e => {
     e.preventDefault();
-    if (preparing) return notice('Đợi ảnh xử lý xong trước khi gửi.');
+    if (preparing || items.some(x => x.state === 'wait' || x.state === 'sending')) return notice('Đợi tải tệp xong rồi gửi.');
+    if (items.some(x => x.state === 'error')) return notice('Có tệp tải lỗi. Thử lại hoặc bỏ tệp đó.');
     const text = $('text').value;
-    if (text.trim() || image) request('send', { text, image });
+    const attachments = items.map(x => x.id);
+    if (text.trim() || attachments.length) request('send', { text, attachments });
   };
   $('allow').onclick = () => {
     if (!permission || permission.truncated || !confirm('Cho phép chạy ' + permission.tool + ' một lần trên PC?')) return;
@@ -83,9 +115,35 @@ export function actions(request, notice) {
     } catch (error) { notice(error.message); }
   };
   return {
-    hasDraft: () => preparing || image || $('text').value.trim(),
+    hasDraft: () => preparing || items.length || $('text').value.trim(),
+    /** The next chunk to upload, or null. */
+    nextUpload() {
+      if (sending) return null;
+      const item = items.find(x => x.state === 'wait');
+      if (!item) return null;
+      sending = item;
+      item.state = 'sending';
+      return { op: 'upload', name: item.name, size: item.size, offset: item.got, uploadId: item.uploadId ?? null,
+        data: encode(item.bytes.slice(item.got, item.got + CHUNK)) };
+    },
+    uploaded(data) {
+      const item = sending;
+      sending = null;
+      if (!item || !items.includes(item)) return;
+      const up = data.upload;
+      if (data.error || !up || up.got <= item.got) item.state = 'error';
+      else if (up.attachment) Object.assign(item, { state: 'done', got: up.got, id: up.attachment.id, bytes: null });
+      else Object.assign(item, { state: 'wait', got: up.got, uploadId: up.uploadId });
+      paint();
+    },
+    /** A dropped connection: the chunk in flight may or may not have arrived, so that file starts over. */
+    lost() {
+      if (sending) Object.assign(sending, { state: 'error' });
+      sending = null;
+      paint();
+    },
     sent(ack) {
-      if (ack.image && ack.image === image) clearPhoto();
+      if (ack.attachments?.length) for (const item of items.filter(x => ack.attachments.includes(x.id))) drop(item);
       if (ack.text === $('text').value) { $('text').value = ''; $('text').style.height = 'auto'; }
     },
     reset() {

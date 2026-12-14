@@ -55,7 +55,7 @@ function localRelay(env) {
   } catch { /* Manual setup remains available without a running local tunnel. */ }
 }
 
-export function desktopRemote({ env, describe, act, activity, ttl = 120000, push = dispatchPush }) {
+export function desktopRemote({ env, describe, act, media, create, activity, ttl = 120000, push = dispatchPush }) {
   const file = join(acmHome(env), 'remote-devices.json');
   const devices = new Map();
   let invite, closed = false;
@@ -80,28 +80,42 @@ export function desktopRemote({ env, describe, act, activity, ttl = 120000, push
       challenge = nonce();
       deadline = Date.now() + 30000;
       device.lastSeen = Date.now();
-      let result;
+      let result, extra;
       try {
-        const scope = record.scopes.find(s => s.chat === (request.scope ?? record.chat));
+        let scope = record.scopes.find(s => s.chat === (request.scope ?? record.chat));
         if (!scope) throw Error();
+        // Read-only, like the messages that embed it: viewers may load inline pictures and videos.
+        if (request.op === 'file') {
+          if (!media) throw Error();
+          return seal(await key, 'desktop', { id: request.id, challenge, ...media(scope, request) });
+        }
         if (request.op === 'push') {
           if (!record.vapid) throw Error();
           const previous = record.subscription;
           record.subscription = request.subscription === null ? null : subscriptionOf(request.subscription);
           try { persist(); } catch (err) { record.subscription = previous; throw err; }
+        } else if (request.op === 'newchat') {
+          // Same project as a chat this phone already controls; it joins the phone's list with the same rights.
+          if (!record.control || !create || record.scopes.length >= 20) throw Error();
+          const made = create(scope);
+          record.scopes = [...record.scopes, made];
+          try { persist(); } catch (err) { record.scopes = record.scopes.filter(s => s !== made); throw err; }
+          scope = made;
+          request.version = null;
         } else if (request.op !== 'hello' && request.op !== 'read') {
           if (request.op === 'approve') {
             if (!record.approval || typeof request.allow !== 'boolean' || request.always) throw Error();
-          } else if (!record.control || !['send', 'stop'].includes(request.op)) throw Error();
+          } else if (!record.control || !['send', 'stop', 'settings', 'unqueue', 'flush', 'upload', 'diff', 'undo'].includes(request.op)) throw Error();
           const image = request.op === 'send' && request.image != null ? remoteImage(request.image) : null;
-          act(scope, request, image);
+          extra = await act(scope, request, image);
         }
-        result = describe(scope, request.version, false, record.approval);
+        result = describe(scope, request.version, false, record.approval, record.control);
         result.scope = scope.chat;
         result.canApprove = Boolean(record.approval);
         result.scopes = record.scopes.map(({ chat, title }) => ({ chat, title, ...activity?.(chat, record.approval) }));
         result.pushKey = record.vapid?.publicKey;
         result.subscribed = Boolean(record.subscription);
+        if (extra) Object.assign(result, extra);
       } catch { result = { error: 'Không thể thực hiện. Kiểm tra quyền hoặc trạng thái chat trên PC.' }; }
       return seal(await key, 'desktop', { id: request.id, challenge, control: record.control, ...result });
     });

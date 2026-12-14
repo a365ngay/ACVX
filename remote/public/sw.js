@@ -1,6 +1,6 @@
 // Only static assets. No chat, pairing data or API responses in Cache Storage.
-const cacheName = 'acvx-remote-v2';
-const assets = ['/', '/mobile.js', '/actions.js', '/wire.js', '/mobile.css', '/192.png', '/512.png', '/manifest.webmanifest'];
+const cacheName = 'acvx-remote-v6';
+const assets = ['/', '/mobile.js', '/actions.js', '/view.js', '/controls.js', '/markdown.js', '/highlight.js', '/wire.js', '/mobile.css', '/192.png', '/512.png', '/manifest.webmanifest'];
 const labels = { done: 'Agent đã hoàn thành.', failed: 'Lượt chạy gặp lỗi.', approval: 'Có thao tác đang chờ bạn duyệt.' };
 self.addEventListener('push', event => {
   let kind;

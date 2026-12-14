@@ -1,5 +1,7 @@
 import { agree, endpoint, identity, importKey, inviteRoom, nonce, open, seal } from './wire.js';
 import { actions } from './actions.js';
+import { createView } from './view.js';
+import { controls } from './controls.js';
 
 const $ = id => document.getElementById(id);
 const origin = location.origin;
@@ -29,7 +31,7 @@ function notice(message = '') {
 function status(text, live = false) {
   $('status').textContent = text;
   $('status').toggleAttribute('data-live', live);
-  for (const id of ['send', 'stop', 'allow', 'deny', 'push', 'chats']) $(id).disabled = !live;
+  for (const id of ['send', 'stop', 'allow', 'deny', 'push', 'chats', 'agent', 'flush', 'unqueue', 'newchat']) $(id).disabled = !live;
 }
 $('forget').onclick = async () => {
   if (!confirm('Xoá kết nối trên điện thoại này? Bạn cũng có thể thu hồi quyền trên PC.')) return;
@@ -52,10 +54,25 @@ $('join').onsubmit = e => {
 let current, challenge, version, turn, pending, action, candidate, pairTimer, approved = false;
 let scope, optionsStamp;
 const features = actions(request, notice);
+const panel = controls(request);
+const view = createView({ notice, send: text => request('send', { text }), query: (op, fields) => request(op, fields) });
+let nextFile = 0;
+$('suggest').onclick = () => {
+  const text = $('suggest').dataset.text;
+  if (!text || $('text').readOnly) return;
+  $('text').value = text;
+  $('text').oninput();
+  $('text').focus();
+};
 function lockSwitch(locked) {
   $('text').readOnly = locked;
-  for (const id of ['pick', 'send', 'stop', 'allow', 'deny', 'chats']) $(id).disabled = locked;
+  for (const id of ['pick', 'send', 'stop', 'allow', 'deny', 'chats', 'agent', 'flush', 'unqueue', 'newchat']) $(id).disabled = locked;
 }
+$('newchat').onclick = () => {
+  if (features.hasDraft()) return notice('Gửi hoặc xoá bản nháp trước khi mở chat mới.');
+  if ($('chats').options.length >= 20) return notice('Điện thoại đã có 20 chat. Thu hồi và ghép lại trên PC để thay danh sách.');
+  if (request('newchat')) lockSwitch(true);
+};
 $('chats').onchange = () => {
   const target = $('chats').value;
   $('chats').value = scope;
@@ -86,17 +103,18 @@ function render(data) {
   $('thread').hidden = $('controls').hidden = false;
   $('title').textContent = data.title;
   $('compose').hidden = !data.control;
+  $('newchat').hidden = !data.control;
   $('stop').hidden = !turn;
-  $('activity').textContent = [data.agent, turn ? 'Đang chạy' : 'Sẵn sàng', data.control ? '' : data.canApprove ? 'Xem và duyệt' : 'Chỉ xem',
+  panel.render(data);
+  const live = data.live?.background?.length ? 'Chờ ' + data.live.background.length + ' tác vụ chạy ngầm' : data.live?.status;
+  $('activity').textContent = [data.agent, turn ? live || 'Đang chạy' : 'Sẵn sàng', data.control ? '' : data.canApprove ? 'Xem và duyệt' : 'Chỉ xem',
     data.queued ? data.queued + ' tin chờ' : ''].filter(Boolean).join(' · ');
   const thread = $('thread');
   const bottom = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 90;
-  const nodes = data.messages.map(m => {
-    const row = document.createElement('article');
-    row.className = m.role;
-    row.textContent = m.text;
-    return row;
-  });
+  const { nodes, next } = view.render(data.messages, { scope, canAnswer: Boolean(data.control && !turn), control: Boolean(data.control), running: Boolean(turn) });
+  $('suggest').hidden = !next;
+  $('suggest').dataset.text = next ?? '';
+  $('suggest').textContent = next ? '↳ ' + next : '';
   if (data.partial || !nodes.length) {
     const info = document.createElement('small');
     info.textContent = data.partial ? 'Đang hiển thị phần gần nhất của chat.' : 'Chat này chưa có tin nhắn.';
@@ -120,10 +138,14 @@ $('text').oninput = () => {
 
 let link, nextRead = 0, reconnect;
 async function tick() {
-  if (pending && Date.now() - pending.at > (pending.image ? 30000 : 6500)) current?.close();
-  if (current?.readyState !== 1 || pending || (!action && (Date.now() < nextRead || document.hidden))) return;
+  if (pending && Date.now() - pending.at > (['file', 'upload'].includes(pending.op) ? 30000 : 6500)) current?.close();
+  if (current?.readyState !== 1 || pending || (!action && document.hidden)) return;
+  // Reads keep their pace; picture and video chunks fill the gaps, spaced to respect the Relay's rate limit.
+  const due = Date.now() >= nextRead || !challenge;
+  const chunk = !action && !due && Date.now() >= nextFile ? (features.nextUpload() ?? view.next()) : null;
+  if (!action && !due && !chunk) return;
   const ws = current;
-  const msg = action ?? { op: challenge ? 'read' : 'hello' };
+  const msg = action ?? chunk ?? { op: challenge ? 'read' : 'hello' };
   pending = { ...msg, manual: Boolean(action), id: nonce(), at: Date.now() };
   action = null;
   try {
@@ -138,6 +160,8 @@ function listen() {
   ws.onclose = () => {
     if (current !== ws) return;
     if (pending?.manual || action) notice('Mất kết nối. Kiểm tra lịch sử trước khi gửi lại.');
+    view.lost();
+    features.lost();
     pending = action = challenge = null;
     lockSwitch(false);
     if (approved) {
@@ -147,8 +171,11 @@ function listen() {
       optionsStamp = null;
       $('chats').hidden = true;
       features.reset();
+      panel.reset();
+      view.reset();
+      $('suggest').hidden = true;
       $('title').textContent = 'ACVX Remote';
-      $('thread').hidden = $('controls').hidden = true;
+      $('thread').hidden = $('controls').hidden = $('newchat').hidden = true;
       $('pair').hidden = false;
       $('code').textContent = '';
       $('heading').textContent = 'Đang tìm PC';
@@ -163,8 +190,21 @@ function listen() {
     if (ws !== current || !pending || data.id !== pending.id) return;
     const ack = pending;
     pending = null;
-    if (ack.manual && ack.op === 'read') lockSwitch(false);
+    if (ack.manual && ['read', 'newchat'].includes(ack.op)) lockSwitch(false);
     challenge = data.challenge;
+    if (ack.op === 'upload') {
+      features.uploaded(data);
+      nextFile = Date.now() + 250;
+      if (!data.error) render(data);
+      if (action) tick();
+      return;
+    }
+    if (ack.op === 'file') {
+      view.received(data);
+      nextFile = Date.now() + 450;
+      if (action) tick();
+      return;
+    }
     if (!approved) {
       approved = true;
       clearInterval(pairTimer);
@@ -172,6 +212,11 @@ function listen() {
       device(link).catch(() => notice('Không thể lưu ghép nối trên máy này.'));
     }
     if (ack.op === 'send' && !data.error) features.sent(ack);
+    if (ack.op === 'diff') view.diffed(ack, data);
+    if (ack.op === 'undo' && data.undo) {
+      const kept = data.undo.conflicts.length;
+      notice(`Đã hoàn tác ${data.undo.files} tệp` + (kept ? `, giữ nguyên ${kept} tệp đã bị sửa tiếp: ${data.undo.conflicts.slice(0, 3).join(', ')}` : '.'));
+    }
     if (ack.op === 'push' && !data.error) notice(data.subscribed ? 'Đã bật thông báo.' : 'Đã tắt thông báo.');
     status('Đã kết nối', true);
     if (action?.op === 'read') lockSwitch(true);
