@@ -14,6 +14,7 @@
   <header>
     <img width="40" height="40" src="/192.png" alt="">
     <div><h1 id="title">ACVX Remote</h1><p id="status" role="status">Đang kết nối…</p></div>
+    <button id="newchat" hidden>Chat mới</button>
     <button id="push" hidden>Thông báo</button>
     <button id="forget" hidden>Ngắt</button>
   </header>
@@ -42,15 +43,31 @@
       <button id="allow" class="primary">Cho phép một lần</button>
     </section>
     <p id="activity" role="status"></p>
-    <div id="preview" hidden><img alt="Ảnh sắp gửi"><button id="remove">Bỏ ảnh</button></div>
+    <section id="queue" hidden aria-label="Tin đang chờ gửi">
+      <div class="queue-head"><span id="queue-info" role="status"></span>
+        <button id="flush" type="button" class="primary"></button>
+        <button id="unqueue" type="button">Bỏ hết</button></div>
+      <ul id="queue-list"></ul>
+    </section>
+    <button id="suggest" type="button" hidden title="Dùng gợi ý này"></button>
+    <button id="agent" type="button" hidden aria-haspopup="dialog"></button>
+    <ul id="attachments" hidden aria-label="Tệp sắp gửi"></ul>
     <form id="compose" hidden>
-      <input type="file" id="file" hidden accept="image/jpeg,image/png,image/webp">
-      <button type="button" id="pick" aria-label="Đính kèm ảnh">+</button>
+      <input type="file" id="file" hidden multiple>
+      <button type="button" id="pick" aria-label="Đính kèm tệp hoặc ảnh">+</button>
       <textarea id="text" rows="1" maxlength="8000" placeholder="Nhắn cho agent…" aria-label="Tin nhắn"></textarea>
       <button id="stop" type="button" hidden>Dừng</button>
       <button id="send" class="primary" aria-label="Gửi tin"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
     </form>
   </footer>
+  <dialog id="picker" aria-labelledby="picker-title">
+    <div class="sheet-head"><h2 id="picker-title">Agent và model</h2><button id="picker-close" type="button">Xong</button></div>
+    <label>Agent<select id="pick-agent"></select></label>
+    <label id="pick-prov-row">Nền tảng<select id="pick-prov"></select></label>
+    <label>Model<select id="pick-model"></select></label>
+    <fieldset id="pick-effort"><legend>Effort</legend><div class="seg"></div></fieldset>
+    <p class="hint">Áp dụng cho chat này, giống bộ chọn trên PC. Chế độ quyền chỉ đổi được trên PC.</p>
+  </dialog>
   <p id="notice" role="alert" hidden></p>
 </body>
 </html>

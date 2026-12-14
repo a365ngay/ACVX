@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 
 const files = {
-  '/actions.js': 'text/javascript',
+  '/actions.js': 'text/javascript', '/view.js': 'text/javascript', '/controls.js': 'text/javascript',
+  '/markdown.js': 'text/javascript', '/highlight.js': 'text/javascript',
   '/': 'text/html; charset=utf-8', '/mobile.js': 'text/javascript', '/wire.js': 'text/javascript',
   '/mobile.css': 'text/css', '/sw.js': 'text/javascript', '/manifest.webmanifest': 'application/manifest+json',
   '/192.png': 'image/png', '/512.png': 'image/png',
@@ -25,7 +26,7 @@ export function createRelay({ origin, token } = {}) {
     res.writeHead(200, {
       'content-type': asset.mime, 'cache-control': 'no-cache', 'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self' " +
+      'content-security-policy': "default-src 'self'; img-src 'self' blob:; media-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self' " +
         (origin ? origin.replace(/^http/, 'ws') : 'ws://127.0.0.1:* ws://localhost:*'),
     });
     res.end(asset.data);

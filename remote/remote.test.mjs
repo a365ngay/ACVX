@@ -5,14 +5,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { makeSandbox, silent } from '../test/helpers.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { appendChatTranscript, createChat, loadChat, readChatTranscript } from '../src/chats.mjs';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendChatTranscript, createChat, loadChat, readChatTranscript, readQueue, writeQueue } from '../src/chats.mjs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { createAcmServer } from '../src/web/server.mjs';
 import { desktopRemote } from './desktop.mjs';
 import { createRelay } from './relay.mjs';
 import { remoteImage, subscriptionOf, webPush } from './capabilities.mjs';
+import { saveAttachment } from '../src/attachments.mjs';
 import { agree, endpoint, identity, importKey, inviteRoom, nonce, open, seal } from './public/wire.js';
 
 test('local tunnel only supplies its key to the matching origin on explicit request', async t => {
@@ -72,6 +73,11 @@ async function setup(t, relayToken) {
         });
         decisions.push(await result.json());
       }
+    }
+    if (opts.prompt.includes('write file')) writeFileSync(join(opts.cwd, 'by-agent.txt'), 'xin chào\n');
+    if (opts.prompt.includes('steps')) {
+      opts.onEvent({ type: 'tool', name: 'Read', detail: 'src/app.js' });
+      opts.onEvent({ type: 'todos', todos: [{ text: 'Check', status: 'completed' }, { text: 'Fix', status: 'in_progress' }] });
     }
     opts.onEvent({ type: 'text', text: 'working' });
     if (opts.prompt.startsWith('long')) {
@@ -165,7 +171,7 @@ test('private relay rejects anonymous PCs, keeps its token private and reconnect
 
 test('relay serves only the PWA and the desktop API requires local authentication', async t => {
   const { origin, base, api, chat } = await setup(t);
-  for (const path of ['/', '/mobile.js', '/wire.js', '/actions.js', '/sw.js', '/manifest.webmanifest', '/192.png', '/512.png']) {
+  for (const path of ['/', '/mobile.js', '/wire.js', '/actions.js', '/view.js', '/markdown.js', '/highlight.js', '/sw.js', '/manifest.webmanifest', '/192.png', '/512.png']) {
     const res = await fetch(origin + path);
     assert.equal(res.status, 200);
     assert.ok(res.headers.get('content-security-policy'));
@@ -282,6 +288,190 @@ test('a phone switches only between approved chats and attaches a validated JPEG
   assert.equal(readChatTranscript(cfg, chat.id).length, 1);
   assert.equal(readChatTranscript(cfg, other.id).length, 0);
   await api('/revoke', { id: phone.id });
+});
+
+test('a viewer loads only pictures and videos the chat shows, in chunks', { timeout: 20000 }, async t => {
+  const { cfg, chat, pair } = await setup(t);
+  const root = chat.cwd;
+  const clip = randomBytes(900 * 1024);
+  mkdirSync(join(root, 'out'));
+  writeFileSync(join(root, 'out', 'demo.mp4'), clip);
+  writeFileSync(join(root, 'shot.png'), Buffer.from(pixel, 'base64url'));
+  writeFileSync(join(root, 'hidden.png'), 'not shown in chat');
+  writeFileSync(join(root, 'big.png'), Buffer.alloc(21 * 1024 * 1024));
+  const picture = saveAttachment(cfg, chat.id, 'photo.png', Buffer.from(pixel, 'base64url'));
+  const doc = saveAttachment(cfg, chat.id, 'notes.txt', Buffer.from('plain'));
+  appendChatTranscript(cfg, chat.id, [
+    { role: 'user', text: '', attachments: [{ id: picture.id }, { id: doc.id }] },
+    { role: 'assistant', text: 'Xem:\n\n![Video](out/demo.mp4)\n\n![Ảnh](shot.png)\n\n![Lớn](big.png)\n\n![Ngoài](../outside.png)' },
+  ]);
+  const phone = await pair(false);
+  const state = await phone.request('hello');
+  assert.deepEqual(state.messages.at(-2), { role: 'user', text: '', files: [picture.id], docs: ['notes.txt'] });
+  const parts = [];
+  for (let offset = 0; offset < clip.length;) {
+    const part = await phone.request('file', { path: 'out/demo.mp4', offset });
+    assert.equal(part.size, clip.length);
+    assert.equal(part.mime, 'video/mp4');
+    parts.push(Buffer.from(part.data, 'base64url'));
+    offset += parts.at(-1).length;
+  }
+  assert.ok(parts.length > 1);
+  assert.ok(Buffer.concat(parts).equals(clip));
+  assert.equal((await phone.request('file', { path: 'shot.png' })).data, Buffer.from(pixel, 'base64url').toString('base64url'));
+  assert.equal((await phone.request('file', { attachment: picture.id })).mime, 'image/png');
+  assert.deepEqual((await phone.request('file', { path: 'big.png' })).tooLarge, true);
+  for (const bad of [{ path: 'hidden.png' }, { path: '../outside.png' }, { attachment: doc.id }, { path: 'shot.png', offset: -1 }, {}]) {
+    const answer = await phone.request('file', bad);
+    assert.ok(answer.error && !answer.data, JSON.stringify(bad));
+  }
+});
+
+test('a controlling phone sees tool steps, picks agent, model and effort, and manages the queue', { timeout: 20000 }, async t => {
+  const { cfg, chat, pair, calls, api } = await setup(t);
+  const viewer = await pair(false);
+  const seen = await viewer.request('hello');
+  assert.equal(seen.options, undefined);
+  assert.equal(seen.queue, undefined);
+  assert.ok((await viewer.request('settings', { profile: 'codex-main' })).error);
+  await api('/revoke', { id: viewer.id });
+
+  const phone = await pair(true);
+  const home = await phone.request('hello');
+  assert.equal(home.options.pinned, true);
+  assert.equal((await phone.request('settings', { profile: '' })).options.pinned, false);
+  assert.ok(home.options.profiles.some(p => p.name === 'codex-main'));
+  assert.ok(!JSON.stringify(home.options).includes('@'));
+  const provider = home.options.profiles.find(p => p.name === 'codex-main').provider;
+  const effort = home.options.providers[provider].efforts[0];
+  for (const bad of [{ profile: 'nobody' }, { provider: 'nope', model: 'x' }, { provider, model: 'bad model;' }, { provider, effort: 'turbo' }]) {
+    assert.ok((await phone.request('settings', bad)).error, JSON.stringify(bad));
+  }
+  await phone.request('settings', { profile: 'codex-main' });
+  const set = await phone.request('settings', { provider, model: 'demo-model', effort });
+  assert.equal(set.options.pinned, true);
+  assert.deepEqual(set.options.overrides[provider], { model: 'demo-model', effort });
+  assert.equal(loadChat(cfg, chat.id).overrides.byProvider[provider].model, 'demo-model');
+  await phone.request('settings', { provider, model: null, effort: null });
+  assert.deepEqual(loadChat(cfg, chat.id).overrides.byProvider[provider], {});
+
+  await phone.request('send', { text: 'show steps' });
+  await wait(() => readChatTranscript(cfg, chat.id).some(m => m.text === 'answer'));
+  const done = await wait(async () => {
+    await delay(200);
+    const r = await phone.request('read');
+    return !r.turn && r;
+  });
+  const reply = done.messages.findLast(m => m.role === 'assistant');
+  assert.deepEqual(reply.steps.find(s => s.k === 'tool'), { k: 'tool', name: 'Read', detail: 'src/app.js' });
+  assert.equal(reply.steps.find(s => s.k === 'todos').todos.length, 2);
+
+  writeQueue(cfg, chat.id, [{ id: 'q1', text: 'first', at: new Date().toISOString() }, { id: 'q2', text: 'second', at: new Date().toISOString() }]);
+  const queued = await phone.request('read');
+  assert.deepEqual(queued.queue.map(q => q.id), ['q1', 'q2']);
+  assert.ok((await phone.request('unqueue', { queueId: 'missing' })).error);
+  assert.deepEqual((await phone.request('unqueue', { queueId: 'q1' })).queue.map(q => q.id), ['q2']);
+  const before = calls.length;
+  await phone.request('flush');
+  await wait(() => calls.length === before + 1);
+  assert.ok(calls.at(-1).includes('second'));
+  await wait(() => !readQueue(cfg, chat.id).length);
+  assert.ok((await phone.request('flush')).error);
+  await api('/revoke', { id: phone.id });
+});
+
+test('a controlling phone uploads any file in chunks, sends it, and opens a new chat in the same project', { timeout: 20000 }, async t => {
+  const { cfg, chat, other, pair, uploads, api } = await setup(t);
+  const viewer = await pair(false);
+  await viewer.request('hello');
+  assert.ok((await viewer.request('upload', { name: 'a.txt', size: 1, offset: 0, data: 'QQ' })).error);
+  assert.ok((await viewer.request('newchat')).error);
+  await api('/revoke', { id: viewer.id });
+
+  const phone = await pair(true);
+  await phone.request('hello');
+  const doc = randomBytes(900 * 1024);
+  const step = 384 * 1024;
+  let uploadId = null, attachment;
+  for (let offset = 0; offset < doc.length; offset += step) {
+    const r = await phone.request('upload', { name: 'báo cáo.pdf', size: doc.length, offset, uploadId, data: doc.subarray(offset, offset + step).toString('base64url') });
+    assert.ok(!r.error);
+    uploadId = r.upload.uploadId;
+    attachment = r.upload.attachment;
+  }
+  assert.equal(attachment.name, 'báo cáo.pdf');
+  assert.equal(attachment.size, doc.length);
+  for (const bad of [
+    { name: 'x.bin', size: 21 * 1024 * 1024, offset: 0, data: 'QQ' },
+    { name: 'x.bin', size: 1, offset: 0, data: 'QUJD' },
+    { name: 'x.bin', size: 4, offset: 2, uploadId: 'nope', data: 'QQ' },
+  ]) assert.ok((await phone.request('upload', bad)).error, JSON.stringify(bad));
+  assert.ok((await phone.request('send', { text: 'x', attachments: ['../../SECRET'] })).error);
+  assert.ok((await phone.request('send', { scope: other.id, text: 'x', attachments: [attachment.id] })).error);
+  await phone.request('send', { text: 'read this', attachments: [attachment.id] });
+  await wait(() => uploads.length);
+  assert.equal(uploads[0][0].size, doc.length);
+  assert.equal(uploads[0][0].name, 'báo cáo.pdf');
+  const shown = await wait(async () => {
+    await delay(200);
+    const r = await phone.request('read');
+    return !r.turn && r;
+  });
+  assert.deepEqual(shown.messages.findLast(m => m.role === 'user').docs, ['báo cáo.pdf']);
+
+  const made = await phone.request('newchat');
+  assert.notEqual(made.scope, chat.id);
+  assert.deepEqual(made.messages, []);
+  assert.equal(loadChat(cfg, made.scope).cwd, chat.cwd);
+  assert.deepEqual(made.scopes.map(s => s.chat), [chat.id, made.scope]);
+  assert.equal(made.control, true);
+  assert.deepEqual((await api()).devices[0].titles.length, 2);
+  await api('/revoke', { id: phone.id });
+});
+
+test('a phone sees what a turn changed; only control opens diffs and undoes it', { timeout: 30000 }, async t => {
+  const { cfg, chat, pair, api } = await setup(t);
+  const dir = join(chat.cwd, 'project');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'keep.txt'), 'giữ\n');
+  const work = createChat(cfg, { cwd: dir, title: 'Work', profile: 'codex-main' });
+  const phone = await pair(true, { chats: [work.id] });
+  await phone.request('hello');
+  await phone.request('send', { scope: work.id, text: 'please write file' });
+  const shown = await wait(async () => {
+    await delay(200);
+    const r = await phone.request('read', { scope: work.id });
+    return !r.turn && r.messages.some(m => m.checkpoints) && r;
+  });
+  const [cp] = shown.messages.find(m => m.checkpoints).checkpoints;
+  assert.deepEqual(cp.list.map(f => [f.path, f.status]), [['by-agent.txt', 'A']]);
+  assert.ok(!JSON.stringify(cp).includes(dir));
+  const diff = await phone.request('diff', { scope: work.id, checkpointId: cp.id, path: 'by-agent.txt' });
+  assert.match(diff.diff.text, /\+xin chào/);
+  for (const bad of [{ checkpointId: cp.id, path: 'keep.txt' }, { checkpointId: cp.id, path: '../x' }, { checkpointId: 'nope', path: 'by-agent.txt' }]) {
+    assert.ok((await phone.request('diff', { scope: work.id, ...bad })).error, JSON.stringify(bad));
+  }
+  const undone = await phone.request('undo', { scope: work.id, checkpointId: cp.id });
+  assert.deepEqual(undone.undo, { files: 1, conflicts: [] });
+  assert.ok(!existsSync(join(dir, 'by-agent.txt')));
+  assert.ok(existsSync(join(dir, 'keep.txt')));
+  assert.ok((await phone.request('undo', { scope: work.id, checkpointId: cp.id })).error);
+  const after = await phone.request('read', { scope: work.id, version: null });
+  assert.deepEqual(after.messages.find(m => m.checkpoints).checkpoints[0].undone, { conflicts: 0 });
+  await api('/revoke', { id: phone.id });
+
+  const viewer = await pair(false, { chats: [work.id] });
+  const seen = await viewer.request('hello', { scope: work.id });
+  assert.ok(seen.messages.some(m => m.checkpoints));
+  assert.ok((await viewer.request('diff', { scope: work.id, checkpointId: cp.id, path: 'by-agent.txt' })).error);
+  assert.ok((await viewer.request('undo', { scope: work.id, checkpointId: cp.id })).error);
+});
+
+test('the phone renders replies with the desktop Markdown renderer', async () => {
+  for (const name of ['markdown.js', 'highlight.js']) {
+    assert.equal(readFileSync(new URL('./public/' + name, import.meta.url), 'utf8'),
+      readFileSync(new URL('../src/web/public/' + name, import.meta.url), 'utf8'), name + ' must match the desktop copy');
+  }
 });
 
 test('approval is a separate grant, scoped, single use and never permanent', { timeout: 20000 }, async t => {

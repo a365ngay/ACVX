@@ -56,6 +56,11 @@ Từ thư mục gốc chạy `npm test --prefix remote`. Để thử trên cùng
 
 ## Dùng trên điện thoại
 
-- **Ảnh** — Khi có quyền điều khiển, chọn một ảnh JPEG, PNG hoặc WebP tối đa 20 MB cho mỗi tin. Điện thoại chuyển ảnh sang JPEG tối đa 1 MiB, cạnh dài tối đa 1920 px. Khả năng đọc ảnh phụ thuộc vào agent.
+- **Tệp và ảnh** — Khi có quyền điều khiển, bấm + để chọn tối đa 10 tệp mỗi tin, mỗi tệp tối đa 20 MB, loại nào cũng được như trên PC. Tệp được tải lên ngay theo từng phần qua kênh mã hoá. Gửi được khi mọi tệp đã tải xong. Ảnh JPEG, PNG, WebP được thu nhỏ sang JPEG tối đa 1 MiB, cạnh dài tối đa 1920 px. Trong lịch sử, điện thoại thấy ảnh và tên các tệp khác, không mở được nội dung tệp. Khả năng đọc tệp phụ thuộc vào agent.
+- **Chat mới** — Khi có quyền điều khiển, nút **Chat mới** tạo chat trong cùng dự án với chat đang xem. Chat mới được thêm vào danh sách của điện thoại với cùng quyền, tối đa 20 chat.
 - **Duyệt công cụ** — Cấp quyền riêng trên PC khi ghép nối. Điện thoại có thể từ chối hoặc cho phép một lần. Nếu yêu cầu quá dài để hiển thị đầy đủ, hãy duyệt trên PC.
+- **Các bước của agent** — Mỗi câu trả lời có dòng gộp các bước công cụ và phần suy nghĩ (bấm để mở) cùng danh sách việc cần làm. Điện thoại chỉ nhận tên công cụ và mô tả ngắn, không nhận nội dung tệp.
+- **Agent, model và effort** — Khi có quyền điều khiển, bấm nút dưới hàng chờ để đổi agent (hoặc Tự động), model và effort của chat, giống bộ chọn trên PC. Chế độ quyền chỉ đổi được trên PC.
+- **Hàng chờ** — Tin gửi giữa lượt hiện trong hàng chờ. Có thể bỏ từng tin, bỏ hết, gửi ngay khi đang rảnh hoặc dừng lượt hiện tại rồi gửi. Tin đã chuyển cho agent thì không rút lại được.
+- **Thay đổi của lượt và hoàn tác** — Dưới câu trả lời có thẻ **Đã đổi N tệp** như trên PC (30 tệp đầu, 20 lượt gần nhất). Mọi điện thoại thấy danh sách tệp. Điện thoại có quyền điều khiển bấm tệp để xem diff (tối đa khoảng 120 KB) và **Hoàn tác lượt này** khi chat không chạy. Giống PC, tệp đã bị sửa tiếp sau lượt đó được giữ nguyên và ACVX chụp lại thư mục trước khi hoàn tác.
 - **Thông báo** — Mở PWA từ màn hình chính, bật thông báo và cho phép khi được hỏi. PC cần kết nối được với dịch vụ Web Push của trình duyệt. Thông báo chỉ cho biết có yêu cầu duyệt, lượt đã xong hoặc gặp lỗi. Khoá riêng VAPID cũng nằm trong tệp thiết bị trên PC.

@@ -1,0 +1,122 @@
+// What a phone with control can change, like the desktop composer: agent, model and effort of the
+// chat, and the queue of messages waiting for the running turn.
+const $ = id => document.getElementById(id);
+const option = (value, text, selected) => Object.assign(document.createElement('option'), { value, textContent: text, selected });
+const OTHER = '\u0000other';
+
+export function controls(request) {
+  let options = null, prov = null, data = null;
+
+  function chosenProvider() {
+    const ids = Object.keys(options?.providers ?? {});
+    if (prov && ids.includes(prov)) return prov;
+    return options?.next?.provider ?? options?.profiles.find(p => p.name === options.current)?.provider ?? ids[0];
+  }
+  function modelLabel(id, model) {
+    if (!model) return null;
+    return options.providers[id]?.models.find(m => m.id === model)?.label ?? model;
+  }
+  function paintButton() {
+    const button = $('agent');
+    button.hidden = !options;
+    if (!options) return;
+    const id = options.next?.provider ?? chosenProvider();
+    const o = options.overrides[id] ?? {};
+    const model = modelLabel(id, options.next?.model ?? o.model) ?? 'Model mặc định';
+    const effort = options.next?.effort ?? o.effort;
+    const who = options.pinned ? options.current : 'Tự động';
+    button.textContent = [who, model, effort].filter(Boolean).join(' · ') + ' ▾';
+    button.setAttribute('aria-label', `Agent ${who}, model ${model}${effort ? ', effort ' + effort : ''}. Bấm để đổi`);
+  }
+  function paintSheet() {
+    if (!options || !$('picker').open) return;
+    $('pick-agent').replaceChildren(option('', 'Tự động · đổi khi hết quota', !options.pinned),
+      ...options.profiles.map(p => option(p.name, p.name + ' · ' + (options.providers[p.provider]?.label ?? p.provider),
+        options.pinned && options.current === p.name)));
+    const id = chosenProvider();
+    const ids = Object.keys(options.providers);
+    $('pick-prov-row').hidden = ids.length < 2;
+    $('pick-prov').replaceChildren(...ids.map(x => option(x, options.providers[x].label, x === id)));
+    const info = options.providers[id];
+    const o = options.overrides[id] ?? {};
+    const list = info?.models ?? [];
+    $('pick-model').replaceChildren(
+      option('', 'Mặc định' + (info?.model ? ' (' + modelLabel(id, info.model) + ')' : ''), !o.model),
+      ...list.map(m => option(m.id, m.label === m.id ? m.id : m.label + ' · ' + m.id, o.model === m.id)),
+      ...(o.model && !list.some(m => m.id === o.model) ? [option(o.model, o.model + ' (tự nhập)', true)] : []),
+      option(OTHER, 'Nhập tên model khác…', false));
+    const efforts = list.find(m => m.id === (o.model ?? info?.model))?.efforts ?? info?.efforts ?? [];
+    $('pick-effort').hidden = !efforts.length;
+    $('pick-effort').querySelector('.seg').replaceChildren(...[[null, 'Mặc định'], ...efforts.map(e => [e, e])].map(([value, label]) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: label });
+      b.setAttribute('aria-pressed', String((o.effort ?? null) === value));
+      b.onclick = () => request('settings', { provider: id, effort: value });
+      return b;
+    }));
+  }
+  $('agent').onclick = () => {
+    if (!options) return;
+    prov = null;
+    $('picker').showModal();
+    paintSheet();
+  };
+  $('picker-close').onclick = () => $('picker').close();
+  $('picker').onclick = e => { if (e.target === $('picker')) $('picker').close(); };
+  $('pick-agent').onchange = () => request('settings', { profile: $('pick-agent').value });
+  $('pick-prov').onchange = () => { prov = $('pick-prov').value; paintSheet(); };
+  $('pick-model').onchange = () => {
+    const id = chosenProvider();
+    let model = $('pick-model').value;
+    if (model === OTHER) {
+      model = prompt('Tên model (id đầy đủ hoặc alias):', options.overrides[id]?.model ?? '')?.trim();
+      if (!model) return paintSheet();
+    }
+    request('settings', { provider: id, model: model || null });
+  };
+
+  function paintQueue() {
+    const list = data?.queue ?? [];
+    $('queue').hidden = !list.length;
+    if (!list.length) return;
+    const idle = !data.turn;
+    const handed = list.filter(q => q.inject).length;
+    $('queue-info').textContent = idle ? `${list.length} tin chưa gửi`
+      : handed === list.length ? 'Agent đang đọc tin của bạn' : `${list.length} tin chờ gửi khi lượt này xong`;
+    $('flush').hidden = !idle && handed === list.length;
+    $('flush').textContent = idle ? 'Gửi ngay' : 'Dừng và gửi';
+    $('unqueue').hidden = !idle && handed === list.length;
+    $('queue-list').replaceChildren(...list.map(q => {
+      const li = document.createElement('li');
+      li.append(Object.assign(document.createElement('span'), { textContent: q.text.replace(/\s+/g, ' ') + (q.files ? ` · ${q.files} tệp` : '') }));
+      if (q.inject && !idle) li.append(Object.assign(document.createElement('small'), { textContent: 'đang chèn' }));
+      else {
+        const x = Object.assign(document.createElement('button'), { type: 'button', textContent: '×' });
+        x.setAttribute('aria-label', 'Bỏ tin khỏi hàng chờ: ' + q.text.slice(0, 40));
+        x.onclick = () => request('unqueue', { queueId: q.id });
+        li.append(x);
+      }
+      return li;
+    }));
+  }
+  $('flush').onclick = () => {
+    if (data?.turn && !confirm('Dừng lượt đang chạy rồi gửi các tin đang chờ?')) return;
+    request('flush', { turn: data?.turn });
+  };
+  $('unqueue').onclick = () => request('unqueue', { queueId: 'all' });
+
+  return {
+    render(next) {
+      data = next;
+      options = next.options ?? null;
+      paintButton();
+      paintSheet();
+      paintQueue();
+      if (!options && $('picker').open) $('picker').close();
+    },
+    reset() {
+      data = options = null;
+      $('agent').hidden = $('queue').hidden = true;
+      if ($('picker').open) $('picker').close();
+    },
+  };
+}
