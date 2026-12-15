@@ -10,7 +10,11 @@
 
 Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**What’s new in 1.4.7**
+**What’s new in 1.4.8**
+
+- The Windows installer now checks whether ACVX is still running in the background (service, chat turns, agent tools). If it is, it asks: close ACVX and continue, close it yourself and check again, or cancel. Running the installer by hand no longer stops halfway with *Error opening file for writing … node.exe*.
+
+From 1.4.7:
 
 - More reliable desktop updates: ACVX installs only when no chat turn, login or schedule is running, even when the window joined an ACVX that was already open. No more *Error opening file for writing … node.exe* from the installer; when busy, the progress card says so and nothing is installed.
 - Clicking **Check for updates…** again during an update brings up the window and shows the running step; the update prompt no longer hides behind the window.

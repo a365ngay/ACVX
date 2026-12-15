@@ -10,7 +10,11 @@
 
 Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**Có gì mới trong 1.4.7**
+**Có gì mới trong 1.4.8**
+
+- Bộ cài Windows tự kiểm tra ACVX còn chạy nền không (dịch vụ, lượt chat, công cụ của agent). Nếu còn, nó hỏi: đóng ACVX rồi cài tiếp, để bạn tự đóng rồi kiểm tra lại, hoặc huỷ cài. Hết cảnh cài dở vì *Error opening file for writing … node.exe* khi tự chạy bộ cài.
+
+Từ 1.4.7:
 
 - Cập nhật bản desktop đáng tin hơn: ACVX chỉ cài khi không còn lượt chat, đăng nhập hay lịch hẹn nào đang chạy, kể cả khi cửa sổ đang dùng lại một ACVX mở từ trước. Hết lỗi bộ cài báo *Error opening file for writing … node.exe*; nếu đang bận, thẻ tiến trình báo rõ và không cài gì.
 - Bấm lại **Check for updates…** khi đang cập nhật sẽ mở cửa sổ và hiện bước đang chạy; hộp hỏi cập nhật không còn bị che sau cửa sổ.
