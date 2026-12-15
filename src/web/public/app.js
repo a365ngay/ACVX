@@ -6,6 +6,7 @@ import { remoteSettings } from './remote.js';
 import { markdown } from './markdown.js';
 import { initLayout } from './layout.js';
 import { initViewer } from './viewer.js';
+import { chatUsage, diffRows } from './changes.js';
 import { initBrowserPane } from './browserpane.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 
@@ -1113,6 +1114,7 @@ function chatStatusEl(chat) {
 
 function renderChatHead() {
   const chat = S.chat;
+  renderTurnBar();
   renderPerm();
   renderAgentBtn();
   if (S.browsers) renderBrowserBtn(); else loadBrowsers().then(renderBrowserBtn);
@@ -1646,17 +1648,164 @@ document.addEventListener('click', (e) => {
   zoomImage(img.currentSrc || img.src, img.alt);
 });
 
+const saverLabels = { normal: 'Bình thường', balanced: 'Cân bằng', maximum: 'Tiết kiệm tối đa' };
+function modePicker(value, onChange, inherit = false) {
+  const modes = inherit ? { '': 'Mặc định', ...saverLabels } : saverLabels;
+  const select = h('select', { 'aria-label': tr('Tiết kiệm token'), onchange: () => guard(async () => {
+    select.disabled = true;
+    try { await onChange(select.value); value = select.value; }
+    finally { select.value = value; select.disabled = false; }
+  }) }, Object.entries(modes).map(([key, label]) => h('option', { value: key, selected: key === value },
+    key ? tr(label) : tr(label) + ' · ' + tr(saverLabels[S.ov?.tokenSaver?.mode ?? 'balanced']))));
+  return select;
+}
+
+async function saveChatSaver(id, body) {
+  const r = await api('chats/' + encodeURIComponent(id), { method: 'PATCH', body });
+  if (S.chat?.id !== id) return;
+  S.chat.overrides = r.chat.overrides;
+  renderTurnBar();
+}
+
+function settingsSaver(body) {
+  const chat = S.chat;
+  const global = modePicker(S.ov.tokenSaver?.mode ?? 'balanced', async mode => {
+    S.ov.tokenSaver = await api('token-saver', { method: 'PUT', body: { mode } });
+    renderTurnBar();
+    if (body.isConnected) renderSettings();
+  });
+  body.append(h('section', {}, h('h3', {}, tr('Mặc định')), global,
+    h('p', { class: 'hint' }, tr('Áp dụng từ lượt tiếp theo cho mọi provider. Mặc định giữ nguyên model và mức suy luận.'))));
+  const descriptions = [
+    'Giữ nguyên hướng dẫn và giới hạn lịch sử hiện có.',
+    'Ưu tiên đọc đúng đoạn cần thiết, lọc log và dùng lại ngữ cảnh. Chuyển tối đa 12.000 ký tự lịch sử.',
+    'Rút gọn hướng dẫn, hạn chế agent phụ và log dài. Chuyển tối đa 6.000 ký tự lịch sử.',
+  ];
+  body.append(h('section', { class: 'saver-modes' }, Object.values(saverLabels).map((name, i) =>
+    h('div', {}, h('strong', {}, tr(name)), h('p', { class: 'hint' }, tr(descriptions[i]))))),
+    h('p', { class: 'hint' }, tr('Giới hạn chỉ áp dụng khi chuyển lịch sử giữa các phiên. CLI tự quản lý cache và ngữ cảnh riêng.')));
+  body.append(h('details', { class: 'saver-routing' },
+    h('summary', {}, tr('Model nhẹ theo tài khoản')),
+    h('p', { class: 'hint' }, tr('Chỉ dùng khi bật tiết kiệm và gửi yêu cầu ngắn dạng “Dịch: …”, “Viết lại: …”, “Rút gọn: …” hoặc “Tóm tắt: …”. Model chọn riêng trong chat luôn được ưu tiên.')),
+    S.ov.profiles.filter(p => p.enabled).map(p => {
+      const current = S.ov.tokenSaver?.models?.[p.name];
+      const picker = modelSelect(p.kind || p.provider, current, model => guard(async () => {
+        picker.disabled = true;
+        try {
+          S.ov.tokenSaver = await api('token-saver', { method: 'PUT', body: { profile: p.name, model } });
+        } finally {
+          if (body.isConnected) renderSettings();
+        }
+      }), tr('Tắt'));
+      return h('label', {}, p.name + ' · ' + (p.kindLabel || p.provider), picker);
+    })));
+  if (!chat) return;
+  const u = chatUsage(S.transcript);
+  const budget = h('input', { type: 'number', min: 0, step: 1, required: true, value: String(chat.overrides?.tokenBudget ?? 0) });
+  const saved = h('span', { role: 'status', class: 'hint' });
+  budget.oninput = () => { saved.textContent = ''; };
+  body.append(h('section', { class: 'saver-chat' }, h('h3', {}, tr('Chat hiện tại') + ' · ' + (chat.title || baseName(chat.cwd))),
+    modePicker(chat.overrides?.saver ?? '', saver => saveChatSaver(chat.id, { saver: saver || null }), true),
+    h('form', { onsubmit: e => {
+      e.preventDefault();
+      guard(async () => {
+        await saveChatSaver(chat.id, { tokenBudget: budget.valueAsNumber });
+        saved.textContent = tr('Đã lưu');
+      });
+    } }, h('label', {}, tr('Ngân sách token · Cảnh báo từ 80%, nhập 0 để tắt'), budget),
+    h('button', { class: 'btn primary', type: 'submit' }, tr('Lưu')), saved),
+    h('strong', {}, tr('Token đã dùng') + ' · ' + (u.total ? u.total.toLocaleString(locale()) : '—')),
+    h('p', { class: 'hint' }, tokTitle(u) || tr('Chưa có số liệu')),
+    h('p', { class: 'hint' }, tr('Chi phí quy đổi') + ' · ' + (u.cost === null ? '—' : money(u.cost)))));
+}
+
+function renderTurnBar() {
+  const chat = S.chat;
+  const existing = $('#turn-bar');
+  if (!chat) { existing?.remove(); return; }
+  const u = chatUsage(S.transcript);
+  const ctx = chat.context;
+  const pct = ctx?.window && Number.isFinite(ctx.used) ? (ctx.approx ? '≈' : '') + Math.min(100, Math.round(100 * ctx.used / ctx.window)) + '%' : '—';
+  const budget = chat.overrides?.tokenBudget;
+  const cp = chat.checkpoints?.at(-1);
+  const signature = JSON.stringify([chat.id, chat.overrides?.saver, S.ov?.tokenSaver?.mode, u, pct, budget, cp?.id, cp?.undone, cp?.reverted]);
+  if (existing?.dataset.signature === signature) return;
+  const bar = h('div', { id: 'turn-bar', 'data-signature': signature },
+    modePicker(chat.overrides?.saver ?? '', saver => saveChatSaver(chat.id, { saver: saver || null }), true),
+    h('button', { type: 'button', onclick: () => openSettings('saver'), title: tokTitle(u),
+      class: budget && u.total >= budget * .8 ? 'budget-alert' : '' },
+      tr('Ngữ cảnh') + ' ' + pct + ' · ' + tok(u) + (budget ? ' / ' + tokNum(budget) : '') + ' token' +
+      (u.cost !== null ? ' · ' + money(u.cost) : '') + (budget && u.total >= budget * .8 ? ' ⚠' : '')),
+    h('button', { type: 'button', class: 'cp-stat', onclick: () => showChanges() },
+      icon('code', { size: 14 }), tr('Xem thay đổi'),
+      cp && !cp.undone ? [h('span', {}, cp.files + ' ' + tr('tệp')), h('b', { class: 'add' }, '+' + cp.add), h('b', { class: 'del' }, '−' + cp.del)] : null));
+  if (existing) existing.replaceWith(bar); else $('#composer').append(bar);
+}
+
+function refreshChanges(chat) {
+  S.chat = chat;
+  chatCache.delete(chat.id);
+  renderMessages();
+  renderTurnBar();
+  viewer?.refresh();
+  if ($('#changes-panel')?.open) showChanges();
+}
+
+function showChanges() {
+  const old = $('#changes-panel');
+  old?.close();
+  old?.remove();
+  const chat = S.chat;
+  const cps = [...(chat.checkpoints ?? [])].reverse();
+  const content = h('div', { class: 'dialog-body' });
+  const filter = h('select', { 'aria-label': tr('Xem thay đổi'), onchange: draw },
+    h('option', { value: '' }, tr('Tất cả các lượt')),
+    cps.map(cp => h('option', { value: cp.id }, fmtTime(cp.at) + ' · ' + cp.files + ' ' + tr('tệp'))));
+  function draw() {
+    content.replaceChildren();
+    if (!cps.length) content.append(h('p', { class: 'hint' }, tr('Chưa có thay đổi được ghi nhận.')));
+    for (const cp of cps) {
+      if (filter.value && filter.value !== cp.id) continue;
+      const entry = S.transcript[cp.idx];
+      const card = checkpointCard(cp, chat.id);
+      if (filter.value) card.open = true;
+      content.append(h('section', {}, h('h3', {}, [fmtTime(cp.at), entry?.profile].filter(Boolean).join(' · ')), card));
+    }
+  }
+  const live = h('button', { type: 'button', class: 'btn small', onclick: () => guard(async () => {
+    live.disabled = true;
+    try {
+      const cp = await api(`chats/${encodeURIComponent(chat.id)}/checkpoints/preview`, { method: 'POST' });
+      draw();
+      content.prepend(h('section', {}, h('h3', {}, tr('Đang chạy trong ACVX')), checkpointCard(cp, chat.id)));
+    } finally { live.disabled = false; }
+  }) }, tr('Xem lượt đang chạy'));
+  const panel = h('dialog', { id: 'changes-panel', 'aria-label': tr('Xem thay đổi') },
+    h('div', { class: 'dialog-head' }, h('h2', {}, tr('Xem thay đổi')), filter,
+      chat.running || S.streaming ? live : null,
+      h('button', { class: 'btn ghost', type: 'button', 'aria-label': tr('Đóng'), onclick: () => panel.close() }, '×')), content);
+  panel.addEventListener('close', () => panel.remove(), { once: true });
+  document.body.append(panel);
+  draw();
+  panel.showModal();
+}
+
 /* ---------------- checkpoints: files a turn changed, diff, undo ---------------- */
 
 const getStatus = () => ({ A: [tr('mới'), 'add'], M: [tr('sửa'), 'mod'], D: [tr('xoá'), 'del'] });
 
-function diffEl(text) {
-  const pre = h('pre', { class: 'diff' });
-  for (const line of text.split('\n')) {
-    if (/^(diff --git|index |--- |\+\+\+ )/.test(line)) continue;
-    const cls = line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : '';
-    pre.append(h('span', { class: cls }, `${line}\n`));
+function diffEl(text, split = false) {
+  const pre = h('pre', { class: split ? 'diff split' : 'diff' });
+  const rows = diffRows(text, split);
+  let index = 0;
+  function more() {
+    for (const row of rows.slice(index, index + 500)) {
+      for (const cell of row) pre.append(h('span', { class: cell?.cls || '', 'data-number': cell?.number ?? '' }, cell?.line ?? ''));
+    }
+    index += 500;
+    if (index < rows.length) pre.append(h('button', { type: 'button', class: 'btn small', onclick: e => { e.currentTarget.remove(); more(); } }, tr('Xem thêm')));
   }
+  if (rows.length) more(); else pre.textContent = text;
   return pre;
 }
 
@@ -1666,33 +1815,62 @@ function checkpointCard(cp, chatId = S.chat?.id) {
   const stat = h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${cp.add ?? 0}`), ' ', h('b', { class: 'del' }, `−${cp.del ?? 0}`));
   const state = h('span', { class: 'cp-state' }, cp.undone ? tf`đã hoàn tác${cp.undone.conflicts?.length ? tf`, giữ ${cp.undone.conflicts.length} tệp đã sửa tiếp` : ''}` : '');
   const undoBtn = h('button', {
-    type: 'button', class: 'btn ghost small', disabled: Boolean(cp.undone), title: tr('Đưa các tệp lượt này đã đổi về như trước lượt (tệp đã bị sửa tiếp sau đó được giữ nguyên)'),
+    type: 'button', class: 'btn ghost small', disabled: Boolean(cp.undone || cp.live || cp.concurrent), title: tr('Đưa các tệp lượt này đã đổi về như trước lượt (tệp đã bị sửa tiếp sau đó được giữ nguyên)'),
     onclick: (e) => { e.preventDefault(); guard(() => undoCheckpoint(cp, chatId, card)); },
   }, icon('restore', { size: 13 }), tr('Hoàn tác'));
   const list = h('ul', { class: 'cp-files' }, files.map((f) => {
     const [label, cls] = getStatus()[f.status] ?? ['?', ''];
     const slot = h('div', { class: 'cp-diff', hidden: true });
+    const base = `chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}`;
+    const reverted = cp.reverted?.includes(f.path);
     const row = h('button', {
       type: 'button', class: 'cp-file', title: tr('Xem thay đổi'),
       onclick: () => guard(async () => {
         if (!slot.hidden) { slot.hidden = true; return; }
         if (!slot.children.length) {
-          if (f.binary) slot.append(h('p', { class: 'hint' }, tr('Tệp nhị phân: không hiện diff.')));
-          else {
-            const d = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/diff?path=${encodeURIComponent(f.path)}`);
-            slot.append(d.text.trim() ? diffEl(d.text) : h('p', { class: 'hint' }, tr('Không có khác biệt về nội dung.')));
-          }
+          row.disabled = true;
+          let d;
+          try { if (!f.binary) d = await api(`${base}/diff?path=${encodeURIComponent(f.path)}`); }
+          finally { row.disabled = false; }
+          const tools = h('div', { class: 'cp-tools' });
+          const content = h('div');
+          if (d?.text.trim()) {
+            let split = false;
+            const toggle = h('button', { class: 'btn small', type: 'button', onclick: () => {
+              split = !split;
+              toggle.textContent = split ? tr('Từng dòng') : tr('Song song');
+              content.replaceChildren(diffEl(d.text, split));
+            } }, tr('Song song'));
+            tools.append(toggle);
+            content.append(diffEl(d.text));
+          } else content.append(f.binary ? tr('Tệp nhị phân: không hiện diff.') : tr('Không có khác biệt về nội dung.'));
+          if (f.status !== 'D') tools.append(h('button', { class: 'btn small', type: 'button',
+            onclick: () => guard(() => api(base + '/vscode', { method: 'POST', body: { path: f.path } })) }, 'VS Code'));
+          if (!cp.live && !cp.undone && !cp.concurrent && !reverted) tools.append(h('button', {
+            class: 'btn small', type: 'button', onclick: () => guard(async () => {
+              if (!confirm(tr('Hoàn tác') + ' ' + f.path + '?\n' + undoBtn.title)) return;
+              const r = await api(base + '/undo-file', { method: 'POST', body: { path: f.path } });
+              if (r.conflicts.length) return toast(tr('Giữ nguyên tệp đã sửa tiếp'), true);
+              if (S.chat?.id === chatId) refreshChanges(r.chat);
+            }) }, tr('Hoàn tác') + ' · ' + baseName(f.path)));
+          slot.append(tools, content);
         }
         slot.hidden = false;
       }),
     }, h('span', { class: `cp-badge ${cls}` }, label), h('span', { class: 'cp-path mono' }, f.path),
     f.binary ? h('span', { class: 'hint' }, tr('nhị phân')) : h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${f.add}`), ' ', h('b', { class: 'del' }, `−${f.del}`)));
-    return h('li', {}, row, slot);
+    return h('li', { class: reverted ? 'reverted' : '' }, row, slot);
   }));
-  if (cp.files > files.length) list.append(h('li', { class: 'hint' }, tf`… và ${cp.files - files.length} tệp khác`));
-  const card = h('details', { class: `cp-card${cp.undone ? ' undone' : ''}` },
+  if (cp.files > files.length) list.append(h('li', {}, h('button', { type: 'button', class: 'btn small',
+    onclick: () => guard(async () => {
+      const full = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/diff`);
+      const expanded = checkpointCard({ ...cp, list: full.files }, chatId);
+      expanded.open = true;
+      card.replaceWith(expanded);
+    }) }, tf`… và ${cp.files - files.length} tệp khác`)));
+  const card = h('details', { open: cp.live || cp.id === S.chat?.checkpoints?.at(-1)?.id, class: `cp-card${cp.undone ? ' undone' : ''}` },
     h('summary', {}, icon('chevronRight', { size: 12 }), icon('file', { size: 14 }), head, stat, state, h('span', { class: 'cp-spacer' }), undoBtn),
-    list);
+    cp.concurrent ? h('p', { class: 'hint' }, tr('Nhiều chat cùng sửa thư mục. Đã khóa hoàn tác.')) : null, list);
   card.mark = (undone) => { card.classList.add('undone'); undoBtn.disabled = true; state.textContent = undone; };
   return card;
 }
@@ -1702,7 +1880,7 @@ async function undoCheckpoint(cp, chatId, card) {
   const ok = confirm(tf`Hoàn tác ${cp.files} tệp mà lượt này đã đổi?\n\nTệp mới tạo sẽ bị xoá, tệp đã sửa/xoá được đưa về như trước lượt. Tệp nào đã bị sửa tiếp sau đó (bởi bạn hoặc lượt sau) sẽ được giữ nguyên.${later ? tf`\n\nLưu ý: sau lượt này còn ${later} lượt khác cũng đổi tệp.` : ''}\n\nacm chụp lại thư mục trước khi hoàn tác.`);
   if (!ok) return;
   const r = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/undo`, { method: 'POST' });
-  if (S.chat?.id === chatId) S.chat = r.chat;
+  if (S.chat?.id === chatId) refreshChanges(r.chat);
   const n = r.restored.length + r.removed.length;
   card.mark(tf`đã hoàn tác${r.conflicts.length ? tf`, giữ ${r.conflicts.length} tệp đã sửa tiếp` : ''}`);
   toast(r.conflicts.length ? tf`Đã hoàn tác ${n} tệp; giữ nguyên ${r.conflicts.length} tệp đã bị sửa tiếp: ${r.conflicts.slice(0, 3).join(', ')}${r.conflicts.length > 3 ? '…' : ''}` : tf`Đã hoàn tác ${n} tệp`, Boolean(r.conflicts.length));
@@ -2235,6 +2413,10 @@ async function send({ answers = null, attach = false } = {}) {
             setActivity(ev.tasks.length ? tf`Chờ ${ev.tasks.length} tác vụ chạy ngầm` : tr('Đang tổng hợp kết quả'));
           }
         } else if (ev.type === 'checkpoint') {
+          if (S.chat?.id === chatId && !S.chat.checkpoints?.some(cp => cp.id === ev.checkpoint.id)) {
+            (S.chat.checkpoints ??= []).push(ev.checkpoint);
+            renderTurnBar();
+          }
           box.append(checkpointCard(ev.checkpoint, chatId));
         } else if (ev.type === 'note') {
           box.append(h('div', { class: 'relay info' }, ev.text));
@@ -3204,6 +3386,7 @@ const SETTINGS_TABS = [
   { id: 'remote', label: 'Điện thoại', icon: 'phone' },
   { id: 'transfer', label: 'Dữ liệu & chuyển máy', icon: 'copy' },
   { id: 'appearance', label: 'Giao diện', icon: 'eye' },
+  { id: 'saver', label: 'Tiết kiệm token', icon: 'gauge' },
   { id: 'stats', label: 'Báo cáo', icon: 'gauge' },
 ];
 
@@ -3263,7 +3446,7 @@ function renderSettings() {
   body.replaceChildren();
   const inner = h('div', { class: `fs-inner fs-${tab.id}` });
   body.append(inner);
-  ({ accounts: settingsAccounts, pool: settingsPool, library: settingsLibrary, browsers: settingsBrowsers, transfer: settingsTransfer, appearance: settingsAppearance })[tab.id](inner, tools);
+  ({ accounts: settingsAccounts, pool: settingsPool, library: settingsLibrary, browsers: settingsBrowsers, transfer: settingsTransfer, appearance: settingsAppearance, saver: settingsSaver })[tab.id](inner, tools);
 }
 
 /** Settings › Giao diện: palette, light/dark mode, accent, text size, density, motion. Saved per machine (localStorage). */

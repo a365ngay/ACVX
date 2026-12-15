@@ -15,6 +15,7 @@ import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, t
 import { closeWarmCodex, consumeCodexResetCredit } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
 import { usageStats } from '../stats.mjs';
+import { saverModes } from '../token-saver.mjs';
 import { MAX_SCHEDULES, describeSchedule, isDue, nextRun, normalizeSchedule } from '../schedule.mjs';
 import { watchTranscripts } from '../history/watch.mjs';
 import { activeNativeChats, nativeActivity, syncChatFromNative, syncLinkedChats } from '../native-sync.mjs';
@@ -420,6 +421,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     }
     return {
       hub: c.hub,
+      tokenSaver: c.tokenSaver ?? { mode: 'balanced' },
       providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, {
         label: p.label, efforts: p.efforts, model: c.providers[id]?.model ?? null, effort: c.providers[id]?.effort ?? null,
       }])),
@@ -694,8 +696,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
             diff: { checkpointId: cp.id, path: file.path, text: d.text.slice(0, 120000), cut: d.cut || d.text.length > 120000 } }));
         }
         // Same rules as the desktop: never while a turn runs; files edited again since are kept.
-        if (cp.undone || running.has(chat.id)) throw Error();
-        return cpUndo(c, chat.cwd, cp.pre, cp.post).then(r => {
+        if (cp.undone || cp.concurrent || [...turns.values()].some(t => t.cwd === normCwd(chat.cwd))) throw Error();
+        return cpUndo(c, chat.cwd, cp.pre, cp.post, { skip: cp.reverted }).then(r => {
           const fresh = loadChat(c, chat.id);
           const mine = (fresh.checkpoints ?? []).find(x => x.id === cp.id);
           if (mine) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts };
@@ -738,6 +740,23 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       throw new HttpError(404, 'Không có API này');
     }
     if (a === 'overview' && method === 'GET') return sendJson(res, 200, overview());
+    if (a === 'token-saver' && method === 'PUT') {
+      const { mode, profile, model } = await readBody(req);
+      const c = cfg();
+      c.tokenSaver ??= { mode: 'balanced' };
+      if (profile !== undefined) {
+        if (typeof profile !== 'string' || !Object.hasOwn(c.profiles, profile) ||
+            (model !== null && (typeof model !== 'string' || !/^[a-z0-9][a-z0-9_./:@[\]-]{0,159}$/i.test(model)))) throw new HttpError(400, 'Invalid profile or model');
+        const models = { ...c.tokenSaver.models, [profile]: model };
+        if (model === null) delete models[profile];
+        c.tokenSaver.models = models;
+      } else {
+        if (!saverModes.includes(mode)) throw new HttpError(400, 'Invalid token mode');
+        c.tokenSaver.mode = mode;
+      }
+      saveConfig(c, env);
+      return sendJson(res, 200, c.tokenSaver);
+    }
 
     if (a === 'quota' && b === 'refresh' && method === 'POST') {
       await syncQuota({ force: true });
@@ -1277,6 +1296,15 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!c2 && method === 'PATCH') {
         const body = await readBody(req);
         if ('title' in body) chat.title = nullable(str(body.title, 120));
+        if ('saver' in body) {
+          if (body.saver === null) delete chat.overrides.saver;
+          else if (saverModes.includes(body.saver)) chat.overrides.saver = body.saver;
+          else throw new HttpError(400, 'Invalid token mode');
+        }
+        if ('tokenBudget' in body) {
+          if (!Number.isSafeInteger(body.tokenBudget) || body.tokenBudget < 0) throw new HttpError(400, 'Invalid token budget');
+          chat.overrides.tokenBudget = body.tokenBudget;
+        }
         if ('profile' in body) {
           if (body.profile && !c.profiles[body.profile]) throw new HttpError(400, `Không có tài khoản ${body.profile}`);
           chat.pinned = Boolean(body.profile);
@@ -1442,19 +1470,50 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         }
       }
       if (c2 === 'checkpoints' && parts[3]) {
-        const cp = (chat.checkpoints ?? []).find((x) => x.id === parts[3]);
+        const turn = turns.get(chat.id);
+        if (parts[3] === 'preview' && method === 'POST') {
+          if (!turn?.pre) throw new HttpError(409, 'Chưa có mốc đầu lượt');
+          const post = await cpSnapshot(c, chat.cwd, 'acm: preview');
+          const list = await cpChanges(c, chat.cwd, turn.pre, post);
+          turn.previewCp = { id: 'live-' + randomBytes(6).toString('hex'), pre: turn.pre, post,
+            live: true, concurrent: turn.concurrent, files: list.length, list: list.slice(0, 200),
+            add: list.reduce((n, f) => n + f.add, 0), del: list.reduce((n, f) => n + f.del, 0) };
+          return sendJson(res, 200, turn.previewCp);
+        }
+        const cp = turn?.previewCp?.id === parts[3] ? turn.previewCp : (chat.checkpoints ?? []).find((x) => x.id === parts[3]);
         if (!cp) throw new HttpError(404, 'Không còn mốc này');
+        const hasFile = async path => typeof path === 'string' && path && (cp.list.some(f => f.path === path) ||
+          (cp.files > cp.list.length && (await cpChanges(c, chat.cwd, cp.pre, cp.post)).some(f => f.path === path)));
+        if (parts[4] === 'vscode' && method === 'POST') {
+          const { path } = await readBody(req);
+          if (!await hasFile(path)) throw new HttpError(400, 'Invalid checkpoint file');
+          const { abs } = resolveInside(chat.cwd, path);
+          const exe = [env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs'), env.ProgramFiles]
+            .filter(Boolean).map(dir => join(dir, 'Microsoft VS Code', 'Code.exe')).find(path => existsSync(path));
+          if (!exe || !statSync(abs).isFile()) throw new HttpError(404, 'Không tìm thấy VS Code hoặc tệp');
+          await new Promise((done, fail) => {
+            const child = spawn(exe, ['--reuse-window', abs], { detached: true, stdio: 'ignore', windowsHide: true });
+            child.once('error', fail).once('spawn', () => { child.unref(); done(); });
+          });
+          return sendJson(res, 200, { ok: true });
+        }
         if (parts[4] === 'diff' && method === 'GET') {
           const path = url.searchParams.get('path');
           if (!path) return sendJson(res, 200, { files: await cpChanges(c, chat.cwd, cp.pre, cp.post) });
           return sendJson(res, 200, await cpDiff(c, chat.cwd, cp.pre, cp.post, path));
         }
-        if (parts[4] === 'undo' && method === 'POST') {
-          if (running.has(chat.id)) throw new HttpError(409, 'Agent đang chạy trong chat này, đợi xong rồi hoàn tác');
-          const r = await cpUndo(c, chat.cwd, cp.pre, cp.post);
+        if (['undo', 'undo-file'].includes(parts[4]) && method === 'POST') {
+          const single = parts[4] === 'undo-file';
+          const onlyPath = single ? (await readBody(req))?.path : null;
+          if (single && !await hasFile(onlyPath)) throw new HttpError(400, 'Invalid checkpoint file');
+          if (cp.live || cp.undone || cp.reverted?.includes(onlyPath) || cp.concurrent || [...turns.values()].some(t => t.cwd === normCwd(chat.cwd))) {
+            throw new HttpError(409, 'Mốc đã hoàn tác hoặc có lượt chạy cùng thư mục');
+          }
+          const r = await cpUndo(c, chat.cwd, cp.pre, cp.post, { onlyPath, skip: cp.reverted });
           const fresh = loadChat(c, chat.id);
           const mine = (fresh.checkpoints ?? []).find((x) => x.id === cp.id);
-          if (mine) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts };
+          if (mine && single && !r.conflicts.length) (mine.reverted ??= []).push(onlyPath);
+          if (mine && (!single || mine.reverted?.length === mine.files)) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts };
           saveChat(c, fresh);
           return sendJson(res, 200, { ...r, chat: chatView(c, fresh) });
         }
@@ -1602,6 +1661,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     running.set(chat.id, controller);
     const inject = { fn: null }; // set by the active runner while it takes messages mid-turn
     const turn = { inject, runKey: runKey(chat), events: [{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], subs: new Set(), startedAt: Date.now() };
+    turn.cwd = normCwd(chat.cwd);
+    for (const other of turns.values()) {
+      if (other.cwd === turn.cwd) other.concurrent = turn.concurrent = true;
+    }
     turns.set(chat.id, turn);
     const broadcast = (ev) => {
       const line = `${JSON.stringify(ev)}\n`;
@@ -1658,6 +1721,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           idx: readChatTranscript(c, chat.id).length - 1,
           files: files.length, add: files.reduce((n, f) => n + f.add, 0), del: files.reduce((n, f) => n + f.del, 0),
           list: files.slice(0, 200),
+          concurrent: Boolean(turn.concurrent),
         };
         fresh.checkpoints = [...(fresh.checkpoints ?? []), cp].slice(-50);
         saveChat(c, fresh);
@@ -1743,6 +1807,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         picks: (Array.isArray(a.picks) ? a.picks : []).filter((p) => typeof p === 'string').slice(0, 12).map((p) => p.slice(0, 300)),
         ...(typeof a.other === 'string' && a.other.trim() ? { other: a.other.trim().slice(0, 2000) } : {}),
       } : null)) : null;
+      turn.pre = pre;
       const opts = { ui, signal: controller.signal, env, approval, browser, browserIssue, answers, attachments, inject, ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
       // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
       const how = turnTeamMode(c, chat, text);

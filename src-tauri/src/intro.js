@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ["Có gì mới?", "Bộ cài Windows giờ hỏi đóng ACVX đang chạy nền trước khi cài, không còn cài dở vì node.exe bị khóa.", "Cập nhật chỉ cài khi ACVX rảnh, hết lỗi khóa node.exe. Bấm lại Check for updates sẽ hiện tiến trình đang chạy.", "Đã hiểu"],
-    en: ["What’s new?", "The Windows installer now offers to close ACVX running in the background first, so it no longer stops on a locked node.exe.", "Updates install only when ACVX is idle, so node.exe is no longer locked. Clicking Check for updates again shows the running update.", "Got it"],
-    zh: ["新功能", "Windows 安装程序现在会先提示关闭后台运行的 ACVX，不会再因 node.exe 被占用而中途失败。", "更新只在 ACVX 空闲时安装，不再出现 node.exe 被占用的错误。再次点击“检查更新”会显示正在进行的更新。", "知道了"],
-    ja: ["新機能", "Windows インストーラーは、バックグラウンドで動く ACVX を先に閉じるよう確認するようになり、node.exe のロックで止まらなくなりました。", "更新は ACVX が待機中のときだけインストールされ、node.exe のロックエラーは起きなくなりました。もう一度「更新を確認」を押すと進行中の更新が表示されます。", "閉じる"],
-    ko: ["새로운 기능", "Windows 설치 프로그램이 백그라운드에서 실행 중인 ACVX를 먼저 닫을지 물어, node.exe 잠금으로 멈추지 않습니다.", "ACVX가 유휴 상태일 때만 업데이트를 설치해 node.exe 잠금 오류가 사라졌습니다. 업데이트 확인을 다시 누르면 진행 중인 업데이트가 표시됩니다.", "확인"],
-    fr: ["Nouveautés", "L’installateur Windows propose d’abord de fermer ACVX en arrière-plan : il ne s’arrête plus sur un node.exe verrouillé.", "Les mises à jour s’installent seulement quand ACVX est inactif : plus d’erreur node.exe verrouillé. Recliquer sur Rechercher des mises à jour affiche celle en cours.", "Compris"],
-    de: ["Was ist neu?", "Der Windows-Installer bietet jetzt an, ein im Hintergrund laufendes ACVX zuerst zu schließen – kein Abbruch mehr an gesperrtem node.exe.", "Updates werden nur installiert, wenn ACVX untätig ist – kein gesperrtes node.exe mehr. Erneutes Klicken auf Nach Updates suchen zeigt das laufende Update.", "Verstanden"],
-    es: ["Novedades", "El instalador de Windows ahora ofrece cerrar primero ACVX en segundo plano, así que ya no se detiene por un node.exe bloqueado.", "Las actualizaciones se instalan solo cuando ACVX está inactivo: se acabó el error de node.exe bloqueado. Volver a pulsar Buscar actualizaciones muestra la que está en curso.", "Entendido"],
-    pt: ["Novidades", "O instalador do Windows agora oferece fechar antes o ACVX em segundo plano, então não para mais por um node.exe bloqueado.", "As atualizações só são instaladas quando o ACVX está ocioso: acabou o erro de node.exe bloqueado. Clicar de novo em Procurar atualizações mostra a que está em andamento.", "Entendi"],
-    th: ["มีอะไรใหม่", "ตัวติดตั้ง Windows จะถามให้ปิด ACVX ที่ทำงานเบื้องหลังก่อน จึงไม่หยุดกลางทางเพราะ node.exe ถูกล็อกอีก", "อัปเดตจะติดตั้งเมื่อ ACVX ว่างเท่านั้น ไม่มีข้อผิดพลาด node.exe ถูกล็อกอีก กดตรวจหาอัปเดตซ้ำจะแสดงอัปเดตที่กำลังทำอยู่", "เข้าใจแล้ว"],
+    vi: ["Có gì mới?", "Xem các dòng code đã sửa theo từng lượt, so sánh song song và hoàn tác từng tệp.", "Chọn chế độ tiết kiệm token và theo dõi mức dùng ngay dưới ô chat. Màn hình Điện thoại ưu tiên chat đang chạy.", "Đã hiểu"],
+    en: ["What’s new?", "Review changes by turn, compare files side by side and undo individual files.", "Choose a token saving mode and track usage below the composer. Mobile pairing prioritizes running chats.", "Got it"],
+    zh: ["新功能", "按轮次查看代码更改，并排比较并单独撤销文件更改。", "在输入框下选择令牌节省模式并查看用量。手机配对优先显示运行中的聊天。", "知道了"],
+    ja: ["新機能", "ターン別に変更を確認し、左右で比較してファイル単位で元に戻せます。", "入力欄の下でトークン節約モードを選び、使用量を確認できます。スマホのペアリングでは実行中のチャットを優先します。", "閉じる"],
+    ko: ["새로운 기능", "턴별 코드 변경을 나란히 비교하고 파일별로 실행을 취소하세요.", "입력창 아래에서 토큰 절약 모드와 사용량을 확인하세요. 휴대폰 연결 시 진행 중인 채팅을 우선 표시합니다.", "확인"],
+    fr: ["Nouveautés", "Comparez les changements côte à côte par tour et annulez les modifications fichier par fichier.", "Choisissez un mode d’économie de tokens et suivez la consommation sous la zone de saisie. Le jumelage mobile privilégie les discussions actives.", "Compris"],
+    de: ["Was ist neu?", "Änderungen je Durchgang nebeneinander vergleichen und pro Datei rückgängig machen.", "Unter dem Eingabefeld den Sparmodus wählen und den Tokenverbrauch prüfen. Beim Koppeln haben laufende Chats Vorrang.", "Verstanden"],
+    es: ["Novedades", "Compara cambios por turno en paralelo y deshazlos por archivo.", "Elige el modo de ahorro y consulta el uso de tokens bajo el cuadro de texto. La vinculación móvil prioriza los chats activos.", "Entendido"],
+    pt: ["Novidades", "Compare as alterações de cada turno lado a lado e desfaça por arquivo.", "Escolha o modo de economia e acompanhe o uso de tokens abaixo da caixa de texto. O pareamento prioriza conversas em andamento.", "Entendi"],
+    th: ["มีอะไรใหม่", "เปรียบเทียบโค้ดที่เปลี่ยนในแต่ละรอบแบบเคียงข้างกันและย้อนกลับทีละไฟล์", "เลือกโหมดประหยัดโทเคนและดูการใช้งานใต้ช่องข้อความ การจับคู่โทรศัพท์จะแสดงแชทที่กำลังทำงานก่อน", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;

@@ -128,7 +128,7 @@ export async function changes(cfg, cwd, pre, post, { env = process.env } = {}) {
 export async function fileDiff(cfg, cwd, pre, post, path, { env = process.env } = {}) {
   checkSha(pre, post);
   const gitDir = repoFor(cfg, cwd);
-  const buf = await git(['diff', '--no-renames', '--no-color', '-U3', pre, post, '--', String(path)], { gitDir, cwd, env });
+  const buf = await git(['--literal-pathspecs', 'diff', '--no-renames', '--no-color', '-U3', pre, post, '--', String(path)], { gitDir, cwd, env });
   const text = buf.toString('utf8');
   return text.length > MAX_DIFF ? { text: `${text.slice(0, MAX_DIFF)}\n… (diff quá dài, đã cắt)`, cut: true } : { text, cut: false };
 }
@@ -145,10 +145,12 @@ function inside(cwd, rel) {
  * Put back what one turn changed. Only files still as the turn left them are restored; the rest
  * come back as conflicts. Returns { restored, removed, conflicts, safety } (safety: snapshot before undo).
  */
-export async function undo(cfg, cwd, pre, post, { env = process.env } = {}) {
+export async function undo(cfg, cwd, pre, post, { env = process.env, onlyPath = null, skip = [] } = {}) {
   checkSha(pre, post);
   const gitDir = repoFor(cfg, cwd);
-  const list = await changes(cfg, cwd, pre, post, { env });
+  const excluded = new Set(skip);
+  const list = (await changes(cfg, cwd, pre, post, { env }))
+    .filter(f => !excluded.has(f.path) && (onlyPath === null || f.path === onlyPath));
   const safety = await snapshot(cfg, cwd, 'acm: trước khi hoàn tác', { env });
   const now = new Set((await changes(cfg, cwd, post, safety, { env })).map((f) => f.path));
   const restored = [];
@@ -167,7 +169,7 @@ export async function undo(cfg, cwd, pre, post, { env = process.env } = {}) {
   }
   for (let i = 0; i < toCheckout.length; i += 100) {
     const part = toCheckout.slice(i, i + 100);
-    await git(['checkout', pre, '--', ...part], { gitDir, cwd, env });
+    await git(['--literal-pathspecs', 'checkout', pre, '--', ...part], { gitDir, cwd, env });
     restored.push(...part);
   }
   return { restored, removed, conflicts, safety };

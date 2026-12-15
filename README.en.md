@@ -38,9 +38,18 @@ dependency is shared).
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Current version: 1.4.8** · The desktop app announces and installs new versions itself (signed updates).
+**Source version 1.4.9 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
-## Features in ACVX 1.4.8
+ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and installs only when idle. If ACVX is busy, retry after active turns finish. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.9
+
+- **View changes** below the composer opens a per-turn review panel with unified and side-by-side diffs. Preview a running turn, open a file in VS Code on Windows or undo a file or a completed turn. ACVX preserves later edits and disables undo when it detects overlapping chats in the same folder.
+- **Settings → Token saver** offers three modes. Normal keeps existing settings. Balanced (default) and Maximum savings cap history transferred between sessions at 12,000 and 6,000 characters respectively. Override the mode per chat, get a warning at 80% of your token budget or opt into a lightweight model per account for short requests like `Translate: …`. Each CLI manages its own cache and context.
+- **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
+- **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
+
+## Features in ACVX 1.4.9
 
 **One chat for many agents**
 

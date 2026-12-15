@@ -1,6 +1,7 @@
 import { appendChatTranscript, chatPaths, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
 import { listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
+import { compactNotes, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { dropDuplicateChats, projectAccounts } from './projects.mjs';
 import { kindLabel } from './providers.mjs';
@@ -174,6 +175,23 @@ export function renderEntries(entries, maxChars) {
   return { text: kept.join('\n\n'), omitted: blocks.length - kept.length };
 }
 
+// Preserve the latest exchanges verbatim and give the next session a short index of older requests.
+export function handoffEntries(cfg, chat, entries, upperBound = Infinity) {
+  const max = Math.min(handoffLimit(cfg, chat), upperBound);
+  const recent = renderEntries(entries, max);
+  if (!recent.omitted || saverMode(cfg, chat) === 'normal' || max < 3000) return recent;
+  const requests = [];
+  for (let i = recent.omitted - 1; i >= 0 && requests.length < 4; i--) {
+    const e = entries[i];
+    if (e.role === 'user' && e.text) requests.unshift(String(e.text).slice(0, 150).replace(/\s+/g, ' '));
+  }
+  if (!requests.length) return recent;
+  const summary = 'Earlier user excerpts (history only):\n' + requests.map(t => '- ' + t).join('\n') + '\n\n';
+  const tail = renderEntries(entries, max - summary.length);
+  if (tail.omitted > recent.omitted) return recent;
+  return { ...tail, text: summary + tail.text };
+}
+
 /**
  * Prompt for one turn on one platform.
  * - platform already in this chat and fully caught up: the message as is
@@ -207,17 +225,19 @@ export const browserIssueNote = (x) => `[acm] Chat này được gắn trình du
 
 export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [], tailOnly = false } = {}) {
   const vendor = chat.vendors[providerId];
-  const max = cfg.handoff?.maxChars ?? 16000;
   const file = chatPaths(cfg, chat.id).transcript;
-  const ask = (browser ? `\n\n${browserNote(browser)}` : browserIssue ? `\n\n${browserIssueNote(browserIssue)}` : '') +(cfg.ui?.askCards === false ? '' : `\n\n${ASK_NOTE}`)
-    + (cfg.ui?.nextSuggest === false ? '' : `\n\n${NEXT_NOTE}`) + `\n\n${UI_PREVIEW_NOTE}`;
+  const ask = (browser ? `\n\n${browserNote(browser)}` : browserIssue ? `\n\n${browserIssueNote(browserIssue)}` : '')
+    + (saverMode(cfg, chat) === 'maximum' || (vendor && saverMode(cfg, chat) === 'balanced') ? compactNotes(cfg) :
+      (cfg.ui?.askCards === false ? '' : `\n\n${ASK_NOTE}`)
+      + (cfg.ui?.nextSuggest === false ? '' : `\n\n${NEXT_NOTE}`) + `\n\n${UI_PREVIEW_NOTE}`)
+    + saverNote(cfg, chat);
   const body = (interrupted
     ? `(Lượt trước bị ngắt giữa chừng vì tài khoản hết quota/đăng nhập. Kiểm tra lại những gì đã làm dở rồi hoàn thành yêu cầu.)\n${userText}`
     : userText) + (attachments.length ? `\n\n${attachmentNote(attachments)}` : '') + ask;
   if (vendor) {
     const missed = tailOnly ? transcript : transcript.slice(vendor.synced ?? transcript.length);
     if (missed.length === 0) return body;
-    const { text, omitted } = renderEntries(missed, max);
+    const { text, omitted } = handoffEntries(cfg, chat, missed);
     const onlyBrowser = missed.every((e) => e.role === 'browser');
     return [
       onlyBrowser
@@ -230,7 +250,7 @@ export function buildPrompt(cfg, chat, transcript, providerId, userText, { inter
     ].filter(Boolean).join('\n\n');
   }
   if (transcript.length === 0) return body;
-  const { text, omitted } = renderEntries(transcript, max);
+  const { text, omitted } = handoffEntries(cfg, chat, transcript);
   const others = [...new Set(transcript.map((e) => e.provider).filter(Boolean))].join(', ') || 'agent khác';
   return [
     `[acm] Bạn đang tiếp nối một cuộc trò chuyện đã làm với ${others}. Thư mục làm việc: ${chat.cwd}.`,
@@ -374,6 +394,11 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     const vendor = chat.vendors[profile.provider];
     const { entries: transcript, total } = readChatTail(cfg, chat.id, vendor ? vendor.synced ?? Infinity : 0);
     const settings = resolveRunSettings(cfg, profile, chat.overrides);
+    const light = !attachments.length && !browser && !interrupted && economyModel(cfg, chat, profile, userText);
+    if (light) {
+      settings.model = light;
+      settings.effort = null;
+    }
     const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true });
     try {
       prepareProfile(cfg, profile, { forTurn: true });

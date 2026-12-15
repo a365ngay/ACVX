@@ -5,6 +5,8 @@ export function remoteSettings(body, { h, api, guard, chat }) {
   const control = h('input', { type: 'checkbox' });
   const approval = h('input', { type: 'checkbox' });
   const selected = new Set();
+  const running = new Set();
+  const maxExtra = 10, maxTotal = 20;
   const list = h('div', { class: 'remote-chats' });
   const summary = h('strong');
   let rows = [], expanded = false;
@@ -13,27 +15,32 @@ export function remoteSettings(body, { h, api, guard, chat }) {
     expanded = !expanded;
     renderChats();
   } });
-  const more = h('section', {}, summary, search, list, expand);
+  const more = h('section', { class: 'remote-picker' }, summary, search, list, expand);
   function count() {
-    summary.textContent = tr('10 chat gần nhất · Đã chọn ') + selected.size + '/20';
+    const extra = [...selected].filter(id => !running.has(id)).length;
+    summary.textContent = tr('Đã chọn') + ' ' + selected.size + '/' + maxTotal + ' · ' + tr('Chat khác') + ' ' + extra + '/' + maxExtra;
+    for (const input of list.querySelectorAll('input')) {
+      input.disabled = !input.checked && (selected.size >= maxTotal || (!running.has(input.value) && extra >= maxExtra));
+    }
     button.disabled = busy || !selected.size;
   }
   function renderChats() {
     const q = search.value.trim().toLowerCase();
     const visible = q ? rows.filter(r => [r.title, r.cwd, r.id].join(' ').toLowerCase().includes(q))
-      : expanded ? rows : rows.filter((r, i) => i < 10 || selected.has(r.id));
-    expand.hidden = !!q || rows.length <= 10;
+      : expanded ? rows : rows.filter((r, i) => i < running.size + maxExtra || selected.has(r.id));
+    expand.hidden = !!q || rows.length <= running.size + maxExtra;
     expand.textContent = expanded ? tr('Thu gọn') : tr('Xem tất cả (') + rows.length + ')';
     list.replaceChildren();
     for (const row of visible) {
-      const check = h('input', { type: 'checkbox', onchange: () => {
-        if (check.checked && selected.size >= 20) { check.checked = false; return alert(tr('Tối đa 20 chat trên mỗi thiết bị.')); }
+      const check = h('input', { type: 'checkbox', value: row.id, onchange: () => {
         if (check.checked) selected.add(row.id);
         else selected.delete(row.id);
         count();
       } });
       check.checked = selected.has(row.id);
-      list.append(h('label', {}, check, h('span', {}, (row.title || row.id) + (row.id === chat?.id ? tr(' · Đang mở') : ''), h('small', { class: 'hint' }, row.cwd))));
+      list.append(h('label', {}, check, h('span', {},
+        row.running ? h('strong', { class: 'remote-running' }, tr('Đang chạy ·') + ' ') : null,
+        (row.title || row.id) + (row.id === chat?.id ? tr(' · Đang mở') : ''), h('small', { class: 'hint' }, row.cwd))));
     }
     if (!visible.length) list.append(tr('Không có chat phù hợp.'));
     count();
@@ -63,18 +70,24 @@ export function remoteSettings(body, { h, api, guard, chat }) {
   } },
   h('h3', {}, tr('Ghép nối điện thoại')),
   more,
+  h('section', { class: 'remote-options' },
   h('label', {}, tr('Địa chỉ Relay của bạn'), origin),
   h('label', {}, tr('Khoá Relay'), token),
   h('p', { class: 'hint' }, tr('Chỉ dùng máy chủ do bạn tin cậy vận hành. Trang web từ máy chủ này sẽ đọc được chat trên điện thoại.')),
   h('label', { class: 'remote-control' }, control, tr('Cho phép gửi tin, ảnh và dừng lượt')),
   h('label', { class: 'remote-control' }, approval, tr('Cho phép xem và duyệt từng yêu cầu công cụ')),
-  h('div', {}, button));
+  h('div', {}, button)));
   body.append(form, pair, devices, h('p', { class: 'hint' },
     tr('Khi còn thiết bị được ghép nối, ACVX chạy nền trên PC. Thu hồi tất cả thiết bị để tắt truy cập từ xa.')));
   let timer, last = '', busy = false;
   guard(async () => {
     rows = await api('chats');
-    for (const row of rows.slice(0, 10)) selected.add(row.id);
+    rows.sort((a, b) => Number(!!b.running) - Number(!!a.running));
+    for (const row of rows) {
+      if (!row.running) break;
+      running.add(row.id);
+      if (selected.size < maxTotal) selected.add(row.id);
+    }
     renderChats();
   });
   function draw(state) {

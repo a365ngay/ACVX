@@ -771,6 +771,39 @@ kbd { font: 12px/1.4 var(--mono, ui-monospace, monospace); padding: 1px 6px; bor
 .cp-diff { margin: 2px 0 6px; }
 .diff { margin: 0; max-height: 420px; overflow: auto; padding: 8px 10px; background: var(--desk); border: 1px solid var(--line); border-radius: 6px; font: 12px/1.5 var(--mono); white-space: pre; }
 .diff span { display: block; }
+.cp-tools, #turn-bar, .saver-chat form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cp-tools { padding: 6px 0; }
+.cp-tools button:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-files .reverted .cp-path { text-decoration: line-through; color: var(--mute); }
+.cp-card > .hint { margin: 6px 12px; color: var(--warn); }
+.diff span { min-height: 1.5em; min-width: 100%; width: max-content; }
+.diff span[data-number]::before { content: attr(data-number); display: inline-block; width: 4.5ch; margin-right: 1ch; color: var(--mute); text-align: right; }
+.diff.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.diff.split span { padding: 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; width: auto; border-right: 1px solid var(--line); }
+.diff.split .hunk, .diff.split button { grid-column: 1 / -1; }
+#changes-panel { width: min(1100px, 96vw); max-width: 100vw; height: 100dvh; max-height: none; margin: 0 0 0 auto; border-radius: 0; background: var(--desk); }
+#changes-panel .dialog-head { flex-wrap: wrap; gap: 8px; z-index: 1; }
+#changes-panel h2 { margin-right: auto; }
+#changes-panel .dialog-body { grid-template-columns: minmax(0, 1fr); }
+#changes-panel .cp-card { max-width: none; }
+#changes-panel .diff { max-height: 65vh; }
+#turn-bar { max-width: var(--read-w); margin: 6px auto 0; font-size: 12px; color: var(--mute); }
+#turn-bar :is(select, button) { display: inline-flex; align-items: center; gap: 6px; background: transparent; color: inherit; border: 0; padding: 4px; font: inherit; cursor: pointer; }
+#turn-bar option { background: var(--panel); color: var(--ink); }
+#turn-bar select { color: var(--accent-ink); }
+#turn-bar .budget-alert { color: var(--warn); }
+#turn-bar :is(select, button):hover { background: var(--raised); color: var(--ink); }
+#turn-bar .cp-stat { margin-left: auto; }
+.fs-saver { max-width: 1000px; gap: 18px; }
+.saver-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 24px; }
+.saver-modes, .saver-chat { border-top: 1px solid var(--line); padding-top: 18px; }
+.fs-saver p { margin: 6px 0 0; line-height: 1.55; }
+.saver-chat { display: grid; justify-items: start; gap: 10px; }
+.saver-chat input { display: block; margin-top: 6px; }
+.saver-chat form { align-items: end; margin-bottom: 10px; }
+.saver-routing summary { cursor: pointer; font-weight: 600; }
+.saver-routing label { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; overflow-wrap: anywhere; }
+.saver-routing select { max-width: 55%; }
 .diff .add { background: color-mix(in srgb, var(--accent-ink) 10%, transparent); }
 .diff .del { background: color-mix(in srgb, var(--bad) 10%, transparent); }
 .diff .hunk { color: var(--focus); }
@@ -1349,8 +1382,11 @@ html[data-scheme="dark"] .brand-mark rect { fill: color-mix(in srgb, var(--desk)
 .brand-mark .bm-x { fill: #65D6C4; }
 .side .brand-name { font-weight: 800; letter-spacing: .08em; font-size: 15px; }
 
-.fs-remote { max-width: 660px; overflow-wrap: anywhere; }
-.remote-form:not([hidden]), .remote-list { display: grid; gap: 12px; }
+.fs-remote { max-width: none; container-type: inline-size; overflow-wrap: anywhere; }
+.remote-form:not([hidden]), .remote-options, .remote-list { display: grid; gap: 12px; align-content: start; }
+.remote-list { border-top: 1px solid var(--line); padding-top: 18px; }
+.remote-picker, .remote-options { min-width: 0; }
+.remote-picker > button { margin-top: 8px; }
 .fs-remote :is(p, h3) { margin: 0; }
 .remote-form input:not([type=checkbox]) { display: block; width: 100%; margin-top: 6px; }
 .remote-control, .remote-device, .remote-pair:not([hidden]) { display: flex; align-items: center; gap: 12px; }
@@ -1358,11 +1394,23 @@ html[data-scheme="dark"] .brand-mark rect { fill: color-mix(in srgb, var(--desk)
 .remote-pair img { image-rendering: pixelated; }
 .remote-pair .remote-form { flex: 1 1 220px; }
 .remote-code { font: 600 26px monospace; letter-spacing: .18em; }
-.remote-device { border-top: 1px solid var(--line); padding-top: 12px; justify-content: space-between; }
+.remote-device { border-top: 1px solid var(--line); padding-top: 12px; flex-wrap: wrap; }
+.remote-device > :first-child { flex: 1 1 260px; }
 .remote-device .btn { flex-shrink: 0; }
 .fs-remote summary { cursor: pointer; font-weight: 600; }
-.remote-chats { max-height: 230px; overflow-y: auto; margin-top: 8px; }
-.remote-chats label:not([hidden]) { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+.remote-chats { max-height: 38vh; overflow-y: auto; margin-top: 8px; }
+.remote-chats label:not([hidden]) { display: flex; align-items: center; gap: 10px; padding: 7px 6px; cursor: pointer; border-radius: 6px; }
+.remote-chats label:hover { background: var(--raised); }
+.remote-running { color: var(--accent, var(--ink)); }
+.remote-chats label:has(:disabled) { opacity: .6; cursor: default; }
+.remote-chats input { flex-shrink: 0; }
+.remote-control { cursor: pointer; }
+@container (min-width: 800px) {
+  form.remote-form { grid-template-columns: minmax(0, 1fr) minmax(360px, 40%); column-gap: 28px; }
+  form.remote-form > h3 { grid-column: 1 / -1; }
+  .remote-options { padding-left: 28px; border-left: 1px solid var(--line); gap: 18px; }
+  .remote-chats { max-height: max(300px, 100dvh - 410px); }
+}
 .remote-chats small { display: block; }
 
 /* Installed app with the Windows title bar folded in (manifest display_override: window-controls-overlay).

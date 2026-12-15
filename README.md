@@ -34,9 +34,18 @@ Bản desktop dùng Tauri 2 và tích hợp Node.js. Nếu chạy CLI từ mã n
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
-**Phiên bản hiện tại: 1.4.8** · Bản desktop tự báo và cài bản mới (có chữ ký).
+**Mã nguồn 1.4.9 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
 
-## Tính năng của ACVX 1.4.8
+ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và chỉ cài khi ACVX rảnh. Nếu đang bận, hãy thử lại khi các lượt chạy đã xong. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
+
+## Điểm mới trong 1.4.9
+
+- **Xem thay đổi** dưới ô chat mở bảng so sánh theo lượt, từng dòng hoặc song song. Có thể xem trước khi agent đang chạy, mở tệp trong VS Code trên Windows và hoàn tác một tệp hoặc cả lượt sau khi hoàn tất. ACVX giữ tệp đã sửa tiếp và khóa hoàn tác khi phát hiện nhiều chat chạy đồng thời trong cùng thư mục.
+- **Cài đặt → Tiết kiệm token** có ba chế độ. Bình thường giữ cấu hình cũ. Cân bằng (mặc định) và Tiết kiệm tối đa giới hạn phần lịch sử chuyển phiên lần lượt ở 12.000 và 6.000 ký tự. Có thể đổi riêng cho từng chat, đặt cảnh báo khi dùng 80% ngân sách và chọn model nhẹ theo tài khoản cho yêu cầu ngắn như `Dịch: …`. Mỗi CLI quản lý cache và ngữ cảnh riêng.
+- **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
+- **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
+
+## Tính năng của ACVX 1.4.9
 
 **Một cửa chat cho nhiều agent**
 
