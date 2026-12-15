@@ -3462,6 +3462,13 @@ function renderSettings() {
     });
   }
   for (const b of nav.children) b.tabIndex = b.classList.contains('on') ? 0 : -1;
+  // a quiet line at the foot of the section list, outside the tabs
+  let support = $('#settings .fs-support');
+  if (!support) {
+    support = h('button', { type: 'button', class: 'fs-support', onclick: showSupport });
+    nav.closest('.fs-nav').append(support);
+  }
+  support.replaceChildren(h('span', { 'aria-hidden': 'true' }, '☕'), h('span', {}, tr('Mời mình ly cà phê')));
   $('#settings-title').textContent = tr(tab.label);
   const tools = $('#settings-tools');
   tools.replaceChildren();
@@ -3484,6 +3491,28 @@ function renderSettings() {
   const inner = h('div', { class: `fs-inner fs-${tab.id}` });
   body.append(inner);
   ({ accounts: settingsAccounts, pool: settingsPool, library: settingsLibrary, browsers: settingsBrowsers, transfer: settingsTransfer, appearance: settingsAppearance, saver: settingsSaver })[tab.id](inner, tools);
+}
+
+const SUPPORT_ACCOUNT = { bank: 'TPBank', number: '0233 5658 901', name: 'HOANG VAN HONG' };
+
+/** "Buy me a coffee": the author's VietQR, opened only from the quiet link in Settings. */
+function showSupport() {
+  $('#support-dialog')?.remove();
+  const digits = SUPPORT_ACCOUNT.number.replace(/s+/g, '');
+  const copy = h('button', { type: 'button', class: 'btn small', onclick: () => navigator.clipboard.writeText(digits)
+    .then(() => toast(tr('Đã chép số tài khoản')), () => toast(tr('Không chép được'), true)) }, icon('copy', { size: 13 }), tr('Chép số tài khoản'));
+  const dlg = h('dialog', { id: 'support-dialog', class: 'small-dialog support-dialog', 'aria-labelledby': 'support-title' },
+    h('div', { class: 'dialog-head' }, h('h2', { id: 'support-title' }, '☕ ', tr('Mời mình ly cà phê')),
+      h('button', { class: 'btn ghost', type: 'button', 'aria-label': tr('Đóng'), onclick: () => dlg.close() }, '×')),
+    h('div', { class: 'dialog-body' },
+      h('p', { class: 'hint' }, tr('ACVX miễn phí và mã nguồn mở. Nếu ACVX giúp ích cho bạn, có thể mời mình ly cà phê. Cảm ơn bạn!')),
+      h('img', { class: 'support-qr', src: 'img/support-qr.png', width: 190, height: 261, alt: tr('Mã QR chuyển khoản TPBank') }),
+      h('p', { class: 'support-acct' }, h('b', {}, SUPPORT_ACCOUNT.bank), ' · ', h('b', {}, SUPPORT_ACCOUNT.number), ' · ', SUPPORT_ACCOUNT.name),
+      h('p', { class: 'hint' }, tr('Quét bằng ứng dụng ngân hàng bất kỳ (VietQR / NAPAS 247).')),
+      h('div', { class: 'support-actions' }, copy)));
+  dlg.addEventListener('close', () => dlg.remove(), { once: true });
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 /** Settings › Giao diện: palette, light/dark mode, accent, text size, density, motion. Saved per machine (localStorage). */

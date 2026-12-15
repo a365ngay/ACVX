@@ -2,573 +2,596 @@
 
 <img src="outputs/brand-acvx/acvx-mark.svg" width="72" alt="ACVX">
 
-**Tiếng Việt** · [English](README.en.md)
+**English** · [Tiếng Việt](README.vi.md)
 
-**[ACVX · Bản mới nhất](https://github.com/a365ngay/ACVX/releases/latest)** · [Cài đặt](#cài-đặt) · [Desktop](desktop/README.md) · [Đóng gói](.github/workflows/desktop.yml)
+**[ACVX · Latest release](https://github.com/a365ngay/ACVX/releases/latest)** · [Install](#install) · [Desktop guide](desktop/README.md) · [Packaging](.github/workflows/desktop.yml) · [☕ Buy me a coffee](#buy-me-a-coffee)
 
-[![Tải Windows x64 (.exe)](docs/downloads/exe.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_x64-setup.exe) [![Tải macOS Apple Silicon (.dmg)](docs/downloads/dmg.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_aarch64.dmg) [![Tải Debian / Ubuntu x64 (.deb)](docs/downloads/deb.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.deb) [![Tải Linux x64 (.AppImage)](docs/downloads/AppImage.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.AppImage)
+[![Download Windows x64 (.exe)](docs/downloads/exe.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_x64-setup.exe) [![Download macOS Apple Silicon (.dmg)](docs/downloads/dmg.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_aarch64.dmg) [![Download Debian / Ubuntu x64 (.deb)](docs/downloads/deb.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.deb) [![Download Linux x64 (.AppImage)](docs/downloads/AppImage.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.AppImage)
 
-Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
+Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**ACVX** (trước đây là acm, AI Control Multi-agent). Tên mới chỉ đổi phần nhìn thấy: logo, tên cửa sổ, icon khay hệ thống, shortcut **ACVX** và extension. Lệnh `acm` (thêm bí danh `acvx` sau `npm link`), thư mục `~/.acm` và biến `ACM_*` giữ nguyên để không mất dữ liệu.
+**ACVX** is one desktop workspace for your AI coding agents: chat with all of them in one window, run them on many
+accounts, and keep every conversation in one searchable history.
 
+## Highlights
 
-Một cửa chat duy nhất cho **Claude Code, Codex, Gemini, GLM và DeepSeek**, dùng **nhiều tài khoản**, **chung một lịch sử**,
-tự **chuyển tài khoản / nền tảng khi hết quota**.
-Bản desktop dùng Tauri 2 và tích hợp Node.js. Nếu chạy CLI từ mã nguồn, cần Node.js ≥ 22.13.
+- **One chat, every agent.** Claude Code, Codex, Gemini CLI, GLM, DeepSeek and any Anthropic-compatible API, side by
+  side. Switch agent, model and effort mid-chat.
+- **Never stuck on a quota.** Add many accounts per platform. When a limit or a login runs out, ACVX moves to another
+  account, then another platform, and re-sends your message with its full context.
+- **All your AI history in one place.** Claude, Codex and Gemini sessions plus chats from **ZCode, Antigravity, VS Code
+  and Cursor**, grouped by project, searchable without accents and updated live.
+- **Agent teams.** One message can run as plan → parallel work → review → fix, each role on its own agent or account.
+- **Review before you trust.** Per-turn diffs, side-by-side view and undo for a file or a whole turn.
+- **Yours, on your machine.** A Tauri desktop app for Windows, macOS and Linux with a loopback-only server, signed
+  self-updates and optional phone pairing.
+
+<sub>Formerly *acm* (AI Control Multi-agent). The CLI is still `acm` (alias `acvx`), data lives in `~/.acm` and
+environment variables keep the `ACM_` prefix. Running from source needs Node.js ≥ 22.13. Written from scratch; the
+failover idea was inspired by *happier*, no code is shared.</sub>
 
 ```
-                 acm chat  (bạn chỉ chat ở đây)
+                 ACVX chat  (the only place you chat)
                      │
-        ┌────────────┴─────────────┐  bộ điều phối: chọn tài khoản, bắt lỗi hết quota/đăng nhập,
-        │       orchestrator       │  chuyển tài khoản → chuyển nền tảng, gửi lại tin nhắn
+        ┌────────────┴─────────────┐  orchestrator: picks an account, catches quota/login errors,
+        │       orchestrator       │  switches account → switches platform, re-sends the message
         └──┬──────────┬──────────┬─┘
-   claude -p   claude -p    codex exec   ...   (mỗi tài khoản = 1 thư mục home riêng,
-   claude-main claude-2     codex-main          chỉ chứa thông tin đăng nhập)
+   claude -p   claude -p    codex exec   ...   (each account = its own home folder,
+   claude-main claude-2     codex-main          holding only the login)
         │          │            │
-        └──────────┴────────────┴──►  ~/.acm/shared   ← MỘT đường dẫn chung cho mọi agent
-                                       claude/projects  (lịch sử Claude, mọi tài khoản)
+        └──────────┴────────────┴──►  ~/.acm/shared   ← ONE shared path for every agent
+                                       claude/projects  (Claude history, all accounts)
                                        claude/skills, agents, commands, plugins, hooks, rules
                                        codex/sessions, archived_sessions, memories, skills, ...
-                                       chats/           (lịch sử chung của acm, xuyên nền tảng)
-                                       index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
+                                       chats/           (ACVX's own cross-platform history)
+                                       index.sqlite     (full-text index of all history)
 ```
 
-**Mã nguồn 1.4.12 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.12 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
-ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và chỉ cài khi ACVX rảnh. Nếu đang bận, hãy thử lại khi các lượt chạy đã xong. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
+ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and installs only when idle. If ACVX is busy, retry after active turns finish. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
 
-## Điểm mới trong 1.4.12
+## New in 1.4.12
 
-- **Gom lịch sử từ nhiều IDE**: chat trong **Antigravity** (ứng dụng và IDE), **VS Code** (Copilot Chat) và **Cursor** vào chung lịch sử ACVX, có bộ lọc riêng, tìm không cần dấu và cập nhật khi bạn chat ở đó. ACVX chỉ đọc, không ghi vào dữ liệu của các ứng dụng này.
-- Chat Antigravity được lưu mã hoá, nên ACVX đọc qua chính Antigravity khi ứng dụng hoặc IDE đang mở. Khi Antigravity đóng, các chat đó chờ và được nạp ở lần mở tiếp theo.
+- **History from more IDEs**: chats from **Antigravity** (app and IDE), **VS Code** (Copilot Chat) and **Cursor** join the shared history, with their own filters, accent-insensitive search and live updates. ACVX only reads their data.
+- Antigravity stores chats encrypted, so ACVX reads them through Antigravity itself while the app or IDE is open. While it is closed those chats wait and load the next time it runs.
 
-## Điểm mới trong 1.4.11
+## New in 1.4.11
 
-- **Lịch sử ZCode**: các chat trong ứng dụng ZCode của Z.ai được gom vào lịch sử chung, có bộ lọc riêng và tìm được không cần dấu. ACVX chỉ đọc dữ liệu ZCode, cập nhật ngay khi bạn chat trong ZCode, và chat mở từ một phiên ZCode tiếp tục nhận tin mới.
-- Thẻ **Đã đổi N tệp** trong chat đóng sẵn. Thẻ bạn mở vẫn giữ mở khi chat cập nhật.
+- **ZCode history**: chats from Z.ai's ZCode app join the shared history, with their own filter and accent-insensitive search. ACVX only reads ZCode's data, updates as you chat in ZCode, and a chat opened from a ZCode session keeps receiving new messages.
+- **N files changed** cards in a chat start closed. A card you open stays open as the chat updates.
 
-## Điểm mới trong 1.4.10
+## New in 1.4.10
 
-- Thiết bị đã ghép đôi và lịch hẹn chưa đến giờ không còn chặn cập nhật. ACVX vẫn chờ lượt chat và phiên đăng nhập kết thúc.
-- Khi bạn chuyển chat hoặc đổi tab bên trái, ACVX chuyển chat mới còn trống vào thùng rác. Chat có bản nháp hoặc tệp đính kèm được giữ lại.
+- Paired devices and future schedules no longer block updates. ACVX still waits for active turns and sign-ins to finish.
+- Switching chats or sidebar tabs moves an untouched new chat to Trash. Drafts and attachments are kept.
 
-## Điểm mới trong 1.4.9
+## New in 1.4.9
 
-- **Xem thay đổi** dưới ô chat mở bảng so sánh theo lượt, từng dòng hoặc song song. Có thể xem trước khi agent đang chạy, mở tệp trong VS Code trên Windows và hoàn tác một tệp hoặc cả lượt sau khi hoàn tất. ACVX giữ tệp đã sửa tiếp và khóa hoàn tác khi phát hiện nhiều chat chạy đồng thời trong cùng thư mục.
-- **Cài đặt → Tiết kiệm token** có ba chế độ. Bình thường giữ cấu hình cũ. Cân bằng (mặc định) và Tiết kiệm tối đa giới hạn phần lịch sử chuyển phiên lần lượt ở 12.000 và 6.000 ký tự. Có thể đổi riêng cho từng chat, đặt cảnh báo khi dùng 80% ngân sách và chọn model nhẹ theo tài khoản cho yêu cầu ngắn như `Dịch: …`. Mỗi CLI quản lý cache và ngữ cảnh riêng.
-- **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
-- **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
+- **View changes** below the composer opens a per-turn review panel with unified and side-by-side diffs. Preview a running turn, open a file in VS Code on Windows or undo a file or a completed turn. ACVX preserves later edits and disables undo when it detects overlapping chats in the same folder.
+- **Settings → Token saver** offers three modes. Normal keeps existing settings. Balanced (default) and Maximum savings cap history transferred between sessions at 12,000 and 6,000 characters respectively. Override the mode per chat, get a warning at 80% of your token budget or opt into a lightweight model per account for short requests like `Translate: …`. Each CLI manages its own cache and context.
+- **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
+- **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Tính năng của ACVX 1.4.12
+## Features in ACVX 1.4.12
 
-**Một cửa chat cho nhiều agent**
+**One chat for many agents**
 
-- Chat với **Claude Code, Codex, Gemini, GLM, DeepSeek** và API tương thích Anthropic tuỳ chỉnh trong cùng một cửa sổ; đổi agent, model và mức effort ngay trong chat.
-- **Nhiều tài khoản** cho mỗi nền tảng, đăng nhập qua web. Mỗi tài khoản có thẻ quota 5 giờ/tuần, giờ reset, và tự tạm nghỉ khi hết quota.
-- **Tự chuyển khi hết quota hoặc mất đăng nhập**: sang tài khoản khác cùng nền tảng, rồi sang nền tảng kia, gửi lại tin nhắn và mang theo ngữ cảnh. Chọn chiến lược *Theo ưu tiên*, *Ít dùng nhất* hoặc *Sắp reset trước*, và gán tài khoản riêng cho từng dự án.
-- Giữ phiên giữa các lượt (Claude, GLM, DeepSeek; Codex qua `codex app-server`) để trả lời nhanh hơn.
+- Chat with **Claude Code, Codex, Gemini, GLM, DeepSeek** and a custom Anthropic-compatible API in one window; switch agent, model and effort right in the chat.
+- **Many accounts** per platform, signed in through the web. Each account has a 5-hour/weekly quota card with reset times and pauses itself when used up.
+- **Automatic failover when a quota runs out or a login expires**: another account on the same platform, then the other platform, re-sending the message with its context. Pick *By priority*, *Least used* or *Resets soonest*, and assign accounts per project.
+- Sessions stay warm between turns (Claude, GLM, DeepSeek; Codex through `codex app-server`) for faster replies.
 
 **Chat**
 
-- Gửi thêm tin, kể cả tin kèm tệp, ngay khi agent đang làm. **Dừng** vẫn giữ lại tin của bạn và phần agent đã làm.
-- Đính kèm tối đa 10 tệp, mỗi tệp 100 MB (nút 📎, dán ảnh, kéo thả). `@` chèn tệp của dự án, `/` chọn skill, bấm ảnh để xem lớn.
-- Thẻ **Đã đổi N tệp** dưới mỗi câu trả lời: xem diff từng tệp và **Hoàn tác** lượt đó (checkpoint riêng, không đụng `.git` của dự án).
-- Checklist việc cần làm, bước của subagent, tác vụ chạy ngầm và thẻ **Cho phép/Từ chối** khi agent cần quyền.
-- Lượt chạy ở server: đóng hay tải lại cửa sổ không dừng lượt; lượt bị ngắt (tắt máy, treo) tự chạy tiếp khi mở lại.
-- Thông báo Windows khi xong lượt, gặp lỗi hoặc cần bạn duyệt.
+- Send more messages, including ones with files, while the agent is working. **Stop** keeps your message and what the agent already did.
+- Attach up to 10 files of 100 MB each (📎, paste an image, drag and drop). `@` inserts a project file, `/` picks a skill, click an image to see it full size.
+- A **Changed N files** card under each answer: per-file diffs and **Undo** for that turn (separate checkpoints, the project's `.git` is untouched).
+- To-do checklists, subagent steps, background tasks and **Allow/Deny** cards when the agent needs permission.
+- Turns run in the server: closing or reloading the window does not stop them, and a turn cut off by a crash or restart resumes when ACVX opens again.
+- Windows notifications when a turn finishes, fails or needs your approval.
 
-**Dự án và lịch sử**
+**Projects and history**
 
-- **Chat mới** mở hộp chọn dự án: bấm một dự án gần đây hoặc chọn thư mục bất kỳ.
-- Tab **Dự án** gom chat ACVX và phiên gốc Claude/Codex của mọi tài khoản theo thư mục; đặt tên và kéo thả để xếp nhóm.
-- **Một lịch sử chung** cho mọi tài khoản và nền tảng (gồm cả chat trong ZCode, Antigravity, VS Code và Cursor), cập nhật realtime, tìm toàn văn không cần dấu. Mở một phiên cũ thành chat rồi làm tiếp bằng tài khoản bất kỳ.
-- Xuất/nhập sang máy khác: đổi đường dẫn dự án, gộp chứ không ghi đè.
+- **New chat** opens a project picker: click a recent project or browse to any folder.
+- The **Projects** tab groups ACVX chats and the native Claude/Codex sessions of every account by folder; rename groups and drag to reorder.
+- **One shared history** across accounts and platforms (ZCode, Antigravity, VS Code and Cursor chats included), updated in real time, with accent-insensitive full-text search. Open an old session as a chat and continue with any account.
+- Export/import to another machine: remap project paths, merge instead of overwrite.
 
-**Nhóm agent**
+**Agent teams**
 
-- Một tin nhắn chạy thành nhóm: **lập kế hoạch → làm song song → review & test → sửa**. Mỗi vai chọn được agent hoặc tài khoản riêng.
-- Mẫu có sẵn: Mặc định, *Jira: BA → Dev → Test*, *Sửa lỗi*, *Giao diện*, *Làm web*, *Làm slide*, *Làm video*; lưu được mẫu riêng.
-- Chế độ *Luôn 1 agent*, *Tự quyết theo từng tin* hoặc *Luôn chạy nhóm*; gõ `/team` hoặc `/solo` để ép từng tin. Task bắt đầu ngay khi kế hoạch vừa có, và có thể chạy mỗi task trong một git worktree riêng.
+- One message runs as a team: **plan → work in parallel → review & test → fix**. Each role can use its own agent or account.
+- Built-in presets: Default, *Jira: BA → Dev → Test*, *Bug fix*, *UI*, *Website*, *Slides*, *Video*; save your own.
+- Modes *Always one agent*, *Decide per message* or *Always use a team*; start a message with `/team` or `/solo` to force it. Tasks can start as soon as the plan names them, each optionally in its own git worktree.
 
-**Tự động hoá và công cụ**
+**Automation and tools**
 
-- **Lịch hẹn**: tự gửi tin hằng ngày, theo thứ trong tuần hoặc mỗi N phút.
-- **Kho skill & MCP**: quét skill và MCP đã cài, dùng lại cho mọi tài khoản của cả hai nền tảng.
-- **Điều khiển trình duyệt** (profile riêng, Remote debugging hoặc extension) có viền cam, con trỏ của agent và nhóm tab "acm".
-- **Điều khiển desktop Windows** qua MCP (chụp màn hình, bấm, gõ tiếng Việt), có lớp phủ báo hiệu và tự dừng khi bạn giành lại chuột.
-- **Báo cáo** số lượt, thời gian agent làm và chi phí quy đổi theo ngày, tài khoản và dự án.
-- Điều khiển từ điện thoại với [ACVX Remote](remote/README.md) (thử nghiệm).
+- **Schedules**: send a message automatically every day, on chosen weekdays, or every N minutes.
+- **Skill & MCP library**: scans installed skills and MCP servers and makes them available to every account on both platforms.
+- **Browser control** (own profile, remote debugging or the extension) with an orange frame, the agent's cursor and an "acm" tab group.
+- **Windows desktop control** through MCP (screenshots, clicks, Vietnamese typing) with a visible overlay that pauses when you take the mouse back.
+- **Reports**: turns, agent time and API-equivalent cost by day, account and project.
+- Phone access with [ACVX Remote](remote/README.md) (experimental).
 
-**Giao diện và ứng dụng**
+**Interface and app**
 
-- 10 ngôn ngữ, 7 chủ đề sáng/tối, màu nhấn, cỡ chữ, mật độ và giảm chuyển động.
-- App desktop **Tauri 2** cho Windows, macOS và Linux, mang sẵn Node.js, có icon khay hệ thống.
-- Tự cập nhật có chữ ký, hiện tiến trình ngay trong cửa sổ và chỉ cài khi ACVX rảnh. Bộ cài Windows tự đề nghị đóng ACVX đang chạy nền trước khi cài.
-- Server chỉ nghe `127.0.0.1` và mọi API cần token sinh ra mỗi lần chạy, nên trang web khác không điều khiển được agent.
+- 10 languages, 7 light/dark themes, accent colour, text size, density and reduced motion.
+- **Tauri 2** desktop app for Windows, macOS and Linux with a bundled Node.js runtime and a tray icon.
+- Signed self-updates with progress shown in the window, installed only when ACVX is idle. The Windows installer offers to close an ACVX still running in the background first.
+- The server listens on `127.0.0.1` only and every API call needs a per-run token, so other web pages cannot drive your agents.
 
-## Ảnh giao diện
+## Screenshots
 
-<p align="center"><img src="docs/screenshots/vi/main-graphite.png" width="900" alt="ACVX: chat theo dự án, Claude và Codex chung một lịch sử"></p>
+<p align="center"><img src="docs/screenshots/en/main-graphite.png" width="900" alt="ACVX: chats grouped by project, Claude and Codex in one history"></p>
 
 <table>
 <tr>
-<td width="33%"><img src="docs/screenshots/vi/new-chat.png" alt="Hộp chọn dự án khi tạo chat mới"></td>
-<td width="33%"><img src="docs/screenshots/vi/settings-accounts.png" alt="Quota từng tài khoản"></td>
-<td width="33%"><img src="docs/screenshots/vi/settings-routing.png" alt="Điều phối và nhóm agent"></td>
+<td width="33%"><img src="docs/screenshots/en/new-chat.png" alt="Project picker for a new chat"></td>
+<td width="33%"><img src="docs/screenshots/en/settings-accounts.png" alt="Quota per account"></td>
+<td width="33%"><img src="docs/screenshots/en/settings-routing.png" alt="Routing and agent teams"></td>
 </tr>
 <tr>
-<td align="center"><b>Chat mới</b>: chọn dự án gần đây hoặc thư mục bất kỳ</td>
-<td align="center">Quota từng tài khoản, tự tạm nghỉ khi hết</td>
-<td align="center">Điều phối tài khoản và mẫu nhóm agent</td>
+<td align="center"><b>New chat</b>: a recent project or any folder</td>
+<td align="center">Quota per account, paused automatically when used up</td>
+<td align="center">Account routing and agent team presets</td>
 </tr>
 <tr>
-<td width="33%"><img src="docs/screenshots/vi/main-paper.png" alt="Chủ đề sáng Giấy"></td>
-<td width="33%"><img src="docs/screenshots/vi/settings-appearance.png" alt="Cài đặt giao diện"></td>
+<td width="33%"><img src="docs/screenshots/en/main-paper.png" alt="Paper light theme"></td>
+<td width="33%"><img src="docs/screenshots/en/settings-appearance.png" alt="Appearance settings"></td>
 <td width="33%"></td>
 </tr>
 <tr>
-<td align="center">Chủ đề sáng <b>Giấy</b></td>
-<td align="center">Giao diện: 7 chủ đề, màu nhấn, cỡ chữ</td>
+<td align="center"><b>Paper</b> light theme</td>
+<td align="center">Appearance: 7 themes, accent colour, text size</td>
 <td></td>
 </tr>
 </table>
 
-<sub>Ảnh chụp bản 1.4.8 trên một máy demo với dữ liệu giả (dự án, chat và tài khoản đều là mẫu).</sub>
+<sub>Captured from version 1.4.8 on a demo machine with made-up data (projects, chats and accounts are samples).</sub>
 
-## Cài đặt
+## Install
 
-### Ứng dụng desktop (khuyên dùng)
+### Desktop app (recommended)
 
-Xem [hướng dẫn build](desktop/README.md) và [quy trình đóng gói](.github/workflows/desktop.yml).
+See the [desktop build guide](desktop/README.md) and [packaging workflow](.github/workflows/desktop.yml).
 
-| Hệ điều hành | Tệp | Ghi chú |
+| OS | File | Notes |
 | --- | --- | --- |
-| Windows 10/11 x64 | [.exe](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_x64-setup.exe) | Cài cho người dùng hiện tại, không cần quyền admin |
+| Windows 10/11 x64 | [.exe](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_x64-setup.exe) | Per-user install, no admin rights needed |
 | macOS | [.dmg](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_aarch64.dmg) | Apple Silicon (ARM64) |
 | Linux | [.deb](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.deb) · [.AppImage](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.AppImage) | x64 (AMD64) |
 
-Ứng dụng viết bằng **Tauri 2**: cửa sổ riêng dùng WebView của hệ điều hành, có icon khay hệ thống và mang sẵn Node.js, nên máy đích không cần cài Node. Nếu ACVX đã chạy trên cổng 4317, app dùng lại dịch vụ đó và không ngắt lượt chat đang chạy. Bộ cài chưa ký số nên Windows SmartScreen có thể hỏi lại ở lần đầu. Chi tiết build: [desktop/README.md](desktop/README.md).
+The app is built with **Tauri 2**: its own window on the system WebView, a tray icon and a bundled Node.js runtime, so the target machine doesn't need Node. If ACVX is already running on port 4317, the app reuses that service and leaves running turns alone. Installers are unsigned, so Windows SmartScreen may ask once. Build details: [desktop/README.md](desktop/README.md).
 
-Giao diện có **10 ngôn ngữ**: Tiếng Việt, English, 简体中文, 日本語, 한국어, Français, Deutsch, Español, Português, ไทย. Mặc định theo ngôn ngữ hệ thống. Đổi ở biểu tượng quả địa cầu trên thanh bên hoặc **Cài đặt → Giao diện**. Nội dung chat, tên dự án và tên tài khoản giữ nguyên.
+The interface ships in **10 languages**: Tiếng Việt, English, 简体中文, 日本語, 한국어, Français, Deutsch, Español, Português, ไทย. It follows the system language by default. Switch with the globe in the sidebar or **Settings → Appearance**. Chat content, project names and account names are never translated.
 
-### Từ mã nguồn (dòng lệnh)
+### From source (CLI)
 
 ```powershell
 git clone https://github.com/a365ngay/ACVX.git
 cd ACVX
-npm link            # để gõ được lệnh `acm` ở mọi nơi (hoặc dùng: node bin/acm.mjs ...)
-acm init            # nhận tài khoản Claude/Codex đang đăng nhập sẵn, dựng ~/.acm/shared
-acm index           # nạp toàn bộ lịch sử Claude + Codex + Gemini vào chỉ mục (lần đầu vài phút)
+npm link            # makes `acm` / `acvx` available everywhere (or run: node bin/acm.mjs ...)
+acm init            # picks up the Claude/Codex accounts already signed in, builds ~/.acm/shared
+acm index           # indexes all Claude + Codex + Gemini history (a few minutes the first time)
+npm test            # optional: runs the test suite against throw-away folders
 ```
 
-`acm init` **không di chuyển hay copy** dữ liệu: `~/.acm/shared/...` là junction trỏ về `~/.claude`, `~/.codex`.
+`acm init` **does not move or copy** your data: `~/.acm/shared/...` are junctions pointing at `~/.claude` and `~/.codex`.
 
-## Điều khiển từ điện thoại
+## Phone access
 
-[ACVX Remote (thử nghiệm)](remote/README.md) dùng Relay riêng và PWA. Trên PC, mở chat rồi vào **Cài đặt → Điện thoại** để tạo QR và duyệt thiết bị. Mặc định chỉ xem. Chọn tối đa 20 chat. Có thể cấp riêng quyền điều khiển (gửi tin, ảnh, dừng lượt) và quyền duyệt công cụ từng lần. Điện thoại có thể bật thông báo đẩy. Cần cài riêng bằng `npm ci --prefix remote` và có máy chủ HTTPS để dùng từ điện thoại.
+[ACVX Remote (experimental)](remote/README.md) pairs a phone with up to 20 selected chats using a self-hosted relay and a PWA. Run `npm ci --prefix remote` and configure a dedicated HTTPS relay. Open **Settings → Phone** (Cài đặt → Điện thoại), scan the QR code and compare both codes before approving on the PC. Access is read-only by default. Optional control allows sending images and follow-ups and stopping the current turn with the chat's existing privileges. Tool approval is a separate grant for one-off decisions. Push notifications are opt-in. Use a trusted relay, as it also serves the phone's JavaScript.
 
-## Kết nối thêm agent
+## Connect more agents
 
-Mở **Cài đặt → Tài khoản**, chọn loại agent và đặt tên riêng cho từng tài khoản.
+Open **Settings → Accounts** (Cài đặt → Tài khoản), select an agent and give each account a unique name.
 
-| Agent | Cách kết nối |
+| Agent | Setup |
 | --- | --- |
-| Gemini | Cài `npm install -g @google/gemini-cli`. Nhập API key từ Google AI Studio hoặc để trống để đăng nhập Google qua Gemini CLI. |
-| GLM | Cài Claude Code và nhập API key của Z.ai. |
-| DeepSeek | Cài Claude Code và nhập API key của DeepSeek. |
-| Tuỳ chỉnh | Cài Claude Code, nhập URL gốc của API tương thích Anthropic, tên model và API key. |
+| Gemini | Install `npm install -g @google/gemini-cli`. Enter a Google AI Studio API key or leave it blank to sign in with Google through Gemini CLI. |
+| GLM | Install Claude Code and enter a Z.ai API key. |
+| DeepSeek | Install Claude Code and enter a DeepSeek API key. |
+| Custom | Install Claude Code and enter an Anthropic-compatible API base URL, model name and API key. |
 
-GLM, DeepSeek và dịch vụ tuỳ chỉnh dùng Claude Code để chạy công cụ. Khi chuyển agent, nội dung chat có thể được gửi đến dịch vụ mới. Chỉ bật các tài khoản được phép xử lý dữ liệu dự án.
+GLM, DeepSeek and custom services use Claude Code to run tools. Switching agents can send chat context to another service. Enable only accounts approved for your project data.
 
-ACVX lưu key trong tệp `acvx-key.json` của từng tài khoản. Bảo vệ thư mục này và nhập lại key sau khi chuyển máy. Nên nhập key trên giao diện để tránh lưu trong lịch sử lệnh. CLI hỗ trợ `acm profile add <tên> --provider gemini|glm|deepseek|custom` và `acm profile key <tên> <key>`. Với dịch vụ tuỳ chỉnh, thêm `--base-url` và `--model`.
+ACVX stores each key in the account’s local `acvx-key.json`. Protect that directory and re-enter keys after moving machines. Prefer the UI to keep keys out of shell history. The CLI supports `acm profile add <name> --provider gemini|glm|deepseek|custom` and `acm profile key <name> <key>`. For custom services, include `--base-url` and `--model`.
 
-## Cửa sổ Windows khi chạy từ CLI
+## Windows browser window launched from the CLI
 
 ```powershell
-node bin/acm.mjs install-app     # tạo shortcut "ACVX" ở Start Menu + Desktop (một lần)
+node bin/acm.mjs install-app     # creates an "ACVX" shortcut in the Start Menu + on the Desktop (once)
 ```
 
-Bấm **acm** ở Start Menu/Desktop: server chạy ngầm trên `127.0.0.1:4317` (không hiện cửa sổ console) và giao diện
-mở trong một cửa sổ Edge riêng (không tab, không thanh địa chỉ, có icon riêng trên taskbar). Đóng cửa sổ khoảng
-1–2 phút mà không có lượt chat hay đăng nhập nào đang chạy thì server tự tắt. Bấm lại shortcut khi server còn chạy
-thì chỉ mở thêm cửa sổ. Lần đầu chưa có `acm init` thì app tự init.
+- Click **ACVX**: the server runs hidden on `127.0.0.1:4317` and the UI opens in its own Edge window (no tabs, no
+  address bar, its own taskbar icon). About 1–2 minutes after the last window closes, with no chat turn or login
+  running, the server exits by itself. Clicking the shortcut again while it runs just opens another window. On first
+  run without `acm init`, the app initialises itself.
+- **Tray icon**: hover to see how many chat turns / logins are running, left-click to open a window, right-click for
+  **Open ACVX** / **Quit ACVX** (asks first if something is running). Windows 11 hides new tray icons under **^** —
+  the first run shows a hint; drag the icon onto the taskbar to keep it visible. `acm ui` (server only) has no icon.
+- **Turns run on the server**, not in the window: closing or reloading the window doesn't stop a turn; reopening the
+  chat re-attaches to it (replays what was streamed, the timer keeps going). Only **Stop** stops a turn. Pulsing
+  dots in the lists: orange = running in ACVX, green = the original session is running outside ACVX (Claude/Codex
+  app or a terminal, written in the last 2 minutes).
+- **Interrupted turns resume**: if ACVX dies mid-turn (hang, reboot, kill), the request is kept. Next start, a turn
+  interrupted within the last 24 hours resumes once by itself (the agent is told to check what was done and finish).
+  Older ones show a **Resume interrupted turn** button. Disable: `acm config set resumeInterrupted false`.
+- **Appearance** (⚙ Settings › Appearance): system / dark / light mode, 7 palettes (Graphite, Midnight, Ink, Amber,
+  Paper, Mist, Classic — see `outputs/theme/palettes.json`), accent colour, text size, density, reduced motion.
+  Saved per machine, applied before first paint (no flash), synced across open windows.
 
-Khi app chạy, khay hệ thống Windows (góc phải taskbar, có thể nằm trong mũi tên ^) có **icon acm**: rê chuột để
-xem acm đang chạy mấy lượt chat/đăng nhập, bấm trái để mở cửa sổ, chuột phải có **Mở acm** và **Tắt acm**. Tắt khi
-đang có lượt chạy thì acm hỏi lại, đồng ý thì các lượt đó dừng. Server tắt (tự tắt khi rảnh hoặc bấm Tắt acm) thì
-icon cũng mất. Windows 11 cho icon của app mới vào nhóm icon ẩn (nút ^): lần đầu acm hiện một thông báo chỉ chỗ,
-kéo icon từ nhóm ẩn ra taskbar để luôn thấy. Chạy `acm ui` (chỉ server) không có icon. Icon là một tiến trình PowerShell ẩn đi kèm, không cần cài gì.
+No Electron, nothing to install. Run by hand with `node bin/acm.mjs app` (app) or `node bin/acm.mjs ui` (server only).
 
-Lượt chat chạy ở server, không phụ thuộc cửa sổ: đóng hoặc tải lại cửa sổ không dừng lượt; mở lại chat thì giao diện
-tự gắn vào lượt đang chạy (hiện lại những gì đã stream, đồng hồ chạy tiếp). Chỉ nút Dừng mới dừng lượt. Danh sách
-(tab Dự án và Chat) có chấm nhấp nháy: cam = đang chạy trong acm, xanh = phiên gốc đang chạy ngoài acm (app
-Claude/Codex, terminal; có ghi trong 2 phút gần nhất).
+### Browser control
 
-Nếu acm tắt giữa lượt (treo, khởi động lại máy, bị kill), yêu cầu của lượt đó vẫn được lưu trong chat. Lần mở acm
-sau, lượt bị ngắt trong 24 giờ gần nhất **tự chạy tiếp** một lần: agent được nhắc kiểm tra phần đã làm rồi làm nốt.
-Lượt cũ hơn, hoặc lượt tự chạy tiếp mà lại bị ngắt lần nữa, thì không tự chạy; đầu chat hiện nút
-**Tiếp tục lượt bị ngắt**. Tắt hẳn việc tự chạy tiếp: `acm config set resumeInterrupted false`.
+- A chat can drive a browser: ACVX's own Chrome profile, your everyday Chrome/Edge via **Remote debugging** (you
+  click "Allow" on each connection), or via the **ACVX extension** (no prompt once installed). When a chat picks an
+  everyday profile that has the extension, ACVX switches to the extension automatically; the first time it opens a
+  marker tab to learn which extension belongs to which profile (the tab closes itself).
+- Tabs an agent drives sit in an orange **"ACVX" tab group**; the group is removed when the turn ends (tabs stay).
+  Tabs in your own groups are never moved. The extension reloads itself when ACVX ships a newer version.
+- While an agent drives a page you see an **orange frame**, a bar **"ACVX is controlling the browser · opening /
+  moving / clicking / typing / scrolling… / thinking about the next step"**, and the **agent's pointer** (an arrow
+  with a ring and an **ACVX** tag) that glides along a curve before it clicks, with a ripple where it clicks and an
+  orange box around the field being typed into. The overlay ignores the mouse, never shows up in the agent's own
+  screenshots, isn't blocked by the page's Content-Security-Policy, survives navigation and is removed when the turn
+  ends. Turn it off with `ACM_BROWSER_OVERLAY=off` before starting ACVX.
 
-Chat chọn một profile Chrome/Edge hằng ngày (đường Remote debugging, mỗi lần nối phải bấm "Cho phép") mà profile đó
-đã cài extension acm thì acm tự chuyển sang điều khiển qua extension, không hỏi nữa. Lần đầu acm mở một tab đánh dấu
-trong profile đó để biết extension nào thuộc profile nào (tab tự đóng), rồi nhớ luôn. Qua extension, các tab agent
-đang điều khiển (tab của chat và tab nó tự mở) nằm trong **nhóm tab "acm" màu cam**; hết lượt thì nhóm được gỡ, tab
-vẫn giữ. Tab nằm trong nhóm của bạn thì không bị chuyển. Extension tự tải lại khi acm có bản mới (từ bản 1.1.0;
-lần đầu lên 1.1.0 thì bấm tải lại extension ở `chrome://extensions` một lần).
+### UI at a glance
 
-Khi agent điều khiển trình duyệt của chat (mọi đường: profile acm, Remote debugging, extension), trang nó đang làm có
-**viền cam**, thanh **"ACVX đang điều khiển trình duyệt · đang mở/di chuột/bấm/gõ/cuộn… / đang nghĩ bước tiếp theo"**
-ở trên, **con trỏ của agent** (mũi tên có vòng và nhãn **ACVX**) **trượt theo đường cong** tới chỗ sắp bấm rồi mới bấm,
-chỗ bấm hiện gợn sóng, ô đang gõ có khung cam. Lớp phủ vẽ ngay trong trang: không nhận chuột (click vẫn trúng trang),
-không lọt vào ảnh chụp/snapshot của agent, không bị Content-Security-Policy của trang chặn, tự vẽ lại khi trang chuyển,
-và được gỡ khỏi trang khi lượt kết thúc. Tắt hẳn: đặt biến môi trường `ACM_BROWSER_OVERLAY=off` trước khi mở acm.
+Chat list + search across all history (left), the chat with account-switch notices (centre), account cards with
+5-hour / weekly quota bars, reset times, Reset / Sign in / Disable buttons and per-chat model / effort (right).
+⚙ Settings: model/effort per platform and account, priority order, switching strategy, MCP, browsers, appearance.
 
-Không cần Electron hay cài thư viện. Có thể chạy tay: `node bin/acm.mjs app` (app) hoặc `node bin/acm.mjs ui` (chỉ server).
-Giao diện gồm: danh sách chat + tìm trong toàn bộ lịch sử (bên trái), khung chat có dòng báo chuyển tài khoản
-(giữa), thẻ tài khoản với thanh quota 5 giờ/tuần, giờ reset, nút Reset/Đăng nhập/Tắt và model/effort riêng cho chat (bên phải),
-⚙ Cài đặt: model/effort theo nền tảng và tài khoản, thứ tự ưu tiên, cách chuyển, MCP, Chrome.
-**⚙ Cài đặt › Giao diện**: chế độ Theo hệ thống/Tối/Sáng, 7 chủ đề (Than chì, Đêm xanh, Mực tím, Hổ phách, Giấy, Sương, Cổ điển; bảng màu trong `outputs/theme/palettes.json`), màu nhấn, cỡ chữ, mật độ, giảm chuyển động. Lưu theo máy, áp dụng trước khi trang vẽ (không nháy), các cửa sổ acm tự đồng bộ.
+### Projects: chats grouped by folder
 
-### Nhóm trò chuyện theo thư mục dự án
+The **Projects** tab groups every conversation by the **local folder** it worked in: ACVX chats with that working
+folder, plus the original sessions of **every** Claude and Codex account run there (history is shared through the
+hub, so the index sees them all). Counters: `C` = Claude sessions, `X` = Codex sessions, `acm` = ACVX chats.
 
-Tab **Dự án** (mặc định) gom mọi cuộc trò chuyện theo **thư mục local** đã làm việc:
+Paths are normalised before grouping (`D:\Work\App` and `d:/work/app/` are one folder). A session that was imported
+into, or continued by, an ACVX chat appears once, under that chat. Click an original session to open it as an ACVX
+chat and continue with any account; "+ New chat in this folder" starts a new one. Temp folders are hidden by default.
+Rename a group with ✎, drag groups (or Alt+↑/↓) to order them by hand; chats inside a group stay in real time order.
 
-- chat của acm có thư mục làm việc đó, và
-- phiên gốc của **mọi tài khoản** Claude và Codex chạy ở thư mục đó (lịch sử các tài khoản đã dùng chung qua hub,
-  nên chỉ mục thấy hết). Đếm `C` = phiên Claude, `X` = phiên Codex, `acm` = chat acm.
+### Agent teams (multi-agent for one chat)
 
-Đường dẫn được chuẩn hoá trước khi gộp (`D:\Work\App`, `d:/work/app/` là một thư mục). Phiên gốc nào đã được nạp
-vào hoặc được chat acm tiếp tục (cùng id phiên) chỉ hiện một lần, dưới chat đó ("gồm 1 phiên claude"). Bấm một
-phiên gốc để mở thành chat acm (đã có thì mở chat sẵn có) rồi chat tiếp bằng bất kỳ tài khoản nào; "+ Chat mới ở
-thư mục này" tạo chat mới cho dự án. Thư mục tạm (Temp, scratchpad) ẩn mặc định.
+**When a team runs** (⚙ Settings → Orchestration → Agent team, applies to chats that haven't chosen):
 
-Bấm ✎ cạnh tên nhóm để đặt tên (để trống = về tên thư mục). Kéo thả nhóm (hoặc Alt+↑/↓) để xếp thủ công; nhóm
-chưa xếp đứng sau, theo hoạt động mới nhất. Trong mỗi nhóm, chat và phiên luôn xếp theo thời gian thật (tự làm mới).
+- **Always one agent** (default): a normal chat.
+- **Decide per message**: a planner looks first. Questions and small jobs answer `{"simple":true}` and one agent
+  handles them; bigger work goes to the team. Costs one short extra call per message.
+- **Always a team**.
 
-### Nhóm agent (multi-agent cho một chat)
+Each chat can override this in **This chat**. A message starting with `/team` always runs as a team, `/solo` always
+as one agent. CLI: `acm config set team.mode auto`, `acm config set team.preset web`.
 
-**Khi nào chạy nhóm** (⚙ Cài đặt → Điều phối → Nhóm agent, áp cho mọi chat chưa tự chọn):
+Each team message runs in steps:
 
-- **Luôn 1 agent** (mặc định): chat như thường.
-- **Tự quyết theo từng tin**: agent lập kế hoạch xem tin trước. Câu hỏi, giải thích hay việc nhỏ thì trả
-  `{"simple":true}` và một agent làm như chat thường; việc lớn thì cả nhóm làm. Tốn thêm một lượt gọi ngắn mỗi tin.
-- **Luôn chạy nhóm**: mọi tin đều chạy thành nhóm.
+1. **Plan** (Claude by default, read-only) reads the project and splits the request into at most N tasks; parallel
+   tasks touch different files, dependent tasks declare `after`.
+2. **Work** (Codex by default) runs the tasks, up to the "parallel" limit at once, spread over the accounts.
+3. **Review & test** (Claude by default) checks the real result in the folder (reads files, runs tests), never edits.
+4. Anything to fix goes back to the same agent session that did the task, then gets reviewed again ("fix rounds").
 
-Mỗi chat chọn riêng được trong khung **Chat này** (mặc định "Theo cài đặt chung"). Một tin bắt đầu bằng `/team`
-luôn chạy nhóm, `/solo` luôn chỉ một agent (gõ `/` để chọn). Cũng ở đó chọn **mẫu nhóm** cho chat chưa tự chọn.
-Bằng dòng lệnh: `acm config set team.mode auto`, `acm config set team.preset web`.
+Every role can use auto, Claude, Codex or a specific account, with its own instructions; more worker roles can be
+added. An agent that runs out of quota switches account (same platform first, then the other) like a normal chat. A
+progress board shows what each agent is doing; the final plan, tasks and review are written to the chat history, so
+later single-agent turns know what the team did. **Stop** stops the whole team.
 
-Mỗi tin nhắn chạy thành nhóm theo các bước:
+- **Team presets**: *Jira: BA → Dev → Test*, *Bug fix*, *UI*, or the default; **Save preset** stores the current
+  team (in `config.json`, key `teamPresets`).
+- **Web / Slides / Video presets**: Codex ideates (concept, outline, script) and draws images with Codex's image tool
+  (saved to `assets/`, each compressed under 500 KB); Claude codes, builds slides / scenes, assembles and runs the
+  build/render; Claude reviews. Images, sections, slide groups and scenes run in parallel; the assembly task runs last.
+- **Allowed commands** (per role): programs that role's Claude agent may run without asking, e.g. `npm, ffmpeg`; an
+  MCP tool name such as `mcp__playwright__browser_navigate` allows exactly that tool. Naming a whole server
+  (`mcp__playwright`) allows all its tools, including arbitrary-code ones like `browser_run_code_unsafe` — only do
+  that for servers you trust. Other commands still show an **Allow / Deny** card; the planner is always read-only.
+  Codex runs commands under its own sandbox.
+- **Start tasks as soon as they are planned**: the planner emits each task as an `@@task {...}` line the moment it
+  is settled and that task starts while the plan is still being written. The final JSON adds any missing tasks
+  (same id never runs twice). This is a model instruction: if the model doesn't stream tasks early, the team simply
+  starts after the plan.
+- **One worktree per task** (optional; the folder must be a git repo with at least one commit): each parallel task
+  works in its own copy under `~/.acm/shared/worktrees/`, created from the folder as it is now (including uncommitted
+  changes and new files; `node_modules`, `.venv`… are linked). When a task finishes its changes are merged back as a
+  patch, only if it applies cleanly; on conflict the worktree and a `.patch` file are kept and the team is told. ACVX
+  never commits, switches branches or touches the project's index. Review runs on the merged project folder.
 
-1. **Lập kế hoạch** (mặc định Claude, chỉ đọc) đọc dự án, chia yêu cầu thành tối đa N task; task song song sửa
-   file khác nhau, task phụ thuộc ghi `after`.
-2. **Làm việc** (mặc định Codex) chạy các task, tối đa "Chạy song song" task cùng lúc, rải qua các tài khoản.
-3. **Review & test** (mặc định Claude) kiểm tra kết quả thật trong thư mục (đọc file, chạy test), không tự sửa.
-4. Có việc cần sửa thì giao lại đúng phiên agent đã làm task đó, rồi review lại (số "Vòng sửa").
+### Attachments, diffs and per-turn undo
 
-Mỗi vai chọn được agent: tự chọn, Claude, Codex hoặc một tài khoản cụ thể; thêm vai làm việc và chỉ dẫn riêng cho
-từng vai. Agent hết quota tự chuyển tài khoản (cùng nền tảng trước, rồi nền tảng kia) như chat thường. Bảng tiến độ
-hiện từng agent đang làm gì; kết quả cuối (kế hoạch, từng task, đánh giá review) được ghi vào lịch sử chat, nên lượt
-chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nhóm.
+- **Attachments**: 📎, paste an image (Ctrl+V) or drop files on the composer (up to 10 files, 100 MB each). Files are
+  stored in `~/.acm/shared/attachments/<chat>/`, never in the project. Claude reads them through `--add-dir`, Codex
+  gets images through `--image`.
+- **What a turn changed**: before and after each turn ACVX snapshots the folder into a private git store,
+  `~/.acm/shared/checkpoints/` (the project's `.git` is untouched; `node_modules`, `dist`, `.venv`… are skipped; no
+  snapshots in Plan mode, on a drive root or the home folder). Under the answer a "Changed N files" card shows each
+  diff, and **Undo** restores a file to how it was before the turn; files edited again afterwards are kept and
+  reported. Disable: `acm config set checkpoints.enabled false`.
+- **Composer suggestions**: `@` inserts a project file path, `/` at the start picks a skill.
+- **To-dos**: the agent's task list (Claude TodoWrite, Codex plans) shows as a checklist; sub-agent steps are
+  indented (↳) and kept out of the answer.
+- **Windows notifications** when a turn finishes, fails, or needs your approval / decision (only when the ACVX window
+  isn't in front).
 
-- **Mẫu nhóm**: chọn sẵn *Jira: BA → Dev → Test*, *Sửa lỗi*, *Giao diện* hoặc mặc định; **Lưu mẫu** cất cấu hình
-  nhóm hiện tại để dùng cho chat khác (lưu trong `config.json`, mục `teamPresets`).
-- **Mẫu Làm web / Làm slide / Làm video**: Codex nghĩ (ý tưởng, dàn ý, kịch bản) và vẽ ảnh bằng công cụ tạo ảnh
-  của Codex (lưu vào `assets/`, nén dưới 500 KB mỗi ảnh); Claude code, dựng slide/cảnh, ghép và chạy lệnh build/render; Claude review.
-  Ảnh, section, nhóm slide, cảnh chạy song song; task ghép luôn chạy sau cùng. Các mẫu này bật sẵn "bắt đầu sớm".
-- **Lệnh được phép** (từng vai): chương trình mà agent Claude của vai đó chạy không cần hỏi, VD `npm, ffmpeg`;
-  tên tool MCP như `mcp__playwright__browser_navigate` cho dùng đúng tool đó (mẫu Làm web cho sẵn vài tool trình duyệt
-  để Claude kiểm trang). Ghi cả server (`mcp__playwright`) thì mọi tool của nó chạy không hỏi, kể cả tool chạy mã tuỳ ý
-  như `browser_run_code_unsafe`: chỉ làm vậy khi tin tưởng server đó
-  (thành `--allowedTools "Bash(npm *)"`). Chỉ nhận tên chương trình/tiền tố lệnh, không ký tự đặc biệt. Lệnh khác
-  vẫn hiện thẻ **Cho phép/Từ chối**; agent lập kế hoạch luôn chỉ đọc. Codex chạy lệnh theo sandbox của nó.
-- **Bắt đầu task ngay khi kế hoạch vừa có**: agent lập kế hoạch gửi từng task bằng một dòng `@@task {...}` ngay khi
-  chốt xong; task đó chạy luôn trong lúc kế hoạch còn đang viết. Khối JSON cuối bổ sung task còn thiếu (task trùng id
-  không chạy lại). Agent lập kế hoạch dừng giữa chừng thì nhóm vẫn làm các task đã nhận. Đây là chỉ dẫn cho model,
-  nên model không gửi sớm thì nhóm chạy như thường, sau khi lập xong kế hoạch.
-- **Mỗi task một worktree riêng** (tuỳ chọn, cần thư mục là repo git có ít nhất một commit): mỗi task song song làm
-  trong một bản sao riêng ở `~/.acm/shared/worktrees/`, tạo từ thư mục như hiện tại (gồm thay đổi chưa commit và tệp
-  mới; `node_modules`, `.venv`… được nối sang). Xong task, thay đổi được gộp vào thư mục dự án dưới dạng bản vá, chỉ
-  khi áp được trọn vẹn; nếu xung đột thì giữ worktree và lưu bản vá `.patch`, nhóm được báo lại. acm không commit,
-  không đổi nhánh hay index của dự án. Review chạy trên thư mục dự án sau khi đã gộp.
+### Accounts per project and selection strategy
 
-### Đính kèm, diff và hoàn tác từng lượt
+The 🤖 button on a project group (or "Change…" in **This chat**) picks accounts for that folder: the chosen accounts
+run first, in order; with **Only use these accounts** ACVX never switches to others. Applies to every chat and team
+in the folder. Strategy in ⚙ Settings: **By priority**, **Least used**, or **Resets soonest** (`reset-soon`):
+accounts with plenty of weekly quota left that reset soon go first, so nothing is wasted.
 
-- **Đính kèm**: nút 📎, dán ảnh (Ctrl+V) hoặc kéo thả tệp vào ô nhập (tối đa 10 tệp, 100 MB/tệp). Tệp lưu ở
-  `~/.acm/shared/attachments/<chat>/`, không vào thư mục dự án. Claude đọc qua `--add-dir`, Codex nhận ảnh qua `--image`.
-- **Thay đổi của lượt**: trước và sau mỗi lượt acm chụp thư mục vào kho git riêng `~/.acm/shared/checkpoints/`
-  (không đụng `.git` của dự án; bỏ `node_modules`, `dist`, `.venv`…; không chụp ở chế độ Plan, ổ gốc hay thư mục home).
-  Dưới câu trả lời có thẻ "Đã đổi N tệp": bấm từng tệp để xem diff, **Hoàn tác** đưa tệp về như trước lượt. Tệp đã
-  bị sửa tiếp sau lượt đó được giữ nguyên và báo lại. Tắt: `acm config set checkpoints.enabled false`.
-- **Gợi ý trong ô nhập**: `@` chèn đường dẫn tệp của dự án, `/` ở đầu tin chọn skill.
-- **Việc cần làm**: danh sách việc của agent (Claude TodoWrite, kế hoạch của Codex) hiện thành checklist; bước của
-  subagent hiện thụt vào (↳) và không lẫn vào câu trả lời.
-- **Thông báo Windows** khi xong lượt, lỗi, hoặc agent cần bạn duyệt/quyết định (chỉ khi cửa sổ acm không ở trước mặt).
+### Schedules and statistics
 
-### Tài khoản theo dự án và chiến lược chọn tài khoản
+- **Schedules** (**This chat** → Schedules): send a message automatically every day, on chosen weekdays, or every N
+  minutes (at least 15), up to 5 per chat — e.g. "Mon–Fri 08:30: summarise new Jira tickets assigned to me". They
+  run while ACVX is open (an enabled schedule keeps the app from idling out). A run missed while ACVX was closed
+  runs once on start; a busy chat runs it right after the current turn. Scheduled turns use the chat's permission mode.
+- **Statistics** (gauge button in the top bar): turns, agent time and equivalent cost over 7/30/90 days, by day,
+  account and project. Cost is the API price Claude reports (subscriptions aren't charged extra); Codex doesn't
+  report cost, so it shows $0.
 
-Nút 🤖 trên mỗi nhóm dự án (hoặc "Đổi…" trong khung **Chat này**) chọn tài khoản cho thư mục đó: các tài khoản
-được chọn chạy trước, theo thứ tự; bật **Chỉ dùng các tài khoản này** thì không bao giờ chuyển sang tài khoản khác
-(VD dự án IOC chỉ dùng `claude-ioc`). Áp cho mọi chat và nhóm agent trong thư mục.
+### Skill & MCP library: reuse what is already installed
 
-Chiến lược trong ⚙ Cài đặt: **Theo ưu tiên**, **Ít dùng nhất**, hoặc **Sắp reset trước** (`reset-soon`): tài khoản
-còn nhiều quota tuần mà sắp reset được dùng trước, để không bỏ phí.
+`acm library` scans skills (`~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`, Claude plugin skills) and MCP
+servers (`.claude.json`, Codex `config.toml`); `acm library apply` makes them usable from every account on both
+platforms: skills are linked (junctions, not copies), MCP servers are added to ACVX's registry and written into each
+account. Runs automatically on `acm init`, when adding an account and on app start (`acm library auto off` to
+disable). `acm library undo` removes exactly what ACVX added.
 
-### Lịch hẹn và thống kê
+Items ACVX can't handle are flagged instead of copied broken: **reinstall needed** (missing program / config file,
+broken skill link), **needs you** (web servers that need an OAuth sign-in per platform), **not copied** (internal
+servers of desktop apps). Rescan after fixing.
 
-- **Lịch hẹn** (khung **Chat này** → Lịch hẹn): gửi một tin nhắn tự động hằng ngày, theo thứ trong tuần, hoặc mỗi N
-  phút (ít nhất 15), tối đa 5 lịch mỗi chat. VD "T2–T6 lúc 08:30: tóm tắt ticket Jira mới giao cho tôi". Lịch chỉ chạy
-  khi acm đang mở; có lịch đang bật thì app không tự tắt khi rảnh. Lịch lỡ lúc acm đóng chạy một lần khi mở lại; chat
-  đang bận thì chạy ngay khi lượt đó xong. Lượt theo lịch dùng chế độ quyền của chat.
-- **Thống kê** (nút đồng hồ trên thanh trên): số lượt, thời gian agent làm và chi phí quy đổi trong 7/30/90 ngày,
-  theo ngày, theo tài khoản và theo dự án. Chi phí là giá API mà Claude báo (gói đăng ký không bị tính thêm); Codex
-  không báo chi phí nên hiện $0.
+History is live: the app watches every account's transcript folders and indexes a session seconds after it is
+written; the UI refreshes on change. Claude sessions show the title the Claude desktop app gave them. The index also
+rescans on start and every 5 minutes (only new/changed files, in a worker thread so the UI never freezes); ↻ updates
+now.
 
-### Kho skill & MCP: dùng lại cái đã cài
+**Security**: the server listens on `127.0.0.1` only, accepts only `127.0.0.1` / `localhost` as Host, and every API
+call needs a token generated on each start (embedded in the page), so other websites cannot drive your agents.
 
-`acm library` quét skill (`~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`, skill của plugin Claude) và MCP
-(`.claude.json`, `config.toml` của Codex), rồi `acm library apply` làm cho mọi tài khoản cả hai nền tảng dùng được:
-skill được liên kết (junction, không chép), MCP được thêm vào registry của acm và ghi vào từng tài khoản. Tự chạy khi
-`acm init`, thêm tài khoản và mở app (`acm library auto off` để tắt). `acm library undo` gỡ đúng phần acm đã thêm.
+### Connecting accounts (Claude and Codex, many accounts, web sign-in)
 
-Mục nào acm không tự xử lý được sẽ được cảnh báo, không chép khi đang hỏng: **cần cài lại** (không thấy chương
-trình / file cấu hình mà server cần, liên kết skill hỏng), **cần bạn làm** (server web cần đăng nhập OAuth trên từng
-nền tảng), **không chép** (server nội bộ của app desktop). Cài/sửa xong thì quét lại.
+In the app: **Accounts → Add account** → choose **Claude** or **Codex**, name it (e.g. `claude-2`, `codex-2`) →
+**Add & sign in on the web**.
 
-Lịch sử cập nhật realtime: app theo dõi thư mục transcript của mọi tài khoản và nạp ngay phiên vừa được ghi (vài giây), giao diện tự làm mới khi có thay đổi. Phiên Claude hiện đúng tiêu đề mà app Claude desktop đặt. Ngoài ra chỉ mục còn tự quét đủ lúc mở và mỗi 5 phút (chỉ đọc file mới/đổi, chạy ở luồng riêng nên
-không làm đứng giao diện); bấm ↻ để cập nhật ngay.
+1. An "acm login <name>" window opens and launches the browser on the sign-in page (Claude: `claude auth login`,
+   Codex: `codex login`). Each account lives in its own folder `~/.acm/profiles/<name>`.
+2. **Pick the account you want to add.** If the browser is already signed in to another account on claude.ai /
+   chatgpt.com, sign out there (or open the sign-in link in a private window) first. If the page shows a code, paste
+   it into the "acm login" window.
+3. The window reports `✓ <name> signed in: <email>`; press Enter to close. The account card turns **ready** with its
+   email and quota. Repeat for each account.
 
-An toàn: server chỉ nghe `127.0.0.1`, chỉ nhận Host `127.0.0.1/localhost`, mọi API cần token sinh ra mỗi lần chạy
-(nhúng trong trang), nên trang web khác không điều khiển được agent.
+The accounts already used on the machine (`~/.claude`, `~/.codex`) become `claude-main` and `codex-main`. Lost
+login → **Sign in again** on the card. Remove: ⚙ Settings → Accounts → Remove (shared history is kept). Rename with ✎
+or `acm profile rename <old> <new>` (the login folder stays, chats follow the new name).
 
-### Kết nối tài khoản (Claude và Codex, nhiều tài khoản, đăng nhập qua web)
-
-Trong app: cột **Tài khoản → Thêm tài khoản** → chọn **Claude** hoặc **Codex**, đặt tên (vd `claude-2`, `codex-2`)
-→ **Thêm & đăng nhập qua web**.
-
-1. Một cửa sổ "acm login <tên>" mở ra và tự bật trình duyệt tới trang đăng nhập
-   (Claude: `claude auth login`, Codex: `codex login`), mỗi tài khoản lưu ở thư mục riêng `~/.acm/profiles/<tên>`.
-2. **Chọn đúng tài khoản muốn thêm.** Nếu trình duyệt đang đăng nhập sẵn tài khoản khác ở claude.ai / chatgpt.com,
-   hãy đăng xuất trên web (hoặc mở link đăng nhập trong cửa sổ ẩn danh) rồi đăng nhập tài khoản mới.
-   Nếu trang hiện mã, dán mã vào cửa sổ "acm login".
-3. Xong thì cửa sổ báo `✓ <tên> đã đăng nhập: <email>`, nhấn Enter để đóng. Thẻ tài khoản trong app chuyển sang
-   **sẵn sàng**, hiện email và quota. Lặp lại cho mỗi tài khoản.
-
-Tài khoản đang dùng sẵn trên máy (`~/.claude`, `~/.codex`) là `claude-main`, `codex-main` (tài khoản gốc).
-Mất đăng nhập → bấm **Đăng nhập lại** trên thẻ. Gỡ tài khoản: ⚙ Cài đặt → Tài khoản → Gỡ (không xoá lịch sử chung).
-Đổi tên: bấm ✎ cạnh tên tài khoản (trên thẻ hoặc trong ⚙ Cài đặt), hoặc `acm profile rename <tên cũ> <tên mới>`. Chỉ đổi tên; thư mục đăng nhập giữ nguyên, các chat đang dùng tài khoản đó tự theo tên mới.
-
-Bằng dòng lệnh, tương đương:
+From the command line:
 
 ```powershell
 acm profile add claude-2 --provider claude --model opus --effort high --login
 acm profile add codex-2  --provider codex  --effort xhigh --login
-acm login codex-2 --device-auth   # Codex: đăng nhập bằng mã thiết bị nếu callback localhost bị chặn
+acm login codex-2 --device-auth   # Codex: device-code sign-in if the localhost callback is blocked
 acm doctor
 ```
 
-Mỗi tài khoản mới có thư mục riêng `~/.acm/profiles/<tên>` (chỉ giữ `.credentials.json` / `auth.json`).
-Các thư mục lịch sử, skills, agents, plugins… là **junction về hub**, nên mọi tài khoản thấy cùng một lịch sử.
-Nếu tài khoản đó đã có lịch sử riêng từ trước, acm **gộp vào hub** (trùng tên thì giữ bản đầy đủ hơn,
-bản còn lại cất ở `~/.acm/shared/_conflicts/`, không xoá gì).
+Each new account folder only keeps `.credentials.json` / `auth.json`. History, skills, agents, plugins… are
+**junctions to the hub**, so every account sees the same history. If an account already had its own history, ACVX
+**merges it into the hub** (on a name clash the more complete copy wins; the other goes to
+`~/.acm/shared/_conflicts/`, nothing is deleted).
 
-## Chat
+## Terminal chat
 
 ```powershell
-acm chat                         # chat mới ở thư mục hiện tại
-acm chat --resume 01a254c8       # nạp một phiên Claude/Codex/Gemini cũ rồi chat tiếp
-acm ask "tóm tắt repo này"       # một lượt, không vào giao diện chat
+acm chat                         # new chat in the current folder
+acm chat --resume 01a254c8       # load an old Claude/Codex/Gemini session and continue
+acm ask "summarise this repo"    # one turn, no chat UI
 ```
 
-Trong chat: `/pool`, `/quota`, `/use <tài khoản>`, `/auto`, `/model <tên>`, `/effort <mức>`,
-`/search <từ>`, `/resume <id>`, `/chats`, `/open <id>`, `/history`, `/reset`, `/help`.
-Trong chat một agent, bạn có thể gửi thêm văn bản khi agent đang làm việc. Claude Code, GLM, DeepSeek và API tuỳ chỉnh nhận tin ngay trong tiến trình đang chạy. Codex và Gemini dừng bước hiện tại rồi mở lại cùng phiên với tin mới. Lệnh đang thực thi có thể bị ngắt. Tin kèm tệp cũng vào ngay (agent nhận đường dẫn tệp). Tin gửi cho nhóm vẫn vào hàng chờ. Ctrl+C dừng lượt trong terminal.
+In chat: `/pool`, `/quota`, `/use <account>`, `/auto`, `/model <name>`, `/effort <level>`, `/search <text>`,
+`/resume <id>`, `/chats`, `/open <id>`, `/history`, `/reset`, `/help`. In a single-agent chat, send more text while the agent works. Claude Code, GLM, DeepSeek and custom endpoints receive it in the running process. Codex and Gemini interrupt the current step and resume the same session with your message. This can stop a running command. Messages with files go in too (the agent gets their paths). Team messages stay queued. Ctrl+C stops the terminal turn.
 
-### Tác vụ chạy ngầm
+### Background tasks
 
-Claude có thể để một lệnh (dev server, build, test dài) hoặc một agent con chạy ngầm rồi trả lời trước. Khi đó
-lượt chat **chưa kết thúc**: trong khung chat hiện thẻ **Đang chạy ngầm: N** liệt kê từng tác vụ (Lệnh/Agent và mô
-tả), dòng trạng thái ghi "Chờ N tác vụ chạy ngầm". Trong lúc chờ vẫn gửi thêm tin được, agent đọc ngay. Tác vụ cuối
-xong thì thẻ chuyển thành "Tác vụ chạy ngầm đã xong", Claude tự báo kết quả rồi lượt mới đóng. Nút Dừng dừng cả các
-tác vụ ngầm của lượt. Thẻ chỉ hiện lúc lượt đang chạy, không lưu vào lịch sử. Codex (`codex exec`) không có tác vụ
-chạy ngầm nên không có thẻ này.
+Claude may leave a command (dev server, build, long test) or a sub-agent running in the background and answer
+first. The turn then **stays open**: a **Running in background: N** card lists each task and the status line says
+"Waiting for N background tasks". You can keep sending messages; the agent reads them right away. When the last
+task ends the card turns into "Background tasks finished", Claude reports the result and the turn closes. **Stop**
+also stops the turn's background tasks. Codex (`codex exec`) has no background tasks.
 
-### Giữ phiên giữa các lượt chat
+### Reusing chat sessions
 
-ACM giữ tối đa 3 tiến trình chờ dùng chung cho Claude, GLM và DeepSeek, cùng 2 tiến trình Codex.
-Mỗi tiến trình thuộc một phiên riêng và tự đóng sau 5 phút chờ. Trong `acm.json`, chỉnh
-`providers.claude.keepWarm` hoặc `providers.codex.keepWarm` qua `max` và `idleMinutes`.
-Đặt `max` bằng 0 để tắt giữ phiên. Cấu hình đã lưu được ưu tiên.
+ACM keeps up to three idle processes for Claude, GLM and DeepSeek combined and two for Codex.
+Each belongs to one conversation and expires after five idle minutes. Configure `max` and
+`idleMinutes` in `providers.claude.keepWarm` or `providers.codex.keepWarm` in `acm.json`.
+Set `max` to zero to disable reuse. Saved values take precedence.
 
-Chat Codex dùng `codex app-server` qua stdio. Đặt `providers.codex.appServer` thành `false`
-để dùng `codex exec`. Các lượt có trình duyệt, tham số CLI bổ sung và tác vụ nhóm vẫn dùng
-`exec`. Nếu không khởi tạo được phiên, ACM có thể chuyển sang `exec` trước khi gửi tin.
-Gemini dùng `--resume` và trả từng phần nội dung. Các agent dùng chung bộ nhớ đệm cấu hình MCP
-và số bản ghi đã đồng bộ. ACM kiểm tra thay đổi trước khi dùng lại.
+Codex chat uses `codex app-server` over stdio. Set `providers.codex.appServer` to `false` to use
+`codex exec`. Browser turns, extra CLI arguments and team jobs still use `exec`. ACM can fall
+back to `exec` if setup fails before submission. Gemini uses `--resume` and streams partial text.
+All agents share change detection for MCP settings and transcript counts.
 
-### Điều phối khi hết quota
+### Failover when a quota runs out
 
-Mỗi lượt chạy agent ở chế độ headless nên acm
-đọc được lỗi. Khi một tài khoản báo **hết quota** (hoặc **mất đăng nhập**):
+Every turn runs the agent headless, so ACVX can read
+its errors. When an account reports **quota exhausted** (or **signed out**):
 
-1. Tài khoản đó bị tạm gác tới giờ reset (đọc từ thông báo lỗi / API quota; không rõ thì 60 phút).
-2. Tin nhắn được gửi lại cho **tài khoản khác cùng nền tảng**, **resume đúng phiên gốc** (lịch sử dùng chung).
-3. Hết cả nền tảng → chuyển sang **nền tảng kia**, kèm bản tóm tắt các lượt gần nhất + đường dẫn toàn văn.
-4. Khi quay lại nền tảng cũ, agent được báo **những lượt nó đã bỏ lỡ** rồi mới nhận tin mới.
+1. That account is parked until its reset time (from the error / quota API; 60 minutes if unknown).
+2. The message is re-sent to **another account on the same platform**, **resuming the same session** (shared history).
+3. When a whole platform is out, it switches to **the other platform**, with a summary of the latest turns and the
+   path to the full transcript.
+4. Back on the first platform, the agent is told **which turns it missed** before it gets the new message.
 
-Trước khi gửi, acm cũng bỏ qua tài khoản mà quota đã dùng ≥ `switchAtPercent` (mặc định 98%).
+ACVX also skips accounts whose quota use is ≥ `switchAtPercent` (98% by default) before sending.
 
 ```powershell
-acm quota                                    # % đã dùng 5 giờ / tuần và giờ reset của từng tài khoản
-acm reset claude-2                           # bỏ trạng thái "hết quota" / "cần đăng nhập"
+acm quota                                    # 5-hour / weekly use and reset time per account
+acm reset claude-2                           # clear "quota exhausted" / "needs sign-in"
 acm pool --order claude-main,claude-2,codex-main --strategy least-used --cross on --switch-at 95
 ```
 
-Quota lấy từ chính API mà CLI dùng: Claude `api/oauth/usage`, Codex `chatgpt.com/backend-api/wham/usage`,
-bằng token đăng nhập có sẵn trong thư mục của tài khoản.
+Quota comes from the same APIs the CLIs use (Claude `api/oauth/usage`, Codex `chatgpt.com/backend-api/wham/usage`)
+with the login token already in each account's folder.
 
-### Model và mức effort
+### Model and effort
 
-Thứ tự ưu tiên: **chat (`/model`, `/effort`)** > **tài khoản** > **nền tảng** > mặc định của CLI.
+Priority: **chat (`/model`, `/effort`)** > **account** > **platform** > the CLI default.
 
 ```powershell
-acm config set providers.claude.model sonnet      # mặc định cho mọi tài khoản Claude
+acm config set providers.claude.model sonnet      # default for every Claude account
 acm config set providers.codex.effort high
-acm profile set claude-2 model=opus effort=max    # riêng tài khoản này
-acm profile set claude-2 model=default            # bỏ đặt riêng
+acm profile set claude-2 model=opus effort=max    # this account only
+acm profile set claude-2 model=default            # clear the override
 ```
 
-Effort: `low | medium | high | xhigh | max` (Claude); Codex theo từng model (`low … max | ultra`, đọc từ
-`~/.codex/models_cache.json`). Mức model không hỗ trợ được tự hạ về mức gần nhất (vd `ultra` → `max` với Claude
-hoặc với model Codex không có ultra). Trong app, ô Model là danh sách chọn: Codex lấy từ danh mục model mà Codex
-tự lưu, Claude gồm alias `opus/sonnet/haiku` và các model mới; chọn "Nhập tên model khác…" để gõ id bất kỳ.
+Effort: `low | medium | high | xhigh | max` (Claude); Codex per model (`low … max | ultra`, read from
+`~/.codex/models_cache.json`). Unsupported levels step down to the nearest one (e.g. `ultra` → `max`). In the app the
+model field is a list (Codex from its own model catalogue, Claude aliases `opus/sonnet/haiku` plus newer models);
+"Enter another model…" accepts any id.
 
-### Quyền khi chạy headless
+### Permissions when headless
 
-- Claude: `providers.claude.permissionMode` mặc định `acceptEdits` (được sửa file; lệnh shell cần quyền sẽ bị từ chối).
-  Tin tưởng hoàn toàn thì: `acm config set providers.claude.permissionMode bypassPermissions`.
-- Codex: `providers.codex.sandbox` mặc định `workspace-write`.
+- Claude: `providers.claude.permissionMode` defaults to `acceptEdits` (file edits allowed; shell commands that need
+  permission are denied). Full trust: `acm config set providers.claude.permissionMode bypassPermissions`.
+- Codex: `providers.codex.sandbox` defaults to `workspace-write`.
 
-## Lịch sử
+## History
 
 ```powershell
-acm index                         # lần sau chỉ đọc file đã đổi
-acm search "dang nhap admin"      # tìm không dấu vẫn ra "đăng nhập"
-acm sessions --cwd .              # phiên gần đây của thư mục này, cả Claude và Codex
+acm index                         # later runs only read changed files
+acm search "dang nhap admin"      # accent-insensitive: also finds "đăng nhập"
+acm sessions --cwd .              # recent Claude, Codex and Gemini sessions for this folder
 acm show <id> --last 30
 ```
 
-## Chuyển sang máy khác
+## Moving to another machine
 
-Trong app: **Cài đặt → Chuyển máy**. Hoặc dòng lệnh:
+In the app: **Settings → Data & transfer**. Or:
 
 ```powershell
-acm export D:\acm-export.acm.tar.gz            # chat, nhóm dự án (tên/thứ tự/tài khoản), đính kèm, chat đã xoá
-acm export D:\acm-export.acm.tar.gz --native   # kèm lịch sử gốc Claude/Codex/Gemini (có thể vài GB)
-acm import D:\acm-export.acm.tar.gz --inspect  # xem trong file có gì, các thư mục gốc của dự án
-acm import D:\acm-export.acm.tar.gz --map "D:\Code=E:\Work;C:\Users\cu=C:\Users\moi"
+acm export D:\acm-export.acm.tar.gz            # chats, project groups (names/order/accounts), attachments, trash
+acm export D:\acm-export.acm.tar.gz --native   # plus the original Claude/Codex/Gemini history (can be several GB)
+acm import D:\acm-export.acm.tar.gz --inspect  # what's inside, and the project root folders
+acm import D:\acm-export.acm.tar.gz --map "D:\Code=E:\Work;C:\Users\old=C:\Users\new"
 ```
 
-- **Không mang theo đăng nhập**, MCP (có thể chứa khoá API), checkpoint và chỉ mục tìm kiếm (máy mới tự dựng lại).
-- Tài khoản: tài khoản chính của máy cũ dùng tài khoản chính của máy mới. Các tài khoản khác được tạo lại
-  với cùng tên nhưng phải đăng nhập lại.
-- Đổi đường dẫn (`--map`, hoặc bảng trong app): sửa đường dẫn trong chat, nhóm dự án và lịch sử gốc. Lịch sử
-  Claude được chuyển sang thư mục mà Claude dùng cho đường dẫn mới. Thư mục nhà của máy cũ tự đổi thành thư mục nhà của máy mới.
-- Nhập là gộp chứ không ghi đè. Nếu có hai bản: chat dùng bản mới hơn, lịch sử gốc dùng bản dài hơn. Bản còn lại được cất ở
-  `~/.acm/shared/_conflicts/import-<thời điểm>/`. Nhập lại cùng một file thì không thay đổi gì.
-- File là `.tar.gz` thường. `tar` của Windows mở được, nhưng bỏ qua những tệp có tên tiếng Việt có dấu (acm vẫn nhập đủ).
+- **Not exported**: logins, MCP servers (may hold API keys), checkpoints and the search index (rebuilt on the new machine).
+- The old machine's main accounts map to the new machine's main accounts; other accounts are recreated with the same
+  names and need to sign in again.
+- Path mapping (`--map`, or the table in the app) rewrites paths in chats, project groups and native history; Claude
+  history moves to the folder Claude uses for the new path. The old home folder maps to the new one automatically.
+- Import merges, never overwrites: chats keep the newer copy, native history the longer one; the other copy goes to
+  `~/.acm/shared/_conflicts/import-<time>/`. Importing the same file twice changes nothing.
+- The file is a plain `.tar.gz`. Windows `tar` opens it but skips file names with Vietnamese diacritics (ACVX itself
+  imports everything).
 
-## MCP, skills và Chrome
+## MCP, skills and Chrome
 
-- Skills, agents, plugins, commands… dùng chung qua hub (xem sơ đồ trên).
-- MCP sẵn có của tài khoản Claude gốc được chép sang các tài khoản Claude khác; tài khoản Codex khác dùng bản
-  `config.toml` của tài khoản gốc. MCP thêm qua acm thì áp cho **mọi** tài khoản của **cả hai** nền tảng:
+- Skills, agents, plugins, commands… are shared through the hub (see the diagram).
+- MCP servers of the main Claude account are copied to the other Claude accounts; other Codex accounts use the main
+  account's `config.toml`. Servers added through ACVX apply to **every** account on **both** platforms:
 
 ```powershell
-acm chrome                        # mở Chrome có cổng debug 9222, hồ sơ riêng ~/.acm/chrome-profile
-acm mcp preset chrome             # chrome-devtools-mcp gắn vào Chrome đó (Claude + Codex)
-acm mcp preset playwright         # hoặc Playwright MCP gắn vào cùng Chrome
-acm mcp preset codex-agent        # Claude gọi được Codex như một tool
-acm mcp preset claude-agent       # Codex gọi được Claude như một tool
-acm mcp preset desktop            # agent nhìn và điều khiển desktop Windows (chuột, bàn phím, cửa sổ)
-acm mcp preset desktop-view       # hoặc chỉ cho xem: chụp màn hình + danh sách cửa sổ
+acm chrome                        # Chrome with debug port 9222, own profile ~/.acm/chrome-profile
+acm mcp preset chrome             # chrome-devtools-mcp attached to that Chrome (Claude + Codex)
+acm mcp preset playwright         # or Playwright MCP attached to the same Chrome
+acm mcp preset codex-agent        # Claude can call Codex as a tool
+acm mcp preset claude-agent       # Codex can call Claude as a tool
+acm mcp preset desktop            # the agent sees and drives the Windows desktop (mouse, keyboard, windows)
+acm mcp preset desktop-view       # or view only: screenshots + window list
 acm mcp add jira --command uvx --args "mcp-atlassian --env-file C:\x\jira.env"
-acm mcp list | sync | remove <tên>
+acm mcp list | sync | remove <name>
 ```
 
-**Điều khiển desktop** (`acm mcp preset desktop`, chỉ Windows, không cài gì thêm): server `src/desktop-mcp.mjs`
-cho agent các tool `screenshot`, `list_windows`, `focus_window`, `click`, `move`, `drag`, `scroll`, `type`
-(gõ được tiếng Việt), `key` (vd `ctrl+s`, `win+r`), `wait` và `done` (xong việc, trả máy cho bạn). Toạ độ là pixel trên ảnh chụp gần nhất, nên agent
-chụp trước rồi mới bấm. Lưu ý an toàn:
+**Desktop control** (`acm mcp preset desktop`, Windows only, nothing to install): `src/desktop-mcp.mjs` gives the
+agent `screenshot`, `list_windows`, `focus_window`, `click`, `move`, `drag`, `scroll`, `type` (Vietnamese works),
+`key` (e.g. `ctrl+s`, `win+r`), `wait` and `done` (finished, hand the machine back). Coordinates are pixels of the
+latest screenshot, so the agent screenshots before it clicks. Safety notes:
 
-- Agent thao tác trên **chính màn hình bạn đang dùng**, như Claude/Codex computer use: màn hình có **viền cam**,
-  thanh **"ACVX đang điều khiển máy tính · đang bấm/gõ… / đang nghĩ bước tiếp theo"** ở trên cùng, con trỏ của agent
-  có vòng và nhãn **ACVX**, chỗ bấm hiện gợn sóng. Chuột **trượt theo đường cong**, nhanh dần rồi chậm dần như tay
-  người, nhấn/nhả có độ trễ tự nhiên; cuộn từng nấc. Lớp phủ không nhận chuột, không lấy focus, không lọt vào ảnh
-  chụp của agent, chỉ vẽ lại phần thay đổi. Nó **không tự tắt theo thời gian**: chỉ tắt khi agent gọi `done` hoặc
-  lượt/phiên của agent kết thúc. Tắt hẳn: `ACM_DESKTOP_OVERLAY=off` trong `env` của server `desktop`.
-- **Xem qua remote** (Chrome Remote Desktop, UltraViewer, TeamViewer, AnyDesk…): acm tự nhận ra phiên remote và để
-  lớp phủ hiện trong luồng remote, chỉ ẩn khoảng 0,1 giây lúc agent chụp màn hình. Ép một kiểu:
-  `ACM_DESKTOP_OVERLAY=exclude` (luôn giấu khỏi mọi ảnh chụp) hoặc `remote` (luôn hiện).
-- **Bạn giành lại chuột/bàn phím hoặc cửa sổ khác nhảy lên trước** giữa chừng: thao tác kế tiếp của agent chờ
-  bạn ngừng tay 1,5 giây (viền chuyển vàng, "acm tạm dừng"); kể cả khi bạn kéo chuột đúng lúc agent đang di chuột,
-  bước đó dừng lại và được làm lại sau khi lấy lại quyền. Sau đó acm đưa lại cửa sổ đang làm lên trước, trả chuột về
-  chỗ cũ và báo cho agent để nó báo bạn. Cửa sổ bị đổi vị trí/đóng thì agent phải chụp lại trước khi bấm tiếp;
-  bạn dùng máy quá 30 giây thì agent dừng và hỏi bạn.
-- Chữ có dấu được **dán qua clipboard** (bộ gõ như UniKey làm sai dấu khi giả lập phím); clipboard cũ được trả lại
-  ngay và chữ dán không vào lịch sử Win+V.
-- Claude ở chế độ `acceptEdits` (mặc định) hỏi bạn từng thao tác qua thẻ **Cho phép/Từ chối** trong app;
-  `acm ask` ở terminal không có chỗ hỏi nên thao tác bị từ chối. Codex (`codex exec`) có thể gọi tool MCP
-  mà không hỏi; muốn chặn thì dùng `desktop-view` hoặc đặt `targets` của server chỉ còn `claude`.
-- Không bao giờ gõ hay bấm vào cửa sổ của trình quản lý mật khẩu và hộp thoại đăng nhập Windows
-  (KeePass, 1Password, Bitwarden…). Đổi danh sách: thêm `ACM_DESKTOP_DENY=a,b` vào `env` của server `desktop`.
-- Không điều khiển được cửa sổ chạy quyền Administrator, màn hình khoá hay UAC (Windows chặn).
-- Gỡ: `acm mcp remove desktop`.
+- The agent works on **the screen you are using**, like Claude/Codex computer use: an **orange frame**, a top bar
+  **"ACVX is controlling the computer · clicking/typing… / thinking about the next step"**, the agent's pointer with
+  a ring and an **ACVX** tag, ripples where it clicks. The mouse **glides along a curve** with human-like easing,
+  presses have natural delays, scrolling goes notch by notch. The overlay ignores the mouse, never takes focus, never
+  appears in the agent's screenshots and only repaints what changed. It does **not** time out: it goes away when the
+  agent calls `done` or its turn ends. Off: `ACM_DESKTOP_OVERLAY=off` in the `desktop` server's `env`.
+- **Watching remotely** (Chrome Remote Desktop, UltraViewer, TeamViewer, AnyDesk…): ACVX detects the remote session
+  and keeps the overlay visible in the remote stream, hiding it for ~0.1 s while the agent takes a screenshot. Force
+  a mode with `ACM_DESKTOP_OVERLAY=exclude` (always hidden from captures) or `remote` (always shown).
+- **You grab the mouse/keyboard, or another window jumps in front**: the agent's next action waits until you have
+  been idle for 1.5 s (the frame turns yellow, "paused"); even a drag in the middle of an agent move is stopped and
+  redone afterwards. ACVX then brings the working window back, returns the pointer and tells the agent so it can tell
+  you. If windows moved or closed, the agent must screenshot again first; after 30 s of you using the machine it
+  stops and asks.
+- Accented text is **pasted through the clipboard** (input methods like UniKey garble simulated keys); the previous
+  clipboard is restored at once and the paste stays out of Win+V history.
+- Claude in `acceptEdits` mode (default) asks for each action through an **Allow / Deny** card in the app; `acm ask`
+  in a terminal has nowhere to ask, so actions are denied. Codex (`codex exec`) may call MCP tools without asking;
+  to prevent that use `desktop-view` or limit the server's `targets` to `claude`.
+- It never types into or clicks password managers or the Windows sign-in dialog (KeePass, 1Password, Bitwarden…).
+  Extend the list with `ACM_DESKTOP_DENY=a,b` in the `desktop` server's `env`.
+- Windows blocks control of elevated (Administrator) windows, the lock screen and UAC.
+- Remove: `acm mcp remove desktop`.
 
-acm chỉ thêm/gỡ server do nó quản lý (`.acm-mcp.json` trong từng home, khối `# >>> acm managed mcp` trong
-`config.toml`), không đụng tới server bạn tự khai báo.
+ACVX only adds/removes the servers it manages (`.acm-mcp.json` in each home, a `# >>> acm managed mcp` block in
+`config.toml`) and never touches servers you declared yourself.
 
-## Lưu ý
+## Notes
 
-- **Codex CLI trên PATH phải đủ mới** để đọc `config.toml` do Codex Desktop ghi. Nếu `codex` cài toàn cục quá cũ
-  và lỗi đọc config: cập nhật (`npm i -g @openai/codex@latest`) hoặc trỏ `providers.codex.bin` vào `codex.exe` đi kèm
-  Codex Desktop (`acm config set providers.codex.bin <đường dẫn>`; đường dẫn này đổi theo mỗi lần Desktop cập nhật).
-- Codex đánh dấu phiên theo tài khoản (`account_scoped`) và giữ danh mục phiên trong SQLite riêng của từng home.
-  Nếu tài khoản Codex khác không resume được phiên, acm tự mở phiên mới kèm ngữ cảnh (không mất hội thoại).
-- Windows: thư mục dùng junction (không cần admin), file dùng hard link. Nếu CLI ghi đè làm tách hard link,
-  `acm doctor` sẽ báo và `acm profile link <tên>` nối lại.
-- `acm run <tài khoản>` mở giao diện gốc của claude/codex bằng tài khoản đó, nhưng **không** tự chuyển khi hết quota;
-  tự chuyển chỉ có trong `acm chat` / `acm ask`.
-- Chỉ dùng các tài khoản bạn thực sự sở hữu; việc xoay vòng tài khoản để né giới hạn có thể trái điều khoản của nhà cung cấp.
+- **The Codex CLI on PATH must be recent enough** to read the `config.toml` written by Codex Desktop. If an older
+  global `codex` fails to read it, update it (`npm i -g @openai/codex@latest`) or point
+  `providers.codex.bin` at the `codex.exe` that ships with Codex Desktop (`acm config set providers.codex.bin <path>`;
+  that path changes with every Desktop update).
+- Codex marks sessions per account (`account_scoped`) and keeps its session catalogue in a per-home SQLite. If another
+  Codex account can't resume a session, ACVX opens a new one with the context attached (no conversation is lost).
+- Windows: folders use junctions (no admin rights needed), files use hard links. If a CLI overwrite splits a hard
+  link, `acm doctor` reports it and `acm profile link <name>` re-links it.
+- `acm run <account>` opens the original claude/codex UI with that account but does **not** fail over on quota;
+  failover only exists in `acm chat` / `acm ask` and the app.
+- Only use accounts you actually own; rotating accounts to get around limits may break a provider's terms of service.
 
-## Cấu trúc mã
+## Code layout
 
 ```
 bin/acm.mjs            CLI
-src/profiles.mjs       hub + tài khoản: junction / hard link / gộp lịch sử cũ
-src/orchestrator.mjs   chọn tài khoản, chuyển khi hết quota, bù ngữ cảnh xuyên nền tảng
-src/runners.mjs        chạy 1 lượt Claude (stream-json) / Codex (exec --json), phân loại lỗi
-src/quota.mjs          nhận diện lỗi hết quota, đọc giờ reset, gọi API quota
-src/chat.mjs           giao diện chat trong terminal
-src/web/server.mjs     server web local (API + luồng chat NDJSON, token, đăng nhập tài khoản)
-src/web/public/        giao diện web (HTML/CSS/JS thuần, không build)
-src/app.mjs            app Windows: cửa sổ Edge riêng, tự tắt, icon + shortcut
-src/chats.mjs          lưu chat + lịch sử chung (~/.acm/shared/chats)
-src/history/           đọc transcript Claude/Codex/Gemini, chỉ mục SQLite FTS5 (+ worker cập nhật nền)
-src/projects.mjs       nhóm chat + phiên mọi tài khoản theo thư mục dự án
-src/models.mjs         danh sách model Claude/Codex và mức effort theo model
-src/mcp.mjs            registry MCP chung, đồng bộ vào từng tài khoản
-src/chrome.mjs         Chrome có cổng debug cho MCP
-src/desktop-mcp.mjs    MCP điều khiển desktop Windows (+ src/desktop/host.cs, host.ps1: Win32 qua PowerShell)
-test/                  npm test (dùng thư mục giả, không đụng dữ liệu thật)
+src/brand.mjs          ACVX name, tagline and logo geometry (.ico, tray)
+src/profiles.mjs       hub + accounts: junctions / hard links / merging old history
+src/orchestrator.mjs   account choice, quota failover, cross-platform context hand-off
+src/runners.mjs        one Claude (stream-json) / Codex (exec --json) turn, error classification
+src/quota.mjs          quota-error detection, reset times, quota APIs
+src/chat.mjs           terminal chat UI
+src/web/server.mjs     local web server (API + NDJSON chat stream, token, account sign-in)
+src/web/public/        web UI (plain HTML/CSS/JS, no build step; theme.js = appearance)
+src/app.mjs            Windows app: Edge app window, idle exit, icon + shortcuts
+src/tray.mjs           tray icon (hidden PowerShell NotifyIcon)
+src/extension/         browser extension (Chrome/Edge, MV3)
+src/chats.mjs          chats + shared history (~/.acm/shared/chats)
+src/history/           Claude/Codex/Gemini transcript readers, SQLite FTS5 index (+ background worker)
+src/projects.mjs       chats + every account's sessions grouped by project folder
+src/models.mjs         Claude/Codex model lists and per-model effort levels
+src/mcp.mjs            shared MCP registry, synced into each account
+src/chrome.mjs         Chrome with a debug port for MCP
+src/desktop-mcp.mjs    Windows desktop-control MCP (+ src/desktop/host.cs, host.ps1: Win32 via PowerShell)
+test/                  npm test (throw-away folders, never touches real data)
 ```
 
-## Đóng góp
+## Buy me a coffee
 
-Nhánh `main` được bảo vệ: mọi thay đổi đi qua Pull Request và cần chủ repo duyệt. Fork, tạo nhánh, chạy `npm test`,
-mở PR — xem [CONTRIBUTING.md](CONTRIBUTING.md).
+ACVX is free and open source. If it saves you time, you can buy me a coffee ☕ — thank you!
 
-## Giấy phép
+<img src="docs/support/tpbank-vietqr.png" width="220" alt="VietQR for TPBank account 0233 5658 901, HOANG VAN HONG">
+
+**TPBank** · **0233 5658 901** · HOANG VAN HONG<br>
+<sub>Scan with any Vietnamese banking app (VietQR / NAPAS 247).</sub>
+
+## Contributing
+
+`main` is protected: changes go through pull requests and need the owner's review. Fork, branch, run `npm test`,
+open a PR — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
 
 [MIT](LICENSE)
