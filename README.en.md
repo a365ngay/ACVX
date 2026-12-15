@@ -38,9 +38,14 @@ dependency is shared).
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.11 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.12 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and installs only when idle. If ACVX is busy, retry after active turns finish. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.12
+
+- **History from more IDEs**: chats from **Antigravity** (app and IDE), **VS Code** (Copilot Chat) and **Cursor** join the shared history, with their own filters, accent-insensitive search and live updates. ACVX only reads their data.
+- Antigravity stores chats encrypted, so ACVX reads them through Antigravity itself while the app or IDE is open. While it is closed those chats wait and load the next time it runs.
 
 ## New in 1.4.11
 
@@ -59,7 +64,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Features in ACVX 1.4.11
+## Features in ACVX 1.4.12
 
 **One chat for many agents**
 
@@ -81,7 +86,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 
 - **New chat** opens a project picker: click a recent project or browse to any folder.
 - The **Projects** tab groups ACVX chats and the native Claude/Codex sessions of every account by folder; rename groups and drag to reorder.
-- **One shared history** across accounts and platforms (ZCode app chats included), updated in real time, with accent-insensitive full-text search. Open an old session as a chat and continue with any account.
+- **One shared history** across accounts and platforms (ZCode, Antigravity, VS Code and Cursor chats included), updated in real time, with accent-insensitive full-text search. Open an old session as a chat and continue with any account.
 - Export/import to another machine: remap project paths, merge instead of overwrite.
 
 **Agent teams**
