@@ -1,7 +1,7 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 
 import { appendChatTranscript, listChats, readChatTranscript, saveChat } from './chats.mjs';
-import { readTranscript } from './history/parse.mjs';
+import { readTranscript, transcriptExists, transcriptStamp } from './history/parse.mjs';
 import { locateTranscript } from './sessions.mjs';
 
 /*
@@ -53,12 +53,12 @@ export async function syncChatFromNative(cfg, chat, { force = false } = {}) {
   for (const link of links(chat)) {
     let file = link.file;
     if (link.provider === 'gemini' && file?.endsWith('.json') && existsSync(file + 'l')) file += 'l';
-    if (!file || !existsSync(file)) file = locateTranscript(cfg, link.id)?.file;
+    if (!transcriptExists(link.provider, file)) file = locateTranscript(cfg, link.id)?.file;
     if (!file) continue;
-    let st;
-    try { st = statSync(file); } catch { continue; }
-    const stamp = `${st.size}:${st.mtimeMs}`;
-    if (st.mtimeMs > (activity.get(chat.id)?.at ?? 0)) activity.set(chat.id, { at: st.mtimeMs, provider: link.provider });
+    let stamp;
+    let at;
+    try { ({ stamp, at } = transcriptStamp(link.provider, file)); } catch { continue; }
+    if (at > (activity.get(chat.id)?.at ?? 0)) activity.set(chat.id, { at, provider: link.provider });
     if (!force && fileStamp.get(file) === stamp && chat.native[link.id] !== 'rebase' && chat.native[link.id] !== undefined) continue;
     const t = await readTranscript(link.provider, file);
     fileStamp.set(file, stamp);

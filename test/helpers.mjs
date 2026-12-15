@@ -41,6 +41,7 @@ export function makeSandbox() {
     ACM_CLAUDE_GLOBAL_JSON: join(root, 'dot-claude.json'),
     ACM_CLAUDE_APP_DATA: join(root, 'claude-app'), // never the real Claude desktop data
     ACM_AGENTS_SKILLS: join(root, 'dot-agents', 'skills'), // never the real ~/.agents
+    ACM_ZCODE_HOME: join(root, 'dot-zcode'), // never the real ZCode chats (absent unless a test makes one)
   };
   Object.assign(process.env, env);
   return { root, claudeBase, codexBase, env };
