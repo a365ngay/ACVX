@@ -133,7 +133,7 @@ function ago(v) {
   return tf`${Math.floor(s / 86400)} ngày trước`;
 }
 
-const appName = (prov) => ({ codex: 'Codex', gemini: 'Gemini', zcode: 'ZCode' }[prov] ?? 'Claude');
+const appName = (prov) => ({ codex: 'Codex', gemini: 'Gemini', zcode: 'ZCode', antigravity: 'Antigravity', vscode: 'VS Code', cursor: 'Cursor' }[prov] ?? 'Claude');
 /** Dot classes of an account or message: its platform, plus its API service (glm, deepseek…) when it has one. */
 const dotOf = (x) => `dot ${x?.provider ?? ''}${x?.kind && x.kind !== x.provider ? ` ${x.kind}` : ''}`;
 /** The run state of a chat in the lists: running in acm, or its linked session running outside acm. */
@@ -1062,7 +1062,7 @@ async function searchHistory() {
   list.replaceChildren();
   if (!data.indexed) {
     meta.textContent = tr('Chưa có chỉ mục lịch sử.');
-    list.append(emptyState('li', '', tr('Nạp phiên Claude/Codex/Gemini/ZCode của mọi tài khoản để tìm và mở lại (tương đương "acm index").'),
+    list.append(emptyState('li', '', tr('Nạp phiên Claude/Codex/Gemini, ZCode, Antigravity, VS Code, Cursor của mọi tài khoản để tìm và mở lại (tương đương "acm index").'),
       [[tr('Nạp lịch sử'), async () => { await reindex(); searchHistory(); }, true]]));
     return;
   }
