@@ -54,6 +54,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 ## New in 1.4.13
 
 - **Calmer chat layout**, closer to Claude Code and Codex: the message box floats as a rounded card, command logs sit in a framed block, each section of the **This chat** panel is its own card and account cards in Settings are rounder. Every control stays where it was, and your theme colours are unchanged.
+- **Buy me a coffee**: a small link at the bottom of Settings shows a VietQR code for Vietnamese banks and a PayPal link for everyone else.
 
 ## New in 1.4.12
 
@@ -590,6 +591,8 @@ ACVX is free and open source. If it saves you time, you can buy me a coffee ☕ 
 
 **TPBank** · **0233 5658 901** · HOANG VAN HONG<br>
 <sub>Scan with any Vietnamese banking app (VietQR / NAPAS 247).</sub>
+
+Outside Vietnam? Support via PayPal: **[paypal.me/hoanghong26](https://paypal.me/hoanghong26)**
 
 ## Contributing
 

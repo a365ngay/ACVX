@@ -3493,7 +3493,7 @@ function renderSettings() {
   ({ accounts: settingsAccounts, pool: settingsPool, library: settingsLibrary, browsers: settingsBrowsers, transfer: settingsTransfer, appearance: settingsAppearance, saver: settingsSaver })[tab.id](inner, tools);
 }
 
-const SUPPORT_ACCOUNT = { bank: 'TPBank', number: '0233 5658 901', name: 'HOANG VAN HONG' };
+const SUPPORT_ACCOUNT = { bank: 'TPBank', number: '0233 5658 901', name: 'HOANG VAN HONG', paypal: 'https://paypal.me/hoanghong26' };
 
 /** "Buy me a coffee": the author's VietQR, opened only from the quiet link in Settings. */
 function showSupport() {
@@ -3509,7 +3509,9 @@ function showSupport() {
       h('img', { class: 'support-qr', src: 'img/support-qr.png', width: 190, height: 261, alt: tr('Mã QR chuyển khoản TPBank') }),
       h('p', { class: 'support-acct' }, h('b', {}, SUPPORT_ACCOUNT.bank), ' · ', h('b', {}, SUPPORT_ACCOUNT.number), ' · ', SUPPORT_ACCOUNT.name),
       h('p', { class: 'hint' }, tr('Quét bằng ứng dụng ngân hàng bất kỳ (VietQR / NAPAS 247).')),
-      h('div', { class: 'support-actions' }, copy)));
+      h('div', { class: 'support-actions' }, copy),
+      h('p', { class: 'hint support-paypal' }, tr('Ở nước ngoài? Có thể ủng hộ qua PayPal:'), ' ',
+        h('a', { href: SUPPORT_ACCOUNT.paypal, target: '_blank', rel: 'noopener noreferrer' }, SUPPORT_ACCOUNT.paypal.replace('https://', '')))));
   dlg.addEventListener('close', () => dlg.remove(), { once: true });
   document.body.append(dlg);
   dlg.showModal();

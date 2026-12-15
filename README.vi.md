@@ -53,6 +53,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 ## Điểm mới trong 1.4.13
 
 - **Giao diện chat dịu mắt hơn**, gần với Claude Code và Codex: ô nhắn nổi dạng thẻ bo tròn, log lệnh nằm trong khung riêng, mỗi mục của cột **Chat này** là một thẻ và thẻ tài khoản trong Cài đặt bo tròn hơn. Mọi nút giữ nguyên chỗ cũ, màu chủ đề không đổi.
+- **Mời mình ly cà phê**: liên kết nhỏ cuối menu Cài đặt mở mã VietQR cho ngân hàng Việt Nam và liên kết PayPal cho bạn ở nước ngoài.
 
 ## Điểm mới trong 1.4.12
 
@@ -588,6 +589,8 @@ ACVX miễn phí và mã nguồn mở. Nếu ACVX giúp bạn tiết kiệm th�
 
 **TPBank** · **0233 5658 901** · HOANG VAN HONG<br>
 <sub>Quét bằng ứng dụng ngân hàng bất kỳ (VietQR / NAPAS 247).</sub>
+
+Ở nước ngoài? Ủng hộ qua PayPal: **[paypal.me/hoanghong26](https://paypal.me/hoanghong26)**
 
 ## Đóng góp
 
