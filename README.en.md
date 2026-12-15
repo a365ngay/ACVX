@@ -4,11 +4,11 @@
 
 [Tiếng Việt](README.md) · **English**
 
-**[ACVX 1.3.0](https://github.com/a365ngay/ACVX/releases/tag/v1.3.0)** · [Install](#install) · [Desktop guide](desktop/README.md) · [Packaging](.github/workflows/desktop.yml)
+**[ACVX · Latest release](https://github.com/a365ngay/ACVX/releases/latest)** · [Install](#install) · [Desktop guide](desktop/README.md) · [Packaging](.github/workflows/desktop.yml)
 
-[![Download Windows x64 (.exe)](docs/downloads/exe.svg)](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_x64-setup.exe) [![Download macOS Apple Silicon (.dmg)](docs/downloads/dmg.svg)](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_aarch64.dmg) [![Download Debian / Ubuntu x64 (.deb)](docs/downloads/deb.svg)](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_amd64.deb) [![Download Linux x64 (.AppImage)](docs/downloads/AppImage.svg)](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_amd64.AppImage)
+[![Download Windows x64 (.exe)](docs/downloads/exe.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_x64-setup.exe) [![Download macOS Apple Silicon (.dmg)](docs/downloads/dmg.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_aarch64.dmg) [![Download Debian / Ubuntu x64 (.deb)](docs/downloads/deb.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.deb) [![Download Linux x64 (.AppImage)](docs/downloads/AppImage.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.AppImage)
 
-Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/SHA256SUMS.txt)
+Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
 Switch chats quickly. ACVX honors the last selection and shows messages without waiting for project folders. Choose from 10 interface languages using the globe in the sidebar.
 
@@ -69,9 +69,9 @@ See the [desktop build guide](desktop/README.md) and [packaging workflow](.githu
 
 | OS | File | Notes |
 | --- | --- | --- |
-| Windows 10/11 x64 | [.exe](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_x64-setup.exe) | Per-user install, no admin rights needed |
-| macOS | [.dmg](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_aarch64.dmg) | Apple Silicon (ARM64) |
-| Linux | [.deb](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_amd64.deb) · [.AppImage](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_amd64.AppImage) | x64 (AMD64) |
+| Windows 10/11 x64 | [.exe](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_x64-setup.exe) | Per-user install, no admin rights needed |
+| macOS | [.dmg](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_aarch64.dmg) | Apple Silicon (ARM64) |
+| Linux | [.deb](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.deb) · [.AppImage](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.AppImage) | x64 (AMD64) |
 
 The app is built with **Tauri 2**: its own window on the system WebView, a tray icon and a bundled Node.js runtime, so the target machine doesn't need Node. If ACVX is already running on port 4317, the app reuses that service and leaves running turns alone. Installers are unsigned, so Windows SmartScreen may ask once. Build details: [desktop/README.md](desktop/README.md).
 
