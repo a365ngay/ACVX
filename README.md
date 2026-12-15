@@ -4,7 +4,11 @@
 
 **Tiếng Việt** · [English](README.en.md)
 
-**ACVX 1.3.0** · [Cài đặt](#cài-đặt) · [Desktop](desktop/README.md) · [Đóng gói](.github/workflows/desktop.yml)
+**[ACVX 1.3.0](https://github.com/a365ngay/ACVX/releases/tag/v1.3.0)** · [Cài đặt](#cài-đặt) · [Desktop](desktop/README.md) · [Đóng gói](.github/workflows/desktop.yml)
+
+[![Tải Windows x64 (.exe)](docs/downloads/exe.svg)](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_x64-setup.exe) [![Tải macOS Apple Silicon (.dmg)](docs/downloads/dmg.svg)](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_aarch64.dmg) [![Tải Debian / Ubuntu x64 (.deb)](docs/downloads/deb.svg)](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_amd64.deb) [![Tải Linux x64 (.AppImage)](docs/downloads/AppImage.svg)](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_amd64.AppImage)
+
+Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/SHA256SUMS.txt)
 
 Khi bạn bấm liên tiếp vào nhiều chat, ACVX ưu tiên lần chọn cuối và hiện tin nhắn ngay khi tải xong. Đổi giữa 10 ngôn ngữ bằng biểu tượng quả địa cầu trên thanh bên.
 
@@ -57,13 +61,13 @@ Bản desktop dùng Tauri 2 và tích hợp Node.js. Nếu chạy CLI từ mã n
 
 ### Ứng dụng desktop (khuyên dùng)
 
-Xem [hướng dẫn build](desktop/README.md) và [quy trình đóng gói](.github/workflows/desktop.yml). Chỉ tải bộ cài khi có tệp tương ứng trong [Releases](https://github.com/a365ngay/ACVX/releases).
+Xem [hướng dẫn build](desktop/README.md) và [quy trình đóng gói](.github/workflows/desktop.yml).
 
 | Hệ điều hành | Tệp | Ghi chú |
 | --- | --- | --- |
-| Windows 10/11 x64 | `ACVX_<phiên bản>_x64-setup.exe` | Cài cho người dùng hiện tại, không cần quyền admin |
-| macOS | `.dmg` | Build bằng workflow **ACVX desktop installers** trên GitHub Actions |
-| Linux | `.deb`, `.AppImage` | Build bằng workflow **ACVX desktop installers** trên GitHub Actions |
+| Windows 10/11 x64 | [.exe](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_x64-setup.exe) | Cài cho người dùng hiện tại, không cần quyền admin |
+| macOS | [.dmg](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_aarch64.dmg) | Apple Silicon (ARM64) |
+| Linux | [.deb](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_amd64.deb) · [.AppImage](https://github.com/a365ngay/ACVX/releases/download/v1.3.0/ACVX_1.3.0_amd64.AppImage) | x64 (AMD64) |
 
 Ứng dụng viết bằng **Tauri 2**: cửa sổ riêng dùng WebView của hệ điều hành, có icon khay hệ thống và mang sẵn Node.js, nên máy đích không cần cài Node. Nếu ACVX đã chạy trên cổng 4317, app dùng lại dịch vụ đó và không ngắt lượt chat đang chạy. Bộ cài chưa ký số nên Windows SmartScreen có thể hỏi lại ở lần đầu. Chi tiết build: [desktop/README.md](desktop/README.md).
 
