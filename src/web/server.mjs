@@ -18,6 +18,7 @@ import { usageStats } from '../stats.mjs';
 import { saverModes } from '../token-saver.mjs';
 import { MAX_SCHEDULES, describeSchedule, isDue, nextRun, normalizeSchedule } from '../schedule.mjs';
 import { watchTranscripts } from '../history/watch.mjs';
+import { zcodeDbPath } from '../history/zcode.mjs';
 import { activeNativeChats, nativeActivity, syncChatFromNative, syncLinkedChats } from '../native-sync.mjs';
 import { readTranscript, sessionIdFromFile } from '../history/parse.mjs';
 import { claudeAppTitles } from '../claude-app.mjs';
@@ -322,7 +323,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const c = cfg();
       // Worker thread: scanning ~10k transcript files would otherwise freeze the UI for seconds.
       const msg = await new Promise((ok, fail) => {
-        const w = new Worker(new URL('../history/index-worker.mjs', import.meta.url), { workerData: { dbPath: indexPath(c), hub: c.hub, files: files ?? null } });
+        const w = new Worker(new URL('../history/index-worker.mjs', import.meta.url), { workerData: { dbPath: indexPath(c), hub: c.hub, files: files ?? null, zcodeDb: zcodeDbPath(env) } });
         w.once('message', ok);
         w.once('error', fail);
         w.once('exit', (code) => { if (code !== 0) fail(new Error(`index worker thoát mã ${code}`)); });
@@ -2060,7 +2061,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
   /** Mirror native sessions into their acm chats (all, or those touched by these transcript files). */
   async function syncNative(files) {
-    const ids = files ? files.map((f) => sessionIdFromFile(f.provider, f.file)).filter(Boolean) : null;
+    // a ZCode change names its database, not a session: check every linked chat (cheap when unchanged)
+    const ids = files && !files.some((f) => f.provider === 'zcode') ? files.map((f) => sessionIdFromFile(f.provider, f.file)).filter(Boolean) : null;
     try { return await syncLinkedChats(cfg(), { sessionIds: ids, skip: new Set(running.keys()) }); } catch { return []; }
   }
 
@@ -2177,7 +2179,7 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   try { const c = loadConfig(env); if (c) dropDuplicateChats(c); } catch { /* best effort */ }
   // Live history: index a transcript as soon as any account/agent writes to it.
   let watcher = null;
-  try { const c = loadConfig(env); if (c) watcher = watchTranscripts(c.hub, (files) => { runIndex(files); syncNative(files); }); } catch { /* periodic pass still runs */ }
+  try { const c = loadConfig(env); if (c) watcher = watchTranscripts(c.hub, (files) => { runIndex(files); syncNative(files); }, { zcodeDb: zcodeDbPath(env) }); } catch { /* periodic pass still runs */ }
   server.on('close', () => watcher?.close());
   // Share newly installed skills/MCP with every account and platform (unless turned off).
   try { const c = loadConfig(env); if (c) autoLibrary(c, { env }); } catch { /* reported in the UI scan */ }

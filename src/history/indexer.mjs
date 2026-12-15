@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { readTranscript, sessionIdFromFile } from './parse.mjs';
+import { ZCODE, listZcodeSessions, zcodeRef } from './zcode.mjs';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sessions (
@@ -117,9 +118,11 @@ export function discoverTranscripts(hub) {
  * Incremental: a file whose size and mtime did not change is skipped; a changed file is
  * re-read whole (transcripts are append-only, but re-reading keeps the logic simple and exact).
  */
-export async function indexAll(db, hub, { onProgress, limit = Infinity, provider, files: only } = {}) {
+export async function indexAll(db, hub, { onProgress, limit = Infinity, provider, files: only, zcodeDb } = {}) {
   // `files`: index just these ({ provider, file }), e.g. the ones a file watcher saw change.
-  let files = only ? only.filter((f) => existsSync(f.file)) : discoverTranscripts(hub);
+  // ZCode keeps every chat in one database (`zcodeDb`): a { provider: 'zcode' } entry means "check it".
+  const withZcode = Boolean(zcodeDb) && (!provider || provider === ZCODE) && (!only || only.some((f) => f.provider === ZCODE));
+  let files = only ? only.filter((f) => f.provider !== ZCODE && existsSync(f.file)) : discoverTranscripts(hub);
   if (provider) files = files.filter((f) => f.provider === provider);
   files = files
     .map((f) => ({ ...f, st: statSync(f.file) }))
@@ -135,10 +138,31 @@ export async function indexAll(db, hub, { onProgress, limit = Infinity, provider
   const insMsg = db.prepare('INSERT INTO msgs (key, role, ts, seq, text) VALUES (?, ?, ?, ?, ?)');
   const insFts = db.prepare('INSERT INTO msgs_fts (rowid, folded) VALUES (?, ?)');
   const stats = { total: files.length, indexed: 0, skipped: 0, failed: 0, messages: 0 };
+  if (withZcode) {
+    // size = message count, mtime = the session's last update: what tells ZCode's chats changed
+    let sessions = [];
+    try {
+      sessions = existsSync(zcodeDb) ? listZcodeSessions(zcodeDb) : [];
+      const live = new Set(sessions.map((s) => `${ZCODE}:${s.id}`));
+      for (const { key } of db.prepare('SELECT key FROM sessions WHERE provider = ?').all(ZCODE)) {
+        if (live.has(key)) continue; // deleted in ZCode: drop it here too
+        delFts.run(key);
+        delMsgs.run(key);
+        delSession.run(key);
+      }
+    } catch {
+      stats.failed += 1; // locked or an unknown layout: the next pass tries again
+    }
+    sessions.sort((a, b) => b.updated - a.updated);
+    for (const s of sessions) {
+      files.push({ provider: ZCODE, file: zcodeRef(zcodeDb, s.id), key: `${ZCODE}:${s.id}`, st: { size: s.count, mtimeMs: s.updated } });
+    }
+    stats.total = files.length;
+  }
   let i = 0;
   for (const f of files) {
     i += 1;
-    const key = `${f.provider}:${f.file}`; // file, not id: the same id can exist in two project folders
+    const key = f.key ?? `${f.provider}:${f.file}`; // file, not id: the same id can exist in two project folders
     const row = getRow.get(key);
     if (row && row.file_size === f.st.size && row.file_mtime === f.st.mtimeMs) {
       stats.skipped += 1;

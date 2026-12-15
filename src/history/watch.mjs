@@ -9,7 +9,7 @@ import { basename, dirname, join, resolve } from 'node:path';
  * onBatch(files: [{ provider, file }]) is called at most once per `debounceMs` of quiet, and at
  * least every `maxWaitMs` while writes keep coming (a long agent turn still shows up live).
  */
-export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 5000 } = {}) {
+export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 5000, zcodeDb = null } = {}) {
   const roots = [];
   const claudeProjects = join(hub, 'claude', 'projects');
   if (existsSync(claudeProjects)) roots.push({ provider: 'claude', root: realpathSync(claudeProjects) });
@@ -20,6 +20,9 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
 
   const gemini = join(hub, 'gemini', 'tmp');
   if (existsSync(gemini)) roots.push({ provider: 'gemini', root: realpathSync(gemini) });
+  // ZCode: one SQLite database; a write lands in it or in its WAL. Reported as the database itself
+  // ({ provider: 'zcode', file: <db> }), which the indexer reads as "check ZCode's sessions".
+  if (zcodeDb && existsSync(dirname(zcodeDb))) roots.push({ provider: 'zcode', root: realpathSync(dirname(zcodeDb)), db: zcodeDb });
   const pending = new Map();
   let timer = null;
   let firstAt = 0;
@@ -33,11 +36,22 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
   };
 
   const watchers = [];
-  for (const { provider, root } of roots) {
+  const queue = (provider, file) => {
+    pending.set(file, { provider, file });
+    const now = Date.now();
+    firstAt ||= now;
+    clearTimeout(timer);
+    timer = setTimeout(flush, now - firstAt >= maxWaitMs ? 0 : debounceMs);
+  };
+  for (const { provider, root, db } of roots) {
     try {
-      const w = watch(root, { recursive: true }, (_event, name) => {
+      const w = watch(root, { recursive: provider !== 'zcode' }, (_event, name) => {
         if (!name) return;
         const rel = String(name);
+        if (provider === 'zcode') {
+          if (rel === basename(db) || rel === `${basename(db)}-wal`) queue(provider, db);
+          return;
+        }
         if (provider === 'gemini') {
           if (!/^[^\\/]+[\\/]chats[\\/]session-[^\\/]+\.jsonl?$/.test(rel)) return;
           if (rel.endsWith('.json') && existsSync(resolve(root, rel + 'l'))) return;
@@ -49,12 +63,7 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
         } else if (!basename(rel).startsWith('rollout-')) {
           return;
         }
-        const file = resolve(root, rel);
-        pending.set(file, { provider, file });
-        const now = Date.now();
-        firstAt ||= now;
-        clearTimeout(timer);
-        timer = setTimeout(flush, now - firstAt >= maxWaitMs ? 0 : debounceMs);
+        queue(provider, resolve(root, rel));
       });
       w.on('error', () => { /* folder removed: the periodic full pass still covers it */ });
       watchers.push(w);

@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { appendChatTranscript, createChat, saveChat } from './chats.mjs';
 import { listProfiles } from './config.mjs';
 import { geminiFiles, findSession, openIndex } from './history/indexer.mjs';
-import { geminiSessionId, readTranscript } from './history/parse.mjs';
+import { geminiSessionId, readTranscript, transcriptExists } from './history/parse.mjs';
+import { ZCODE } from './history/zcode.mjs';
 
 export function indexPath(cfg) {
   return join(cfg.hub, 'index.sqlite');
@@ -24,7 +25,7 @@ export function locateTranscript(cfg, idPrefix) {
       if (row && row.provider === 'gemini' && row.file.endsWith('.json') && existsSync(row.file + 'l')) {
         return { provider: row.provider, file: row.file + 'l' };
       }
-      if (row && existsSync(row.file)) return { provider: row.provider, file: row.file };
+      if (row && transcriptExists(row.provider, row.file)) return { provider: row.provider, file: row.file };
     } finally {
       db.close();
     }
@@ -69,7 +70,9 @@ export async function importSession(cfg, idPrefix) {
   chat.imported = { provider: found.provider, id: t.id, file: found.file, count: t.messages.length };
   chat.native = { [t.id]: t.messages.length };
   appendChatTranscript(cfg, chat.id, t.messages.map((m) => ({ ts: m.ts, role: m.role, text: m.text, provider: found.provider, profile: null, imported: true })));
-  chat.vendors[found.provider] = { id: t.id, synced: t.messages.length };
+  // ZCode is not an agent acm runs: the chat goes on with acm's agents, and stays linked to the
+  // ZCode session through chat.imported (new ZCode messages keep arriving).
+  if (found.provider !== ZCODE) chat.vendors[found.provider] = { id: t.id, synced: t.messages.length };
   saveChat(cfg, chat);
   return { chat, messages: t.messages.length, provider: found.provider };
 }

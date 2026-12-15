@@ -5,7 +5,7 @@ import { indexAll, openIndex } from './indexer.mjs';
 // Runs one incremental index pass off the main thread, so the app stays responsive.
 const db = openIndex(workerData.dbPath);
 try {
-  const stats = await indexAll(db, workerData.hub, workerData.files ? { files: workerData.files } : {});
+  const stats = await indexAll(db, workerData.hub, { files: workerData.files ?? undefined, zcodeDb: workerData.zcodeDb ?? null });
   parentPort.postMessage({ ok: true, stats });
 } catch (error) {
   parentPort.postMessage({ ok: false, error: error.message });

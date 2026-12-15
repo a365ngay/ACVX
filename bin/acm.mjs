@@ -8,6 +8,7 @@ import { startChrome } from '../src/chrome.mjs';
 import { getProfile, listProfiles, loadState, requireConfig, saveConfig, saveState } from '../src/config.mjs';
 import { indexAll, indexStats, recentSessions, searchMessages } from '../src/history/indexer.mjs';
 import { readTranscript } from '../src/history/parse.mjs';
+import { zcodeDbPath } from '../src/history/zcode.mjs';
 import { addServer, presetServer, removeServer, syncAll } from '../src/mcp.mjs';
 import { fmtTime, poolProfiles, refreshQuotas, resetProfiles, unavailableReason } from '../src/orchestrator.mjs';
 import { configFile } from '../src/paths.mjs';
@@ -282,6 +283,7 @@ async function cmdIndex(flags) {
     let last = 0;
     const stats = await indexAll(db, cfg.hub, {
       provider: flags.provider,
+      zcodeDb: zcodeDbPath(),
       limit: flags.limit ? Number(flags.limit) : Infinity,
       onProgress: (i, n) => {
         if (process.stdout.isTTY && Date.now() - last > 250) {
