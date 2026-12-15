@@ -915,6 +915,7 @@ dialog.fullscreen::backdrop { background: var(--desk); }
 .support-dialog .dialog-body { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
 .support-qr { width: 190px; height: auto; border-radius: 10px; background: #fff; }
 .support-acct { margin: 0; font-variant-numeric: tabular-nums; }
+.support-paypal { margin: 4px 0 0; padding-top: 10px; border-top: 1px solid var(--line); width: 100%; }
 .support-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
 .fs-brand { font-size: 15px; font-weight: 650; padding: 0 10px 6px; }
 .fs-tabs { display: grid; gap: 2px; }
