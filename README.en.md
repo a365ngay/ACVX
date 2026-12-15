@@ -38,9 +38,14 @@ dependency is shared).
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.10 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.11 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and installs only when idle. If ACVX is busy, retry after active turns finish. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.11
+
+- **ZCode history**: chats from Z.ai's ZCode app join the shared history, with their own filter and accent-insensitive search. ACVX only reads ZCode's data, updates as you chat in ZCode, and a chat opened from a ZCode session keeps receiving new messages.
+- **N files changed** cards in a chat start closed. A card you open stays open as the chat updates.
 
 ## New in 1.4.10
 
@@ -54,7 +59,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Features in ACVX 1.4.10
+## Features in ACVX 1.4.11
 
 **One chat for many agents**
 
@@ -76,7 +81,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 
 - **New chat** opens a project picker: click a recent project or browse to any folder.
 - The **Projects** tab groups ACVX chats and the native Claude/Codex sessions of every account by folder; rename groups and drag to reorder.
-- **One shared history** across accounts and platforms, updated in real time, with accent-insensitive full-text search. Open an old session as a chat and continue with any account.
+- **One shared history** across accounts and platforms (ZCode app chats included), updated in real time, with accent-insensitive full-text search. Open an old session as a chat and continue with any account.
 - Export/import to another machine: remap project paths, merge instead of overwrite.
 
 **Agent teams**
