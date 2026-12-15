@@ -1563,6 +1563,32 @@ function attachmentsEl(list, chat = S.chat) {
   }));
 }
 
+/* ---------------- image zoom ---------------- */
+
+// Pictures in chat open in place. The desktop window has no tabs, so target=_blank links to
+// images did nothing there. Ctrl/Shift/middle click still follows the link in a browser.
+function zoomImage(src, alt = '') {
+  let dlg = $('#img-zoom');
+  if (!dlg) {
+    dlg = h('dialog', { id: 'img-zoom', class: 'img-zoom', 'aria-label': tr('Xem ảnh'), onclick: () => dlg.close() },
+      h('img', { alt: '' }),
+      h('button', { type: 'button', class: 'btn ghost icon img-zoom-close', title: tr('Đóng (Esc)'), 'aria-label': tr('Đóng') }, icon('x')));
+    document.body.append(dlg);
+  }
+  const img = dlg.querySelector('img');
+  img.src = src;
+  img.alt = alt;
+  dlg.showModal();
+}
+
+document.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const img = e.target.closest?.('a.md-img-link, a.attach-chip')?.querySelector('img');
+  if (!img) return;
+  e.preventDefault();
+  zoomImage(img.currentSrc || img.src, img.alt);
+});
+
 /* ---------------- checkpoints: files a turn changed, diff, undo ---------------- */
 
 const getStatus = () => ({ A: [tr('mới'), 'add'], M: [tr('sửa'), 'mod'], D: [tr('xoá'), 'del'] });
@@ -2097,7 +2123,15 @@ async function send({ answers = null, attach = false } = {}) {
           seg.group.add(ev);
           setActivity(tf`Đang chạy ${toolIcon(ev.name).label}`);
         } else if (ev.type === 'rate' && ev.rateLimit?.status === 'allowed_warning') {
-          box.append(h('div', { class: 'relay' }, tf`${currentProfile} sắp hết quota`));
+          // Every runner start (each turn, a resumed turn, a re-attached page) reports the warning
+          // again. The chat keeps a single quota line: a newer warning replaces the older one.
+          const resetsAt = Number(ev.rateLimit.resetsAt) || 0;
+          const pct = Number(ev.rateLimit.utilization);
+          const detail = [Number.isFinite(pct) ? `${Math.round(pct <= 1 ? pct * 100 : pct)}%` : '', resetsAt ? `reset ${fmtTime(resetsAt)}` : ''].filter(Boolean).join(' · ');
+          const line = h('div', { class: 'relay quota-warn', title: detail || null }, tf`${currentProfile} sắp hết quota`, detail ? ` (${detail})` : '');
+          for (const old of st.nodes.filter((n) => n.classList?.contains('quota-warn'))) box.drop(old);
+          if (here()) view.querySelectorAll('.quota-warn').forEach((n) => n.remove());
+          box.append(line);
         } else if (ev.type === 'todos') {
           ensureLive(currentProfile);
           if (todoEl && todoEl.isConnected) todoEl.update(ev.todos);
@@ -2620,7 +2654,6 @@ function renderChatSettings() {
   box.append(h('p', { class: 'hint proj-acc-hint' },
     pa ? tf`Dự án: ${pa.only ? tr('chỉ dùng') : tr('ưu tiên')} ${pa.use.join(', ')}. ` : tr('Dự án: theo thứ tự chung.') + ' ',
     h('button', { type: 'button', class: 'linkish', onclick: () => editProjectAccounts(chat.cwd, pa) }, tr('Đổi…'))));
-  box.append(h('p', { class: 'hint' }, tr('Agent, model và effort của chat này chọn ở nút cạnh ô nhắn.')));
   box.append(teamSettings(chat));
   box.append(scheduleSettings(chat));
   const vendors = Object.entries(chat.vendors ?? {});
@@ -2687,16 +2720,19 @@ function teamSettings(chat) {
   const when = { off: tr('Mỗi tin một agent làm.'), auto: tr('Tự quyết theo từng tin: việc nhỏ một agent, việc lớn cả nhóm.'), always: tr('Mọi tin chạy cả nhóm.') }[t.effective] ?? '';
   const focus = t.preset ?? (value === 'inherit' ? g.preset : null);
   const modeLabel = { off: 'Solo · 1 agent', auto: tr('Nhóm · tự quyết'), always: tr('Nhóm · luôn chạy') }[t.effective];
+  // The explanation sits in tooltips: the panel keeps one row for the picker.
+  const about = `${when} ${tr('Gõ /team hoặc /solo ở đầu tin để chọn riêng tin đó.')}`;
+  sel.title = about;
+  const edit = tr('Xem nhóm làm việc thế nào, sửa trong Cài đặt');
   wrap.append(
-    h('div', { class: 'row', style: 'justify-content:space-between;gap:8px' },
+    h('div', { class: 'team-head' },
       h('b', {}, tr('Nhóm agent')),
-      modeLabel ? h('span', { class: `pill${t.effective === 'off' ? '' : ' on'}`, title: tr('Chế độ đang áp dụng cho chat này') }, modeLabel) : null),
-    h('label', { class: 'field' }, h('span', { class: 'hint' }, tr('Nhóm dùng cho chat này')), sel),
-    h('p', { class: 'hint' }, `${when} ${tr('Gõ /team hoặc /solo ở đầu tin để chọn riêng tin đó.')}`),
-    h('button', {
-      type: 'button', class: 'linkish', style: 'justify-self:start;text-align:left',
-      onclick: () => { S.teamFocus = focus; openSettings('pool'); },
-    }, tr('Xem nhóm làm việc thế nào, sửa trong Cài đặt')));
+      modeLabel ? h('span', { class: `pill${t.effective === 'off' ? '' : ' on'}`, title: `${tr('Chế độ đang áp dụng cho chat này')}: ${about}` }, modeLabel) : null),
+    h('div', { class: 'team-pick' }, sel,
+      h('button', {
+        type: 'button', class: 'btn ghost icon small', title: edit, 'aria-label': edit,
+        onclick: () => { S.teamFocus = focus; openSettings('pool'); },
+      }, icon('settings', { size: 14 }))));
   return wrap;
 }
 
