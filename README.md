@@ -10,7 +10,14 @@
 
 Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-Khi bạn bấm liên tiếp vào nhiều chat, ACVX ưu tiên lần chọn cuối và hiện tin nhắn ngay khi tải xong. Đổi giữa 10 ngôn ngữ bằng biểu tượng quả địa cầu trên thanh bên.
+**Có gì mới trong 1.4.4**
+
+- Tin kèm tệp vào ngay giữa lượt như tin thường, không phải bấm **Dừng và gửi ngay** (kể cả khi agent đang chờ lệnh chạy nền). Chỉ tin gửi cho nhóm còn vào hàng chờ.
+- Bấm **Dừng** thì tin của bạn và phần agent đã làm vẫn còn trong lịch sử chat.
+- Phản hồi nhanh hơn: Claude, GLM, DeepSeek và Codex giữ phiên giữa các lượt (Codex qua `codex app-server`). Tệp đính kèm tối đa 100 MB.
+- Từ 1.4.1–1.4.3: giao diện rộng hơn, bấm ảnh để xem lớn, liên kết ngoài mở bằng trình duyệt, kéo thả tệp lại chạy trên desktop, tin gửi ngay sau khi dừng luôn được trả lời.
+
+Đổi giữa 10 ngôn ngữ bằng biểu tượng quả địa cầu trên thanh bên. Bản desktop tự báo và cài bản mới (bản cập nhật có chữ ký).
 
 ![Cài đặt điều phối bằng tiếng Anh](docs/screenshots/routing-en.jpg)
 
@@ -304,7 +311,7 @@ acm ask "tóm tắt repo này"       # một lượt, không vào giao diện ch
 
 Trong chat: `/pool`, `/quota`, `/use <tài khoản>`, `/auto`, `/model <tên>`, `/effort <mức>`,
 `/search <từ>`, `/resume <id>`, `/chats`, `/open <id>`, `/history`, `/reset`, `/help`.
-Trong chat một agent, bạn có thể gửi thêm văn bản khi agent đang làm việc. Claude Code, GLM, DeepSeek và API tuỳ chỉnh nhận tin ngay trong tiến trình đang chạy. Codex và Gemini dừng bước hiện tại rồi mở lại cùng phiên với tin mới. Lệnh đang thực thi có thể bị ngắt. Tin có tệp đính kèm và tin gửi cho nhóm vẫn vào hàng chờ. Ctrl+C dừng lượt trong terminal.
+Trong chat một agent, bạn có thể gửi thêm văn bản khi agent đang làm việc. Claude Code, GLM, DeepSeek và API tuỳ chỉnh nhận tin ngay trong tiến trình đang chạy. Codex và Gemini dừng bước hiện tại rồi mở lại cùng phiên với tin mới. Lệnh đang thực thi có thể bị ngắt. Tin kèm tệp cũng vào ngay (agent nhận đường dẫn tệp). Tin gửi cho nhóm vẫn vào hàng chờ. Ctrl+C dừng lượt trong terminal.
 
 ### Tác vụ chạy ngầm
 

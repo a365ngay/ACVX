@@ -10,7 +10,14 @@
 
 Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-Switch chats quickly. ACVX honors the last selection and shows messages without waiting for project folders. Choose from 10 interface languages using the globe in the sidebar.
+**What’s new in 1.4.4**
+
+- Messages with files go in mid-turn like any other message, no need for **Stop and send now** (even while the agent waits on background commands). Only team messages still queue.
+- **Stop** keeps your message and what the agent already did in the chat history.
+- Faster replies: Claude, GLM, DeepSeek and Codex keep their session between turns (Codex through `codex app-server`). Attachments up to 100 MB.
+- From 1.4.1–1.4.3: a roomier layout, full-size chat images, external links in your browser, file drag-and-drop working again on desktop, and a real answer to a message sent right after stopping.
+
+Choose from 10 interface languages using the globe in the sidebar. The desktop app announces and installs new versions itself (signed updates).
 
 ![Account routing and agent teams in English](docs/screenshots/routing-en.jpg)
 
@@ -305,7 +312,7 @@ acm ask "summarise this repo"    # one turn, no chat UI
 ```
 
 In chat: `/pool`, `/quota`, `/use <account>`, `/auto`, `/model <name>`, `/effort <level>`, `/search <text>`,
-`/resume <id>`, `/chats`, `/open <id>`, `/history`, `/reset`, `/help`. In a single-agent chat, send more text while the agent works. Claude Code, GLM, DeepSeek and custom endpoints receive it in the running process. Codex and Gemini interrupt the current step and resume the same session with your message. This can stop a running command. Attachments and team messages stay queued. Ctrl+C stops the terminal turn.
+`/resume <id>`, `/chats`, `/open <id>`, `/history`, `/reset`, `/help`. In a single-agent chat, send more text while the agent works. Claude Code, GLM, DeepSeek and custom endpoints receive it in the running process. Codex and Gemini interrupt the current step and resume the same session with your message. This can stop a running command. Messages with files go in too (the agent gets their paths). Team messages stay queued. Ctrl+C stops the terminal turn.
 
 ### Background tasks
 
