@@ -15,12 +15,12 @@ import { createAcmServer } from '../src/web/server.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
-makeSandbox();
+const { root } = makeSandbox();
 initAcm({ log: silent });
 const cfg = loadConfig();
 
 function project() {
-  const dir = mkdtempSync(join(tmpdir(), 'acm-proj-'));
+  const dir = mkdtempSync(join(root, 'acm-proj-'));
   writeFileSync(join(dir, 'a.txt'), 'một\nhai\n');
   writeFileSync(join(dir, 'gone.txt'), 'sẽ bị xoá\n');
   mkdirSync(join(dir, 'node_modules', 'x'), { recursive: true });
@@ -76,6 +76,20 @@ test('checkpoint: undo restores, removes new files, keeps files edited again sin
   assert.deepEqual(r.restored.sort(), ['a.txt', 'gone.txt']);
 });
 
+test('checkpoint: undo one file literally, then skip it on whole-turn undo', async () => {
+  const dir = project();
+  const pre = await snapshot(cfg, dir);
+  for (const path of ['[a].txt', 'a.txt']) writeFileSync(join(dir, path), 'edit');
+  const post = await snapshot(cfg, dir);
+  const r = await undo(cfg, dir, pre, post, { onlyPath: '[a].txt' });
+  assert.deepEqual(r.removed, ['[a].txt']);
+  assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'edit');
+  writeFileSync(join(dir, '[a].txt'), 'edit');
+  const rest = await undo(cfg, dir, pre, post, { skip: ['[a].txt'] });
+  assert.deepEqual(rest.restored, ['a.txt']);
+  assert.ok(existsSync(join(dir, '[a].txt')));
+});
+
 test('checkpoint: refuses a drive root or the home folder', () => {
   assert.equal(snapshotAllowed(process.platform === 'win32' ? 'C:\\' : '/'), false);
   assert.equal(snapshotAllowed(join(tmpdir(), 'does-not-exist-acm')), false);
@@ -117,6 +131,16 @@ const seen = [];
 const runTurn = async (opts) => {
   seen.push(opts);
   writeFileSync(join(opts.cwd, 'by-agent.txt'), 'xin chào\n');
+  if (opts.prompt.startsWith('preview test')) {
+    const base = '/api/chats/' + opts.prompt.split(' ')[2].split('\n')[0] + '/checkpoints/';
+    const live = await call('POST', base + 'preview');
+    assert.equal(live.status, 200);
+    const cp = live.json();
+    assert.equal(cp.live, true);
+    assert.deepEqual(cp.list.map(f => f.path), ['by-agent.txt']);
+    assert.match((await call('GET', base + cp.id + '/diff?path=by-agent.txt')).json().text, /xin chào/);
+    assert.equal((await call('POST', base + cp.id + '/undo')).status, 409);
+  }
   opts.onEvent?.({ type: 'text', text: 'đã tạo tệp' });
   return { ok: true, text: 'đã tạo tệp', vendorSessionId: opts.vendorSessionId ?? 'sess-1', cost: 0 };
 };
@@ -167,6 +191,38 @@ test('web: an attached picture reaches the agent; the turn\'s changes are record
   assert.equal(existsSync(join(dir, 'by-agent.txt')), false);
   assert.ok(u.chat.checkpoints[0].undone);
   assert.equal((await call('POST', `/api/chats/${chat.id}/checkpoints/nope/undo`)).status, 404);
+});
+
+test('checkpoint: mid-turn preview allows diff, refuses undo and stays out of history', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: project() } })).json();
+  const url = '/api/chats/' + chat.id;
+  const stream = await call('POST', url + '/send', { body: { text: 'preview test ' + chat.id } });
+  assert.equal(JSON.parse(stream.text.trim().split('\n').at(-1)).result?.ok, true, stream.text.slice(-500));
+  assert.equal((await call('GET', url)).json().chat.checkpoints.length, 1);
+});
+
+test('web: saver preferences and single-file undo validate inputs and persist', async () => {
+  const dir = project();
+  const chat = (await call('POST', '/api/chats', { body: { cwd: dir } })).json();
+  const url = '/api/chats/' + chat.id;
+  assert.equal((await call('PUT', '/api/token-saver', { body: { mode: 'fake' } })).status, 400);
+  assert.equal((await call('PUT', '/api/token-saver', { body: { mode: 'balanced' } })).status, 200);
+  assert.equal((await call('PATCH', url, { body: { tokenBudget: -1 } })).status, 400);
+  const prefs = (await call('PATCH', url, { body: { saver: 'maximum', tokenBudget: 3000 } })).json();
+  assert.equal(prefs.chat.overrides.tokenBudget, 3000);
+  await call('POST', url + '/send', { body: { text: 'edit one file' } });
+  assert.match(seen.at(-1).prompt, /Limit logs/);
+  const saved = (await call('GET', url)).json().chat;
+  assert.equal(saved.overrides.saver, 'maximum');
+  const target = url + '/checkpoints/' + saved.checkpoints[0].id + '/undo-file';
+  for (const path of [undefined, '../bad', 'a.txt']) {
+    assert.equal((await call('POST', target, { body: { path } })).status, 400);
+    assert.ok(existsSync(join(dir, 'by-agent.txt')));
+  }
+  const res = await call('POST', target, { body: { path: 'by-agent.txt' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json().chat.checkpoints[0].reverted, ['by-agent.txt']);
+  assert.equal(existsSync(join(dir, 'by-agent.txt')), false);
 });
 
 test('web: plan mode takes no snapshot', async () => {

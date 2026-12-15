@@ -1,0 +1,35 @@
+// Shared by native CLIs and API-backed profiles. Native session memory stays with the CLI.
+export const saverModes = ['normal', 'balanced', 'maximum'];
+
+export function saverMode(cfg, chat) {
+  return chat.overrides?.saver ?? cfg.tokenSaver?.mode ?? 'balanced';
+}
+
+export function handoffLimit(cfg, chat) {
+  const cap = { normal: Infinity, balanced: 12000, maximum: 6000 }[saverMode(cfg, chat)];
+  return Math.min(cfg.handoff?.maxChars ?? 16000, cap ?? Infinity);
+}
+
+export function saverNote(cfg, chat) {
+  const mode = saverMode(cfg, chat);
+  if (mode === 'normal') return '';
+  return '\n\n[acm] Token saver: reuse unchanged context and project maps. Read relevant ranges, filter tool output, preserve errors and verification.'
+    + (mode === 'maximum' ? ' Limit logs to matches and summaries. Avoid optional agents. Reply briefly unless detail is requested.' : '');
+}
+
+// Only opt-in text transformations. Never change account, backend or an explicit chat selection.
+export function economyModel(cfg, chat, profile, text) {
+  const model = cfg.tokenSaver?.models?.[profile.name];
+  if (!model || saverMode(cfg, chat) === 'normal' || text.length > 600 || /[\r\n]/.test(text)) return null;
+  if (chat.overrides?.byKind?.[profile.backend]?.model || chat.overrides?.byProvider?.[profile.provider]?.model) return null;
+  if (!/^(dịch|viết lại|rút gọn|tóm tắt|translate|rewrite|summarize)\s*:\s*\S/iu.test(text.trim())) return null;
+  if (/(security|bảo mật|authentication|auth|database|cơ sở dữ liệu|sql|migration|production|deploy|password|mật khẩu|api key)/iu.test(text)) return null;
+  return model;
+}
+
+// Shorter UI protocol for maximum mode, without dropping the ask or preview capabilities.
+export function compactNotes(cfg) {
+  return (cfg.ui?.askCards === false ? '' : '\n\n[acm] If blocked on a decision, ask and stop with a fenced acm-ask JSON block {"questions":[{"question":"…","header":"…","options":[{"label":"…","description":"…"}],"multiSelect":false}]} (2–4 choices, recommended first).')
+    + (cfg.ui?.nextSuggest === false ? '' : '\n[acm] Otherwise optionally end with a fenced acm-next block: one likely next user message in their language, <15 words.')
+    + '\n[acm] For visual changes capture the real UI in the project, embed ![preview](relative-path) on its own line or explain why unavailable.';
+}

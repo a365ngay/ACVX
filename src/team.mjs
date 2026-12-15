@@ -1,7 +1,8 @@
 import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat } from './chats.mjs';
 import { loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
+import { saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
-import { earliestRecovery, fmtTime, markLimited, projectPool, renderEntries, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
+import { earliestRecovery, fmtTime, handoffEntries, markLimited, projectPool, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
 import { BACKENDS, PROVIDERS, kindOf } from './providers.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
 import { applyWorktree, createWorktree, folderLock, removeWorktree, worktreeBlocker } from './worktree.mjs';
@@ -335,6 +336,7 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
       return { ok: false, error: { kind: 'exhausted', message: `Không còn tài khoản rảnh cho ${label}.${rec ? ` Sớm nhất: ${rec.profile} lúc ${fmtTime(rec.at)}.` : ''}` } };
     }
     const settings = resolveRunSettings(cfg, profile, chat.overrides);
+    const task = prompt + saverNote(cfg, chat);
     if (readOnly) {
       // headless "default" mode: reading is allowed, edits are refused (nobody to approve them)
       if (profile.provider === 'claude') settings.permissionMode = 'default';
@@ -352,7 +354,7 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
     try {
       res = await runTurn({
         cfg, profile, settings, vendorSessionId: resume,
-        prompt: interrupted ? `(Lần chạy trước bị ngắt vì tài khoản hết quota. Kiểm tra phần đã làm dở rồi làm tiếp.)\n${prompt}` : prompt,
+        prompt: interrupted ? `(Lần chạy trước bị ngắt vì tài khoản hết quota. Kiểm tra phần đã làm dở rồi làm tiếp.)\n${task}` : task,
         cwd: cwd ?? chat.cwd, signal, onEvent: ownSession(cfg, chat, onEvent), attachments: ctx.attachments ?? [],
         // edits and commands outside the role's list are asked on acm's card (never for read-only roles)
         ...(readOnly || !ctx.approval ? {} : { approval: ctx.approval }),
@@ -402,7 +404,7 @@ function roleLine(r) {
 function contextBlock(cfg, chat) {
   const transcript = readChatTranscript(cfg, chat.id);
   if (!transcript.length) return '';
-  const { text, omitted } = renderEntries(transcript, Math.min(cfg.handoff?.maxChars ?? 16000, 12000));
+  const { text, omitted } = handoffEntries(cfg, chat, transcript, 12000);
   return `Lịch sử cuộc trò chuyện trước đó${omitted ? ` (lược ${omitted} lượt cũ; toàn văn: ${chatPaths(cfg, chat.id).transcript})` : ''}:\n${text}`;
 }
 

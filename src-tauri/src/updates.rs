@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::UpdaterExt;
 
-pub const TITLE: &str = concat!("ACVX ", env!("CARGO_PKG_VERSION"), " · Orbit");
+pub const TITLE: &str = concat!("ACVX ", env!("CARGO_PKG_VERSION"), " · Focus");
 static CHECKING: AtomicBool = AtomicBool::new(false);
 // What the running check is doing, so a second tray click can show it instead of a bare notice.
 static STAGE: Mutex<Stage> = Mutex::new(Stage::Idle);
