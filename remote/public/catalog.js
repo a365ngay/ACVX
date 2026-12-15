@@ -1035,4 +1035,5 @@ export const catalog = [
   ["Lượt chạy gặp lỗi.","The turn failed.","轮次出错。","ターンでエラーが発生しました。","턴에서 오류가 발생했습니다.","Le tour a échoué.","Der Durchlauf ist fehlgeschlagen.","El turno falló.","O turno falhou.","รอบนี้เกิดข้อผิดพลาด"],
   ["Có thao tác đang chờ bạn duyệt.","An action needs your approval.","有操作等待你审批。","承認待ちの操作があります。","승인을 기다리는 작업이 있습니다.","Une action attend votre approbation.","Eine Aktion wartet auf Ihre Freigabe.","Hay una acción pendiente de tu aprobación.","Há uma ação aguardando sua aprovação.","มีการดำเนินการรอให้คุณอนุมัติ"],
   ["Có cập nhật mới.","New update available.","有新的更新。","新しいアップデートがあります。","새 업데이트가 있습니다.","Nouvelle mise à jour disponible.","Neues Update verfügbar.","Nueva actualización disponible.","Nova atualização disponível.","มีอัปเดตใหม่"],
+  ["Xem ảnh","View image","查看图片","画像を表示","이미지 보기","Voir l’image","Bild anzeigen","Ver imagen","Ver imagem","ดูรูปภาพ"],
 ];
