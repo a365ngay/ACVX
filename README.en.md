@@ -38,9 +38,14 @@ dependency is shared).
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.9 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.10 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and installs only when idle. If ACVX is busy, retry after active turns finish. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.10
+
+- Paired devices and future schedules no longer block updates. ACVX still waits for active turns and sign-ins to finish.
+- Switching chats or sidebar tabs moves an untouched new chat to Trash. Drafts and attachments are kept.
 
 ## New in 1.4.9
 
@@ -49,7 +54,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Features in ACVX 1.4.9
+## Features in ACVX 1.4.10
 
 **One chat for many agents**
 
