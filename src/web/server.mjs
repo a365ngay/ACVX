@@ -68,7 +68,7 @@ const APP_MANIFEST = {
   background_color: BRAND.tile, theme_color: BRAND.tile,
   icons: [192, 512].map((n) => ({ src: `/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any' })),
 };
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const MAX_BODY = 2 * 1024 * 1024;
 // Remote phones: inline pictures and videos only, sent in chunks that fit the Relay's 2 MB frame
 // limit after base64 and encryption (and stay under its 3 MB/s per-connection budget).
