@@ -1393,3 +1393,13 @@ dialog.img-zoom::backdrop { background: rgba(0, 0, 0, .82); }
 dialog.img-zoom img { display: block; width: 100%; height: 100%; object-fit: contain; }
 dialog.img-zoom .img-zoom-close { position: fixed; top: 12px; right: 12px; background: var(--raised); }
 .md-img-link, .msg-files .attach-chip:has(img) { cursor: zoom-in; }
+
+/* "Chat mới" dialog: recent projects to start in with one click */
+.recent-projects { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; max-height: 240px; overflow-y: auto; }
+.recent-project { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; padding: 7px 10px; border: 1px solid transparent; border-radius: var(--radius-sm, 6px); background: none; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.recent-project:hover { background: var(--hover, rgba(255, 255, 255, .05)); border-color: var(--line); }
+.recent-project:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.recent-project svg { grid-row: span 2; color: var(--mute); }
+.recent-project .rp-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-project .rp-path { grid-column: 2; font-family: var(--mono); font-size: 11px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.form-error:not(:empty) { color: var(--bad-ink, var(--bad)); }

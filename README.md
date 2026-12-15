@@ -10,7 +10,11 @@
 
 Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**Có gì mới trong 1.4.5**
+**Có gì mới trong 1.4.6**
+
+- **Chat mới** giờ mở hộp chọn dự án: bấm một dự án gần đây, hoặc bấm **Chọn…** để duyệt tới thư mục bất kỳ (hay gõ đường dẫn). Thư mục được thêm vào danh sách **Dự án** và chat bắt đầu ngay ở đó; đường dẫn sai được báo ngay trong hộp.
+
+Từ 1.4.5:
 
 - Cập nhật bản desktop giờ hiện tiến trình ngay trong cửa sổ: phần trăm, dung lượng đã tải, thời gian còn lại, rồi bước kiểm tra chữ ký và cài đặt. Vẫn dùng chat được trong lúc tải.
 

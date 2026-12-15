@@ -1036,4 +1036,9 @@ export const catalog = [
   ["Có thao tác đang chờ bạn duyệt.","An action needs your approval.","有操作等待你审批。","承認待ちの操作があります。","승인을 기다리는 작업이 있습니다.","Une action attend votre approbation.","Eine Aktion wartet auf Ihre Freigabe.","Hay una acción pendiente de tu aprobación.","Há uma ação aguardando sua aprovação.","มีการดำเนินการรอให้คุณอนุมัติ"],
   ["Có cập nhật mới.","New update available.","有新的更新。","新しいアップデートがあります。","새 업데이트가 있습니다.","Nouvelle mise à jour disponible.","Neues Update verfügbar.","Nueva actualización disponible.","Nova atualização disponível.","มีอัปเดตใหม่"],
   ["Xem ảnh","View image","查看图片","画像を表示","이미지 보기","Voir l’image","Bild anzeigen","Ver imagen","Ver imagem","ดูรูปภาพ"],
+  ["Dự án gần đây","Recent projects","最近的项目","最近のプロジェクト","최근 프로젝트","Projets récents","Letzte Projekte","Proyectos recientes","Projetos recentes","โปรเจกต์ล่าสุด"],
+  ["Hoặc thư mục khác","Or another folder","或其他文件夹","または別のフォルダー","또는 다른 폴더","Ou un autre dossier","Oder ein anderer Ordner","U otra carpeta","Ou outra pasta","หรือโฟลเดอร์อื่น"],
+  ["Bắt đầu chat","Start chat","开始对话","チャットを開始","채팅 시작","Démarrer le chat","Chat starten","Iniciar chat","Iniciar chat","เริ่มแชต"],
+  ["Chọn hoặc nhập thư mục dự án","Choose or type a project folder","选择或输入项目文件夹","プロジェクトフォルダーを選択または入力","프로젝트 폴더를 선택하거나 입력하세요","Choisissez ou saisissez un dossier de projet","Projektordner wählen oder eingeben","Elige o escribe una carpeta de proyecto","Escolha ou digite uma pasta de projeto","เลือกหรือพิมพ์โฟลเดอร์โปรเจกต์"],
+  ["Huỷ","Cancel","取消","キャンセル","취소","Annuler","Abbrechen","Cancelar","Cancelar","ยกเลิก"],
 ];

@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ["Có gì mới?", "Khi cập nhật, cửa sổ hiện tiến trình tải: phần trăm, dung lượng, thời gian còn lại, rồi bước kiểm tra và cài đặt.", "Tin kèm tệp giờ vào ngay giữa lượt, không phải dừng agent; bấm Dừng thì phần đã làm vẫn còn trong lịch sử.", "Đã hiểu"],
-    en: ["What’s new?", "Updates now show their progress in the window: percentage, size and time left, then the verify and install steps.", "Messages with files now go in mid-turn, no need to stop the agent; stopping keeps what was done in the history.", "Got it"],
-    zh: ["新功能", "更新时窗口会显示下载进度：百分比、大小和剩余时间，然后是验证和安装步骤。", "带文件的消息现在可在回合进行中直接发送，无需停止代理；停止后已完成的内容仍保留在历史中。", "知道了"],
-    ja: ["新機能", "更新中はウィンドウに進行状況（割合、サイズ、残り時間）と、確認・インストールの段階が表示されます。", "ファイル付きメッセージもターンの途中でそのまま送れるようになり、エージェントを止める必要がありません。停止しても進んだ内容は履歴に残ります。", "閉じる"],
-    ko: ["새로운 기능", "업데이트 시 창에 진행률(퍼센트, 크기, 남은 시간)과 확인·설치 단계가 표시됩니다.", "파일이 첨부된 메시지도 이제 진행 중인 응답에 바로 들어가므로 에이전트를 멈출 필요가 없습니다. 중지해도 진행된 내용은 기록에 남습니다.", "확인"],
-    fr: ["Nouveautés", "Les mises à jour affichent leur progression dans la fenêtre : pourcentage, taille et temps restant, puis vérification et installation.", "Les messages avec fichiers entrent désormais en cours de tour, sans arrêter l’agent ; un arrêt garde le travail déjà fait dans l’historique.", "Compris"],
-    de: ["Was ist neu?", "Updates zeigen ihren Fortschritt jetzt im Fenster: Prozent, Größe und Restzeit, danach Prüfung und Installation.", "Nachrichten mit Dateien gehen jetzt mitten im Durchlauf ein, ohne den Agenten zu stoppen; nach einem Stopp bleibt das bisher Erledigte im Verlauf.", "Verstanden"],
-    es: ["Novedades", "Las actualizaciones muestran su progreso en la ventana: porcentaje, tamaño y tiempo restante, y luego la verificación e instalación.", "Los mensajes con archivos ahora entran a mitad del turno, sin detener al agente; al detener, lo ya hecho queda en el historial.", "Entendido"],
-    pt: ["Novidades", "As atualizações mostram o progresso na janela: porcentagem, tamanho e tempo restante, depois a verificação e a instalação.", "Mensagens com arquivos agora entram no meio da resposta, sem parar o agente; ao parar, o que já foi feito fica no histórico.", "Entendi"],
-    th: ["มีอะไรใหม่", "ระหว่างอัปเดต หน้าต่างจะแสดงความคืบหน้า: เปอร์เซ็นต์ ขนาด และเวลาที่เหลือ ตามด้วยขั้นตรวจสอบและติดตั้ง", "ข้อความที่แนบไฟล์ส่งเข้าไประหว่างรอบได้ทันที ไม่ต้องหยุดเอเจนต์ และเมื่อกดหยุด งานที่ทำไปแล้วยังอยู่ในประวัติ", "เข้าใจแล้ว"],
+    vi: ["Có gì mới?", "Chat mới giờ mở hộp chọn dự án: bấm dự án gần đây hoặc chọn thư mục bất kỳ để bắt đầu chat ở đó.", "Khi cập nhật, cửa sổ hiện tiến trình tải: phần trăm, dung lượng, thời gian còn lại, rồi bước kiểm tra và cài đặt.", "Đã hiểu"],
+    en: ["What’s new?", "New chat now opens a project picker: click a recent project or browse to any folder to start chatting there.", "Updates now show their progress in the window: percentage, size and time left, then the verify and install steps.", "Got it"],
+    zh: ["新功能", "“新建对话”现在会打开项目选择框：点击最近的项目，或浏览任意文件夹，即可在那里开始对话。", "更新时窗口会显示下载进度：百分比、大小和剩余时间，然后是验证和安装步骤。", "知道了"],
+    ja: ["新機能", "「新しいチャット」でプロジェクト選択が開くようになりました。最近のプロジェクトを選ぶか、任意のフォルダーを参照してそこでチャットを始められます。", "更新中はウィンドウに進行状況（割合、サイズ、残り時間）と、確認・インストールの段階が表示されます。", "閉じる"],
+    ko: ["새로운 기능", "새 채팅에서 프로젝트 선택 창이 열립니다. 최근 프로젝트를 누르거나 원하는 폴더를 찾아 바로 채팅을 시작하세요.", "업데이트 시 창에 진행률(퍼센트, 크기, 남은 시간)과 확인·설치 단계가 표시됩니다.", "확인"],
+    fr: ["Nouveautés", "Nouveau chat ouvre désormais un sélecteur de projet : cliquez sur un projet récent ou parcourez n’importe quel dossier pour y démarrer.", "Les mises à jour affichent leur progression dans la fenêtre : pourcentage, taille et temps restant, puis vérification et installation.", "Compris"],
+    de: ["Was ist neu?", "Neuer Chat öffnet jetzt eine Projektauswahl: Klicken Sie auf ein letztes Projekt oder wählen Sie einen beliebigen Ordner, um dort zu chatten.", "Updates zeigen ihren Fortschritt jetzt im Fenster: Prozent, Größe und Restzeit, danach Prüfung und Installation.", "Verstanden"],
+    es: ["Novedades", "Nuevo chat ahora abre un selector de proyectos: haz clic en un proyecto reciente o explora cualquier carpeta para empezar ahí.", "Las actualizaciones muestran su progreso en la ventana: porcentaje, tamaño y tiempo restante, y luego la verificación e instalación.", "Entendido"],
+    pt: ["Novidades", "Novo chat agora abre um seletor de projetos: clique em um projeto recente ou procure qualquer pasta para começar ali.", "As atualizações mostram o progresso na janela: porcentagem, tamanho e tempo restante, depois a verificação e a instalação.", "Entendi"],
+    th: ["มีอะไรใหม่", "แชตใหม่จะเปิดหน้าต่างเลือกโปรเจกต์: คลิกโปรเจกต์ล่าสุด หรือเรียกดูโฟลเดอร์ใดก็ได้เพื่อเริ่มแชตที่นั่น", "ระหว่างอัปเดต หน้าต่างจะแสดงความคืบหน้า: เปอร์เซ็นต์ ขนาด และเวลาที่เหลือ ตามด้วยขั้นตรวจสอบและติดตั้ง", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;

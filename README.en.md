@@ -10,7 +10,11 @@
 
 Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**What’s new in 1.4.5**
+**What’s new in 1.4.6**
+
+- **New chat** now opens a project picker: click a recent project, or **Browse…** to any folder (or type a path). The folder is added to **Projects** and the chat starts there; a wrong path is reported right in the dialog.
+
+From 1.4.5:
 
 - Desktop updates show their progress in the window: percentage, downloaded size, time left, then the signature check and install. The chat stays usable while it downloads.
 

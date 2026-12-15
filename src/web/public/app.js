@@ -240,8 +240,8 @@ async function displayChat(id, seq) {
 }
 
 async function newChat(folder) {
-  const cwd = folder ?? prompt(tr('Thư mục làm việc cho chat mới:'), S.chat?.cwd ?? '');
-  if (cwd === null) return;
+  if (folder == null) return newChatDialog();
+  const cwd = folder;
   await guard(async () => {
     const chat = await api('chats', { method: 'POST', body: { cwd } });
     await loadChats();
@@ -249,6 +249,61 @@ async function newChat(folder) {
     await refreshProjects();
     $('#input').focus();
   });
+}
+
+/*
+ * "Chat mới" without a folder: pick a recent project, browse for a folder (Windows dialog on the
+ * server's machine) or type a path. The folder is saved as a project first, so it shows in the
+ * Dự án list (and a wrong path is refused) before the chat starts there.
+ */
+function newChatDialog() {
+  const path = h('input', { type: 'text', required: true, placeholder: 'D:\\Code\\du-an', spellcheck: 'false', autocomplete: 'off', value: S.chat?.cwd ?? '', 'aria-label': tr('Thư mục dự án') });
+  const err = h('p', { class: 'hint form-error', role: 'alert' });
+  const pick = h('button', { type: 'button', class: 'btn with-icon' }, icon('folder', { size: 14 }), tr('Chọn…'));
+  const dlg = h('dialog', { class: 'small-dialog', 'aria-label': tr('Chat mới') });
+  const close = () => dlg.close();
+  let busy = false;
+  const start = async (cwd) => {
+    if (busy) return;
+    if (!cwd) { err.textContent = tr('Chọn hoặc nhập thư mục dự án'); path.focus(); return; }
+    busy = true;
+    err.textContent = '';
+    try {
+      const r = await api('projects', { method: 'POST', body: { cwd } });
+      S.openProjects.add(r.key);
+      localStorage.setItem('acm.openProjects', JSON.stringify([...S.openProjects]));
+      close();
+      await newChat(r.cwd);
+    } catch (e) { err.textContent = e.message; } finally { busy = false; }
+  };
+  pick.addEventListener('click', async () => {
+    pick.disabled = true;
+    err.textContent = tr('Đang mở hộp chọn thư mục trên máy…');
+    try {
+      const r = await api('pick-folder', { method: 'POST', body: { start: path.value.trim() } });
+      err.textContent = '';
+      if (r.path) { path.value = r.path; await start(r.path); }
+    } catch (e) { err.textContent = e.message; } finally { pick.disabled = false; }
+  });
+  const recent = (S.projects ?? []).slice(0, 6);
+  const form = h('form', { class: 'dialog-form', onsubmit: (e) => { e.preventDefault(); start(path.value.trim().replace(/^"(.*)"$/, '$1')); } },
+    h('div', { class: 'dialog-head' }, h('h2', {}, tr('Chat mới')), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: close }, icon('x', { size: 16 }))),
+    recent.length ? h('div', { class: 'field' }, h('span', {}, tr('Dự án gần đây')),
+      h('ul', { class: 'recent-projects' }, recent.map((p) => h('li', {},
+        h('button', { type: 'button', class: 'recent-project', title: p.cwd, onclick: () => start(p.cwd) },
+          icon('folder', { size: 14 }),
+          h('span', { class: 'rp-name' }, p.name ?? p.autoName ?? baseName(p.cwd)),
+          h('span', { class: 'rp-path' }, p.cwd)))))) : null,
+    h('label', { class: 'field' }, recent.length ? tr('Hoặc thư mục khác') : tr('Thư mục dự án'), h('span', { class: 'field-row' }, path, pick)),
+    err,
+    h('div', { class: 'dialog-actions' },
+      h('button', { type: 'button', class: 'btn', onclick: close }, tr('Huỷ')),
+      h('button', { type: 'submit', class: 'btn primary' }, tr('Bắt đầu chat'))));
+  dlg.append(form);
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  (recent.length ? form.querySelector('.recent-project') : path).focus();
 }
 
 /* ---------------- projects (conversations grouped by local folder) ---------------- */
