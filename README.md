@@ -54,7 +54,6 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 ## New in 1.4.13
 
 - **Calmer chat layout**, closer to Claude Code and Codex: the message box floats as a rounded card, command logs sit in a framed block, each section of the **This chat** panel is its own card and account cards in Settings are rounder. Every control stays where it was, and your theme colours are unchanged.
-- **Buy me a coffee**: a small link at the bottom of Settings shows a VietQR code for Vietnamese banks and a PayPal link for everyone else.
 
 ## New in 1.4.12
 
