@@ -47,9 +47,13 @@ failover idea was inspired by *happier*, no code is shared.</sub>
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.12 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.13 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and installs only when idle. If ACVX is busy, retry after active turns finish. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.13
+
+- **Calmer chat layout**, closer to Claude Code and Codex: the message box floats as a rounded card, command logs sit in a framed block, each section of the **This chat** panel is its own card and account cards in Settings are rounder. Every control stays where it was, and your theme colours are unchanged.
 
 ## New in 1.4.12
 
@@ -73,7 +77,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Features in ACVX 1.4.12
+## Features in ACVX 1.4.13
 
 **One chat for many agents**
 

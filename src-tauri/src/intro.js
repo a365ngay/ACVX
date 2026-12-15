@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ["Có gì mới?", "Lịch sử chung giờ gom cả chat từ Antigravity, VS Code và Cursor, bên cạnh ZCode.", "Chat Antigravity được đọc khi ứng dụng hoặc IDE Antigravity đang mở.", "Đã hiểu"],
-    en: ["What’s new?", "Shared history now also gathers chats from Antigravity, VS Code and Cursor, alongside ZCode.", "Antigravity chats are read while the Antigravity app or IDE is open.", "Got it"],
-    zh: ["新功能", "共享历史现在还汇集 Antigravity、VS Code 和 Cursor 的聊天，以及 ZCode。", "Antigravity 应用或 IDE 打开时会读取其聊天。", "知道了"],
-    ja: ["新機能", "共有履歴に ZCode に加えて Antigravity、VS Code、Cursor のチャットも集まります。", "Antigravity のチャットは、Antigravity アプリまたは IDE が開いている間に読み込まれます。", "閉じる"],
-    ko: ["새로운 기능", "공유 기록에 ZCode와 함께 Antigravity, VS Code, Cursor 채팅도 모입니다.", "Antigravity 채팅은 Antigravity 앱이나 IDE가 열려 있을 때 읽어옵니다.", "확인"],
-    fr: ["Nouveautés", "L’historique partagé rassemble aussi les discussions d’Antigravity, VS Code et Cursor, en plus de ZCode.", "Les discussions Antigravity sont lues lorsque l’application ou l’IDE Antigravity est ouvert.", "Compris"],
-    de: ["Was ist neu?", "Der gemeinsame Verlauf sammelt jetzt auch Chats aus Antigravity, VS Code und Cursor, neben ZCode.", "Antigravity-Chats werden gelesen, während die Antigravity-App oder -IDE geöffnet ist.", "Verstanden"],
-    es: ["Novedades", "El historial compartido ahora también reúne chats de Antigravity, VS Code y Cursor, junto con ZCode.", "Los chats de Antigravity se leen mientras la app o el IDE de Antigravity están abiertos.", "Entendido"],
-    pt: ["Novidades", "O histórico compartilhado agora também reúne conversas do Antigravity, VS Code e Cursor, além do ZCode.", "As conversas do Antigravity são lidas enquanto o app ou o IDE do Antigravity está aberto.", "Entendi"],
-    th: ["มีอะไรใหม่", "ประวัติรวมตอนนี้รวบรวมแชทจาก Antigravity, VS Code และ Cursor ด้วย นอกเหนือจาก ZCode", "แชท Antigravity จะถูกอ่านเมื่อแอปหรือ IDE ของ Antigravity เปิดอยู่", "เข้าใจแล้ว"],
+    vi: ["Có gì mới?", "Giao diện chat dịu mắt hơn, gần với Claude Code và Codex: ô nhắn bo tròn, log lệnh có khung riêng.", "Cột Chat này chia thành từng thẻ; mọi nút vẫn ở chỗ cũ và màu chủ đề không đổi.", "Đã hiểu"],
+    en: ["What’s new?", "A calmer chat layout, closer to Claude Code and Codex: a rounded message box and framed command logs.", "The This chat panel is split into cards; every control stays where it was and your theme colours are unchanged.", "Got it"],
+    zh: ["新功能", "聊天界面更柔和，更接近 Claude Code 和 Codex：圆角输入框，命令日志有独立边框。", "“此聊天”面板分成卡片；所有按钮位置不变，主题颜色也不变。", "知道了"],
+    ja: ["新機能", "チャット画面が Claude Code や Codex に近い落ち着いたデザインに。入力欄は角丸、コマンドログは枠付きで表示されます。", "「このチャット」パネルはカードに分かれました。ボタンの位置もテーマの色も変わりません。", "閉じる"],
+    ko: ["새로운 기능", "채팅 화면이 Claude Code와 Codex에 가까운 차분한 디자인으로 바뀌었습니다. 입력창은 둥글고 명령 로그는 테두리 안에 표시됩니다.", "'이 채팅' 패널이 카드로 나뉘었습니다. 모든 버튼 위치와 테마 색상은 그대로입니다.", "확인"],
+    fr: ["Nouveautés", "Une mise en page plus apaisée, proche de Claude Code et Codex : zone de message arrondie et journaux de commandes encadrés.", "Le panneau Cette discussion est découpé en cartes ; chaque bouton reste à sa place et les couleurs du thème ne changent pas.", "Compris"],
+    de: ["Was ist neu?", "Ein ruhigeres Chat-Layout nah an Claude Code und Codex: abgerundetes Eingabefeld und umrahmte Befehlsprotokolle.", "Das Feld „Dieser Chat“ ist in Karten gegliedert; alle Bedienelemente bleiben an ihrem Platz, die Themenfarben bleiben gleich.", "Verstanden"],
+    es: ["Novedades", "Un diseño de chat más sereno, cercano a Claude Code y Codex: cuadro de mensaje redondeado y registros de comandos enmarcados.", "El panel Este chat se divide en tarjetas; cada control sigue en su sitio y los colores del tema no cambian.", "Entendido"],
+    pt: ["Novidades", "Um layout de chat mais tranquilo, próximo do Claude Code e do Codex: caixa de mensagem arredondada e logs de comandos emoldurados.", "O painel Este chat foi dividido em cartões; cada controle continua no lugar e as cores do tema não mudam.", "Entendi"],
+    th: ["มีอะไรใหม่", "หน้าแชทดูสบายตาขึ้น ใกล้เคียง Claude Code และ Codex: ช่องพิมพ์ขอบมน และบันทึกคำสั่งอยู่ในกรอบแยก", "แผง แชทนี้ แบ่งเป็นการ์ด ปุ่มทุกปุ่มอยู่ที่เดิมและสีธีมไม่เปลี่ยน", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;
