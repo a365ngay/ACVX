@@ -82,6 +82,9 @@ fn main() {
                 .initialization_script(updates::intro_script())
                 .inner_size(1360.0, 880.0)
                 .min_inner_size(780.0, 540.0)
+                // Tauri replaces WebView2's drop handler on Windows; without this, files dragged
+                // onto the chat never reach the page's HTML5 drop listeners.
+                .disable_drag_drop_handler()
                 // Other sites open in the system browser; the window stays on ACVX.
                 .on_navigation(move |target| {
                     let inside = target.origin() == origin;
