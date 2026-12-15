@@ -1466,3 +1466,25 @@ dialog.img-zoom .img-zoom-close { position: fixed; top: 12px; right: 12px; backg
 .recent-project .rp-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-project .rp-path { grid-column: 2; font-family: var(--mono); font-size: 11px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .form-error:not(:empty) { color: var(--bad-ink, var(--bad)); }
+
+/* ---------- UI refresh: calmer, Claude/Codex-style surfaces (layout only, colours stay theme-driven) ---------- */
+/* composer: floating rounded box like Claude / Codex */
+.composer-box { border-radius: 20px; padding: 12px 12px 10px 16px; box-shadow: 0 8px 24px rgba(0, 0, 0, .22); }
+html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .08); }
+.round { width: 34px; height: 34px; }
+/* tool log: a quiet framed block instead of a bare left rule */
+.tools { border: 1px solid var(--line); border-radius: 10px; background: var(--sunken); padding: 6px 12px; margin-left: 0; }
+/* right rail: each section is its own soft card */
+.rail { padding: 0 10px 16px; }
+.env-box { gap: 8px; }
+.env-sec, .env-sec:last-child { background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: 6px 6px 8px; }
+.env-sec h3 { margin: 4px 6px 4px; }
+.env-fold summary { padding: 6px; }
+#chat-settings { border-radius: 12px; padding: 10px 12px; gap: 10px; }
+#chat-settings .sched { margin-top: 0; }
+.team-adv, .fs-adv, .chat-adv, .sched-item { border-radius: 10px; }
+.ctx-bar { width: 44px; height: 6px; }
+/* settings: rounder account and theme cards */
+.acct-grid { gap: 12px; }
+.acct-grid .acct { border-radius: 14px; padding: 12px 14px; }
+.gauge-bar { height: 6px; border-radius: 4px; }
