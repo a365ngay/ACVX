@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ["Có gì mới?", "Xem các dòng code đã sửa theo từng lượt, so sánh song song và hoàn tác từng tệp.", "Chọn chế độ tiết kiệm token và theo dõi mức dùng ngay dưới ô chat. Màn hình Điện thoại ưu tiên chat đang chạy.", "Đã hiểu"],
-    en: ["What’s new?", "Review changes by turn, compare files side by side and undo individual files.", "Choose a token saving mode and track usage below the composer. Mobile pairing prioritizes running chats.", "Got it"],
-    zh: ["新功能", "按轮次查看代码更改，并排比较并单独撤销文件更改。", "在输入框下选择令牌节省模式并查看用量。手机配对优先显示运行中的聊天。", "知道了"],
-    ja: ["新機能", "ターン別に変更を確認し、左右で比較してファイル単位で元に戻せます。", "入力欄の下でトークン節約モードを選び、使用量を確認できます。スマホのペアリングでは実行中のチャットを優先します。", "閉じる"],
-    ko: ["새로운 기능", "턴별 코드 변경을 나란히 비교하고 파일별로 실행을 취소하세요.", "입력창 아래에서 토큰 절약 모드와 사용량을 확인하세요. 휴대폰 연결 시 진행 중인 채팅을 우선 표시합니다.", "확인"],
-    fr: ["Nouveautés", "Comparez les changements côte à côte par tour et annulez les modifications fichier par fichier.", "Choisissez un mode d’économie de tokens et suivez la consommation sous la zone de saisie. Le jumelage mobile privilégie les discussions actives.", "Compris"],
-    de: ["Was ist neu?", "Änderungen je Durchgang nebeneinander vergleichen und pro Datei rückgängig machen.", "Unter dem Eingabefeld den Sparmodus wählen und den Tokenverbrauch prüfen. Beim Koppeln haben laufende Chats Vorrang.", "Verstanden"],
-    es: ["Novedades", "Compara cambios por turno en paralelo y deshazlos por archivo.", "Elige el modo de ahorro y consulta el uso de tokens bajo el cuadro de texto. La vinculación móvil prioriza los chats activos.", "Entendido"],
-    pt: ["Novidades", "Compare as alterações de cada turno lado a lado e desfaça por arquivo.", "Escolha o modo de economia e acompanhe o uso de tokens abaixo da caixa de texto. O pareamento prioriza conversas em andamento.", "Entendi"],
-    th: ["มีอะไรใหม่", "เปรียบเทียบโค้ดที่เปลี่ยนในแต่ละรอบแบบเคียงข้างกันและย้อนกลับทีละไฟล์", "เลือกโหมดประหยัดโทเคนและดูการใช้งานใต้ช่องข้อความ การจับคู่โทรศัพท์จะแสดงแชทที่กำลังทำงานก่อน", "เข้าใจแล้ว"],
+    vi: ["Có gì mới?", "Lịch sử chung giờ gồm cả chat trong ứng dụng ZCode, tự cập nhật khi bạn chat ở đó.", "Thẻ tệp đã đổi trong chat đóng sẵn; bấm để mở khi cần xem.", "Đã hiểu"],
+    en: ["What’s new?", "Shared history now includes your ZCode app chats and updates as you chat there.", "Changed-file cards in a chat start closed; open one when you want to review it.", "Got it"],
+    zh: ["新功能", "共享历史现在包含 ZCode 应用中的聊天，并随你在其中聊天而自动更新。", "聊天中的已更改文件卡片默认收起，需要时再展开查看。", "知道了"],
+    ja: ["新機能", "共有履歴に ZCode アプリのチャットが加わり、ZCode での会話に合わせて自動更新されます。", "チャット内の変更ファイルカードは閉じた状態で表示されます。必要なときに開いて確認できます。", "閉じる"],
+    ko: ["새로운 기능", "공유 기록에 ZCode 앱 채팅이 포함되며, ZCode에서 대화하면 자동으로 업데이트됩니다.", "채팅의 변경 파일 카드는 접힌 상태로 표시됩니다. 필요할 때 펼쳐 확인하세요.", "확인"],
+    fr: ["Nouveautés", "L’historique partagé inclut désormais vos discussions de l’application ZCode et se met à jour pendant que vous y discutez.", "Les cartes de fichiers modifiés sont repliées par défaut ; ouvrez-les quand vous voulez les consulter.", "Compris"],
+    de: ["Was ist neu?", "Der gemeinsame Verlauf enthält jetzt Ihre Chats aus der ZCode-App und aktualisiert sich, während Sie dort chatten.", "Karten mit geänderten Dateien sind im Chat zunächst zugeklappt; öffnen Sie sie bei Bedarf.", "Verstanden"],
+    es: ["Novedades", "El historial compartido ahora incluye tus chats de la app ZCode y se actualiza mientras conversas allí.", "Las tarjetas de archivos modificados aparecen cerradas; ábrelas cuando quieras revisarlas.", "Entendido"],
+    pt: ["Novidades", "O histórico compartilhado agora inclui suas conversas do app ZCode e é atualizado enquanto você conversa nele.", "Os cartões de arquivos alterados começam fechados; abra quando quiser revisar.", "Entendi"],
+    th: ["มีอะไรใหม่", "ประวัติรวมตอนนี้รวมแชทจากแอป ZCode และอัปเดตอัตโนมัติเมื่อคุณแชทในนั้น", "การ์ดไฟล์ที่เปลี่ยนในแชทจะปิดไว้ก่อน เปิดเมื่อต้องการดู", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;

@@ -34,9 +34,14 @@ Bản desktop dùng Tauri 2 và tích hợp Node.js. Nếu chạy CLI từ mã n
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
-**Mã nguồn 1.4.10 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
+**Mã nguồn 1.4.11 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và chỉ cài khi ACVX rảnh. Nếu đang bận, hãy thử lại khi các lượt chạy đã xong. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
+
+## Điểm mới trong 1.4.11
+
+- **Lịch sử ZCode**: các chat trong ứng dụng ZCode của Z.ai được gom vào lịch sử chung, có bộ lọc riêng và tìm được không cần dấu. ACVX chỉ đọc dữ liệu ZCode, cập nhật ngay khi bạn chat trong ZCode, và chat mở từ một phiên ZCode tiếp tục nhận tin mới.
+- Thẻ **Đã đổi N tệp** trong chat đóng sẵn. Thẻ bạn mở vẫn giữ mở khi chat cập nhật.
 
 ## Điểm mới trong 1.4.10
 
@@ -50,7 +55,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
 - **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
 
-## Tính năng của ACVX 1.4.10
+## Tính năng của ACVX 1.4.11
 
 **Một cửa chat cho nhiều agent**
 
@@ -72,7 +77,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 
 - **Chat mới** mở hộp chọn dự án: bấm một dự án gần đây hoặc chọn thư mục bất kỳ.
 - Tab **Dự án** gom chat ACVX và phiên gốc Claude/Codex của mọi tài khoản theo thư mục; đặt tên và kéo thả để xếp nhóm.
-- **Một lịch sử chung** cho mọi tài khoản và nền tảng, cập nhật realtime, tìm toàn văn không cần dấu. Mở một phiên cũ thành chat rồi làm tiếp bằng tài khoản bất kỳ.
+- **Một lịch sử chung** cho mọi tài khoản và nền tảng (gồm cả chat trong ứng dụng ZCode), cập nhật realtime, tìm toàn văn không cần dấu. Mở một phiên cũ thành chat rồi làm tiếp bằng tài khoản bất kỳ.
 - Xuất/nhập sang máy khác: đổi đường dẫn dự án, gộp chứ không ghi đè.
 
 **Nhóm agent**
