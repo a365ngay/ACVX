@@ -10,7 +10,11 @@
 
 Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**Có gì mới trong 1.4.4**
+**Có gì mới trong 1.4.5**
+
+- Cập nhật bản desktop giờ hiện tiến trình ngay trong cửa sổ: phần trăm, dung lượng đã tải, thời gian còn lại, rồi bước kiểm tra chữ ký và cài đặt. Vẫn dùng chat được trong lúc tải.
+
+Từ 1.4.4:
 
 - Tin kèm tệp vào ngay giữa lượt như tin thường, không phải bấm **Dừng và gửi ngay** (kể cả khi agent đang chờ lệnh chạy nền). Chỉ tin gửi cho nhóm còn vào hàng chờ.
 - Bấm **Dừng** thì tin của bạn và phần agent đã làm vẫn còn trong lịch sử chat.

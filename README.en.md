@@ -10,7 +10,11 @@
 
 Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**What’s new in 1.4.4**
+**What’s new in 1.4.5**
+
+- Desktop updates show their progress in the window: percentage, downloaded size, time left, then the signature check and install. The chat stays usable while it downloads.
+
+From 1.4.4:
 
 - Messages with files go in mid-turn like any other message, no need for **Stop and send now** (even while the agent waits on background commands). Only team messages still queue.
 - **Stop** keeps your message and what the agent already did in the chat history.

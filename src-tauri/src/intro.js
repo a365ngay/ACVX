@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ["Có gì mới?", "Tin kèm tệp giờ vào ngay giữa lượt, không phải dừng agent; bấm Dừng thì phần đã làm vẫn còn trong lịch sử.", "Phản hồi nhanh hơn: Claude và Codex giữ phiên giữa các lượt; tệp đính kèm tới 100 MB.", "Đã hiểu"],
-    en: ["What’s new?", "Messages with files now go in mid-turn, no need to stop the agent; stopping keeps what was done in the history.", "Faster replies: Claude and Codex keep their session between turns; attachments up to 100 MB.", "Got it"],
-    zh: ["新功能", "带文件的消息现在可在回合进行中直接发送，无需停止代理；停止后已完成的内容仍保留在历史中。", "回复更快：Claude 和 Codex 在回合之间保持会话；附件最大 100 MB。", "知道了"],
-    ja: ["新機能", "ファイル付きメッセージもターンの途中でそのまま送れるようになり、エージェントを止める必要がありません。停止しても進んだ内容は履歴に残ります。", "応答が速くなりました：Claude と Codex はターン間でセッションを保持します。添付ファイルは最大 100 MB。", "閉じる"],
-    ko: ["새로운 기능", "파일이 첨부된 메시지도 이제 진행 중인 응답에 바로 들어가므로 에이전트를 멈출 필요가 없습니다. 중지해도 진행된 내용은 기록에 남습니다.", "더 빠른 응답: Claude와 Codex가 응답 사이에 세션을 유지합니다. 첨부 파일은 최대 100 MB.", "확인"],
-    fr: ["Nouveautés", "Les messages avec fichiers entrent désormais en cours de tour, sans arrêter l’agent ; un arrêt garde le travail déjà fait dans l’historique.", "Réponses plus rapides : Claude et Codex gardent leur session entre les tours ; pièces jointes jusqu’à 100 Mo.", "Compris"],
-    de: ["Was ist neu?", "Nachrichten mit Dateien gehen jetzt mitten im Durchlauf ein, ohne den Agenten zu stoppen; nach einem Stopp bleibt das bisher Erledigte im Verlauf.", "Schnellere Antworten: Claude und Codex behalten ihre Sitzung zwischen Durchläufen; Anhänge bis 100 MB.", "Verstanden"],
-    es: ["Novedades", "Los mensajes con archivos ahora entran a mitad del turno, sin detener al agente; al detener, lo ya hecho queda en el historial.", "Respuestas más rápidas: Claude y Codex mantienen la sesión entre turnos; adjuntos de hasta 100 MB.", "Entendido"],
-    pt: ["Novidades", "Mensagens com arquivos agora entram no meio da resposta, sem parar o agente; ao parar, o que já foi feito fica no histórico.", "Respostas mais rápidas: Claude e Codex mantêm a sessão entre as respostas; anexos de até 100 MB.", "Entendi"],
-    th: ["มีอะไรใหม่", "ข้อความที่แนบไฟล์ส่งเข้าไประหว่างรอบได้ทันที ไม่ต้องหยุดเอเจนต์ และเมื่อกดหยุด งานที่ทำไปแล้วยังอยู่ในประวัติ", "ตอบเร็วขึ้น: Claude และ Codex เก็บเซสชันไว้ระหว่างรอบ แนบไฟล์ได้ถึง 100 MB", "เข้าใจแล้ว"],
+    vi: ["Có gì mới?", "Khi cập nhật, cửa sổ hiện tiến trình tải: phần trăm, dung lượng, thời gian còn lại, rồi bước kiểm tra và cài đặt.", "Tin kèm tệp giờ vào ngay giữa lượt, không phải dừng agent; bấm Dừng thì phần đã làm vẫn còn trong lịch sử.", "Đã hiểu"],
+    en: ["What’s new?", "Updates now show their progress in the window: percentage, size and time left, then the verify and install steps.", "Messages with files now go in mid-turn, no need to stop the agent; stopping keeps what was done in the history.", "Got it"],
+    zh: ["新功能", "更新时窗口会显示下载进度：百分比、大小和剩余时间，然后是验证和安装步骤。", "带文件的消息现在可在回合进行中直接发送，无需停止代理；停止后已完成的内容仍保留在历史中。", "知道了"],
+    ja: ["新機能", "更新中はウィンドウに進行状況（割合、サイズ、残り時間）と、確認・インストールの段階が表示されます。", "ファイル付きメッセージもターンの途中でそのまま送れるようになり、エージェントを止める必要がありません。停止しても進んだ内容は履歴に残ります。", "閉じる"],
+    ko: ["새로운 기능", "업데이트 시 창에 진행률(퍼센트, 크기, 남은 시간)과 확인·설치 단계가 표시됩니다.", "파일이 첨부된 메시지도 이제 진행 중인 응답에 바로 들어가므로 에이전트를 멈출 필요가 없습니다. 중지해도 진행된 내용은 기록에 남습니다.", "확인"],
+    fr: ["Nouveautés", "Les mises à jour affichent leur progression dans la fenêtre : pourcentage, taille et temps restant, puis vérification et installation.", "Les messages avec fichiers entrent désormais en cours de tour, sans arrêter l’agent ; un arrêt garde le travail déjà fait dans l’historique.", "Compris"],
+    de: ["Was ist neu?", "Updates zeigen ihren Fortschritt jetzt im Fenster: Prozent, Größe und Restzeit, danach Prüfung und Installation.", "Nachrichten mit Dateien gehen jetzt mitten im Durchlauf ein, ohne den Agenten zu stoppen; nach einem Stopp bleibt das bisher Erledigte im Verlauf.", "Verstanden"],
+    es: ["Novedades", "Las actualizaciones muestran su progreso en la ventana: porcentaje, tamaño y tiempo restante, y luego la verificación e instalación.", "Los mensajes con archivos ahora entran a mitad del turno, sin detener al agente; al detener, lo ya hecho queda en el historial.", "Entendido"],
+    pt: ["Novidades", "As atualizações mostram o progresso na janela: porcentagem, tamanho e tempo restante, depois a verificação e a instalação.", "Mensagens com arquivos agora entram no meio da resposta, sem parar o agente; ao parar, o que já foi feito fica no histórico.", "Entendi"],
+    th: ["มีอะไรใหม่", "ระหว่างอัปเดต หน้าต่างจะแสดงความคืบหน้า: เปอร์เซ็นต์ ขนาด และเวลาที่เหลือ ตามด้วยขั้นตรวจสอบและติดตั้ง", "ข้อความที่แนบไฟล์ส่งเข้าไประหว่างรอบได้ทันที ไม่ต้องหยุดเอเจนต์ และเมื่อกดหยุด งานที่ทำไปแล้วยังอยู่ในประวัติ", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;

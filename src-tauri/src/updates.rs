@@ -7,7 +7,7 @@ use std::{
         Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -17,7 +17,28 @@ pub const TITLE: &str = concat!("ACVX ", env!("CARGO_PKG_VERSION"), " · Orbit")
 static CHECKING: AtomicBool = AtomicBool::new(false);
 
 pub fn intro_script() -> String {
-    include_str!("intro.js").replace("__ACVX_TITLE__", TITLE)
+    include_str!("intro.js").replace("__ACVX_TITLE__", TITLE) + include_str!("update-progress.js")
+}
+
+// Shows the update's progress in the main window (update-progress.js).
+fn progress(app: &AppHandle, state: serde_json::Value) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval(format!(
+            "window.__acvxUpdate && window.__acvxUpdate({state})"
+        ));
+    }
+}
+
+// The error shows on the progress card; a dialog only when there is no window to show it in.
+fn failed(app: &AppHandle, text: &str) {
+    if app.get_webview_window("main").is_some() {
+        progress(
+            app,
+            serde_json::json!({ "phase": "error", "message": text }),
+        );
+    } else {
+        message(app, text);
+    }
 }
 
 // Only the child started by this window accepts an idle shutdown request.
@@ -109,7 +130,7 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
         .take(600)
         .collect();
     let prompt = format!(
-        "ACVX {}\n\n{}\n\nSave your work before continuing. Download, verify and restart ACVX?",
+        "ACVX {}\n\n{}\n\nSave your work before continuing. Download, verify and restart ACVX?\nThe download progress shows in the ACVX window.",
         update.version, notes
     );
     if !app
@@ -122,11 +143,37 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
         return Ok(());
     }
     update.timeout = Some(Duration::from_secs(900));
+    // the progress shows in the main window: bring it up from the tray
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    let version = update.version.clone();
+    progress(
+        app,
+        serde_json::json!({ "phase": "download", "version": version, "done": 0, "total": 0 }),
+    );
+    let mut done: u64 = 0;
+    let mut shown = Instant::now();
     // Tauri validates the payload signature before returning bytes.
-    let bytes = match update.download(|_, _| {}, || {}).await {
+    let downloaded = update
+        .download(
+            |chunk, total| {
+                done += chunk as u64;
+                // a few updates a second are enough for the bar and the time left
+                if shown.elapsed() >= Duration::from_millis(250) || total == Some(done) {
+                    shown = Instant::now();
+                    progress(app, serde_json::json!({ "phase": "download", "version": version, "done": done, "total": total.unwrap_or(0) }));
+                }
+            },
+            || progress(app, serde_json::json!({ "phase": "verify", "version": version })),
+        )
+        .await;
+    let bytes = match downloaded {
         Ok(bytes) => bytes,
         Err(_) => {
-            message(
+            failed(
                 app,
                 "Download or signature verification failed. Nothing was installed.",
             );
@@ -134,12 +181,16 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
         }
     };
     if !app.state::<Backend>().prepare() {
-        message(
+        failed(
             app,
             "The ACVX service is busy or unavailable. Retry from the tray when idle.",
         );
         return Ok(());
     }
+    progress(
+        app,
+        serde_json::json!({ "phase": "install", "version": version }),
+    );
     if update.install(bytes).is_err() {
         message(
             app,
