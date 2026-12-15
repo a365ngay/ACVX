@@ -10,34 +10,6 @@
 
 Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**What’s new in 1.4.8**
-
-- The Windows installer now checks whether ACVX is still running in the background (service, chat turns, agent tools). If it is, it asks: close ACVX and continue, close it yourself and check again, or cancel. Running the installer by hand no longer stops halfway with *Error opening file for writing … node.exe*.
-
-From 1.4.7:
-
-- More reliable desktop updates: ACVX installs only when no chat turn, login or schedule is running, even when the window joined an ACVX that was already open. No more *Error opening file for writing … node.exe* from the installer; when busy, the progress card says so and nothing is installed.
-- Clicking **Check for updates…** again during an update brings up the window and shows the running step; the update prompt no longer hides behind the window.
-
-From 1.4.6:
-
-- **New chat** now opens a project picker: click a recent project, or **Browse…** to any folder (or type a path). The folder is added to **Projects** and the chat starts there; a wrong path is reported right in the dialog.
-
-From 1.4.5:
-
-- Desktop updates show their progress in the window: percentage, downloaded size, time left, then the signature check and install. The chat stays usable while it downloads.
-
-From 1.4.4:
-
-- Messages with files go in mid-turn like any other message, no need for **Stop and send now** (even while the agent waits on background commands). Only team messages still queue.
-- **Stop** keeps your message and what the agent already did in the chat history.
-- Faster replies: Claude, GLM, DeepSeek and Codex keep their session between turns (Codex through `codex app-server`). Attachments up to 100 MB.
-- From 1.4.1–1.4.3: a roomier layout, full-size chat images, external links in your browser, file drag-and-drop working again on desktop, and a real answer to a message sent right after stopping.
-
-Choose from 10 interface languages using the globe in the sidebar. The desktop app announces and installs new versions itself (signed updates).
-
-![Account routing and agent teams in English](docs/screenshots/routing-en.jpg)
-
 **ACVX** (formerly *acm*, AI Control Multi-agent) is one chat window for **Claude Code, Codex, Gemini, GLM and DeepSeek** that uses
 **many accounts**, keeps **one shared history**, and **switches account / platform automatically when a quota runs
 out** — carrying the full context along. Written from scratch (the mechanism was inspired by *happier*, no code or
@@ -66,24 +38,83 @@ dependency is shared).
                                        index.sqlite     (full-text index of all history)
 ```
 
+**Current version: 1.4.8** · The desktop app announces and installs new versions itself (signed updates).
+
+## Features in ACVX 1.4.8
+
+**One chat for many agents**
+
+- Chat with **Claude Code, Codex, Gemini, GLM, DeepSeek** and a custom Anthropic-compatible API in one window; switch agent, model and effort right in the chat.
+- **Many accounts** per platform, signed in through the web. Each account has a 5-hour/weekly quota card with reset times and pauses itself when used up.
+- **Automatic failover when a quota runs out or a login expires**: another account on the same platform, then the other platform, re-sending the message with its context. Pick *By priority*, *Least used* or *Resets soonest*, and assign accounts per project.
+- Sessions stay warm between turns (Claude, GLM, DeepSeek; Codex through `codex app-server`) for faster replies.
+
+**Chat**
+
+- Send more messages, including ones with files, while the agent is working. **Stop** keeps your message and what the agent already did.
+- Attach up to 10 files of 100 MB each (📎, paste an image, drag and drop). `@` inserts a project file, `/` picks a skill, click an image to see it full size.
+- A **Changed N files** card under each answer: per-file diffs and **Undo** for that turn (separate checkpoints, the project's `.git` is untouched).
+- To-do checklists, subagent steps, background tasks and **Allow/Deny** cards when the agent needs permission.
+- Turns run in the server: closing or reloading the window does not stop them, and a turn cut off by a crash or restart resumes when ACVX opens again.
+- Windows notifications when a turn finishes, fails or needs your approval.
+
+**Projects and history**
+
+- **New chat** opens a project picker: click a recent project or browse to any folder.
+- The **Projects** tab groups ACVX chats and the native Claude/Codex sessions of every account by folder; rename groups and drag to reorder.
+- **One shared history** across accounts and platforms, updated in real time, with accent-insensitive full-text search. Open an old session as a chat and continue with any account.
+- Export/import to another machine: remap project paths, merge instead of overwrite.
+
+**Agent teams**
+
+- One message runs as a team: **plan → work in parallel → review & test → fix**. Each role can use its own agent or account.
+- Built-in presets: Default, *Jira: BA → Dev → Test*, *Bug fix*, *UI*, *Website*, *Slides*, *Video*; save your own.
+- Modes *Always one agent*, *Decide per message* or *Always use a team*; start a message with `/team` or `/solo` to force it. Tasks can start as soon as the plan names them, each optionally in its own git worktree.
+
+**Automation and tools**
+
+- **Schedules**: send a message automatically every day, on chosen weekdays, or every N minutes.
+- **Skill & MCP library**: scans installed skills and MCP servers and makes them available to every account on both platforms.
+- **Browser control** (own profile, remote debugging or the extension) with an orange frame, the agent's cursor and an "acm" tab group.
+- **Windows desktop control** through MCP (screenshots, clicks, Vietnamese typing) with a visible overlay that pauses when you take the mouse back.
+- **Reports**: turns, agent time and API-equivalent cost by day, account and project.
+- Phone access with [ACVX Remote](remote/README.md) (experimental).
+
+**Interface and app**
+
+- 10 languages, 7 light/dark themes, accent colour, text size, density and reduced motion.
+- **Tauri 2** desktop app for Windows, macOS and Linux with a bundled Node.js runtime and a tray icon.
+- Signed self-updates with progress shown in the window, installed only when ACVX is idle. The Windows installer offers to close an ACVX still running in the background first.
+- The server listens on `127.0.0.1` only and every API call needs a per-run token, so other web pages cannot drive your agents.
+
 ## Screenshots
 
-<p align="center"><img src="docs/screenshots/main-graphite.png" width="900" alt="ACVX: chats grouped by project, Claude and Codex in one history"></p>
+<p align="center"><img src="docs/screenshots/en/main-graphite.png" width="900" alt="ACVX: chats grouped by project, Claude and Codex in one history"></p>
 
 <table>
 <tr>
-<td width="33%"><img src="docs/screenshots/main-paper.png" alt="Paper light theme"></td>
-<td width="33%"><img src="docs/screenshots/settings-accounts.png" alt="Quota per account"></td>
-<td width="33%"><img src="docs/screenshots/settings-appearance.png" alt="Appearance settings"></td>
+<td width="33%"><img src="docs/screenshots/en/new-chat.png" alt="Project picker for a new chat"></td>
+<td width="33%"><img src="docs/screenshots/en/settings-accounts.png" alt="Quota per account"></td>
+<td width="33%"><img src="docs/screenshots/en/settings-routing.png" alt="Routing and agent teams"></td>
+</tr>
+<tr>
+<td align="center"><b>New chat</b>: a recent project or any folder</td>
+<td align="center">Quota per account, paused automatically when used up</td>
+<td align="center">Account routing and agent team presets</td>
+</tr>
+<tr>
+<td width="33%"><img src="docs/screenshots/en/main-paper.png" alt="Paper light theme"></td>
+<td width="33%"><img src="docs/screenshots/en/settings-appearance.png" alt="Appearance settings"></td>
+<td width="33%"></td>
 </tr>
 <tr>
 <td align="center"><b>Paper</b> light theme</td>
-<td align="center">Quota per account, paused automatically when used up</td>
 <td align="center">Appearance: 7 themes, accent colour, text size</td>
+<td></td>
 </tr>
 </table>
 
-<sub>Captured on a demo machine with made-up data (projects, chats and accounts are samples). The UI is in Vietnamese.</sub>
+<sub>Captured from version 1.4.8 on a demo machine with made-up data (projects, chats and accounts are samples).</sub>
 
 ## Install
 

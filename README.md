@@ -10,34 +10,6 @@
 
 Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**Có gì mới trong 1.4.8**
-
-- Bộ cài Windows tự kiểm tra ACVX còn chạy nền không (dịch vụ, lượt chat, công cụ của agent). Nếu còn, nó hỏi: đóng ACVX rồi cài tiếp, để bạn tự đóng rồi kiểm tra lại, hoặc huỷ cài. Hết cảnh cài dở vì *Error opening file for writing … node.exe* khi tự chạy bộ cài.
-
-Từ 1.4.7:
-
-- Cập nhật bản desktop đáng tin hơn: ACVX chỉ cài khi không còn lượt chat, đăng nhập hay lịch hẹn nào đang chạy, kể cả khi cửa sổ đang dùng lại một ACVX mở từ trước. Hết lỗi bộ cài báo *Error opening file for writing … node.exe*; nếu đang bận, thẻ tiến trình báo rõ và không cài gì.
-- Bấm lại **Check for updates…** khi đang cập nhật sẽ mở cửa sổ và hiện bước đang chạy; hộp hỏi cập nhật không còn bị che sau cửa sổ.
-
-Từ 1.4.6:
-
-- **Chat mới** giờ mở hộp chọn dự án: bấm một dự án gần đây, hoặc bấm **Chọn…** để duyệt tới thư mục bất kỳ (hay gõ đường dẫn). Thư mục được thêm vào danh sách **Dự án** và chat bắt đầu ngay ở đó; đường dẫn sai được báo ngay trong hộp.
-
-Từ 1.4.5:
-
-- Cập nhật bản desktop giờ hiện tiến trình ngay trong cửa sổ: phần trăm, dung lượng đã tải, thời gian còn lại, rồi bước kiểm tra chữ ký và cài đặt. Vẫn dùng chat được trong lúc tải.
-
-Từ 1.4.4:
-
-- Tin kèm tệp vào ngay giữa lượt như tin thường, không phải bấm **Dừng và gửi ngay** (kể cả khi agent đang chờ lệnh chạy nền). Chỉ tin gửi cho nhóm còn vào hàng chờ.
-- Bấm **Dừng** thì tin của bạn và phần agent đã làm vẫn còn trong lịch sử chat.
-- Phản hồi nhanh hơn: Claude, GLM, DeepSeek và Codex giữ phiên giữa các lượt (Codex qua `codex app-server`). Tệp đính kèm tối đa 100 MB.
-- Từ 1.4.1–1.4.3: giao diện rộng hơn, bấm ảnh để xem lớn, liên kết ngoài mở bằng trình duyệt, kéo thả tệp lại chạy trên desktop, tin gửi ngay sau khi dừng luôn được trả lời.
-
-Đổi giữa 10 ngôn ngữ bằng biểu tượng quả địa cầu trên thanh bên. Bản desktop tự báo và cài bản mới (bản cập nhật có chữ ký).
-
-![Cài đặt điều phối bằng tiếng Anh](docs/screenshots/routing-en.jpg)
-
 **ACVX** (trước đây là acm, AI Control Multi-agent). Tên mới chỉ đổi phần nhìn thấy: logo, tên cửa sổ, icon khay hệ thống, shortcut **ACVX** và extension. Lệnh `acm` (thêm bí danh `acvx` sau `npm link`), thư mục `~/.acm` và biến `ACM_*` giữ nguyên để không mất dữ liệu.
 
 
@@ -62,24 +34,83 @@ Bản desktop dùng Tauri 2 và tích hợp Node.js. Nếu chạy CLI từ mã n
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
+**Phiên bản hiện tại: 1.4.8** · Bản desktop tự báo và cài bản mới (có chữ ký).
+
+## Tính năng của ACVX 1.4.8
+
+**Một cửa chat cho nhiều agent**
+
+- Chat với **Claude Code, Codex, Gemini, GLM, DeepSeek** và API tương thích Anthropic tuỳ chỉnh trong cùng một cửa sổ; đổi agent, model và mức effort ngay trong chat.
+- **Nhiều tài khoản** cho mỗi nền tảng, đăng nhập qua web. Mỗi tài khoản có thẻ quota 5 giờ/tuần, giờ reset, và tự tạm nghỉ khi hết quota.
+- **Tự chuyển khi hết quota hoặc mất đăng nhập**: sang tài khoản khác cùng nền tảng, rồi sang nền tảng kia, gửi lại tin nhắn và mang theo ngữ cảnh. Chọn chiến lược *Theo ưu tiên*, *Ít dùng nhất* hoặc *Sắp reset trước*, và gán tài khoản riêng cho từng dự án.
+- Giữ phiên giữa các lượt (Claude, GLM, DeepSeek; Codex qua `codex app-server`) để trả lời nhanh hơn.
+
+**Chat**
+
+- Gửi thêm tin, kể cả tin kèm tệp, ngay khi agent đang làm. **Dừng** vẫn giữ lại tin của bạn và phần agent đã làm.
+- Đính kèm tối đa 10 tệp, mỗi tệp 100 MB (nút 📎, dán ảnh, kéo thả). `@` chèn tệp của dự án, `/` chọn skill, bấm ảnh để xem lớn.
+- Thẻ **Đã đổi N tệp** dưới mỗi câu trả lời: xem diff từng tệp và **Hoàn tác** lượt đó (checkpoint riêng, không đụng `.git` của dự án).
+- Checklist việc cần làm, bước của subagent, tác vụ chạy ngầm và thẻ **Cho phép/Từ chối** khi agent cần quyền.
+- Lượt chạy ở server: đóng hay tải lại cửa sổ không dừng lượt; lượt bị ngắt (tắt máy, treo) tự chạy tiếp khi mở lại.
+- Thông báo Windows khi xong lượt, gặp lỗi hoặc cần bạn duyệt.
+
+**Dự án và lịch sử**
+
+- **Chat mới** mở hộp chọn dự án: bấm một dự án gần đây hoặc chọn thư mục bất kỳ.
+- Tab **Dự án** gom chat ACVX và phiên gốc Claude/Codex của mọi tài khoản theo thư mục; đặt tên và kéo thả để xếp nhóm.
+- **Một lịch sử chung** cho mọi tài khoản và nền tảng, cập nhật realtime, tìm toàn văn không cần dấu. Mở một phiên cũ thành chat rồi làm tiếp bằng tài khoản bất kỳ.
+- Xuất/nhập sang máy khác: đổi đường dẫn dự án, gộp chứ không ghi đè.
+
+**Nhóm agent**
+
+- Một tin nhắn chạy thành nhóm: **lập kế hoạch → làm song song → review & test → sửa**. Mỗi vai chọn được agent hoặc tài khoản riêng.
+- Mẫu có sẵn: Mặc định, *Jira: BA → Dev → Test*, *Sửa lỗi*, *Giao diện*, *Làm web*, *Làm slide*, *Làm video*; lưu được mẫu riêng.
+- Chế độ *Luôn 1 agent*, *Tự quyết theo từng tin* hoặc *Luôn chạy nhóm*; gõ `/team` hoặc `/solo` để ép từng tin. Task bắt đầu ngay khi kế hoạch vừa có, và có thể chạy mỗi task trong một git worktree riêng.
+
+**Tự động hoá và công cụ**
+
+- **Lịch hẹn**: tự gửi tin hằng ngày, theo thứ trong tuần hoặc mỗi N phút.
+- **Kho skill & MCP**: quét skill và MCP đã cài, dùng lại cho mọi tài khoản của cả hai nền tảng.
+- **Điều khiển trình duyệt** (profile riêng, Remote debugging hoặc extension) có viền cam, con trỏ của agent và nhóm tab "acm".
+- **Điều khiển desktop Windows** qua MCP (chụp màn hình, bấm, gõ tiếng Việt), có lớp phủ báo hiệu và tự dừng khi bạn giành lại chuột.
+- **Báo cáo** số lượt, thời gian agent làm và chi phí quy đổi theo ngày, tài khoản và dự án.
+- Điều khiển từ điện thoại với [ACVX Remote](remote/README.md) (thử nghiệm).
+
+**Giao diện và ứng dụng**
+
+- 10 ngôn ngữ, 7 chủ đề sáng/tối, màu nhấn, cỡ chữ, mật độ và giảm chuyển động.
+- App desktop **Tauri 2** cho Windows, macOS và Linux, mang sẵn Node.js, có icon khay hệ thống.
+- Tự cập nhật có chữ ký, hiện tiến trình ngay trong cửa sổ và chỉ cài khi ACVX rảnh. Bộ cài Windows tự đề nghị đóng ACVX đang chạy nền trước khi cài.
+- Server chỉ nghe `127.0.0.1` và mọi API cần token sinh ra mỗi lần chạy, nên trang web khác không điều khiển được agent.
+
 ## Ảnh giao diện
 
-<p align="center"><img src="docs/screenshots/main-graphite.png" width="900" alt="ACVX: chat theo dự án, Claude và Codex chung một lịch sử"></p>
+<p align="center"><img src="docs/screenshots/vi/main-graphite.png" width="900" alt="ACVX: chat theo dự án, Claude và Codex chung một lịch sử"></p>
 
 <table>
 <tr>
-<td width="33%"><img src="docs/screenshots/main-paper.png" alt="Chủ đề sáng Giấy"></td>
-<td width="33%"><img src="docs/screenshots/settings-accounts.png" alt="Quota từng tài khoản"></td>
-<td width="33%"><img src="docs/screenshots/settings-appearance.png" alt="Cài đặt giao diện"></td>
+<td width="33%"><img src="docs/screenshots/vi/new-chat.png" alt="Hộp chọn dự án khi tạo chat mới"></td>
+<td width="33%"><img src="docs/screenshots/vi/settings-accounts.png" alt="Quota từng tài khoản"></td>
+<td width="33%"><img src="docs/screenshots/vi/settings-routing.png" alt="Điều phối và nhóm agent"></td>
+</tr>
+<tr>
+<td align="center"><b>Chat mới</b>: chọn dự án gần đây hoặc thư mục bất kỳ</td>
+<td align="center">Quota từng tài khoản, tự tạm nghỉ khi hết</td>
+<td align="center">Điều phối tài khoản và mẫu nhóm agent</td>
+</tr>
+<tr>
+<td width="33%"><img src="docs/screenshots/vi/main-paper.png" alt="Chủ đề sáng Giấy"></td>
+<td width="33%"><img src="docs/screenshots/vi/settings-appearance.png" alt="Cài đặt giao diện"></td>
+<td width="33%"></td>
 </tr>
 <tr>
 <td align="center">Chủ đề sáng <b>Giấy</b></td>
-<td align="center">Quota từng tài khoản, tự tạm nghỉ khi hết</td>
 <td align="center">Giao diện: 7 chủ đề, màu nhấn, cỡ chữ</td>
+<td></td>
 </tr>
 </table>
 
-<sub>Ảnh chụp từ một máy demo với dữ liệu giả (dự án, chat và tài khoản đều là mẫu).</sub>
+<sub>Ảnh chụp bản 1.4.8 trên một máy demo với dữ liệu giả (dự án, chat và tài khoản đều là mẫu).</sub>
 
 ## Cài đặt
 
