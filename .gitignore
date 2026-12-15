@@ -14,3 +14,7 @@ outputs/*
 !outputs/brand-acvx/
 !outputs/theme/
 outputs/theme/shots/
+/src-tauri/target/
+/src-tauri/gen/
+/src-tauri/runtime/
+.acm-tmp/

@@ -4,13 +4,19 @@
 
 [Tiếng Việt](README.md) · **English**
 
+**ACVX 1.3.0** · [Install](#install) · [Desktop guide](desktop/README.md) · [Packaging](.github/workflows/desktop.yml)
+
+Switch chats quickly. ACVX honors the last selection and shows messages without waiting for project folders. Choose from 10 interface languages using the globe in the sidebar.
+
+![Account routing and agent teams in English](docs/screenshots/routing-en.jpg)
+
 **ACVX** (formerly *acm*, AI Control Multi-agent) is one chat window for **Claude Code, Codex, Gemini, GLM and DeepSeek** that uses
 **many accounts**, keeps **one shared history**, and **switches account / platform automatically when a quota runs
 out** — carrying the full context along. Written from scratch (the mechanism was inspired by *happier*, no code or
 dependency is shared).
 
-- Node.js ≥ 22.13, **no dependencies** (uses the built-in `node:sqlite`).
-- Windows-first desktop app (local server + an Edge app window, tray icon); the CLI also works in any terminal.
+- Running the CLI from source requires Node.js ≥ 22.13 (uses the built-in `node:sqlite`).
+- Tauri 2 desktop app with a bundled Node.js runtime. The CLI can also launch a separate browser window.
 - The rename only touched what you see (logo, window title, tray, shortcut, extension). The CLI command is still
   `acm` (alias `acvx`), data lives in `~/.acm` and environment variables keep the `ACM_` prefix, so existing data
   keeps working.
@@ -53,6 +59,22 @@ dependency is shared).
 
 ## Install
 
+### Desktop app (recommended)
+
+See the [desktop build guide](desktop/README.md) and [packaging workflow](.github/workflows/desktop.yml). Check [Releases](https://github.com/a365ngay/ACVX/releases) for available downloads.
+
+| OS | File | Notes |
+| --- | --- | --- |
+| Windows 10/11 x64 | `ACVX_<version>_x64-setup.exe` | Per-user install, no admin rights needed |
+| macOS | `.dmg` | Built by the **ACVX desktop installers** GitHub Actions workflow |
+| Linux | `.deb`, `.AppImage` | Built by the **ACVX desktop installers** GitHub Actions workflow |
+
+The app is built with **Tauri 2**: its own window on the system WebView, a tray icon and a bundled Node.js runtime, so the target machine doesn't need Node. If ACVX is already running on port 4317, the app reuses that service and leaves running turns alone. Installers are unsigned, so Windows SmartScreen may ask once. Build details: [desktop/README.md](desktop/README.md).
+
+The interface ships in **10 languages**: Tiếng Việt, English, 简体中文, 日本語, 한국어, Français, Deutsch, Español, Português, ไทย. It follows the system language by default. Switch with the globe in the sidebar or **Settings → Appearance**. Chat content, project names and account names are never translated.
+
+### From source (CLI)
+
 ```powershell
 git clone https://github.com/a365ngay/ACVX.git
 cd ACVX
@@ -83,7 +105,7 @@ GLM, DeepSeek and custom services use Claude Code to run tools. Switching agents
 
 ACVX stores each key in the account’s local `acvx-key.json`. Protect that directory and re-enter keys after moving machines. Prefer the UI to keep keys out of shell history. The CLI supports `acm profile add <name> --provider gemini|glm|deepseek|custom` and `acm profile key <name> <key>`. For custom services, include `--base-url` and `--model`.
 
-## Windows app
+## Windows browser window launched from the CLI
 
 ```powershell
 node bin/acm.mjs install-app     # creates an "ACVX" shortcut in the Start Menu + on the Desktop (once)

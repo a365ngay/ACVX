@@ -1,7 +1,10 @@
+import { tr, tf, localizeTemplate } from './i18n.js';
 import { agree, endpoint, identity, importKey, inviteRoom, nonce, open, seal } from './wire.js';
 import { actions } from './actions.js';
 import { createView } from './view.js';
 import { controls } from './controls.js';
+
+localizeTemplate(document);
 
 const $ = id => document.getElementById(id);
 const origin = location.origin;
@@ -34,7 +37,7 @@ function status(text, live = false) {
   for (const id of ['send', 'stop', 'allow', 'deny', 'push', 'chats', 'agent', 'flush', 'unqueue', 'newchat']) $(id).disabled = !live;
 }
 $('forget').onclick = async () => {
-  if (!confirm('Xoá kết nối trên điện thoại này? Bạn cũng có thể thu hồi quyền trên PC.')) return;
+  if (!confirm(tr('Xoá kết nối trên điện thoại này? Bạn cũng có thể thu hồi quyền trên PC.'))) return;
   try {
     const registration = await navigator.serviceWorker?.getRegistration();
     const sub = await registration?.pushManager?.getSubscription();
@@ -46,7 +49,7 @@ $('forget').onclick = async () => {
 $('join').onsubmit = e => {
   e.preventDefault();
   const url = new URL($('link').value);
-  if (url.origin !== origin || !/^#pair=[\w-]{87}$/.test(url.hash)) return notice('Liên kết không thuộc Relay này.');
+  if (url.origin !== origin || !/^#pair=[\w-]{87}$/.test(url.hash)) return notice(tr('Liên kết không thuộc Relay này.'));
   location.replace('/' + url.hash);
   location.reload();
 };
@@ -69,14 +72,14 @@ function lockSwitch(locked) {
   for (const id of ['pick', 'send', 'stop', 'allow', 'deny', 'chats', 'agent', 'flush', 'unqueue', 'newchat']) $(id).disabled = locked;
 }
 $('newchat').onclick = () => {
-  if (features.hasDraft()) return notice('Gửi hoặc xoá bản nháp trước khi mở chat mới.');
-  if ($('chats').options.length >= 20) return notice('Điện thoại đã có 20 chat. Thu hồi và ghép lại trên PC để thay danh sách.');
+  if (features.hasDraft()) return notice(tr('Gửi hoặc xoá bản nháp trước khi mở chat mới.'));
+  if ($('chats').options.length >= 20) return notice(tr('Điện thoại đã có 20 chat. Thu hồi và ghép lại trên PC để thay danh sách.'));
   if (request('newchat')) lockSwitch(true);
 };
 $('chats').onchange = () => {
   const target = $('chats').value;
   $('chats').value = scope;
-  if (features.hasDraft()) return notice('Gửi hoặc xoá bản nháp trước khi đổi chat.');
+  if (features.hasDraft()) return notice(tr('Gửi hoặc xoá bản nháp trước khi đổi chat.'));
   if (request('read', { scope: target, version: null })) lockSwitch(true);
 };
 function render(data) {
@@ -86,7 +89,7 @@ function render(data) {
     $('chats').replaceChildren(...data.scopes.map(s => {
       const option = document.createElement('option');
       option.value = s.chat;
-      option.textContent = (s.waiting ? 'Cần duyệt · ' : s.running ? 'Đang chạy · ' : '') + s.title;
+      option.textContent = (s.waiting ? tr('Cần duyệt · ') : s.running ? tr('Đang chạy · ') : '') + s.title;
       return option;
     }));
     optionsStamp = stamp;
@@ -106,9 +109,9 @@ function render(data) {
   $('newchat').hidden = !data.control;
   $('stop').hidden = !turn;
   panel.render(data);
-  const live = data.live?.background?.length ? 'Chờ ' + data.live.background.length + ' tác vụ chạy ngầm' : data.live?.status;
-  $('activity').textContent = [data.agent, turn ? live || 'Đang chạy' : 'Sẵn sàng', data.control ? '' : data.canApprove ? 'Xem và duyệt' : 'Chỉ xem',
-    data.queued ? data.queued + ' tin chờ' : ''].filter(Boolean).join(' · ');
+  const live = data.live?.background?.length ? tr('Chờ ') + data.live.background.length + tr(' tác vụ chạy ngầm') : data.live?.status;
+  $('activity').textContent = [data.agent, turn ? live || tr('Đang chạy') : tr('Sẵn sàng'), data.control ? '' : data.canApprove ? tr('Xem và duyệt') : tr('Chỉ xem'),
+    data.queued ? data.queued + tr(' tin chờ') : ''].filter(Boolean).join(' · ');
   const thread = $('thread');
   const bottom = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 90;
   const { nodes, next } = view.render(data.messages, { scope, canAnswer: Boolean(data.control && !turn), control: Boolean(data.control), running: Boolean(turn) });
@@ -117,14 +120,14 @@ function render(data) {
   $('suggest').textContent = next ? '↳ ' + next : '';
   if (data.partial || !nodes.length) {
     const info = document.createElement('small');
-    info.textContent = data.partial ? 'Đang hiển thị phần gần nhất của chat.' : 'Chat này chưa có tin nhắn.';
+    info.textContent = data.partial ? tr('Đang hiển thị phần gần nhất của chat.') : tr('Chat này chưa có tin nhắn.');
     nodes.unshift(info);
   }
   thread.replaceChildren(...nodes);
   if (bottom || switching) thread.scrollTop = thread.scrollHeight;
 }
 function request(op, fields = {}) {
-  if (!challenge || current?.readyState !== 1 || action || pending?.manual) return notice('Đợi kết nối sẵn sàng rồi thử lại.');
+  if (!challenge || current?.readyState !== 1 || action || pending?.manual) return notice(tr('Đợi kết nối sẵn sàng rồi thử lại.'));
   notice();
   action = { op, scope, ...fields };
   tick();
@@ -159,7 +162,7 @@ function listen() {
   ws.onerror = () => ws.close();
   ws.onclose = () => {
     if (current !== ws) return;
-    if (pending?.manual || action) notice('Mất kết nối. Kiểm tra lịch sử trước khi gửi lại.');
+    if (pending?.manual || action) notice(tr('Mất kết nối. Kiểm tra lịch sử trước khi gửi lại.'));
     view.lost();
     features.lost();
     pending = action = challenge = null;
@@ -178,10 +181,10 @@ function listen() {
       $('thread').hidden = $('controls').hidden = $('newchat').hidden = true;
       $('pair').hidden = false;
       $('code').textContent = '';
-      $('heading').textContent = 'Đang tìm PC';
-      $('guide').textContent = 'Kiểm tra kết nối và quyền truy cập trên PC. Nếu đã thu hồi quyền, chọn Ngắt để ghép nối lại.';
+      $('heading').textContent = tr('Đang tìm PC');
+      $('guide').textContent = tr('Kiểm tra kết nối và quyền truy cập trên PC. Nếu đã thu hồi quyền, chọn Ngắt để ghép nối lại.');
     }
-    status(approved ? 'Đang kết nối lại…' : 'Đang chờ duyệt…');
+    status(approved ? tr('Đang kết nối lại…') : tr('Đang chờ duyệt…'));
     reconnect = setTimeout(listen, 2000);
   };
   ws.onmessage = async e => {
@@ -209,16 +212,16 @@ function listen() {
       approved = true;
       clearInterval(pairTimer);
       candidate?.close();
-      device(link).catch(() => notice('Không thể lưu ghép nối trên máy này.'));
+      device(link).catch(() => notice(tr('Không thể lưu ghép nối trên máy này.')));
     }
     if (ack.op === 'send' && !data.error) features.sent(ack);
     if (ack.op === 'diff') view.diffed(ack, data);
     if (ack.op === 'undo' && data.undo) {
       const kept = data.undo.conflicts.length;
-      notice(`Đã hoàn tác ${data.undo.files} tệp` + (kept ? `, giữ nguyên ${kept} tệp đã bị sửa tiếp: ${data.undo.conflicts.slice(0, 3).join(', ')}` : '.'));
+      notice(tf`Đã hoàn tác ${data.undo.files} tệp` + (kept ? tf`, giữ nguyên ${kept} tệp đã bị sửa tiếp: ${data.undo.conflicts.slice(0, 3).join(', ')}` : '.'));
     }
-    if (ack.op === 'push' && !data.error) notice(data.subscribed ? 'Đã bật thông báo.' : 'Đã tắt thông báo.');
-    status('Đã kết nối', true);
+    if (ack.op === 'push' && !data.error) notice(data.subscribed ? tr('Đã bật thông báo.') : tr('Đã tắt thông báo.'));
+    status(tr('Đã kết nối'), true);
     if (action?.op === 'read') lockSwitch(true);
     render(data);
     nextRead = Date.now() + (turn ? 850 : 2400);
@@ -227,16 +230,16 @@ function listen() {
 }
 async function start() {
   const saved = await device();
-  if (invitation && (!saved || confirm('Thay kết nối hiện tại bằng một kết nối mới?'))) {
+  if (invitation && (!saved || confirm(tr('Thay kết nối hiện tại bằng một kết nối mới?')))) {
     const pair = await identity();
     const shared = await agree(pair.privateKey, invitation);
     link = { key: await importKey(shared.secret), room: shared.room };
     const url = endpoint(origin, await inviteRoom(invitation), 'phone');
-    $('heading').textContent = 'Xác nhận trên PC';
-    $('guide').textContent = 'So sánh mã này với mã trong ACVX trên PC. Chỉ cho phép nếu cả hai trùng nhau.';
+    $('heading').textContent = tr('Xác nhận trên PC');
+    $('guide').textContent = tr('So sánh mã này với mã trong ACVX trên PC. Chỉ cho phép nếu cả hai trùng nhau.');
     $('tip').hidden = $('join').hidden = true;
     $('code').textContent = shared.code;
-    status('Đang chờ duyệt…');
+    status(tr('Đang chờ duyệt…'));
     const offer = () => {
       if (!candidate || candidate.readyState === 3) candidate = new WebSocket(url);
       if (candidate.readyState === 1) candidate.send(pair.pub);
@@ -252,16 +255,16 @@ async function start() {
       current = null;
       ws?.close();
       $('code').textContent = '';
-      status('Hết hạn');
-      notice('Chưa ghép nối được. Hãy tạo mã QR mới trên PC.');
+      status(tr('Hết hạn'));
+      notice(tr('Chưa ghép nối được. Hãy tạo mã QR mới trên PC.'));
     }, 125000);
   } else if (saved) {
     link = saved;
     approved = true;
-    $('heading').textContent = 'Đang tìm PC';
-    $('guide').textContent = 'Giữ ACVX chạy trên PC. Nếu đã thu hồi quyền, chọn Ngắt rồi ghép nối lại.';
+    $('heading').textContent = tr('Đang tìm PC');
+    $('guide').textContent = tr('Giữ ACVX chạy trên PC. Nếu đã thu hồi quyền, chọn Ngắt rồi ghép nối lại.');
     $('tip').hidden = $('join').hidden = true;
-  } else return status('Chưa kết nối');
+  } else return status(tr('Chưa kết nối'));
   $('forget').hidden = false;
   listen();
   setInterval(tick, 300);
@@ -269,4 +272,4 @@ async function start() {
     if (!document.hidden) { nextRead = 0; challenge = null; tick(); }
   });
 }
-start().catch(() => notice('Không thể kết nối. Kiểm tra liên kết HTTPS và quyền lưu dữ liệu của trình duyệt.'));
+start().catch(() => notice(tr('Không thể kết nối. Kiểm tra liên kết HTTPS và quyền lưu dữ liệu của trình duyệt.')));

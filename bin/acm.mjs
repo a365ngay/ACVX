@@ -571,7 +571,7 @@ async function main(argv) {
     case 'mcp':
       return cmdMcp(pos, flags);
     case 'app': {
-      const r = await runApp({ port: flags.port ? Number(flags.port) : undefined });
+      const r = await runApp({ port: flags.port ? Number(flags.port) : undefined, window: !flags['no-window'] });
       if (r.reused) { log(`acm app đang chạy sẵn, đã mở cửa sổ: ${r.url}`); return 0; }
       return new Promise(() => {});
     }

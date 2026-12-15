@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 /*
  * Line icons in the style of the Claude app (24px grid, 1.75 stroke, round caps), drawn with
  * DOM APIs so the page's CSP needs no inline markup. Paths after the Lucide set (ISC licence).
@@ -87,13 +88,13 @@ export function toolIcon(name = '') {
     return { icon: 'plug', label: parts.join(' · ') };
   }
   const map = {
-    bash: ['terminal', 'Bash'], powershell: ['terminal', 'PowerShell'], shell: ['terminal', 'Shell'], exec: ['terminal', 'Lệnh'],
+    bash: ['terminal', 'Bash'], powershell: ['terminal', 'PowerShell'], shell: ['terminal', 'Shell'], exec: ['terminal', tr('Lệnh')],
     read: ['file', 'Read'], notebookread: ['file', 'Read'],
     edit: ['pencil', 'Edit'], multiedit: ['pencil', 'Edit'], notebookedit: ['pencil', 'Edit'], apply_patch: ['pencil', 'Edit'],
     write: ['filePlus', 'Write'],
     grep: ['search', 'Grep'], glob: ['folder', 'Glob'], ls: ['folder', 'LS'],
     webfetch: ['globe', 'Fetch'], websearch: ['globe', 'Web search'],
-    todowrite: ['listChecks', 'Việc cần làm'], update_plan: ['listChecks', 'Kế hoạch'],
+    todowrite: ['listChecks', tr('Việc cần làm')], update_plan: ['listChecks', tr('Kế hoạch')],
     task: ['bot', 'Agent'], agent: ['bot', 'Agent'],
     skill: ['sparkle', 'Skill'],
   };

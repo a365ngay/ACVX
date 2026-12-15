@@ -43,6 +43,8 @@ import { fixClaudeCosts } from '../cost-fix.mjs';
 import { startMemoryTrim } from '../memtrim.mjs';
 import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
 import { localPackageBin } from '../npx-local.mjs';
+import { BRAND } from '../brand.mjs';
+import { makePng } from '../icon.mjs';
 
 /*
  * Local web UI for acm. Same core as the terminal chat; this file only maps HTTP to it.
@@ -54,6 +56,14 @@ import { localPackageBin } from '../npx-local.mjs';
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), 'public');
 const ACM_BIN = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'acm.mjs');
+// Installable app: the title bar folds into the ACVX header (window-controls-overlay) once installed.
+// id/start_url fixed to '/' so the installed app id stays stable (see appIdFor in app.mjs).
+const APP_MANIFEST = {
+  id: '/', start_url: '/', scope: '/', name: BRAND.name, short_name: BRAND.name, description: BRAND.taglineVi,
+  display: 'standalone', display_override: ['window-controls-overlay'],
+  background_color: BRAND.tile, theme_color: BRAND.tile,
+  icons: [192, 512].map((n) => ({ src: `/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any' })),
+};
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const MAX_BODY = 2 * 1024 * 1024;
 // Remote phones: inline pictures and videos only, sent in chunks that fit the Relay's 2 MB frame
@@ -1800,6 +1810,17 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) throw new HttpError(403, 'Host không được phép');
       const url = new URL(req.url, 'http://127.0.0.1');
       if (url.pathname === '/healthz') return sendJson(res, 200, { app: 'acm' });
+      if (url.pathname === '/manifest.webmanifest') {
+        res.writeHead(200, { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(APP_MANIFEST));
+        return;
+      }
+      const icon = /^\/icon-(192|512)\.png$/.exec(url.pathname);
+      if (icon) {
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=86400', 'x-content-type-options': 'nosniff' });
+        res.end(makePng(Number(icon[1])));
+        return;
+      }
       if (url.pathname === '/ext-probe' && req.method === 'GET') {
         // the marked tab acm opens to learn which extension lives in a browser profile (closed by acm)
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });

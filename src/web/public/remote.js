@@ -1,20 +1,21 @@
+import { tr, locale } from './i18n.js';
 export function remoteSettings(body, { h, api, guard, chat }) {
   const origin = h('input', { type: 'url', required: true, placeholder: 'https://remote.example.com',
-    'aria-label': 'Địa chỉ Relay', value: localStorage.getItem('acvx.remote.origin') || '' });
+    'aria-label': tr('Địa chỉ Relay'), value: localStorage.getItem('acvx.remote.origin') || '' });
   const control = h('input', { type: 'checkbox' });
   const approval = h('input', { type: 'checkbox' });
   const selected = new Set();
   const list = h('div', { class: 'remote-chats' });
   const summary = h('strong');
   let rows = [], expanded = false;
-  const search = h('input', { type: 'search', placeholder: 'Tìm trong tất cả chat hoặc dự án', oninput: renderChats });
+  const search = h('input', { type: 'search', placeholder: tr('Tìm trong tất cả chat hoặc dự án'), oninput: renderChats });
   const expand = h('button', { type: 'button', class: 'btn small', onclick: () => {
     expanded = !expanded;
     renderChats();
   } });
   const more = h('section', {}, summary, search, list, expand);
   function count() {
-    summary.textContent = '10 chat gần nhất · Đã chọn ' + selected.size + '/20';
+    summary.textContent = tr('10 chat gần nhất · Đã chọn ') + selected.size + '/20';
     button.disabled = busy || !selected.size;
   }
   function renderChats() {
@@ -22,19 +23,19 @@ export function remoteSettings(body, { h, api, guard, chat }) {
     const visible = q ? rows.filter(r => [r.title, r.cwd, r.id].join(' ').toLowerCase().includes(q))
       : expanded ? rows : rows.filter((r, i) => i < 10 || selected.has(r.id));
     expand.hidden = !!q || rows.length <= 10;
-    expand.textContent = expanded ? 'Thu gọn' : 'Xem tất cả (' + rows.length + ')';
+    expand.textContent = expanded ? tr('Thu gọn') : tr('Xem tất cả (') + rows.length + ')';
     list.replaceChildren();
     for (const row of visible) {
       const check = h('input', { type: 'checkbox', onchange: () => {
-        if (check.checked && selected.size >= 20) { check.checked = false; return alert('Tối đa 20 chat trên mỗi thiết bị.'); }
+        if (check.checked && selected.size >= 20) { check.checked = false; return alert(tr('Tối đa 20 chat trên mỗi thiết bị.')); }
         if (check.checked) selected.add(row.id);
         else selected.delete(row.id);
         count();
       } });
       check.checked = selected.has(row.id);
-      list.append(h('label', {}, check, h('span', {}, (row.title || row.id) + (row.id === chat?.id ? ' · Đang mở' : ''), h('small', { class: 'hint' }, row.cwd))));
+      list.append(h('label', {}, check, h('span', {}, (row.title || row.id) + (row.id === chat?.id ? tr(' · Đang mở') : ''), h('small', { class: 'hint' }, row.cwd))));
     }
-    if (!visible.length) list.append('Không có chat phù hợp.');
+    if (!visible.length) list.append(tr('Không có chat phù hợp.'));
     count();
   }
   function confirmSelection(message) {
@@ -44,32 +45,32 @@ export function remoteSettings(body, { h, api, guard, chat }) {
   let localOrigin, edited = false;
   const useLocal = () => !!localOrigin && origin.value.trim() === localOrigin && !token.value;
   function updateHint() {
-    token.placeholder = useLocal() ? 'Tự dùng khoá trên máy này' : 'ACVX_RELAY_TOKEN';
+    token.placeholder = useLocal() ? tr('Tự dùng khoá trên máy này') : 'ACVX_RELAY_TOKEN';
   }
   for (const field of [origin, token]) field.addEventListener('input', () => {
     edited = true;
     updateHint();
   });
-  const button = h('button', { class: 'btn primary', type: 'submit', disabled: true }, 'Tạo mã QR');
+  const button = h('button', { class: 'btn primary', type: 'submit', disabled: true }, tr('Tạo mã QR'));
   const pair = h('section', { class: 'remote-pair' });
   const devices = h('section', { class: 'remote-list' });
   const form = h('form', { class: 'remote-form', onsubmit: event => {
     event.preventDefault();
-    if (!selected.size || !confirmSelection("Chia sẻ các chat sau với điện thoại?")) return;
-    if ((control.checked || approval.checked) && !confirm('Quyền đã chọn áp dụng cho tất cả chat được chia sẻ. Điện thoại có thể cho phép agent chạy lệnh và sửa tệp. Chỉ cấp cho thiết bị bạn tin cậy.')) return;
+    if (!selected.size || !confirmSelection(tr("Chia sẻ các chat sau với điện thoại?"))) return;
+    if ((control.checked || approval.checked) && !confirm(tr('Quyền đã chọn áp dụng cho tất cả chat được chia sẻ. Điện thoại có thể cho phép agent chạy lệnh và sửa tệp. Chỉ cấp cho thiết bị bạn tin cậy.'))) return;
     localStorage.setItem('acvx.remote.origin', origin.value.trim());
     command('pair', { origin: origin.value, token: token.value, useLocal: useLocal(), chat: selected.has(chat?.id) ? chat.id : selected.values().next().value, chats: [...selected], control: control.checked, approval: approval.checked });
   } },
-  h('h3', {}, 'Ghép nối điện thoại'),
+  h('h3', {}, tr('Ghép nối điện thoại')),
   more,
-  h('label', {}, 'Địa chỉ Relay của bạn', origin),
-  h('label', {}, 'Khoá Relay', token),
-  h('p', { class: 'hint' }, 'Chỉ dùng máy chủ do bạn tin cậy vận hành. Trang web từ máy chủ này sẽ đọc được chat trên điện thoại.'),
-  h('label', { class: 'remote-control' }, control, 'Cho phép gửi tin, ảnh và dừng lượt'),
-  h('label', { class: 'remote-control' }, approval, 'Cho phép xem và duyệt từng yêu cầu công cụ'),
+  h('label', {}, tr('Địa chỉ Relay của bạn'), origin),
+  h('label', {}, tr('Khoá Relay'), token),
+  h('p', { class: 'hint' }, tr('Chỉ dùng máy chủ do bạn tin cậy vận hành. Trang web từ máy chủ này sẽ đọc được chat trên điện thoại.')),
+  h('label', { class: 'remote-control' }, control, tr('Cho phép gửi tin, ảnh và dừng lượt')),
+  h('label', { class: 'remote-control' }, approval, tr('Cho phép xem và duyệt từng yêu cầu công cụ')),
   h('div', {}, button));
   body.append(form, pair, devices, h('p', { class: 'hint' },
-    'Khi còn thiết bị được ghép nối, ACVX chạy nền trên PC. Thu hồi tất cả thiết bị để tắt truy cập từ xa.'));
+    tr('Khi còn thiết bị được ghép nối, ACVX chạy nền trên PC. Thu hồi tất cả thiết bị để tắt truy cập từ xa.')));
   let timer, last = '', busy = false;
   guard(async () => {
     rows = await api('chats');
@@ -91,34 +92,34 @@ export function remoteSettings(body, { h, api, guard, chat }) {
       if (invite) {
         const info = h('div', { class: 'remote-form' },
           h('h3', {}, invite.titles.join(' · ')), h('span', {}, rights(invite)),
-          h('p', { class: 'hint' }, invite.connected ? 'Dùng camera điện thoại quét mã QR. Chỉ duyệt khi mã trên hai màn hình trùng nhau.' : 'Đang kết nối Relay…'),
+          h('p', { class: 'hint' }, invite.connected ? tr('Dùng camera điện thoại quét mã QR. Chỉ duyệt khi mã trên hai màn hình trùng nhau.') : tr('Đang kết nối Relay…')),
           h('span', { class: 'hint', 'data-countdown': true }));
         if (invite.code) info.append(h('strong', { class: 'remote-code' }, invite.code),
-          h('button', { class: 'btn primary', onclick: () => command('approve', { id: invite.id, code: invite.code }) }, 'Mã khớp, cho phép'));
+          h('button', { class: 'btn primary', onclick: () => command('approve', { id: invite.id, code: invite.code }) }, tr('Mã khớp, cho phép')));
         else info.append(h('button', { class: 'btn', onclick: () => guard(async () => {
           await navigator.clipboard.writeText(invite.url);
-        }) }, 'Sao chép liên kết ghép nối'));
-        info.append(h('button', { class: 'btn ghost', onclick: () => command('cancel') }, 'Huỷ ghép nối'));
-        pair.append(h('img', { src: invite.qr, alt: 'Mã ghép nối ACVX', width: 220, height: 220 }), info);
+        }) }, tr('Sao chép liên kết ghép nối')));
+        info.append(h('button', { class: 'btn ghost', onclick: () => command('cancel') }, tr('Huỷ ghép nối')));
+        pair.append(h('img', { src: invite.qr, alt: tr('Mã ghép nối ACVX'), width: 220, height: 220 }), info);
       }
-      devices.replaceChildren(h('h3', {}, 'Thiết bị đã ghép nối'));
-      if (!rows.length) devices.append(h('p', { class: 'hint' }, 'Chưa có điện thoại nào được cấp quyền.'));
+      devices.replaceChildren(h('h3', {}, tr('Thiết bị đã ghép nối')));
+      if (!rows.length) devices.append(h('p', { class: 'hint' }, tr('Chưa có điện thoại nào được cấp quyền.')));
       for (const d of rows) devices.append(h('div', { class: 'remote-device' },
         h('div', {}, h('strong', {}, d.titles.join(' · ')),
-          h('p', { class: 'hint' }, (d.online ? 'Đang kết nối' : 'Ngoại tuyến') + ' · ' + rights(d) + (d.subscribed ? ' · Đã bật thông báo' : '') +
-            ' · ' + new Date(d.at).toLocaleString('vi-VN') + ' · ' + d.origin)),
+          h('p', { class: 'hint' }, (d.online ? tr('Đang kết nối') : tr('Ngoại tuyến')) + ' · ' + rights(d) + (d.subscribed ? tr(' · Đã bật thông báo') : '') +
+            ' · ' + new Date(d.at).toLocaleString(locale()) + ' · ' + d.origin)),
         h('button', { type: 'button', class: 'btn small', onclick: () => {
-          if (!selected.size) return alert('Chọn chat ở trên trước.');
-          if (confirmSelection('Thêm các chat sau vào thiết bị này với quyền ' + rights(d) + '?')) command('extend', { id: d.id, chats: [...selected] });
-        } }, 'Thêm chat đã chọn'),
+          if (!selected.size) return alert(tr('Chọn chat ở trên trước.'));
+          if (confirmSelection(tr('Thêm các chat sau vào thiết bị này với quyền ') + rights(d) + '?')) command('extend', { id: d.id, chats: [...selected] });
+        } }, tr('Thêm chat đã chọn')),
         h('button', { class: 'btn small', onclick: () => {
-          if (confirm('Thu hồi tất cả chat đã cấp cho kết nối này?')) command('revoke', { id: d.id });
-        } }, 'Thu hồi')));
+          if (confirm(tr('Thu hồi tất cả chat đã cấp cho kết nối này?'))) command('revoke', { id: d.id });
+        } }, tr('Thu hồi'))));
     }
-    if (invite) pair.querySelector('[data-countdown]').textContent = 'Mã hết hạn sau ' + Math.max(0, Math.ceil((invite.until - Date.now()) / 1000)) + ' giây';
+    if (invite) pair.querySelector('[data-countdown]').textContent = tr('Mã hết hạn sau ') + Math.max(0, Math.ceil((invite.until - Date.now()) / 1000)) + tr(' giây');
   }
   function rights(item) {
-    return [item.control && 'Điều khiển', item.approval && 'Duyệt công cụ'].filter(Boolean).join(' · ') || 'Chỉ xem';
+    return [item.control && tr('Điều khiển'), item.approval && tr('Duyệt công cụ')].filter(Boolean).join(' · ') || tr('Chỉ xem');
   }
   let generation = 0;
   async function command(action, data = {}) {

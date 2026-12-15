@@ -7,6 +7,9 @@ import { markdown } from './markdown.js';
 import { initLayout } from './layout.js';
 import { initViewer } from './viewer.js';
 import { initBrowserPane } from './browserpane.js';
+import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
+
+const applyLanguage = localizeTemplate(document);
 
 function replyMarkdown(text) {
   const projectFileBase = S.chat?.attachBase?.replace(/^\/fa\//, '/f/');
@@ -55,9 +58,9 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
-async function api(path, { method = 'GET', body } = {}) {
+async function api(path, { method = 'GET', body, signal } = {}) {
   const res = await fetch(`/api/${path}`, {
-    method,
+    method, signal,
     headers: { 'x-acm-token': TOKEN, ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -114,18 +117,18 @@ function fmtTime(v) {
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return '';
   const now = new Date();
-  const hm = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
   if (d.toDateString() === now.toDateString()) return hm;
-  return `${hm} ${d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}`;
+  return `${hm} ${d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })}`;
 }
 
 function ago(v) {
   if (!v) return '';
   const s = (Date.now() - new Date(v).getTime()) / 1000;
-  if (s < 60) return 'vài giây trước';
-  if (s < 3600) return `${Math.floor(s / 60)} phút trước`;
-  if (s < 86400) return `${Math.floor(s / 3600)} giờ trước`;
-  return `${Math.floor(s / 86400)} ngày trước`;
+  if (s < 60) return tr('vài giây trước');
+  if (s < 3600) return tf`${Math.floor(s / 60)} phút trước`;
+  if (s < 86400) return tf`${Math.floor(s / 3600)} giờ trước`;
+  return tf`${Math.floor(s / 86400)} ngày trước`;
 }
 
 const appName = (prov) => ({ codex: 'Codex', gemini: 'Gemini' }[prov] ?? 'Claude');
@@ -133,11 +136,11 @@ const appName = (prov) => ({ codex: 'Codex', gemini: 'Gemini' }[prov] ?? 'Claude
 const dotOf = (x) => `dot ${x?.provider ?? ''}${x?.kind && x.kind !== x.provider ? ` ${x.kind}` : ''}`;
 /** The run state of a chat in the lists: running in acm, or its linked session running outside acm. */
 function runMark(c) {
-  if (c.running) return h('i', { class: 'pulse', title: 'Đang chạy trong ACVX' });
-  if (c.external) return h('i', { class: 'pulse ext', title: `Đang chạy ngoài ACVX, trong ${appName(c.external.provider)}` });
+  if (c.running) return h('i', { class: 'pulse', title: tr('Đang chạy trong ACVX') });
+  if (c.external) return h('i', { class: 'pulse ext', title: tf`Đang chạy ngoài ACVX, trong ${appName(c.external.provider)}` });
   return null;
 }
-const runText = (c) => (c.running ? 'đang chạy' : c.external ? `đang chạy trong ${appName(c.external.provider)}` : null);
+const runText = (c) => (c.running ? tr('đang chạy') : c.external ? tf`đang chạy trong ${appName(c.external.provider)}` : null);
 
 const providerOf = (name) => S.ov?.profiles.find((p) => p.name === name)?.provider ?? null;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -166,9 +169,33 @@ const chatCache = new Map();
 let openSeq = 0;
 const transcriptSig = (t) => `${t.length}|${t.at(-1)?.ts ?? ''}|${t.at(-1)?.text?.length ?? 0}`;
 
-async function openChat(id) {
-  const seq = ++openSeq;
+let pendingOpen = null;
+function beginOpen() {
+  pendingOpen?.abort();
+  pendingOpen = new AbortController();
+  $('#messages').setAttribute('aria-busy', 'true');
+  return ++openSeq;
+}
+
+function finishOpen(seq) {
+  if (seq !== openSeq) return;
+  pendingOpen = null;
+  $('#messages').removeAttribute('aria-busy');
+}
+
+async function openChat(id, seq = beginOpen()) {
+  try {
+    await displayChat(id, seq);
+  } catch (error) {
+    if (seq === openSeq) throw error;
+  } finally {
+    finishOpen(seq);
+  }
+}
+
+async function displayChat(id, seq) {
   const box = $('#messages');
+  const previousFolder = folderKey(S.chat?.cwd);
   const cached = chatCache.get(id);
   let shown = null;
   if (cached && S.chat?.id !== id && !S.streams.has(id)) {
@@ -178,9 +205,9 @@ async function openChat(id) {
     renderChatHead();
     renderMessages();
     shown = transcriptSig(cached.transcript);
-  } else if (S.chat?.id !== id) box.setAttribute('aria-busy', 'true');
-  let data;
-  try { data = await api(`chats/${encodeURIComponent(id)}`); } finally { if (seq === openSeq) box.removeAttribute('aria-busy'); }
+    box.removeAttribute('aria-busy');
+  }
+  const data = await api(`chats/${encodeURIComponent(id)}`, { signal: pendingOpen.signal });
   if (seq !== openSeq) return; // a newer click won: do not paint this chat over it
   chatCache.delete(id);
   chatCache.set(id, { chat: data.chat, transcript: data.transcript });
@@ -193,25 +220,27 @@ async function openChat(id) {
   viewer?.chatChanged(S.chat.id);
   loadEnv();
   localStorage.setItem('acm.chat', S.chat.id);
-  renderChatList();
-  // Unfold the chat's project folder so it is easy to find in the Projects tab.
-  const k = folderKey(S.chat.cwd);
-  if (S.projects.some((p) => p.key === k) && !S.openProjects.has(k)) {
-    S.openProjects.add(k);
-    await loadProjectItems(k).catch(() => {});
-  }
-  if (seq !== openSeq) return;
-  if (S.projects.length) renderProjects();
   renderChatHead();
   if (!same) renderMessages(); // the cached copy on screen is already current
   else syncComposer();
   renderChatSettings();
   renderAccounts();
   if (S.chat.running) attachTurn(S.chat.id); // running on the server (other window, or before a reload)
+  // Do not rebuild both sidebars for a selection change. Preserve focus and scroll.
+  markCurrentChat(id);
+  // Unfold the chat's project folder so it is easy to find in the Projects tab.
+  const k = folderKey(S.chat.cwd);
+  if (S.projects.some((p) => p.key === k) && !S.openProjects.has(k)) {
+    S.openProjects.add(k);
+    loadProjectItems(k).then(() => { if (S.openProjects.has(k)) renderProjects(); }).catch(() => {});
+    renderProjects();
+  } else if (S.projects.length && previousFolder !== k) {
+    renderProjects();
+  }
 }
 
 async function newChat(folder) {
-  const cwd = folder ?? prompt('Thư mục làm việc cho chat mới:', S.chat?.cwd ?? '');
+  const cwd = folder ?? prompt(tr('Thư mục làm việc cho chat mới:'), S.chat?.cwd ?? '');
   if (cwd === null) return;
   await guard(async () => {
     const chat = await api('chats', { method: 'POST', body: { cwd } });
@@ -275,7 +304,7 @@ function moveProject(key, delta) {
   saveProjectOrder(keys).then(() => document.querySelector(`.proj-head[data-key="${CSS.escape(key)}"]`)?.focus());
 }
 async function resetProjectOrder() {
-  if (!confirm('Bỏ thứ tự tự xếp, quay về sắp theo hoạt động mới nhất?')) return;
+  if (!confirm(tr('Bỏ thứ tự tự xếp, quay về sắp theo hoạt động mới nhất?'))) return;
   await guard(async () => {
     await api('projects', { method: 'PATCH', body: { order: [] } });
     await refreshProjects();
@@ -297,7 +326,7 @@ function toolRow(ev) {
   const t = toolIcon(ev.name);
   const path = FILE_TOOLS.test(ev.name) && ev.detail && !/\s\(|…$/.test(ev.detail) ? ev.detail : null;
   return h('div', { class: `tool-row${ev.sub ? ' sub' : ''}`, title: path ? `Xem ${ev.detail}` : ev.detail ? `${ev.name}: ${ev.detail}` : ev.name, 'data-path': path, role: path ? 'button' : null, tabindex: path ? '0' : null },
-    ev.sub ? h('span', { class: 'tool-sub', title: 'Bước của subagent' }, '↳') : null,
+    ev.sub ? h('span', { class: 'tool-sub', title: tr('Bước của subagent') }, '↳') : null,
     icon(t.icon, { size: 14 }), h('span', { class: 'tool-name' }, t.label), ev.detail ? h('span', { class: 'tool-detail' }, ev.detail) : null);
 }
 
@@ -305,32 +334,32 @@ function toolRow(ev) {
 /** What the agent left running in the background (a command, a subagent): live, updated in place. */
 function backgroundCard(tasks) {
   const el = h('div', { class: 'bg-tasks', role: 'status', 'aria-live': 'polite' });
-  const kindLabel = { command: 'Lệnh', agent: 'Agent', task: 'Tác vụ' };
+  const kindLabel = { command: tr('Lệnh'), agent: 'Agent', task: tr('Tác vụ') };
   el.update = (list) => {
     el.classList.toggle('done', !list.length);
     const head = h('div', { class: 'todos-head' }, icon('terminal', { size: 14 }),
-      h('span', {}, list.length ? `Đang chạy ngầm: ${list.length}` : 'Tác vụ chạy ngầm đã xong'),
-      list.length ? h('span', { class: 'hint' }, 'lượt chưa kết thúc cho tới khi chúng xong') : null);
+      h('span', {}, list.length ? tf`Đang chạy ngầm: ${list.length}` : tr('Tác vụ chạy ngầm đã xong')),
+      list.length ? h('span', { class: 'hint' }, tr('lượt chưa kết thúc cho tới khi chúng xong')) : null);
     // replaceChildren would print a null child as the text "null"
     if (!list.length) { el.replaceChildren(head); return; }
     el.replaceChildren(head, h('ul', {}, list.map((t) => h('li', { class: 'bg-task', title: t.label || t.id },
       h('i', { class: 'todo-dot', 'aria-hidden': 'true' }),
-      h('span', { class: 'bg-kind' }, kindLabel[t.kind] ?? 'Tác vụ'),
-      h('span', { class: 'bg-label' }, t.label || t.id || '(không có mô tả)')))));
+      h('span', { class: 'bg-kind' }, kindLabel[t.kind] ?? tr('Tác vụ')),
+      h('span', { class: 'bg-label' }, t.label || t.id || tr('(không có mô tả)'))))));
   };
   el.update(tasks);
   return el;
 }
 
 function todoCard(todos) {
-  const el = h('div', { class: 'todos', role: 'group', 'aria-label': 'Danh sách việc của agent' });
+  const el = h('div', { class: 'todos', role: 'group', 'aria-label': tr('Danh sách việc của agent') });
   el.update = (list) => {
     const done = list.filter((t) => t.status === 'completed').length;
     el.replaceChildren(
-      h('div', { class: 'todos-head' }, icon('listChecks', { size: 14 }), h('span', {}, 'Việc cần làm'), h('span', { class: 'hint' }, `${done}/${list.length}`)),
+      h('div', { class: 'todos-head' }, icon('listChecks', { size: 14 }), h('span', {}, tr('Việc cần làm')), h('span', { class: 'hint' }, `${done}/${list.length}`)),
       h('ul', {}, list.map((t) => h('li', { class: `todo ${t.status}` },
         h('span', { class: 'todo-box', 'aria-hidden': 'true' }, t.status === 'completed' ? icon('check', { size: 11 }) : t.status === 'in_progress' ? h('i', { class: 'todo-dot' }) : null),
-        h('span', { class: 'sr-only' }, t.status === 'completed' ? 'xong: ' : t.status === 'in_progress' ? 'đang làm: ' : 'chưa làm: '),
+        h('span', { class: 'sr-only' }, t.status === 'completed' ? tr('xong: ') : t.status === 'in_progress' ? tr('đang làm: ') : tr('chưa làm: ')),
         h('span', { class: 'todo-text' }, t.text)))));
   };
   el.update(todos);
@@ -348,13 +377,13 @@ function toolGroup() {
     const hidden = Math.max(0, n - SHOW);
     more.hidden = hidden === 0;
     more.replaceChildren(icon(el.classList.contains('open') ? 'chevronDown' : 'chevronRight', { size: 12 }),
-      el.classList.contains('open') ? `Thu gọn ${n} bước` : `${hidden} bước trước`);
+      el.classList.contains('open') ? tf`Thu gọn ${n} bước` : tf`${hidden} bước trước`);
   };
   return { el, add(ev) { rows.append(toolRow(ev)); sync(); } };
 }
 
 /* Copy buttons on a rendered message body (whole message, and each code block). */
-function copyButton(getText, label = 'Sao chép') {
+function copyButton(getText, label = tr('Sao chép')) {
   const b = h('button', { class: 'btn ghost icon copy', type: 'button', title: label, 'aria-label': label });
   b.append(icon('copy', { size: 14 }));
   b.addEventListener('click', async () => {
@@ -362,7 +391,7 @@ function copyButton(getText, label = 'Sao chép') {
       await navigator.clipboard.writeText(getText());
       b.replaceChildren(icon('check', { size: 14 }));
       setTimeout(() => b.replaceChildren(icon('copy', { size: 14 })), 1400);
-    } catch { toast('Không sao chép được', true); }
+    } catch { toast(tr('Không sao chép được'), true); }
   });
   return b;
 }
@@ -372,16 +401,16 @@ function enhanceCode(body) {
     const head = block.querySelector('.code-head');
     const pre = block.querySelector('pre');
     if (!head || !pre || head.querySelector('.copy')) continue;
-    head.append(copyButton(() => pre.innerText, 'Sao chép code'));
+    head.append(copyButton(() => pre.innerText, tr('Sao chép code')));
   }
 }
 
 async function removeChat(id, title) {
-  if (!confirm(`Xoá chat "${title || id}"?\n\nChat được chuyển vào thùng rác của ACVX (khôi phục được). Phiên gốc của Claude/Codex/Gemini vẫn giữ nguyên.`)) return;
+  if (!confirm(tf`Xoá chat "${title || id}"?\n\nChat được chuyển vào thùng rác của ACVX (khôi phục được). Phiên gốc của Claude/Codex/Gemini vẫn giữ nguyên.`)) return;
   await guard(async () => {
     await api(`chats/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (S.chat?.id === id) { S.chat = null; S.transcript = []; localStorage.removeItem('acm.chat'); renderChatHead?.(); renderMessages(); renderChatSettings(); }
-    toast('Đã xoá chat · khôi phục ở tab Chat → Thùng rác');
+    toast(tr('Đã xoá chat · khôi phục ở tab Chat → Thùng rác'));
     await loadChats();
     loadTrash().catch(() => {});
     await refreshProjects();
@@ -391,26 +420,26 @@ async function removeChat(id, title) {
 async function hideItem(target, hidden) {
   await guard(async () => {
     await api('projects', { method: 'PATCH', body: { ...target, hidden } });
-    toast(hidden ? 'Đã ẩn. Tích "Hiện mục đã ẩn" để xem lại.' : 'Đã hiện lại');
+    toast(hidden ? tr('Đã ẩn. Tích "Hiện mục đã ẩn" để xem lại.') : tr('Đã hiện lại'));
     await refreshProjects();
   });
 }
 
 async function removeGroup(p) {
   const name = p.name ?? p.autoName ?? baseName(p.cwd);
-  if (!confirm(`Ẩn dự án "${name}" khỏi danh sách?\n(Lịch sử của Claude/Codex/Gemini không bị xoá; hiện lại bằng "Hiện mục đã ẩn".)`)) return;
-  const deleteChats = p.chats > 0 && confirm(`Xoá luôn ${p.chats} chat ACVX trong dự án này?\nOK = xoá (vào thùng rác, khôi phục được) · Cancel = giữ lại`);
+  if (!confirm(tf`Ẩn dự án "${name}" khỏi danh sách?\n(Lịch sử của Claude/Codex/Gemini không bị xoá; hiện lại bằng "Hiện mục đã ẩn".)`)) return;
+  const deleteChats = p.chats > 0 && confirm(tf`Xoá luôn ${p.chats} chat ACVX trong dự án này?\nOK = xoá (vào thùng rác, khôi phục được) · Cancel = giữ lại`);
   await guard(async () => {
     const r = await api('projects', { method: 'PATCH', body: { cwd: p.cwd, hidden: true, deleteChats } });
     if (deleteChats && S.chat && folderKey(S.chat.cwd) === p.key) { S.chat = null; S.transcript = []; localStorage.removeItem('acm.chat'); renderMessages(); renderChatSettings(); }
-    toast(`Đã ẩn dự án${r.removed ? `, xoá ${r.removed} chat` : ''}`);
+    toast(tf`Đã ẩn dự án${r.removed ? tf`, xoá ${r.removed} chat` : ''}`);
     await loadChats();
     await refreshProjects();
   });
 }
 
 async function renameProject(p) {
-  const next = prompt(`Tên hiển thị cho thư mục\n${p.cwd}\n(để trống = dùng tên tự động):`, p.name ?? p.autoName ?? baseName(p.cwd));
+  const next = prompt(tf`Tên hiển thị cho thư mục\n${p.cwd}\n(để trống = dùng tên tự động):`, p.name ?? p.autoName ?? baseName(p.cwd));
   if (next === null) return;
   await guard(async () => {
     const t = next.trim();
@@ -432,23 +461,23 @@ function editProjectAccounts(cwd, current, label = baseName(cwd)) {
     return h('label', { class: 'check' }, el, h('i', { class: dotOf(p) }), p.name, p.email ? h('span', { class: 'hint' }, ` · ${p.email}`) : null);
   });
   const only = h('input', { type: 'checkbox', checked: Boolean(current?.only) });
-  const dlg = h('dialog', { class: 'mem-dialog proj-acc-dialog', 'aria-label': `Tài khoản của dự án ${label}` });
+  const dlg = h('dialog', { class: 'mem-dialog proj-acc-dialog', 'aria-label': tf`Tài khoản của dự án ${label}` });
   const close = () => dlg.close();
   const save = () => guard(async () => {
     const use = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
     await api('projects', { method: 'PATCH', body: { cwd, accounts: { use, only: only.checked && use.length > 0 } } });
     close();
-    toast(use.length ? `${label}: ${only.checked ? 'chỉ dùng' : 'ưu tiên'} ${use.join(', ')}` : `${label}: dùng chung thứ tự của mọi tài khoản`);
+    toast(use.length ? `${label}: ${only.checked ? tr('chỉ dùng') : tr('ưu tiên')} ${use.join(', ')}` : tf`${label}: dùng chung thứ tự của mọi tài khoản`);
     await refreshProjects();
     if (S.chat) await refreshChat();
   });
   dlg.append(
-    h('div', { class: 'dlg-head' }, h('h2', {}, 'Tài khoản của dự án'), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': 'Đóng', onclick: close }, icon('x', { size: 16 }))),
+    h('div', { class: 'dlg-head' }, h('h2', {}, tr('Tài khoản của dự án')), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: close }, icon('x', { size: 16 }))),
     h('p', { class: 'hint mono' }, cwd),
-    h('p', { class: 'hint' }, 'Tài khoản được chọn chạy trước ở thư mục này (theo thứ tự trong danh sách), cho mọi chat và nhóm agent. Không chọn gì = theo thứ tự chung trong Cài đặt.'),
+    h('p', { class: 'hint' }, tr('Tài khoản được chọn chạy trước ở thư mục này (theo thứ tự trong danh sách), cho mọi chat và nhóm agent. Không chọn gì = theo thứ tự chung trong Cài đặt.')),
     h('div', { class: 'proj-acc-list' }, boxes),
-    h('label', { class: 'check' }, only, 'Chỉ dùng các tài khoản này (không bao giờ chuyển sang tài khoản khác, kể cả khi hết quota)'),
-    h('div', { class: 'dlg-foot' }, h('button', { type: 'button', class: 'btn ghost', onclick: close }, 'Huỷ'), h('button', { type: 'button', class: 'btn primary', onclick: save }, 'Lưu')));
+    h('label', { class: 'check' }, only, tr('Chỉ dùng các tài khoản này (không bao giờ chuyển sang tài khoản khác, kể cả khi hết quota)')),
+    h('div', { class: 'dlg-foot' }, h('button', { type: 'button', class: 'btn ghost', onclick: close }, tr('Huỷ')), h('button', { type: 'button', class: 'btn primary', onclick: save }, tr('Lưu'))));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();
@@ -511,18 +540,18 @@ function toggleFolder(id) {
 
 async function newFolder(parent = null) {
   const where = parent ? ` trong "${folderPath(parent)}"` : '';
-  const name = prompt(`Tên nhóm mới${where}:\n(VD: IOC, Fsel, Cá nhân, AI…)`, '');
+  const name = prompt(tf`Tên nhóm mới${where}:\n(VD: IOC, Fsel, Cá nhân, AI…)`, '');
   if (!name?.trim()) return;
   await guard(async () => {
     const f = await api('projects/folders', { method: 'POST', body: { name: name.trim(), parent } });
     if (parent) S.closedFolders.delete(parent);
     saveClosedFolders();
-    toast(`Đã tạo nhóm ${folderPath(f.id, new Map([...folderById(), [f.id, f]]))}`);
+    toast(tf`Đã tạo nhóm ${folderPath(f.id, new Map([...folderById(), [f.id, f]]))}`);
     await refreshProjects();
   });
 }
 async function renameFolder(f) {
-  const name = prompt('Tên nhóm:', f.name);
+  const name = prompt(tr('Tên nhóm:'), f.name);
   if (name === null || !name.trim() || name.trim() === f.name) return;
   await guard(async () => {
     await api(`projects/folders/${encodeURIComponent(f.id)}`, { method: 'PATCH', body: { name: name.trim() } });
@@ -530,11 +559,11 @@ async function renameFolder(f) {
   });
 }
 async function removeFolder(f, count) {
-  const up = f.parent ? `"${folderPath(f.parent)}"` : 'ngoài cùng';
-  if (!confirm(`Xoá nhóm "${f.name}"?\n\nNhóm con và ${count} dự án bên trong được chuyển lên ${up}. Không xoá dự án hay lịch sử chat nào.`)) return;
+  const up = f.parent ? `"${folderPath(f.parent)}"` : tr('ngoài cùng');
+  if (!confirm(tf`Xoá nhóm "${f.name}"?\n\nNhóm con và ${count} dự án bên trong được chuyển lên ${up}. Không xoá dự án hay lịch sử chat nào.`)) return;
   await guard(async () => {
     await api(`projects/folders/${encodeURIComponent(f.id)}`, { method: 'DELETE' });
-    toast(`Đã xoá nhóm ${f.name}`);
+    toast(tf`Đã xoá nhóm ${f.name}`);
     await refreshProjects();
   });
 }
@@ -565,7 +594,7 @@ async function moveProjectTo(p, folder) {
   await guard(async () => {
     await api('projects', { method: 'PATCH', body: { cwd: p.cwd, folder: folder ?? null } });
     if (folder) { S.closedFolders.delete(folder); saveClosedFolders(); }
-    toast(folder ? `${p.name ?? p.autoName ?? baseName(p.cwd)} → ${folderPath(folder)}` : `${p.name ?? p.autoName ?? baseName(p.cwd)} → ngoài cùng`);
+    toast(folder ? `${p.name ?? p.autoName ?? baseName(p.cwd)} → ${folderPath(folder)}` : tf`${p.name ?? p.autoName ?? baseName(p.cwd)} → ngoài cùng`);
     await refreshProjects();
   });
 }
@@ -573,19 +602,19 @@ async function moveProjectTo(p, folder) {
 /** Pick a nhóm for a project or a folder (keyboard-friendly alternative to drag and drop). */
 function pickFolderDialog({ title, current, skip = null, onPick }) {
   const tree = folderTree(skip);
-  const sel = h('select', { class: 'folder-pick', 'aria-label': 'Nhóm' },
-    h('option', { value: '' }, '— Ngoài cùng (không thuộc nhóm) —'),
+  const sel = h('select', { class: 'folder-pick', 'aria-label': tr('Nhóm') },
+    h('option', { value: '' }, tr('— Ngoài cùng (không thuộc nhóm) —')),
     tree.map((f) => h('option', { value: f.id, selected: f.id === current }, `${'\u00a0\u00a0\u00a0'.repeat(f.depth)}${f.depth ? '└ ' : ''}${f.name}`)));
   const dlg = h('dialog', { class: 'small-dialog', 'aria-label': title });
   const close = () => dlg.close();
   const form = h('form', { class: 'dialog-form', onsubmit: (e) => { e.preventDefault(); close(); onPick(sel.value || null); } },
-    h('div', { class: 'dialog-head' }, h('h2', {}, title), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': 'Đóng', onclick: close }, icon('x', { size: 16 }))),
-    h('label', { class: 'field' }, 'Chuyển vào nhóm', sel),
+    h('div', { class: 'dialog-head' }, h('h2', {}, title), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: close }, icon('x', { size: 16 }))),
+    h('label', { class: 'field' }, tr('Chuyển vào nhóm'), sel),
     h('div', { class: 'dialog-actions' },
-      h('button', { type: 'button', class: 'btn', onclick: () => { close(); newFolder(null); } }, '+ Nhóm mới'),
+      h('button', { type: 'button', class: 'btn', onclick: () => { close(); newFolder(null); } }, tr('+ Nhóm mới')),
       h('span', { style: 'flex:1' }),
-      h('button', { type: 'button', class: 'btn', onclick: close }, 'Huỷ'),
-      h('button', { type: 'submit', class: 'btn primary' }, 'Chuyển')));
+      h('button', { type: 'button', class: 'btn', onclick: close }, tr('Huỷ')),
+      h('button', { type: 'submit', class: 'btn primary' }, tr('Chuyển'))));
   dlg.append(form);
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
@@ -605,8 +634,8 @@ function drawProjects(list) {
   const shown = S.projects.filter(match);
   if (!shown.length && !S.folders.length) {
     list.append(S.projects.length
-      ? emptyState('li', '', `Không có thư mục khớp "${q}".`, [['Xoá bộ lọc', () => { $('#project-q').value = ''; renderProjects(); $('#project-q').focus(); }]])
-      : emptyState('li', '', 'Chưa có lịch sử. Nạp lịch sử mọi tài khoản hoặc mở chat mới ở một thư mục.', [['Nạp lịch sử', reindex, true], ['Chat mới…', () => newChat()]]));
+      ? emptyState('li', '', tf`Không có thư mục khớp "${q}".`, [[tr('Xoá bộ lọc'), () => { $('#project-q').value = ''; renderProjects(); $('#project-q').focus(); }]])
+      : emptyState('li', '', tr('Chưa có lịch sử. Nạp lịch sử mọi tài khoản hoặc mở chat mới ở một thư mục.'), [[tr('Nạp lịch sử'), reindex, true], [tr('Chat mới') + '…', () => newChat()]]));
     return;
   }
   const activeKey = folderKey(S.chat?.cwd);
@@ -652,7 +681,7 @@ function drawProjects(list) {
     const open = q ? true : !S.closedFolders.has(f.id);
     const head = h('div', {
       class: 'pfolder-head', tabindex: 0, role: 'button', 'aria-expanded': String(open), 'data-focus-key': `f:${f.id}`, 'data-folder': f.id,
-      title: `${folderPath(f.id, byId)}\nKéo dự án hoặc nhóm khác thả vào đây`, draggable: q ? 'false' : 'true',
+      title: tf`${folderPath(f.id, byId)}\nKéo dự án hoặc nhóm khác thả vào đây`, draggable: q ? 'false' : 'true',
       onclick: () => !q && toggleFolder(f.id),
       onkeydown: (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!q) toggleFolder(f.id); }
@@ -689,16 +718,16 @@ function drawProjects(list) {
     h('span', { class: 'proj-title' },
       icon('folder', { size: 14, cls: 'pfolder-icon' }),
       h('span', { class: 'pfolder-name' }, f.name),
-      h('span', { class: 'pfolder-count', 'aria-label': `${n} dự án` }, String(n)),
-      h('button', { class: 'btn ghost icon rename', type: 'button', title: 'Thêm nhóm con', 'aria-label': `Thêm nhóm con trong ${f.name}`, onclick: (e) => { e.stopPropagation(); newFolder(f.id); } }, icon('folderPlus', { size: 13 })),
-      h('button', { class: 'btn ghost icon rename', type: 'button', title: 'Đổi tên nhóm (F2)', 'aria-label': `Đổi tên nhóm ${f.name}`, onclick: (e) => { e.stopPropagation(); renameFolder(f); } }, icon('pencil', { size: 13 })),
-      h('button', { class: 'btn ghost icon rename', type: 'button', title: 'Chuyển nhóm này vào nhóm khác', 'aria-label': `Chuyển nhóm ${f.name}`, onclick: (e) => { e.stopPropagation(); pickFolderDialog({ title: `Chuyển nhóm "${f.name}"`, current: f.parent, skip: f.id, onPick: (to) => moveFolderTo(f.id, to) }); } }, icon('folder', { size: 13 })),
-      h('button', { class: 'btn ghost icon rename', type: 'button', title: 'Xoá nhóm (dự án bên trong được giữ lại)', 'aria-label': `Xoá nhóm ${f.name}`, onclick: (e) => { e.stopPropagation(); removeFolder(f, n); } }, icon('trash', { size: 13 }))));
+      h('span', { class: 'pfolder-count', 'aria-label': tf`${n} dự án` }, String(n)),
+      h('button', { class: 'btn ghost icon rename', type: 'button', title: tr('Thêm nhóm con'), 'aria-label': tf`Thêm nhóm con trong ${f.name}`, onclick: (e) => { e.stopPropagation(); newFolder(f.id); } }, icon('folderPlus', { size: 13 })),
+      h('button', { class: 'btn ghost icon rename', type: 'button', title: tr('Đổi tên nhóm (F2)'), 'aria-label': tf`Đổi tên nhóm ${f.name}`, onclick: (e) => { e.stopPropagation(); renameFolder(f); } }, icon('pencil', { size: 13 })),
+      h('button', { class: 'btn ghost icon rename', type: 'button', title: tr('Chuyển nhóm này vào nhóm khác'), 'aria-label': tf`Chuyển nhóm ${f.name}`, onclick: (e) => { e.stopPropagation(); pickFolderDialog({ title: tf`Chuyển nhóm "${f.name}"`, current: f.parent, skip: f.id, onPick: (to) => moveFolderTo(f.id, to) }); } }, icon('folder', { size: 13 })),
+      h('button', { class: 'btn ghost icon rename', type: 'button', title: tr('Xoá nhóm (dự án bên trong được giữ lại)'), 'aria-label': tf`Xoá nhóm ${f.name}`, onclick: (e) => { e.stopPropagation(); removeFolder(f, n); } }, icon('trash', { size: 13 }))));
     const li = h('li', { class: `pfolder${open ? ' open' : ''}${!open && hasActive(f.id) ? ' current' : ''}`, style: `--depth:${depth}` }, head);
     if (open) {
       const ul = h('ul', { class: 'pfolder-list', role: 'group' });
       drawLevel(f.id, ul, depth + 1);
-      if (!ul.children.length) ul.append(h('li', { class: 'hint pfolder-empty' }, 'Trống. Kéo dự án vào đây, hoặc dùng nút "Chuyển vào nhóm" trên một dự án.'));
+      if (!ul.children.length) ul.append(h('li', { class: 'hint pfolder-empty' }, tr('Trống. Kéo dự án vào đây, hoặc dùng nút "Chuyển vào nhóm" trên một dự án.')));
       li.append(ul);
     }
     return li;
@@ -710,7 +739,7 @@ function drawProjects(list) {
     const head = h('div', {
       class: 'proj-head', tabindex: 0, role: 'button', 'aria-expanded': String(open), 'data-focus-key': `p:${p.key}`,
       'aria-current': p.key === activeKey ? 'true' : null,
-      title: `${p.cwd}${p.folder ? `\nNhóm: ${folderPath(p.folder, byId)}` : ''}\nKéo để sắp xếp hoặc thả vào một nhóm (Alt+↑/↓)`, draggable: q ? 'false' : 'true', 'data-key': p.key,
+      title: tf`${p.cwd}${p.folder ? tf`\nNhóm: ${folderPath(p.folder, byId)}` : ''}\nKéo để sắp xếp hoặc thả vào một nhóm (Alt+↑/↓)`, draggable: q ? 'false' : 'true', 'data-key': p.key,
       onclick: () => toggleProject(p.key),
       onkeydown: (e) => {
         if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); if (!q) moveProject(p.key, e.key === 'ArrowUp' ? -1 : 1); return; }
@@ -746,22 +775,22 @@ function drawProjects(list) {
     },
     h('span', { class: 'proj-caret' }, icon('chevronRight', { size: 12 })),
     h('span', { class: 'proj-title' },
-      h('span', { class: `proj-name${!p.name && p.autoName ? ' auto' : ''}`, title: !p.name && p.autoName ? `Tên đặt trong app Claude (${baseName(p.cwd)}). Bấm ✎ để đặt tên khác trong acm.` : '' }, label),
+      h('span', { class: `proj-name${!p.name && p.autoName ? ' auto' : ''}`, title: !p.name && p.autoName ? tf`Tên đặt trong app Claude (${baseName(p.cwd)}). Bấm ✎ để đặt tên khác trong acm.` : '' }, label),
       h('button', {
-        class: 'btn ghost icon rename', type: 'button', title: 'Chat mới ở thư mục này', 'aria-label': `Chat mới ở ${p.name ?? baseName(p.cwd)}`,
+        class: 'btn ghost icon rename', type: 'button', title: tr('Chat mới ở thư mục này'), 'aria-label': tf`Chat mới ở ${p.name ?? baseName(p.cwd)}`,
         onclick: (e) => { e.stopPropagation(); newChat(p.cwd); },
       }, icon('plus', { size: 13 })),
       h('button', {
-        class: 'btn ghost icon rename', type: 'button', title: 'Đặt tên hiển thị', 'aria-label': `Đặt tên ${p.name ?? baseName(p.cwd)}`,
+        class: 'btn ghost icon rename', type: 'button', title: tr('Đặt tên hiển thị'), 'aria-label': tf`Đặt tên ${p.name ?? baseName(p.cwd)}`,
         onclick: (e) => { e.stopPropagation(); renameProject(p); },
       }, icon('pencil', { size: 13 })),
       h('button', {
-        class: 'btn ghost icon rename', type: 'button', title: p.folder ? `Nhóm: ${folderPath(p.folder, byId)} · bấm để chuyển` : 'Chuyển vào nhóm…', 'aria-label': `Chuyển ${label} vào nhóm`,
-        onclick: (e) => { e.stopPropagation(); pickFolderDialog({ title: `Chuyển "${label}" vào nhóm`, current: p.folder, onPick: (to) => moveProjectTo(p, to) }); },
+        class: 'btn ghost icon rename', type: 'button', title: p.folder ? tf`Nhóm: ${folderPath(p.folder, byId)} · bấm để chuyển` : tr('Chuyển vào nhóm…'), 'aria-label': tf`Chuyển ${label} vào nhóm`,
+        onclick: (e) => { e.stopPropagation(); pickFolderDialog({ title: tf`Chuyển "${label}" vào nhóm`, current: p.folder, onPick: (to) => moveProjectTo(p, to) }); },
       }, icon('folder', { size: 13 })),
       p.hidden
-        ? h('button', { class: 'btn ghost icon rename', type: 'button', title: 'Hiện lại dự án', 'aria-label': 'Hiện lại dự án', onclick: (e) => { e.stopPropagation(); hideItem({ cwd: p.cwd }, false); } }, icon('eye', { size: 13 }))
-        : h('button', { class: 'btn ghost icon rename', type: 'button', title: 'Ẩn / xoá dự án', 'aria-label': `Ẩn dự án ${label}`, onclick: (e) => { e.stopPropagation(); removeGroup(p); } }, icon('trash', { size: 13 }))),
+        ? h('button', { class: 'btn ghost icon rename', type: 'button', title: tr('Hiện lại dự án'), 'aria-label': tr('Hiện lại dự án'), onclick: (e) => { e.stopPropagation(); hideItem({ cwd: p.cwd }, false); } }, icon('eye', { size: 13 }))
+        : h('button', { class: 'btn ghost icon rename', type: 'button', title: tr('Ẩn / xoá dự án'), 'aria-label': tf`Ẩn dự án ${label}`, onclick: (e) => { e.stopPropagation(); removeGroup(p); } }, icon('trash', { size: 13 }))),
     h('span', { class: 'proj-meta' },
     h('span', { class: 'proj-path mono' }, p.cwd)));
     const li = h('li', { class: `proj${open ? ' open' : ''}${p.key === activeKey ? ' current' : ''}${p.hidden ? ' hidden-group' : ''}` }, head);
@@ -782,9 +811,9 @@ function drawProjects(list) {
         if (dragKey) { const p = S.projects.find((x) => x.key === dragKey); if (p) moveProjectTo(p, null); }
         else if (dragFolder) moveFolderTo(dragFolder, null);
       },
-    }, 'Thả vào đây để đưa ra ngoài cùng'));
+    }, tr('Thả vào đây để đưa ra ngoài cùng')));
   }
-  if (q && !list.children.length) list.append(emptyState('li', '', `Không có thư mục khớp "${q}".`, [['Xoá bộ lọc', () => { $('#project-q').value = ''; renderProjects(); $('#project-q').focus(); }]]));
+  if (q && !list.children.length) list.append(emptyState('li', '', tf`Không có thư mục khớp "${q}".`, [[tr('Xoá bộ lọc'), () => { $('#project-q').value = ''; renderProjects(); $('#project-q').focus(); }]]));
 }
 
 const sessionLive = (it) => it.ts && Date.now() - new Date(it.ts).getTime() < 2 * 60_000;
@@ -792,50 +821,50 @@ const sessionLive = (it) => it.ts && Date.now() - new Date(it.ts).getTime() < 2 
 function projectBody(p) {
   const data = S.projectItems.get(p.key);
   const body = h('div', { class: 'proj-body' });
-  if (!data) { body.append(h('span', { class: 'hint', role: 'status' }, 'Đang tải…')); return body; }
+  if (!data) { body.append(h('span', { class: 'hint', role: 'status' }, tr('Đang tải…'))); return body; }
   for (const it of data.items) {
     if (it.type === 'chat') {
       const prov = providerOf(it.current) ?? it.providers[0];
-      const covered = it.sessions.length ? `gồm ${it.sessions.length} phiên ${[...new Set(it.sessions.map((s) => s.provider))].join('/')}` : null;
+      const covered = it.sessions.length ? tf`gồm ${it.sessions.length} phiên ${[...new Set(it.sessions.map((s) => s.provider))].join('/')}` : null;
       const sub = [runText(it), ago(it.ts), it.current, covered].filter(Boolean).join(' · ');
       body.append(h('div', {
-        class: `item${S.chat?.id === it.id ? ' active' : ''}`, tabindex: 0, title: `${it.title || 'Chat chưa đặt tên'}\nChat ACVX (chung mọi tài khoản)\n${sub}`,
+        class: `item${S.chat?.id === it.id ? ' active' : ''}`, tabindex: 0, title: tf`${it.title || tr('Chat chưa đặt tên')}\nChat ACVX (chung mọi tài khoản)\n${sub}`,
         'data-focus-key': `c:${it.id}`, 'aria-current': S.chat?.id === it.id ? 'true' : null,
         onclick: () => guard(() => openChat(it.id)),
         onkeydown: (e) => { if (e.key === 'Enter') guard(() => openChat(it.id)); },
       },
-      h('span', { class: 'item-title' }, runMark(it) ?? h('i', { class: `dot ${prov ?? ''}` }), it.title || 'Chat chưa đặt tên',
-        it.running ? null : itemAction('Xoá chat', 'trash', () => removeChat(it.id, it.title))),
+      h('span', { class: 'item-title' }, runMark(it) ?? h('i', { class: `dot ${prov ?? ''}` }), it.title || tr('Chat chưa đặt tên'),
+        it.running ? null : itemAction(tr('Xoá chat'), 'trash', () => removeChat(it.id, it.title))),
       runText(it) ? h('span', { class: 'item-sub live' }, sub) : null));
     } else {
       const live = sessionLive(it);
-      const sub = `${live ? `đang hoạt động trong ${appName(it.provider)} · ` : ''}${ago(it.ts)} · ${it.n_msgs} tin · ${it.id.slice(0, 8)}${it.copies?.length ? ` · có bản sao ${[...new Set(it.copies.map((c) => appName(c.provider)))].join('/')}` : ''}`;
+      const sub = `${live ? tf`đang hoạt động trong ${appName(it.provider)} · ` : ''}${ago(it.ts)} · ${it.n_msgs} ${tr('tin')} · ${it.id.slice(0, 8)}${it.copies?.length ? tf` · có bản sao ${[...new Set(it.copies.map((c) => appName(c.provider)))].join('/')}` : ''}`;
       body.append(h('div', {
-        class: 'item', tabindex: 0, title: `${it.title || it.id.slice(0, 8)}\nPhiên gốc ${appName(it.provider)}. Bấm để mở thành chat ACVX và chat tiếp.\n${sub}`,
+        class: 'item', tabindex: 0, title: tf`${it.title || it.id.slice(0, 8)}\nPhiên gốc ${appName(it.provider)}. Bấm để mở thành chat ACVX và chat tiếp.\n${sub}`,
         'data-focus-key': `s:${it.id}`,
         onclick: () => importSession(it.id),
         onkeydown: (e) => { if (e.key === 'Enter') importSession(it.id); },
       },
-      h('span', { class: `item-title${it.hidden ? ' is-hidden' : ''}` }, sessionLive(it) ? h('i', { class: 'pulse ext', title: `Vừa có hoạt động trong ${appName(it.provider)}` }) : h('i', { class: `dot ${it.provider}` }), it.title || it.id.slice(0, 8),
-        it.hidden ? itemAction('Hiện lại phiên này', 'eye', () => hideItem({ session: it.id }, false))
-          : itemAction('Ẩn phiên này (không xoá lịch sử của agent)', 'eyeOff', () => hideItem({ session: it.id }, true))),
+      h('span', { class: `item-title${it.hidden ? ' is-hidden' : ''}` }, sessionLive(it) ? h('i', { class: 'pulse ext', title: tf`Vừa có hoạt động trong ${appName(it.provider)}` }) : h('i', { class: `dot ${it.provider}` }), it.title || it.id.slice(0, 8),
+        it.hidden ? itemAction(tr('Hiện lại phiên này'), 'eye', () => hideItem({ session: it.id }, false))
+          : itemAction(tr('Ẩn phiên này (không xoá lịch sử của agent)'), 'eyeOff', () => hideItem({ session: it.id }, true))),
       live ? h('span', { class: 'item-sub live' }, sub) : null));
     }
   }
   if (data.more) {
-    body.append(h('button', { class: 'proj-more', type: 'button', title: `Còn ${data.more} mục cũ hơn`, 'data-focus-key': `m:${p.key}`, onclick: () => moreProjectItems(p.key) }, `Xem thêm (${data.more})`));
+    body.append(h('button', { class: 'proj-more', type: 'button', title: tf`Còn ${data.more} mục cũ hơn`, 'data-focus-key': `m:${p.key}`, onclick: () => moreProjectItems(p.key) }, tf`Xem thêm (${data.more})`));
   }
-  if (!data.items.length) body.append(h('button', { class: 'proj-more', type: 'button', onclick: () => newChat(p.cwd) }, '+ Chat mới ở thư mục này'));
+  if (!data.items.length) body.append(h('button', { class: 'proj-more', type: 'button', onclick: () => newChat(p.cwd) }, tr('+ Chat mới ở thư mục này')));
   return body;
 }
 
 async function reindex() {
   const btn = $('#btn-reindex');
   btn.disabled = true;
-  $('#index-status').textContent = 'Đang cập nhật lịch sử…';
+  $('#index-status').textContent = tr('Đang cập nhật lịch sử…');
   await guard(async () => {
     const r = await api('index', { method: 'POST', body: { wait: true } });
-    $('#index-status').textContent = r.error ? `Lỗi: ${r.error}` : `+${r.last?.indexed ?? 0} phiên mới/đổi`;
+    $('#index-status').textContent = r.error ? tf`Lỗi: ${r.error}` : tf`+${r.last?.indexed ?? 0} phiên mới/đổi`;
     await refreshProjects();
   });
   btn.disabled = false;
@@ -845,12 +874,24 @@ function renderIndexStatus() {
   const ix = S.ov?.index?.indexing;
   if (!ix) return;
   $('#btn-reindex').title = ix.lastAt
-    ? `Cập nhật lịch sử mọi tài khoản · Lần cuối ${fmtTime(ix.lastAt)}`
-    : 'Cập nhật lịch sử mọi tài khoản';
-  if (!$('#btn-reindex').disabled) $('#index-status').textContent = ix.running ? 'Đang cập nhật lịch sử…' : '';
+    ? tf`Cập nhật lịch sử mọi tài khoản · Lần cuối ${fmtTime(ix.lastAt)}`
+    : tr('Cập nhật lịch sử mọi tài khoản');
+  if (!$('#btn-reindex').disabled) $('#index-status').textContent = ix.running ? tr('Đang cập nhật lịch sử…') : '';
 }
 
 /* ---------------- sidebar ---------------- */
+
+function markCurrentChat(id) {
+  for (const root of [$('#chat-list'), $('#project-list')]) {
+    for (const item of root.querySelectorAll('.item[data-focus-key^="c:"]')) {
+      const active = item.dataset.focusKey === `c:${id}`;
+      if (active === item.classList.contains('active')) continue;
+      item.classList.toggle('active', active);
+      if (active) item.setAttribute('aria-current', 'true');
+      else item.removeAttribute('aria-current');
+    }
+  }
+}
 
 function renderChatList() {
   const list = $('#chat-list');
@@ -860,7 +901,7 @@ function renderChatList() {
 function drawChatList(list) {
   list.replaceChildren();
   if (!S.chats.length) {
-    list.append(emptyState('li', '', 'Chưa có cuộc chat nào.', [['Chat mới…', () => newChat(), true], ['Mở phiên cũ trong Lịch sử', () => { switchTab('history'); $('#history-q').focus(); }]]));
+    list.append(emptyState('li', '', tr('Chưa có cuộc chat nào.'), [[tr('Chat mới') + '…', () => newChat(), true], [tr('Mở phiên cũ trong Lịch sử'), () => { switchTab('history'); $('#history-q').focus(); }]]));
     return;
   }
   for (const c of S.chats) {
@@ -871,8 +912,8 @@ function drawChatList(list) {
       onclick: () => guard(() => openChat(c.id)),
       onkeydown: (e) => { if (e.key === 'Enter') guard(() => openChat(c.id)); },
     },
-    h('span', { class: 'item-title' }, runMark(c) ?? h('i', { class: `dot ${prov ?? ''}` }), c.title || 'Chat chưa đặt tên',
-      c.running ? null : itemAction('Xoá chat', 'trash', () => removeChat(c.id, c.title))),
+    h('span', { class: 'item-title' }, runMark(c) ?? h('i', { class: `dot ${prov ?? ''}` }), c.title || tr('Chat chưa đặt tên'),
+      c.running ? null : itemAction(tr('Xoá chat'), 'trash', () => removeChat(c.id, c.title))),
     h('span', { class: `item-sub${runText(c) ? ' live' : ''}` }, [runText(c), ago(c.updatedAt), c.cwd].filter(Boolean).join(' · '))));
   }
 }
@@ -884,19 +925,19 @@ async function loadTrash() {
   $('#trash-count').textContent = items.length ? `(${items.length})` : '';
   const list = $('#trash-list');
   list.replaceChildren();
-  if (!items.length) { list.append(h('li', { class: 'hint' }, 'Thùng rác trống.')); return; }
+  if (!items.length) { list.append(h('li', { class: 'hint' }, tr('Thùng rác trống.'))); return; }
   for (const t of items) {
     list.append(h('li', { class: 'item trash-item' },
-      h('span', { class: 'item-title' }, t.title || 'Chat chưa đặt tên',
-        h('button', { class: 'btn small', type: 'button', title: 'Khôi phục chat này', onclick: () => restoreFromTrash(t) }, 'Khôi phục')),
-      h('span', { class: 'item-sub' }, `xoá ${ago(t.deletedAt)} · ${t.messages} tin · ${t.cwd ?? ''}`)));
+      h('span', { class: 'item-title' }, t.title || tr('Chat chưa đặt tên'),
+        h('button', { class: 'btn small', type: 'button', title: tr('Khôi phục chat này'), onclick: () => restoreFromTrash(t) }, tr('Khôi phục'))),
+      h('span', { class: 'item-sub' }, tf`xoá ${ago(t.deletedAt)} · ${t.messages} tin · ${t.cwd ?? ''}`)));
   }
 }
 
 async function restoreFromTrash(t) {
   await guard(async () => {
     const r = await api('trash/restore', { method: 'POST', body: { key: t.key } });
-    toast(`Đã khôi phục "${t.title || r.chat.id}"`);
+    toast(tf`Đã khôi phục "${t.title || r.chat.id}"`);
     await loadChats();
     await loadTrash();
     await refreshProjects();
@@ -916,7 +957,7 @@ async function searchHistory() {
   const list = $('#history-list');
   const meta = $('#history-meta');
   list.setAttribute('aria-busy', 'true');
-  meta.textContent = q ? `Đang tìm "${q}"…` : 'Đang tải…';
+  meta.textContent = q ? tf`Đang tìm "${q}"…` : tr('Đang tải…');
   let data;
   try {
     data = await api(`history?${params}`);
@@ -924,7 +965,7 @@ async function searchHistory() {
     if (seq !== historySeq) return;
     list.removeAttribute('aria-busy');
     meta.textContent = '';
-    list.replaceChildren(emptyState('li', 'error', `Không tải được lịch sử: ${error.message}`, [['Thử lại', searchHistory, true]]));
+    list.replaceChildren(emptyState('li', 'error', tf`Không tải được lịch sử: ${error.message}`, [[tr('Thử lại'), searchHistory, true]]));
     return;
   }
   if (seq !== historySeq) return;
@@ -933,16 +974,16 @@ async function searchHistory() {
   keepFocus(list, () => {
   list.replaceChildren();
   if (!data.indexed) {
-    meta.textContent = 'Chưa có chỉ mục lịch sử.';
-    list.append(emptyState('li', '', 'Nạp phiên Claude/Codex/Gemini của mọi tài khoản để tìm và mở lại (tương đương "acm index").',
-      [['Nạp lịch sử', async () => { await reindex(); searchHistory(); }, true]]));
+    meta.textContent = tr('Chưa có chỉ mục lịch sử.');
+    list.append(emptyState('li', '', tr('Nạp phiên Claude/Codex/Gemini của mọi tài khoản để tìm và mở lại (tương đương "acm index").'),
+      [[tr('Nạp lịch sử'), async () => { await reindex(); searchHistory(); }, true]]));
     return;
   }
   const total = (S.ov?.index?.stats ?? []).reduce((a, s) => a + s.sessions, 0);
-  meta.textContent = q ? `${data.rows.length} kết quả` : `Gần đây · ${total.toLocaleString('vi-VN')} phiên đã nạp`;
+  meta.textContent = q ? tf`${data.rows.length} kết quả` : tf`Gần đây · ${total.toLocaleString(locale())} phiên đã nạp`;
   if (!data.rows.length) {
-    list.append(emptyState('li', '', q || provider ? 'Không có phiên nào khớp.' : 'Chưa có phiên nào.',
-      [q || provider ? ['Xoá bộ lọc', clearFilters, true] : null, ['Cập nhật lịch sử', async () => { await reindex(); searchHistory(); }]]));
+    list.append(emptyState('li', '', q || provider ? tr('Không có phiên nào khớp.') : tr('Chưa có phiên nào.'),
+      [q || provider ? [tr('Xoá bộ lọc'), clearFilters, true] : null, [tr('Cập nhật lịch sử'), async () => { await reindex(); searchHistory(); }]]));
     return;
   }
   for (const r of data.rows) {
@@ -950,23 +991,37 @@ async function searchHistory() {
     list.append(h('li', {
       class: 'item',
       tabindex: 0, 'data-focus-key': `h:${r.id}`,
-      title: 'Mở phiên này thành chat để tiếp tục',
+      title: tr('Mở phiên này thành chat để tiếp tục'),
       onclick: () => importSession(r.id),
       onkeydown: (e) => { if (e.key === 'Enter') importSession(r.id); },
     },
     h('span', { class: 'item-title' }, h('i', { class: `dot ${r.provider}` }), r.title || r.id.slice(0, 8)),
     snip ? h('span', { class: 'item-snip', html: snip }) : null,
-    h('span', { class: 'item-sub mono' }, `${r.id.slice(0, 8)} · ${fmtTime(r.ts ?? r.last_ts)}${r.n_msgs ? ` · ${r.n_msgs} tin` : ''} · ${r.cwd ?? ''}`)));
+    h('span', { class: 'item-sub mono' }, `${r.id.slice(0, 8)} · ${fmtTime(r.ts ?? r.last_ts)}${r.n_msgs ? ` · ${r.n_msgs} ${tr('tin')}` : ''} · ${r.cwd ?? ''}`)));
   }
   });
 }
 
+const imports = new Map();
 async function importSession(id) {
+  const seq = beginOpen();
   await guard(async () => {
-    const r = await api('import', { method: 'POST', body: { id } });
-    toast(r.existing ? 'Phiên này đã có chat ACVX, mở chat đó' : `Đã nạp ${r.messages} tin nhắn thành chat ACVX`);
+    // A POST may already have created a chat. Share it across repeated clicks.
+    if (!imports.has(id)) {
+      imports.set(id, api('import', { method: 'POST', body: { id } }).finally(() => imports.delete(id)));
+    }
+    let r;
+    try {
+      r = await imports.get(id);
+    } catch (error) {
+      finishOpen(seq);
+      if (seq === openSeq) throw error;
+      return;
+    }
+    if (seq !== openSeq) return;
+    toast(r.existing ? tr('Phiên này đã có chat ACVX, mở chat đó') : tf`Đã nạp ${r.messages} tin nhắn thành chat ACVX`);
+    await openChat(r.chat.id, seq);
     await loadChats();
-    await openChat(r.chat.id);
     if (S.tab === 'projects') await refreshProjects();
   });
 }
@@ -993,9 +1048,9 @@ function baton(name, provider, extra = []) {
 /** Current state of the open chat, shown first in its header: running / interrupted / ready / blocked. */
 function chatStatusEl(chat) {
   const running = S.streaming || Boolean(chat.running);
-  const [cls, label, tip] = running ? ['run', 'Đang chạy', 'Agent đang làm lượt này. Esc hoặc nút Dừng để ngắt; tin gửi thêm sẽ vào hàng chờ.']
-    : chat.interrupted?.text ? ['warn', 'Bị ngắt', `Lượt gửi lúc ${fmtTime(chat.interrupted.at)} chưa xong`]
-      : chat.next || chat.team?.effective === 'always' ? ['ok', 'Sẵn sàng', 'Gửi tin để bắt đầu lượt mới'] : ['bad', 'Chưa gửi được', 'Không có tài khoản khả dụng'];
+  const [cls, label, tip] = running ? ['run', tr('Đang chạy'), tr('Agent đang làm lượt này. Esc hoặc nút Dừng để ngắt; tin gửi thêm sẽ vào hàng chờ.')]
+    : chat.interrupted?.text ? ['warn', tr('Bị ngắt'), tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} chưa xong`]
+      : chat.next || chat.team?.effective === 'always' ? ['ok', tr('Sẵn sàng'), tr('Gửi tin để bắt đầu lượt mới')] : ['bad', tr('Chưa gửi được'), tr('Không có tài khoản khả dụng')];
   $('#chat-next').dataset.state = cls;
   return h('span', { class: `state ${cls === 'run' ? 'ok' : cls} chat-status`, role: 'status', title: tip },
     running ? h('i', { class: 'pulse', 'aria-hidden': 'true' }) : null, label);
@@ -1018,32 +1073,32 @@ function renderChatHead() {
   next.append(chatStatusEl(chat));
   if (chat.team?.effective === 'auto') {
     // the next message may run as one agent or as a team: show both
-    next.append(h('span', { class: 'chip', title: 'Agent lập kế hoạch xem trước: việc nhỏ thì một agent làm, việc lớn thì cả nhóm. Gõ /team hoặc /solo ở đầu tin để tự chọn.' }, 'Nhóm: tự quyết'));
+    next.append(h('span', { class: 'chip', title: tr('Agent lập kế hoạch xem trước: việc nhỏ thì một agent làm, việc lớn thì cả nhóm. Gõ /team hoặc /solo ở đầu tin để tự chọn.') }, tr('Nhóm: tự quyết')));
   }
   if (chat.team?.effective === 'always') {
-    const names = { auto: 'tự chọn' };
-    next.append(h('span', { class: 'hint' }, 'Nhóm agent'),
+    const names = { auto: tr('tự chọn') };
+    next.append(h('span', { class: 'hint' }, tr('Nhóm agent')),
       ...chat.team.roles.map((r) => h('span', { class: 'chip', title: r.instructions || r.label }, `${r.label}: ${names[r.agent] ?? r.agent}`)));
   } else if (chat.next) {
     next.append(
-      h('span', { class: 'hint' }, chat.pinned ? 'Đã chọn' : 'Lượt tới'),
+      h('span', { class: 'hint' }, chat.pinned ? tr('Đã chọn') : tr('Lượt tới')),
       baton(chat.next.name, chat.next.provider),
     );
   } else {
-    next.append(h('span', { class: 'state bad' }, chat.recovery ? `Hết quota · sớm nhất ${chat.recovery.profile} lúc ${fmtTime(chat.recovery.at)}` : 'Không có tài khoản khả dụng'),
-      h('button', { class: 'btn small', type: 'button', title: 'Xem quota, bật hoặc thêm tài khoản', onclick: () => openSettings('accounts') }, 'Quản lý tài khoản'));
+    next.append(h('span', { class: 'state bad' }, chat.recovery ? tf`Hết quota · sớm nhất ${chat.recovery.profile} lúc ${fmtTime(chat.recovery.at)}` : tr('Không có tài khoản khả dụng')),
+      h('button', { class: 'btn small', type: 'button', title: tr('Xem quota, bật hoặc thêm tài khoản'), onclick: () => openSettings('accounts') }, tr('Quản lý tài khoản')));
   }
   // a turn cut off because acm stopped mid-turn (not resumed by itself): offer to go on with it
   if (chat.interrupted?.text && !chat.running && !S.streaming) {
     next.append(h('button', {
-      class: 'btn small primary', type: 'button', title: `Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
+      class: 'btn small primary', type: 'button', title: tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
       onclick: async (e) => {
         e.currentTarget.disabled = true; // one resume per click
         await guard(() => api(`chats/${encodeURIComponent(chat.id)}/resume`, { method: 'POST', body: {} }));
         const d = await api(`chats/${encodeURIComponent(chat.id)}`).catch(() => null);
         if (d && S.chat?.id === chat.id) { S.chat = d.chat; renderChatHead(); if (d.chat.running) attachTurn(chat.id); }
       },
-    }, 'Tiếp tục lượt bị ngắt'));
+    }, tr('Tiếp tục lượt bị ngắt')));
   }
 }
 
@@ -1067,27 +1122,27 @@ function renderTranscript() {
   let box = $('#messages');
   box.replaceChildren();
   if (!S.chat) {
-    box.append(h('div', { class: 'empty' }, h('h3', {}, 'Chưa mở chat nào'),
-      h('p', {}, 'Chọn một thư mục trong tab Dự án để mở chat hoặc phiên cũ của mọi tài khoản, hoặc tạo chat mới.'),
+    box.append(h('div', { class: 'empty' }, h('h3', {}, tr('Chưa mở chat nào')),
+      h('p', {}, tr('Chọn một thư mục trong tab Dự án để mở chat hoặc phiên cũ của mọi tài khoản, hoặc tạo chat mới.')),
       h('div', { class: 'empty-actions' },
-        h('button', { type: 'button', class: 'btn primary', onclick: () => newChat() }, 'Chat mới…'),
-        h('button', { type: 'button', class: 'btn', onclick: () => { switchTab('history'); $('#history-q').focus(); } }, 'Tìm trong lịch sử'))));
+        h('button', { type: 'button', class: 'btn primary', onclick: () => newChat() }, tr('Chat mới') + '…'),
+        h('button', { type: 'button', class: 'btn', onclick: () => { switchTab('history'); $('#history-q').focus(); } }, tr('Tìm trong lịch sử')))));
     return;
   }
   const all = S.transcript;
   if (!all.length) {
     box.append(h('div', { class: 'empty' },
-      h('h3', {}, 'Bắt đầu cuộc trò chuyện'),
-      h('p', {}, 'ACVX gửi tới tài khoản đang sẵn sàng, tự chuyển sang tài khoản hoặc nền tảng khác khi hết quota và mang theo toàn bộ ngữ cảnh.'),
-      h('p', { class: 'hint' }, 'Gõ / để xem lệnh, @ để chèn tệp, kéo thả hoặc dán ảnh/tệp vào ô soạn tin.'),
+      h('h3', {}, tr('Bắt đầu cuộc trò chuyện')),
+      h('p', {}, tr('ACVX gửi tới tài khoản đang sẵn sàng, tự chuyển sang tài khoản hoặc nền tảng khác khi hết quota và mang theo toàn bộ ngữ cảnh.')),
+      h('p', { class: 'hint' }, tr('Gõ / để xem lệnh, @ để chèn tệp, kéo thả hoặc dán ảnh/tệp vào ô soạn tin.')),
       h('div', { class: 'empty-actions' },
-        h('button', { type: 'button', class: 'btn', onclick: () => { const i = $('#input'); i.focus(); if (!i.value) { i.value = '/'; i.dispatchEvent(new Event('input', { bubbles: true })); } } }, 'Xem lệnh /'),
-        h('button', { type: 'button', class: 'btn', onclick: () => $('#input').focus() }, 'Soạn tin'))));
+        h('button', { type: 'button', class: 'btn', onclick: () => { const i = $('#input'); i.focus(); if (!i.value) { i.value = '/'; i.dispatchEvent(new Event('input', { bubbles: true })); } } }, tr('Xem lệnh /')),
+        h('button', { type: 'button', class: 'btn', onclick: () => $('#input').focus() }, tr('Soạn tin')))));
     return;
   }
   const start = S.showAll ? 0 : Math.max(0, all.length - LIMIT);
   if (start > 0) {
-    box.append(h('button', { class: 'btn small more', onclick: () => { S.showAll = true; renderMessages(); } }, `Hiện thêm ${start} tin cũ hơn`));
+    box.append(h('button', { class: 'btn small more', onclick: () => { S.showAll = true; renderMessages(); } }, tf`Hiện thêm ${start} tin cũ hơn`));
   }
   let lastAgent = null;
   let importedShown = false;
@@ -1100,19 +1155,19 @@ function renderTranscript() {
     const e = all[at];
     const src = e.imported ? 'imported' : e.external ? 'external' : 'acm';
     if (src === 'external' && prevSrc !== 'external') {
-      box.append(h('div', { class: 'relay info' }, `Chat tiếp ngoài ACVX, trong ${appName(e.provider)} (tự đồng bộ)`));
+      box.append(h('div', { class: 'relay info' }, tf`Chat tiếp ngoài ACVX, trong ${appName(e.provider)} (tự đồng bộ)`));
       importedShown = true;
     }
     prevSrc = src;
     if (e.imported && !importedShown) {
       importedShown = true;
-      box.append(h('div', { class: 'relay info' }, `Lịch sử nạp từ phiên ${e.provider}`));
+      box.append(h('div', { class: 'relay info' }, tf`Lịch sử nạp từ phiên ${e.provider}`));
     }
     if (src === 'acm' && importedShown && lastAgent === 'imported') {
-      box.append(h('div', { class: 'relay info' }, 'Tiếp tục trong ACVX'));
+      box.append(h('div', { class: 'relay info' }, tr('Tiếp tục trong ACVX')));
     }
     if (e.role === 'assistant' && src === 'acm' && lastAgent && lastAgent !== 'imported' && e.profile && lastAgent !== e.profile) {
-      box.append(h('div', { class: 'relay info' }, `chuyển ${lastAgent} → ${e.profile}`));
+      box.append(h('div', { class: 'relay info' }, tf`chuyển ${lastAgent} → ${e.profile}`));
     }
     if (e.role === 'browser') { box.append(browserLogEl(e)); continue; }
     const next = all[at + 1];
@@ -1127,19 +1182,19 @@ function renderTranscript() {
     const prov = S.chat.external.provider;
     box.append(h('div', { class: `msg assistant ${prov}` },
       h('div', { class: 'activity', role: 'status' }, h('span', { class: 'act-spin' }, icon('sparkle', { size: 15 })),
-        h('span', { class: 'act-label' }, `Đang chạy trong ${appName(prov)} (ngoài ACVX)`),
-        h('span', { class: 'act-time' }, `cập nhật ${ago(S.chat.external.at)}`))));
+        h('span', { class: 'act-label' }, tf`Đang chạy trong ${appName(prov)} (ngoài ACVX)`),
+        h('span', { class: 'act-time' }, tf`cập nhật ${ago(S.chat.external.at)}`))));
   }
   box.scrollTop = box.scrollHeight;
 }
 
 /* Steps you did yourself in the browser pane (saved by the server, typed text never kept). */
 const BSTEP = {
-  navigate: ['globe', (s) => `Mở ${s.url || 'trang'}`], newtab: ['plus', (s) => (s.url && s.url !== 'about:blank' ? `Tab mới ${s.url}` : 'Mở tab mới')],
-  click: ['hand', (s) => `Bấm${s.count > 1 ? ' đúp' : ''} vào trang${s.title ? ` "${s.title}"` : ''}`], type: ['pencil', (s) => `Gõ ${s.n} ký tự`],
-  key: ['wrench', (s) => `Nhấn ${[...(s.mods ?? []), s.key].join('+')}`], scroll: ['arrowDown', (s) => `Cuộn trang${s.title ? ` "${s.title}"` : ''}`],
-  back: ['arrowLeft', () => 'Lùi trang'], forward: ['arrowRight', () => 'Tiến trang'], reload: ['refresh', () => 'Tải lại trang'],
-  close: ['x', () => 'Đóng một tab'], activate: ['globe', (s) => `Chuyển sang tab${s.title ? ` "${s.title}"` : ''}`],
+  navigate: ['globe', (s) => tf`Mở ${s.url || tr('trang')}`], newtab: ['plus', (s) => (s.url && s.url !== 'about:blank' ? tf`Tab mới ${s.url}` : tr('Mở tab mới'))],
+  click: ['hand', (s) => tf`Bấm${s.count > 1 ? tr(' đúp') : ''} vào trang${s.title ? ` "${s.title}"` : ''}`], type: ['pencil', (s) => tf`Gõ ${s.n} ký tự`],
+  key: ['wrench', (s) => tf`Nhấn ${[...(s.mods ?? []), s.key].join('+')}`], scroll: ['arrowDown', (s) => tf`Cuộn trang${s.title ? ` "${s.title}"` : ''}`],
+  back: ['arrowLeft', () => tr('Lùi trang')], forward: ['arrowRight', () => tr('Tiến trang')], reload: ['refresh', () => tr('Tải lại trang')],
+  close: ['x', () => tr('Đóng một tab')], activate: ['globe', (s) => tf`Chuyển sang tab${s.title ? ` "${s.title}"` : ''}`],
 };
 function browserLogEl(e) {
   const steps = Array.isArray(e.steps) ? e.steps : [];
@@ -1148,20 +1203,20 @@ function browserLogEl(e) {
     return h('div', { class: 'tool-row' }, icon(ic, { size: 14 }), h('span', { class: 'tool-detail' }, fn(s)));
   }));
   const el = h('details', { class: 'blog' },
-    h('summary', {}, icon('globe', { size: 14 }), h('span', {}, `Bạn thao tác ${e.browser ?? 'trình duyệt'} · ${steps.length} bước`), h('span', { class: 'blog-time' }, fmtTime(e.ts))),
+    h('summary', {}, icon('globe', { size: 14 }), h('span', {}, tf`Bạn thao tác ${e.browser ?? tr('trình duyệt')} · ${steps.length} bước`), h('span', { class: 'blog-time' }, fmtTime(e.ts))),
     rows);
   return el;
 }
 
 /* ---------------- permission modes (per chat, like the Claude app) ---------------- */
 
-const PERMS = [
-  { id: 'ask', icon: 'hand', label: 'Hỏi trước', desc: 'Hỏi bạn trước khi sửa file hoặc chạy lệnh' },
-  { id: 'edits', icon: 'pencil', label: 'Tự sửa file', desc: 'Sửa file không cần hỏi, hỏi trước khi chạy lệnh' },
-  { id: 'plan', icon: 'map', label: 'Lên kế hoạch', desc: 'Chỉ đọc và lên kế hoạch, không thay đổi gì' },
-  { id: 'full', icon: 'zap', label: 'Toàn quyền', desc: 'Làm mọi thứ không hỏi. Chỉ dùng khi bạn tin việc đang làm' },
+const permissionOptions = () => [
+  { id: 'ask', icon: 'hand', label: tr('Hỏi trước'), desc: tr('Hỏi bạn trước khi sửa file hoặc chạy lệnh') },
+  { id: 'edits', icon: 'pencil', label: tr('Tự sửa file'), desc: tr('Sửa file không cần hỏi, hỏi trước khi chạy lệnh') },
+  { id: 'plan', icon: 'map', label: tr('Lên kế hoạch'), desc: tr('Chỉ đọc và lên kế hoạch, không thay đổi gì') },
+  { id: 'full', icon: 'zap', label: tr('Toàn quyền'), desc: tr('Làm mọi thứ không hỏi. Chỉ dùng khi bạn tin việc đang làm') },
 ];
-const permOf = (chat) => PERMS.find((p) => p.id === chat?.permission) ?? PERMS[1]; // account default: edit files freely
+const permOf = (chat) => permissionOptions().find((p) => p.id === chat?.permission) ?? permissionOptions()[1]; // account default: edit files freely
 
 function renderPerm() {
   const btn = $('#perm-btn');
@@ -1169,7 +1224,7 @@ function renderPerm() {
   btn.hidden = !S.chat;
   btn.className = `perm-btn perm-${p.id}`;
   btn.replaceChildren(icon(p.icon, { size: 13 }), h('span', {}, p.label), icon('chevronDown', { size: 12 }));
-  btn.setAttribute('aria-label', `Chế độ quyền: ${p.label}. Bấm để đổi`);
+  btn.setAttribute('aria-label', tf`Chế độ quyền: ${p.label}. Bấm để đổi`);
 }
 
 async function setPerm(id) {
@@ -1178,24 +1233,24 @@ async function setPerm(id) {
     const r = await api(`chats/${encodeURIComponent(S.chat.id)}`, { method: 'PATCH', body: { permission: id } });
     S.chat = r.chat;
     renderPerm();
-    toast(`Chế độ quyền: ${permOf(S.chat).label}${S.chat.next?.provider === 'codex' ? ' (Codex: theo sandbox, không hỏi được)' : ''}`);
+    toast(tf`Chế độ quyền: ${permOf(S.chat).label}${S.chat.next?.provider === 'codex' ? tr(' (Codex: theo sandbox, không hỏi được)') : ''}`);
   });
 }
 
 function openPermMenu() {
   const menu = $('#perm-menu');
   const cur = permOf(S.chat).id;
-  menu.replaceChildren(...PERMS.map((p) => h('button', {
+  menu.replaceChildren(...permissionOptions().map((p) => h('button', {
     type: 'button', role: 'menuitemradio', class: `perm-item${p.id === cur ? ' on' : ''}`, 'aria-checked': String(p.id === cur),
     onclick: () => { closePermMenu(); setPerm(p.id); },
   }, icon(p.icon, { size: 15 }), h('span', { class: 'perm-text' }, h('span', { class: 'perm-label' }, p.label), h('span', { class: 'perm-desc' }, p.desc)),
   p.id === cur ? icon('check', { size: 14 }) : null)));
   if (S.chat?.allowRules?.length) {
-    menu.append(h('div', { class: 'perm-rules' }, h('span', { class: 'hint' }, `Luôn cho phép trong chat này: ${S.chat.allowRules.map((r) => (r === 'mcp:acm_browser' ? 'trình duyệt' : r.replace(/^mcp:/, 'MCP ').replace(':', ' '))).join(', ')}`),
+    menu.append(h('div', { class: 'perm-rules' }, h('span', { class: 'hint' }, tf`Luôn cho phép trong chat này: ${S.chat.allowRules.map((r) => (r === 'mcp:acm_browser' ? tr('trình duyệt') : r.replace(/^mcp:/, 'MCP ').replace(':', ' '))).join(', ')}`),
       h('button', { type: 'button', class: 'btn ghost small', onclick: async () => {
         closePermMenu();
-        await guard(async () => { const r = await api(`chats/${encodeURIComponent(S.chat.id)}`, { method: 'PATCH', body: { allowRules: [] } }); S.chat = r.chat; toast('Đã xoá các quyền "luôn cho phép"'); });
-      } }, 'Xoá')));
+        await guard(async () => { const r = await api(`chats/${encodeURIComponent(S.chat.id)}`, { method: 'PATCH', body: { allowRules: [] } }); S.chat = r.chat; toast(tr('Đã xoá các quyền "luôn cho phép"')); });
+      } }, tr('Xoá'))));
   }
   menu.hidden = false;
   $('#perm-btn').setAttribute('aria-expanded', 'true');
@@ -1209,11 +1264,11 @@ function closePermMenu() {
 /* Approval card: Claude wants to run a command / edit a file and this chat's mode asks first. */
 function approvalCard(ev, profile, chatId = S.chat?.id) {
   const t = toolIcon(ev.tool);
-  const ruleName = ev.rule?.startsWith('mcp:') ? `mọi công cụ ${ev.rule.slice(4).replace(/^acm_browser$/, 'trình duyệt')}` : ev.rule?.includes(':') ? ev.rule.split(':')[1] : t.label;
+  const ruleName = ev.rule?.startsWith('mcp:') ? tf`mọi công cụ ${ev.rule.slice(4).replace(/^acm_browser$/, tr('trình duyệt'))}` : ev.rule?.includes(':') ? ev.rule.split(':')[1] : t.label;
   const status = h('span', { class: 'appr-status' });
   const buttons = h('div', { class: 'appr-actions' });
-  const card = h('div', { class: 'appr-card', role: 'group', 'aria-label': `${profile ?? 'Agent'} xin quyền ${t.label}` },
-    h('div', { class: 'appr-head' }, icon('shield', { size: 14 }), h('span', {}, `${profile ?? 'Agent'} xin quyền `, h('strong', {}, t.label)), status),
+  const card = h('div', { class: 'appr-card', role: 'group', 'aria-label': tf`${profile ?? 'Agent'} xin quyền ${t.label}` },
+    h('div', { class: 'appr-head' }, icon('shield', { size: 14 }), h('span', {}, tf`${profile ?? 'Agent'} xin quyền `, h('strong', {}, t.label)), status),
     h('pre', { class: 'appr-detail' }, ev.detail),
     buttons);
   const answer = async (allow, always = false) => {
@@ -1226,12 +1281,12 @@ function approvalCard(ev, profile, chatId = S.chat?.id) {
     }
   };
   buttons.append(
-    h('button', { class: 'btn primary small', type: 'button', onclick: () => answer(true) }, 'Cho phép'),
-    h('button', { class: 'btn small', type: 'button', onclick: () => answer(true, true), title: `Không hỏi lại ${ruleName} trong chat này` }, `Luôn cho phép ${ruleName}`),
-    h('button', { class: 'btn ghost small', type: 'button', onclick: () => answer(false) }, 'Từ chối'));
+    h('button', { class: 'btn primary small', type: 'button', onclick: () => answer(true) }, tr('Cho phép')),
+    h('button', { class: 'btn small', type: 'button', onclick: () => answer(true, true), title: tf`Không hỏi lại ${ruleName} trong chat này` }, tf`Luôn cho phép ${ruleName}`),
+    h('button', { class: 'btn ghost small', type: 'button', onclick: () => answer(false) }, tr('Từ chối')));
   card.settle = (allow) => {
     card.classList.add(allow ? 'allowed' : 'denied');
-    status.textContent = allow ? 'Đã cho phép' : 'Đã từ chối';
+    status.textContent = allow ? tr('Đã cho phép') : tr('Đã từ chối');
     buttons.replaceWith();
   };
   setTimeout(() => buttons.querySelector('button')?.focus(), 50);
@@ -1241,9 +1296,9 @@ function approvalCard(ev, profile, chatId = S.chat?.id) {
 /* A saved approval: what was asked and what you answered (no buttons). */
 function approvalRecord(f, profile) {
   const t = toolIcon(f.tool);
-  const status = f.auto ? 'Tự cho phép (đã chọn luôn cho phép)' : f.allow ? (f.always ? 'Đã cho phép · luôn cho phép' : 'Đã cho phép') : f.note ? `Từ chối: ${f.note}` : 'Đã từ chối';
+  const status = f.auto ? tr('Tự cho phép (đã chọn luôn cho phép)') : f.allow ? (f.always ? tr('Đã cho phép · luôn cho phép') : tr('Đã cho phép')) : f.note ? tf`Từ chối: ${f.note}` : tr('Đã từ chối');
   return h('div', { class: `appr-card ${f.allow ? 'allowed' : 'denied'}${f.auto ? ' auto' : ''}`, role: 'group', 'aria-label': `${t.label}: ${status}` },
-    h('div', { class: 'appr-head' }, icon('shield', { size: 14 }), h('span', {}, `${profile ?? 'Agent'} xin quyền `, h('strong', {}, t.label)), h('span', { class: 'appr-status' }, status)),
+    h('div', { class: 'appr-head' }, icon('shield', { size: 14 }), h('span', {}, tf`${profile ?? 'Agent'} xin quyền `, h('strong', {}, t.label)), h('span', { class: 'appr-status' }, status)),
     f.detail ? h('pre', { class: 'appr-detail' }, f.detail) : null);
 }
 
@@ -1334,13 +1389,13 @@ function answersFor(questions, reply) {
 function askCard(questions, { active = true, profile, answered = null } = {}) {
   const picks = questions.map(() => new Set());
   const others = questions.map(() => '');
-  const card = h('div', { class: `ask-card${active ? '' : ' done'}`, role: 'group', 'aria-label': 'Agent cần bạn quyết định' });
-  const submit = h('button', { class: 'btn primary small', type: 'button', disabled: true }, 'Gửi trả lời');
+  const card = h('div', { class: `ask-card${active ? '' : ' done'}`, role: 'group', 'aria-label': tr('Agent cần bạn quyết định') });
+  const submit = h('button', { class: 'btn primary small', type: 'button', disabled: true }, tr('Gửi trả lời'));
   const sync = () => { submit.disabled = !questions.every((_, i) => picks[i].size || others[i].trim()); };
   const hasAnswer = !active && answered?.some(Boolean);
   card.classList.toggle('answered', Boolean(hasAnswer));
-  card.append(h('div', { class: 'ask-head' }, icon('message', { size: 14 }), `${profile ?? 'Agent'} cần bạn quyết định`,
-    hasAnswer ? h('span', { class: 'ask-status' }, icon('check', { size: 13 }), 'Đã trả lời') : null));
+  card.append(h('div', { class: 'ask-head' }, icon('message', { size: 14 }), tf`${profile ?? 'Agent'} cần bạn quyết định`,
+    hasAnswer ? h('span', { class: 'ask-status' }, icon('check', { size: 13 }), tr('Đã trả lời')) : null));
   questions.forEach((q, i) => {
     const opts = h('div', { class: 'ask-opts' });
     q.options.forEach((o, k) => {
@@ -1360,12 +1415,12 @@ function askCard(questions, { active = true, profile, answered = null } = {}) {
       if (hasAnswer && answered[i]?.picks?.includes(o.label)) { b.setAttribute('aria-pressed', 'true'); b.classList.add('chosen'); }
       opts.append(b);
     });
-    const other = h('input', { type: 'text', class: 'ask-other', placeholder: 'Khác: tự nhập câu trả lời…', disabled: !active, 'aria-label': `Câu trả lời khác cho: ${q.question}` });
+    const other = h('input', { type: 'text', class: 'ask-other', placeholder: tr('Khác: tự nhập câu trả lời…'), disabled: !active, 'aria-label': tf`Câu trả lời khác cho: ${q.question}` });
     if (hasAnswer && answered[i]?.other) { other.value = answered[i].other; other.classList.add('chosen'); } else if (hasAnswer) other.hidden = true;
     other.addEventListener('input', () => { others[i] = other.value; sync(); });
     other.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !submit.disabled) { e.preventDefault(); submit.click(); } });
     card.append(h('div', { class: 'ask-q' },
-      h('div', { class: 'ask-question' }, q.header ? h('span', { class: 'ask-chip' }, q.header) : null, q.question, q.multi ? h('span', { class: 'ask-hint' }, ' (chọn nhiều)') : null),
+      h('div', { class: 'ask-question' }, q.header ? h('span', { class: 'ask-chip' }, q.header) : null, q.question, q.multi ? h('span', { class: 'ask-hint' }, tr(' (chọn nhiều)')) : null),
       opts, other));
   });
   if (active) {
@@ -1381,7 +1436,7 @@ function askCard(questions, { active = true, profile, answered = null } = {}) {
       // saved with your message, so the card shows what you chose when the chat is reopened
       send({ answers: questions.map((_, i) => ({ picks: [...picks[i]], ...(others[i].trim() ? { other: others[i].trim() } : {}) })) });
     });
-    card.append(h('div', { class: 'ask-foot' }, h('span', { class: 'hint' }, 'Hoặc trả lời bằng ô nhập bên dưới'), submit));
+    card.append(h('div', { class: 'ask-foot' }, h('span', { class: 'hint' }, tr('Hoặc trả lời bằng ô nhập bên dưới')), submit));
   }
   return card;
 }
@@ -1437,12 +1492,12 @@ function messageEl(e, { last = false, reply = null } = {}) {
 
 function fmtDuration(ms) {
   const s = Math.round(ms / 1000);
-  return s < 60 ? `${s} giây` : `${Math.floor(s / 60)} phút ${s % 60} giây`;
+  return s < 60 ? tf`${s} giây` : tf`${Math.floor(s / 60)} phút ${s % 60} giây`;
 }
 
 function thinkingBlock(text) {
   const body = h('div', { class: 'think-body', html: markdown(text) });
-  return h('details', { class: 'think' }, h('summary', {}, icon('chevronRight', { size: 12 }), h('span', {}, 'Suy nghĩ')), body);
+  return h('details', { class: 'think' }, h('summary', {}, icon('chevronRight', { size: 12 }), h('span', {}, tr('Suy nghĩ'))), body);
 }
 
 /* ---------------- attachments (paperclip, paste, drag and drop) ---------------- */
@@ -1466,8 +1521,8 @@ function renderAttachments() {
   box.replaceChildren(...list.map((a) => h('span', { class: `attach-chip${a.error ? ' bad' : ''}${a.id ? '' : ' busy'}`, title: a.error ?? `${a.name} · ${fmtSize(a.size)}` },
     a.image && a.id ? h('img', { src: attachUrl(S.chat, a.id), alt: '' }) : icon('file', { size: 14 }),
     h('span', { class: 'attach-name' }, a.name),
-    h('span', { class: 'attach-size' }, a.error ? 'lỗi' : a.id ? fmtSize(a.size) : 'đang tải…'),
-    h('button', { type: 'button', class: 'attach-x', 'aria-label': `Bỏ ${a.name}`, onclick: () => { S.pending.set(S.chat.id, pendingOf().filter((x) => x !== a)); renderAttachments(); syncSend(); } }, icon('x', { size: 12 })))));
+    h('span', { class: 'attach-size' }, a.error ? tr('lỗi') : a.id ? fmtSize(a.size) : tr('đang tải…')),
+    h('button', { type: 'button', class: 'attach-x', 'aria-label': tf`Bỏ ${a.name}`, onclick: () => { S.pending.set(S.chat.id, pendingOf().filter((x) => x !== a)); renderAttachments(); syncSend(); } }, icon('x', { size: 12 })))));
 }
 
 async function addAttachments(files) {
@@ -1475,9 +1530,9 @@ async function addAttachments(files) {
   const chatId = S.chat.id;
   const list = [...pendingOf(chatId)];
   for (const file of [...files]) {
-    if (list.length >= 10) { toast('Tối đa 10 tệp mỗi tin nhắn', true); break; }
-    if (file.size > 20 * 1024 * 1024) { toast(`${file.name}: lớn hơn 20 MB`, true); continue; }
-    if (!file.size) { toast(`${file.name}: tệp trống`, true); continue; }
+    if (list.length >= 10) { toast(tr('Tối đa 10 tệp mỗi tin nhắn'), true); break; }
+    if (file.size > 20 * 1024 * 1024) { toast(tf`${file.name}: lớn hơn 20 MB`, true); continue; }
+    if (!file.size) { toast(tf`${file.name}: tệp trống`, true); continue; }
     const name = file.name && file.name !== 'image.png' ? file.name : `anh-dan-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
     const a = { key: Math.random().toString(36).slice(2), name, size: file.size, image: /^image\/(png|jpe?g|gif|webp)$/.test(file.type) };
     list.push(a);
@@ -1510,7 +1565,7 @@ function attachmentsEl(list, chat = S.chat) {
 
 /* ---------------- checkpoints: files a turn changed, diff, undo ---------------- */
 
-const STATUS = { A: ['mới', 'add'], M: ['sửa', 'mod'], D: ['xoá', 'del'] };
+const getStatus = () => ({ A: [tr('mới'), 'add'], M: [tr('sửa'), 'mod'], D: [tr('xoá'), 'del'] });
 
 function diffEl(text) {
   const pre = h('pre', { class: 'diff' });
@@ -1524,34 +1579,34 @@ function diffEl(text) {
 
 function checkpointCard(cp, chatId = S.chat?.id) {
   const files = cp.list ?? [];
-  const head = h('span', { class: 'cp-title' }, `${cp.ok === false ? 'Lượt dừng giữa chừng đã đổi' : 'Đã đổi'} ${cp.files} tệp`);
+  const head = h('span', { class: 'cp-title' }, tf`${cp.ok === false ? tr('Lượt dừng giữa chừng đã đổi') : tr('Đã đổi')} ${cp.files} tệp`);
   const stat = h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${cp.add ?? 0}`), ' ', h('b', { class: 'del' }, `−${cp.del ?? 0}`));
-  const state = h('span', { class: 'cp-state' }, cp.undone ? `đã hoàn tác${cp.undone.conflicts?.length ? `, giữ ${cp.undone.conflicts.length} tệp đã sửa tiếp` : ''}` : '');
+  const state = h('span', { class: 'cp-state' }, cp.undone ? tf`đã hoàn tác${cp.undone.conflicts?.length ? tf`, giữ ${cp.undone.conflicts.length} tệp đã sửa tiếp` : ''}` : '');
   const undoBtn = h('button', {
-    type: 'button', class: 'btn ghost small', disabled: Boolean(cp.undone), title: 'Đưa các tệp lượt này đã đổi về như trước lượt (tệp đã bị sửa tiếp sau đó được giữ nguyên)',
+    type: 'button', class: 'btn ghost small', disabled: Boolean(cp.undone), title: tr('Đưa các tệp lượt này đã đổi về như trước lượt (tệp đã bị sửa tiếp sau đó được giữ nguyên)'),
     onclick: (e) => { e.preventDefault(); guard(() => undoCheckpoint(cp, chatId, card)); },
-  }, icon('restore', { size: 13 }), 'Hoàn tác');
+  }, icon('restore', { size: 13 }), tr('Hoàn tác'));
   const list = h('ul', { class: 'cp-files' }, files.map((f) => {
-    const [label, cls] = STATUS[f.status] ?? ['?', ''];
+    const [label, cls] = getStatus()[f.status] ?? ['?', ''];
     const slot = h('div', { class: 'cp-diff', hidden: true });
     const row = h('button', {
-      type: 'button', class: 'cp-file', title: 'Xem thay đổi',
+      type: 'button', class: 'cp-file', title: tr('Xem thay đổi'),
       onclick: () => guard(async () => {
         if (!slot.hidden) { slot.hidden = true; return; }
         if (!slot.children.length) {
-          if (f.binary) slot.append(h('p', { class: 'hint' }, 'Tệp nhị phân: không hiện diff.'));
+          if (f.binary) slot.append(h('p', { class: 'hint' }, tr('Tệp nhị phân: không hiện diff.')));
           else {
             const d = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/diff?path=${encodeURIComponent(f.path)}`);
-            slot.append(d.text.trim() ? diffEl(d.text) : h('p', { class: 'hint' }, 'Không có khác biệt về nội dung.'));
+            slot.append(d.text.trim() ? diffEl(d.text) : h('p', { class: 'hint' }, tr('Không có khác biệt về nội dung.')));
           }
         }
         slot.hidden = false;
       }),
     }, h('span', { class: `cp-badge ${cls}` }, label), h('span', { class: 'cp-path mono' }, f.path),
-    f.binary ? h('span', { class: 'hint' }, 'nhị phân') : h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${f.add}`), ' ', h('b', { class: 'del' }, `−${f.del}`)));
+    f.binary ? h('span', { class: 'hint' }, tr('nhị phân')) : h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${f.add}`), ' ', h('b', { class: 'del' }, `−${f.del}`)));
     return h('li', {}, row, slot);
   }));
-  if (cp.files > files.length) list.append(h('li', { class: 'hint' }, `… và ${cp.files - files.length} tệp khác`));
+  if (cp.files > files.length) list.append(h('li', { class: 'hint' }, tf`… và ${cp.files - files.length} tệp khác`));
   const card = h('details', { class: `cp-card${cp.undone ? ' undone' : ''}` },
     h('summary', {}, icon('chevronRight', { size: 12 }), icon('file', { size: 14 }), head, stat, state, h('span', { class: 'cp-spacer' }), undoBtn),
     list);
@@ -1561,13 +1616,13 @@ function checkpointCard(cp, chatId = S.chat?.id) {
 
 async function undoCheckpoint(cp, chatId, card) {
   const later = (S.chat?.checkpoints ?? []).filter((x) => x.at > cp.at && !x.undone).length;
-  const ok = confirm(`Hoàn tác ${cp.files} tệp mà lượt này đã đổi?\n\nTệp mới tạo sẽ bị xoá, tệp đã sửa/xoá được đưa về như trước lượt. Tệp nào đã bị sửa tiếp sau đó (bởi bạn hoặc lượt sau) sẽ được giữ nguyên.${later ? `\n\nLưu ý: sau lượt này còn ${later} lượt khác cũng đổi tệp.` : ''}\n\nacm chụp lại thư mục trước khi hoàn tác.`);
+  const ok = confirm(tf`Hoàn tác ${cp.files} tệp mà lượt này đã đổi?\n\nTệp mới tạo sẽ bị xoá, tệp đã sửa/xoá được đưa về như trước lượt. Tệp nào đã bị sửa tiếp sau đó (bởi bạn hoặc lượt sau) sẽ được giữ nguyên.${later ? tf`\n\nLưu ý: sau lượt này còn ${later} lượt khác cũng đổi tệp.` : ''}\n\nacm chụp lại thư mục trước khi hoàn tác.`);
   if (!ok) return;
   const r = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/undo`, { method: 'POST' });
   if (S.chat?.id === chatId) S.chat = r.chat;
   const n = r.restored.length + r.removed.length;
-  card.mark(`đã hoàn tác${r.conflicts.length ? `, giữ ${r.conflicts.length} tệp đã sửa tiếp` : ''}`);
-  toast(r.conflicts.length ? `Đã hoàn tác ${n} tệp; giữ nguyên ${r.conflicts.length} tệp đã bị sửa tiếp: ${r.conflicts.slice(0, 3).join(', ')}${r.conflicts.length > 3 ? '…' : ''}` : `Đã hoàn tác ${n} tệp`, Boolean(r.conflicts.length));
+  card.mark(tf`đã hoàn tác${r.conflicts.length ? tf`, giữ ${r.conflicts.length} tệp đã sửa tiếp` : ''}`);
+  toast(r.conflicts.length ? tf`Đã hoàn tác ${n} tệp; giữ nguyên ${r.conflicts.length} tệp đã bị sửa tiếp: ${r.conflicts.slice(0, 3).join(', ')}${r.conflicts.length > 3 ? '…' : ''}` : tf`Đã hoàn tác ${n} tệp`, Boolean(r.conflicts.length));
   viewer?.refresh();
 }
 
@@ -1594,59 +1649,59 @@ function notify(title, body, chatId) {
 /* ---------------- usage stats ---------------- */
 
 const money = (n) => (n >= 100 ? `$${n.toFixed(0)}` : n >= 1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toFixed(3)}` : '$0');
-const hours = (ms) => (ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)} giờ` : `${Math.round(ms / 60_000)} phút`);
+const hours = (ms) => (ms >= 3_600_000 ? tf`${(ms / 3_600_000).toFixed(1)} giờ` : tf`${Math.round(ms / 60_000)} phút`);
 
 const tokNum = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n ?? 0));
 const tok = (t) => (t?.total ? tokNum(t.total) : '—');
-const tokTitle = (t) => (t?.total ? `${Number(t.total).toLocaleString('vi-VN')} token: ${Number(t.input).toLocaleString('vi-VN')} vào, ${Number(t.cached).toLocaleString('vi-VN')} đọc từ cache, ${Number(t.output).toLocaleString('vi-VN')} ra` : '');
+const tokTitle = (t) => (t?.total ? tf`${Number(t.total).toLocaleString(locale())} token: ${Number(t.input).toLocaleString(locale())} vào, ${Number(t.cached).toLocaleString(locale())} đọc từ cache, ${Number(t.output).toLocaleString(locale())} ra` : '');
 
 async function renderStats(box, days = 30) {
   S.statsDays = days;
   const st = await guard(() => api(`stats?days=${days}`));
   if (box.dataset.tab !== 'stats') return;
   if (!st) {
-    box.replaceChildren(h('div', { class: 'fs-inner' }, h('p', { class: 'hint', role: 'alert' }, 'Không tải được báo cáo. ',
-      h('button', { type: 'button', class: 'btn small', onclick: () => { box.replaceChildren(h('p', { class: 'hint' }, 'Đang tải…')); renderStats(box, days); } }, 'Thử lại'))));
+    box.replaceChildren(h('div', { class: 'fs-inner' }, h('p', { class: 'hint', role: 'alert' }, tr('Không tải được báo cáo. '),
+      h('button', { type: 'button', class: 'btn small', onclick: () => { box.replaceChildren(h('p', { class: 'hint' }, tr('Đang tải…'))); renderStats(box, days); } }, tr('Thử lại')))));
     return;
   }
   st.byDay ??= [];
-  const range = h('div', { class: 'seg', role: 'group', 'aria-label': 'Khoảng thời gian' }, ...[7, 30, 90].map((d) =>
-    h('button', { type: 'button', class: d === days ? 'on' : '', 'aria-pressed': d === days ? 'true' : 'false', onclick: () => renderStats(box, d) }, `${d} ngày`)));
+  const range = h('div', { class: 'seg', role: 'group', 'aria-label': tr('Khoảng thời gian') }, ...[7, 30, 90].map((d) =>
+    h('button', { type: 'button', class: d === days ? 'on' : '', 'aria-pressed': d === days ? 'true' : 'false', onclick: () => renderStats(box, d) }, tf`${d} ngày`)));
   const tools = $('#settings-tools');
   if (S.setTab === 'stats') tools.replaceChildren(range);
   const tile = (label, value, title) => h('div', { class: 'stat-tile', ...(title ? { title } : {}) }, h('div', { class: 'stat-value' }, value), h('div', { class: 'stat-label' }, label));
   // one series, one hue: turns per day; each bar says its numbers on hover and to screen readers
   const max = Math.max(1, ...st.byDay.map((d) => d.turns));
   const dm = (date) => `${date.slice(8)}/${date.slice(5, 7)}`;
-  const bars = h('div', { class: 'day-bars', role: 'list', 'aria-label': 'Số lượt mỗi ngày' }, st.byDay.map((d) => {
-    const label = `${dm(d.date)}: ${d.turns} lượt, ${tok(d.tokens)} token, ${money(d.cost)}`;
+  const bars = h('div', { class: 'day-bars', role: 'list', 'aria-label': tr('Số lượt mỗi ngày') }, st.byDay.map((d) => {
+    const label = tf`${dm(d.date)}: ${d.turns} lượt, ${tok(d.tokens)} token, ${money(d.cost)}`;
     return h('div', { class: 'day-col', role: 'listitem', title: label, 'aria-label': label },
       h('div', { class: 'day-bar', style: `height:${d.turns ? Math.max(4, Math.round((d.turns / max) * 100)) : 0}%` }));
   }));
-  const axis = h('div', { class: 'day-axis' }, h('span', {}, st.byDay.length ? dm(st.byDay[0].date) : ''), h('span', {}, `cao nhất ${max} lượt/ngày`), h('span', {}, 'hôm nay'));
+  const axis = h('div', { class: 'day-axis' }, h('span', {}, st.byDay.length ? dm(st.byDay[0].date) : ''), h('span', {}, tf`cao nhất ${max} lượt/ngày`), h('span', {}, tr('hôm nay')));
   const table = (title, rows, first) => h('section', { class: 'stats-sec' }, h('h3', {}, title),
     rows.length ? h('table', { class: 'stats-table' },
-      h('thead', {}, h('tr', {}, h('th', {}, first), h('th', { class: 'num' }, 'Lượt'), h('th', { class: 'num' }, 'Thời gian'), h('th', { class: 'num' }, 'Token'), h('th', { class: 'num' }, 'Chi phí'))),
-      h('tbody', {}, rows)) : h('p', { class: 'hint' }, 'Chưa có lượt nào trong khoảng này.'));
+      h('thead', {}, h('tr', {}, h('th', {}, first), h('th', { class: 'num' }, tr('Lượt')), h('th', { class: 'num' }, tr('Thời gian')), h('th', { class: 'num' }, 'Token'), h('th', { class: 'num' }, tr('Chi phí')))),
+      h('tbody', {}, rows)) : h('p', { class: 'hint' }, tr('Chưa có lượt nào trong khoảng này.')));
   const row = (name, r) => h('tr', {}, h('td', {}, name), h('td', { class: 'num' }, String(r.turns)), h('td', { class: 'num' }, r.ms ? hours(r.ms) : '—'), h('td', { class: 'num', title: tokTitle(r.tokens) }, tok(r.tokens)), h('td', { class: 'num' }, money(r.cost)));
   box.replaceChildren(h('div', { class: 'fs-inner' },
-    h('div', { class: 'stat-tiles' }, tile('Lượt chạy', String(st.totals.turns)), tile('Thời gian agent làm', hours(st.totals.ms)), tile('Token đã dùng', tok(st.totals.tokens), tokTitle(st.totals.tokens)), tile('Chi phí quy đổi', money(st.totals.cost)),
-      tile('Trung bình mỗi ngày', `${(st.totals.turns / days).toFixed(1)} lượt`)),
-    st.totals.tokens?.total ? h('p', { class: 'hint stat-split' }, `Token: ${tokNum(st.totals.tokens.input)} vào · ${tokNum(st.totals.tokens.cached)} đọc từ cache · ${tokNum(st.totals.tokens.output)} ra`) : null,
-    h('section', { class: 'stats-sec' }, h('h3', {}, `Số lượt mỗi ngày (${Math.min(days, 60)} ngày gần nhất)`), bars, axis),
+    h('div', { class: 'stat-tiles' }, tile(tr('Lượt chạy'), String(st.totals.turns)), tile(tr('Thời gian agent làm'), hours(st.totals.ms)), tile(tr('Token đã dùng'), tok(st.totals.tokens), tokTitle(st.totals.tokens)), tile(tr('Chi phí quy đổi'), money(st.totals.cost)),
+      tile(tr('Trung bình mỗi ngày'), tf`${(st.totals.turns / days).toFixed(1)} lượt`)),
+    st.totals.tokens?.total ? h('p', { class: 'hint stat-split' }, tf`Token: ${tokNum(st.totals.tokens.input)} vào · ${tokNum(st.totals.tokens.cached)} đọc từ cache · ${tokNum(st.totals.tokens.output)} ra`) : null,
+    h('section', { class: 'stats-sec' }, h('h3', {}, tf`Số lượt mỗi ngày (${Math.min(days, 60)} ngày gần nhất)`), bars, axis),
     h('div', { class: 'stats-pair' },
-      table('Theo tài khoản', st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), 'Tài khoản'),
-      table('Theo dự án', st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), 'Dự án')),
-    h('p', { class: 'hint' }, 'Chỉ tính các lượt chạy qua acm. Token là số CLI báo mỗi lượt (vào, đọc từ cache, ra); lượt chạy trước khi acm ghi token tính là 0. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex và Gemini không báo chi phí nên hiện $0. Lượt của nhóm agent tính theo từng tài khoản đã chạy.')));
+      table(tr('Theo tài khoản'), st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), tr('Tài khoản')),
+      table(tr('Theo dự án'), st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), tr('Dự án'))),
+    h('p', { class: 'hint' }, tr('Chỉ tính các lượt chạy qua acm. Token là số CLI báo mỗi lượt (vào, đọc từ cache, ra); lượt chạy trước khi acm ghi token tính là 0. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex và Gemini không báo chi phí nên hiện $0. Lượt của nhóm agent tính theo từng tài khoản đã chạy.'))));
 }
 
 /* ---------------- scheduled messages (per chat) ---------------- */
 
-const WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+const weekdays = () => Array.from({ length: 7 }, (_, i) => new Date(2023, 0, 1 + i).toLocaleDateString(locale(), { weekday: 'short' }));
 const schedText = (s) => (s.kind === 'interval'
-  ? (s.every % 60 === 0 ? `mỗi ${s.every / 60} giờ` : `mỗi ${s.every} phút`)
-  : s.kind === 'daily' ? `hằng ngày ${s.at}` : `${s.days.map((d) => WEEKDAYS[d]).join(', ')} lúc ${s.at}`);
-const fmtWhen = (ms) => new Date(ms).toLocaleString('vi-VN', { weekday: 'short', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+  ? (s.every % 60 === 0 ? tf`mỗi ${s.every / 60} giờ` : tf`mỗi ${s.every} phút`)
+  : s.kind === 'daily' ? tf`hằng ngày ${s.at}` : tf`${s.days.map((d) => weekdays()[d]).join(', ')} lúc ${s.at}`);
+const fmtWhen = (ms) => new Date(ms).toLocaleString(locale(), { weekday: 'short', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
 
 async function scheduleApi(path, opts) {
   const r = await api(`chats/${encodeURIComponent(S.chat.id)}/schedules${path}`, opts);
@@ -1657,23 +1712,23 @@ async function scheduleApi(path, opts) {
 function scheduleSettings(chat) {
   const list = chat.schedules ?? [];
   const wrap = h('details', { class: 'sched', open: list.length > 0 },
-    h('summary', {}, h('b', {}, 'Lịch hẹn'), h('span', { class: 'hint' }, list.length ? ` · ${list.filter((s) => s.enabled).length}/${list.length} đang bật` : ' · gửi tin nhắn tự động theo giờ')));
+    h('summary', {}, h('b', {}, tr('Lịch hẹn')), h('span', { class: 'hint' }, list.length ? tf` · ${list.filter((s) => s.enabled).length}/${list.length} đang bật` : ' · ' + tr('gửi tin nhắn tự động theo giờ'))));
   for (const s of list) {
-    const on = h('input', { type: 'checkbox', checked: s.enabled, 'aria-label': `Bật lịch ${schedText(s)}`, onchange: (e) => guard(() => scheduleApi(`/${s.id}`, { method: 'PATCH', body: { enabled: e.target.checked } })) });
+    const on = h('input', { type: 'checkbox', checked: s.enabled, 'aria-label': tf`Bật lịch ${schedText(s)}`, onchange: (e) => guard(() => scheduleApi(`/${s.id}`, { method: 'PATCH', body: { enabled: e.target.checked } })) });
     wrap.append(h('div', { class: `sched-item${s.enabled ? '' : ' off'}` },
       h('div', { class: 'sched-top' }, h('label', { class: 'check' }, on, h('b', {}, schedText(s))),
-        h('button', { type: 'button', class: 'btn ghost icon', title: 'Xoá lịch này', 'aria-label': `Xoá lịch ${schedText(s)}`, onclick: () => { if (confirm('Xoá lịch hẹn này?')) guard(() => scheduleApi(`/${s.id}`, { method: 'DELETE' })); } }, icon('trash', { size: 13 }))),
+        h('button', { type: 'button', class: 'btn ghost icon', title: tr('Xoá lịch này'), 'aria-label': tf`Xoá lịch ${schedText(s)}`, onclick: () => { if (confirm(tr('Xoá lịch hẹn này?'))) guard(() => scheduleApi(`/${s.id}`, { method: 'DELETE' })); } }, icon('trash', { size: 13 }))),
       h('div', { class: 'sched-prompt' }, s.prompt),
-      h('div', { class: 'hint' }, s.enabled ? `Lần tới: ${fmtWhen(s.nextAt)}` : 'Đang tắt', s.lastAt ? ` · lần trước: ${fmtWhen(new Date(s.lastAt).getTime())}` : '')));
+      h('div', { class: 'hint' }, s.enabled ? tf`Lần tới: ${fmtWhen(s.nextAt)}` : tr('Đang tắt'), s.lastAt ? tf` · lần trước: ${fmtWhen(new Date(s.lastAt).getTime())}` : '')));
   }
   if (list.length < 5) {
-    const prompt = h('textarea', { rows: 2, placeholder: 'VD: Tóm tắt các ticket Jira mới giao cho tôi và đề xuất việc làm trước', 'aria-label': 'Tin nhắn gửi theo lịch' });
-    const kind = h('select', { 'aria-label': 'Kiểu lặp' }, h('option', { value: 'daily' }, 'Hằng ngày'), h('option', { value: 'weekly' }, 'Theo thứ'), h('option', { value: 'interval' }, 'Mỗi N phút'));
-    const at = h('input', { type: 'time', value: '08:30', 'aria-label': 'Giờ chạy' });
-    const every = h('input', { type: 'number', min: 15, step: 15, value: 60, class: 'num', 'aria-label': 'Số phút' });
-    const days = WEEKDAYS.map((d, i) => h('label', { class: 'check day' }, h('input', { type: 'checkbox', value: i, checked: i >= 1 && i <= 5 }), d));
+    const prompt = h('textarea', { rows: 2, placeholder: tr('VD: Tóm tắt các ticket Jira mới giao cho tôi và đề xuất việc làm trước'), 'aria-label': tr('Tin nhắn gửi theo lịch') });
+    const kind = h('select', { 'aria-label': tr('Kiểu lặp') }, h('option', { value: 'daily' }, tr('Hằng ngày')), h('option', { value: 'weekly' }, tr('Theo thứ')), h('option', { value: 'interval' }, tr('Mỗi N phút')));
+    const at = h('input', { type: 'time', value: '08:30', 'aria-label': tr('Giờ chạy') });
+    const every = h('input', { type: 'number', min: 15, step: 15, value: 60, class: 'num', 'aria-label': tr('Số phút') });
+    const days = weekdays().map((d, i) => h('label', { class: 'check day' }, h('input', { type: 'checkbox', value: i, checked: i >= 1 && i <= 5 }), d));
     const dayRow = h('div', { class: 'sched-days' }, days);
-    const everyRow = h('label', { class: 'field inline' }, 'Mỗi', every, 'phút');
+    const everyRow = h('label', { class: 'field inline' }, tr('Mỗi'), every, tr('phút'));
     const sync = () => { at.hidden = kind.value === 'interval'; everyRow.hidden = kind.value !== 'interval'; dayRow.hidden = kind.value !== 'weekly'; };
     kind.addEventListener('change', sync);
     sync();
@@ -1682,11 +1737,11 @@ function scheduleSettings(chat) {
         prompt: prompt.value, kind: kind.value, at: at.value, every: Number(every.value),
         days: days.map((l) => l.querySelector('input')).filter((x) => x.checked).map((x) => Number(x.value)),
       } });
-      toast('Đã thêm lịch hẹn');
+      toast(tr('Đã thêm lịch hẹn'));
     });
     wrap.append(h('div', { class: 'sched-new' }, prompt, h('div', { class: 'sched-when' }, kind, at, everyRow), dayRow,
-      h('button', { type: 'button', class: 'btn small', onclick: add }, '+ Thêm lịch')),
-      h('p', { class: 'hint' }, 'Chạy khi ACVX đang mở; có lịch đang bật thì app không tự tắt khi rảnh. Lịch lỡ lúc ACVX đóng sẽ chạy một lần khi mở lại. Lượt theo lịch dùng chế độ quyền của chat này.'));
+      h('button', { type: 'button', class: 'btn small', onclick: add }, tr('+ Thêm lịch'))),
+      h('p', { class: 'hint' }, tr('Chạy khi ACVX đang mở; có lịch đang bật thì app không tự tắt khi rảnh. Lịch lỡ lúc ACVX đóng sẽ chạy một lần khi mở lại. Lượt theo lịch dùng chế độ quyền của chat này.')));
   }
   return wrap;
 }
@@ -1703,7 +1758,7 @@ S.streams = new Map(); // chat id -> { nodes, hint }
  * Next-step suggestion, like the Claude / Codex apps: the last reply's acm-next block shows in the
  * empty message box as grey text; Tab puts it in the box (edit it or press Enter to send).
  */
-const INPUT_PLACEHOLDER = $('#input').placeholder;
+let INPUT_PLACEHOLDER = $('#input').placeholder;
 function syncNextHint() {
   const input = $('#input');
   let next = null;
@@ -1733,15 +1788,15 @@ function syncComposer() {
   const stop = $('#btn-stop');
   const hadFocus = document.activeElement === stop;
   stop.hidden = !on;
-  stop.title = 'Dừng lượt này (Esc)';
-  stop.setAttribute('aria-label', 'Dừng lượt đang chạy (Esc)');
+  stop.title = tr('Dừng lượt này (Esc)');
+  stop.setAttribute('aria-label', tr('Dừng lượt đang chạy (Esc)'));
   $('#composer').dataset.state = on ? 'running' : 'idle';
   const chip = $('#chat-next .chat-status');
   if (chip && S.chat) chip.replaceWith(chatStatusEl(S.chat));
   // like the Claude app: you can keep sending while the agent works (it waits in the queue)
   const send = $('#btn-send');
-  send.title = on ? 'Gửi (Enter): Claude dừng bước đang làm và đọc ngay; agent khác nhận khi lượt này xong' : 'Gửi (Enter)';
-  send.setAttribute('aria-label', on ? 'Gửi thêm vào lượt đang chạy' : 'Gửi');
+  send.title = on ? tr('Gửi (Enter): Claude dừng bước đang làm và đọc ngay; agent khác nhận khi lượt này xong') : tr('Gửi (Enter)');
+  send.setAttribute('aria-label', on ? tr('Gửi thêm vào lượt đang chạy') : tr('Gửi'));
   syncSend();
   // the Stop button vanished under the keyboard: keep typing where you were
   if (hadFocus && !on) $('#input').focus({ preventScroll: true });
@@ -1757,7 +1812,7 @@ function renderQueue() {
   const hadFocus = box.contains(document.activeElement);
   box.hidden = !list.length;
   box.setAttribute('role', 'region');
-  box.setAttribute('aria-label', 'Tin đang chờ gửi');
+  box.setAttribute('aria-label', tr('Tin đang chờ gửi'));
   if (!list.length) { box.replaceChildren(); if (hadFocus) $('#input').focus({ preventScroll: true }); return; }
   keepFocus(box, () => drawQueue(box, list), () => box.querySelector('.attach-x, .queue-head button') ?? $('#input'));
 }
@@ -1772,34 +1827,34 @@ function drawQueue(box, list) {
   const handed = list.filter((q) => q.inject).length;
   box.replaceChildren(
     h('div', { class: 'queue-head' },
-      h('span', { role: 'status' }, idle ? `${list.length} tin chưa gửi`
-        : handed === list.length ? 'Đang dừng bước hiện tại để agent đọc tin của bạn'
-          : `${list.length} tin chờ gửi khi lượt này xong`),
+      h('span', { role: 'status' }, idle ? tf`${list.length} tin chưa gửi`
+        : handed === list.length ? tr('Đang dừng bước hiện tại để agent đọc tin của bạn')
+          : tf`${list.length} tin chờ gửi khi lượt này xong`),
       idle ? h('button', { type: 'button', class: 'btn small primary', onclick: () => guard(async () => {
         await api(`chats/${encodeURIComponent(chatId)}/queue-send`, { method: 'POST' });
         S.chat.queued = [];
         S.chat.running = true;
         renderQueue();
         attachTurn(chatId);
-      }) }, 'Gửi ngay')
+      }) }, tr('Gửi ngay'))
         // the agent cannot take these mid-turn (team, files, or it is only waiting on background work)
         : handed < list.length ? h('button', {
           type: 'button', class: 'btn small primary',
-          title: 'Dừng lượt đang chạy (kể cả lệnh nền của nó) rồi gửi các tin này ngay',
+          title: tr('Dừng lượt đang chạy (kể cả lệnh nền của nó) rồi gửi các tin này ngay'),
           'data-focus-key': 'q:stop-send',
           onclick: () => guard(async () => {
             await api(`chats/${encodeURIComponent(chatId)}/queue-send?stop=1`, { method: 'POST' });
-            toast('Đang dừng lượt này để gửi tin của bạn');
+            toast(tr('Đang dừng lượt này để gửi tin của bạn'));
           }),
-        }, 'Dừng và gửi ngay') : null,
-      h('button', { type: 'button', class: 'btn small ghost', 'data-focus-key': 'q:all', onclick: () => drop('all') }, 'Bỏ hết')),
+        }, tr('Dừng và gửi ngay')) : null,
+      h('button', { type: 'button', class: 'btn small ghost', 'data-focus-key': 'q:all', onclick: () => drop('all') }, tr('Bỏ hết'))),
     ...list.map((q) => h('div', { class: 'queue-item', title: q.text },
       icon('message', { size: 13 }),
       h('span', { class: 'queue-text' }, q.text.replace(/\s+/g, ' ')),
-      q.attachments?.length ? h('span', { class: 'attach-size' }, `${q.attachments.length} tệp`) : null,
-      q.inject && !idle ? h('span', { class: 'attach-size', title: 'Đã chuyển cho agent: bước đang làm bị ngắt và agent đọc tin này ngay, trong cùng lượt' }, 'đang chèn') : null,
+      q.attachments?.length ? h('span', { class: 'attach-size' }, tf`${q.attachments.length} tệp`) : null,
+      q.inject && !idle ? h('span', { class: 'attach-size', title: tr('Đã chuyển cho agent: bước đang làm bị ngắt và agent đọc tin này ngay, trong cùng lượt') }, tr('đang chèn')) : null,
       // already handed to the agent: it cannot be taken back
-      q.inject && !idle ? null : h('button', { type: 'button', class: 'attach-x', 'data-focus-key': `q:${q.id}`, 'aria-label': `Bỏ tin "${q.text.slice(0, 40)}" khỏi hàng chờ`, onclick: () => drop(q.id) }, icon('x', { size: 12 })))));
+      q.inject && !idle ? null : h('button', { type: 'button', class: 'attach-x', 'data-focus-key': `q:${q.id}`, 'aria-label': tf`Bỏ tin "${q.text.slice(0, 40)}" khỏi hàng chờ`, onclick: () => drop(q.id) }, icon('x', { size: 12 })))));
 }
 
 /** Sent while the open chat runs: the server keeps it and sends it as the next turn. */
@@ -1807,7 +1862,7 @@ async function queueMessage() {
   const input = $('#input');
   const text = input.value.trim();
   const files = pendingOf();
-  if (files.some((a) => !a.id && !a.error)) { toast('Đợi tải xong tệp đính kèm', true); return; }
+  if (files.some((a) => !a.id && !a.error)) { toast(tr('Đợi tải xong tệp đính kèm'), true); return; }
   const ready = files.filter((a) => a.id);
   if (!text && !ready.length) return;
   const chatId = S.chat.id;
@@ -1833,13 +1888,14 @@ function attachTurn(chatId) {
 
 async function send({ answers = null, attach = false } = {}) {
   const input = $('#input');
+  if (!attach && pendingOpen) return toast(tr('Đang mở cuộc trò chuyện, vui lòng đợi.'));
   let text = attach ? '' : input.value.trim();
   const files = attach ? [] : pendingOf();
-  if (files.some((a) => !a.id && !a.error)) { toast('Đợi tải xong tệp đính kèm', true); return; }
+  if (files.some((a) => !a.id && !a.error)) { toast(tr('Đợi tải xong tệp đính kèm'), true); return; }
   const ready = files.filter((a) => a.id);
   if (!attach && !answers && S.streaming && S.chat) { await queueMessage(); return; }
   if ((!attach && !text && !ready.length) || S.streaming || !S.chat) return;
-  if (!attach && !text) text = 'Xem các tệp đính kèm.';
+  if (!attach && !text) text = tr('Xem các tệp đính kèm.');
   if (!attach) askNotifyPermission();
   const chatId = S.chat.id;
   if (!attach) S.pending.delete(chatId);
@@ -1875,7 +1931,7 @@ async function send({ answers = null, attach = false } = {}) {
   let started = attach && S.chat.runningSince ? S.chat.runningSince : Date.now();
   // Activity line at the bottom of the bubble, like the Claude app: what the agent does now + time.
   const act = { el: null, label: null, time: null, timer: null };
-  const secs = () => { const s = Math.round((Date.now() - started) / 1000); return s < 60 ? `${s} giây` : `${Math.floor(s / 60)} phút ${s % 60} giây`; };
+  const secs = () => { const s = Math.round((Date.now() - started) / 1000); return s < 60 ? tf`${s} giây` : tf`${Math.floor(s / 60)} phút ${s % 60} giây`; };
   const setActivity = (text) => {
     if (!act.el) return;
     act.label.textContent = text;
@@ -1893,7 +1949,7 @@ async function send({ answers = null, attach = false } = {}) {
     seg = null;
     liveBody = h('div', { class: 'msg-flow' });
     liveWho = h('span', {}, profile ?? 'agent');
-    act.label = h('span', { class: 'act-label' }, 'Đang suy nghĩ');
+    act.label = h('span', { class: 'act-label' }, tr('Đang suy nghĩ'));
     act.time = h('span', { class: 'act-time' }, secs());
     act.el = h('div', { class: 'activity', role: 'status' }, h('span', { class: 'act-spin' }, icon('sparkle', { size: 15 })), act.label, act.time);
     clearInterval(act.timer);
@@ -1904,7 +1960,7 @@ async function send({ answers = null, attach = false } = {}) {
   const addThinking = (text) => {
     if (seg?.kind !== 'think') {
       const body = h('div', { class: 'think-body' });
-      const el = h('details', { class: 'think' }, h('summary', {}, icon('chevronRight', { size: 12 }), h('span', {}, 'Suy nghĩ')), body);
+      const el = h('details', { class: 'think' }, h('summary', {}, icon('chevronRight', { size: 12 }), h('span', {}, tr('Suy nghĩ'))), body);
       seg = { kind: 'think', el, body, text: '' };
       liveBody.append(el);
     }
@@ -2001,17 +2057,17 @@ async function send({ answers = null, attach = false } = {}) {
           }
         } else if (ev.type === 'warn') {
           if (live && !liveBody.children.length) { stopActivity(); box.drop(live); }
-          else stopActivity('Chuyển tài khoản');
+          else stopActivity(tr('Chuyển tài khoản'));
           live = null;
           box.append(h('div', { class: 'relay' }, ev.text));
           ensureLive(currentProfile);
         } else if (ev.type === 'thinking') {
           ensureLive(currentProfile);
           addThinking(ev.text);
-          setActivity('Đang suy nghĩ');
+          setActivity(tr('Đang suy nghĩ'));
         } else if (ev.type === 'text') {
           ensureLive(currentProfile);
-          setActivity('Đang viết');
+          setActivity(tr('Đang viết'));
           if (seg?.kind !== 'text') { seg = { kind: 'text', el: h('div', { class: 'msg-body' }), text: '' }; liveBody.append(seg.el); }
           seg.text += `${seg.text ? '\n\n' : ''}${ev.text}`;
           if (!seg.paint) { const s = seg; s.paint = () => { s.el.innerHTML = replyMarkdown(extractAsk(s.text).clean); enhanceCode(s.el); }; }
@@ -2023,25 +2079,25 @@ async function send({ answers = null, attach = false } = {}) {
           approvalCards.set(ev.id, card);
           seg = null;
           liveBody.append(card);
-          setActivity('Chờ bạn duyệt');
-          if (document.hidden) document.title = '● ACVX: cần bạn duyệt';
-          notify('ACVX: cần bạn duyệt', `${currentProfile ?? 'Agent'} muốn chạy ${ev.tool}${ev.detail ? `: ${ev.detail}` : ''}`, chatId);
+          setActivity(tr('Chờ bạn duyệt'));
+          if (document.hidden) document.title = tr('● ACVX: cần bạn duyệt');
+          notify(tr('ACVX: cần bạn duyệt'), tf`${currentProfile ?? 'Agent'} muốn chạy ${ev.tool}${ev.detail ? `: ${ev.detail}` : ''}`, chatId);
         } else if (ev.type === 'approval-done') {
           approvalCards.get(ev.id)?.settle(ev.allow);
-          setActivity(ev.allow ? 'Đang chạy' : 'Đang suy nghĩ');
+          setActivity(ev.allow ? tr('Đang chạy') : tr('Đang suy nghĩ'));
           document.title = 'ACVX';
         } else if (ev.type === 'ask') {
           ensureLive(currentProfile);
           liveAsks.push(...normQuestions(ev.questions));
-          setActivity('Chờ bạn quyết định');
-          notify('ACVX: cần bạn quyết định', normQuestions(ev.questions)[0]?.question ?? '', chatId);
+          setActivity(tr('Chờ bạn quyết định'));
+          notify(tr('ACVX: cần bạn quyết định'), normQuestions(ev.questions)[0]?.question ?? '', chatId);
         } else if (ev.type === 'tool') {
           ensureLive(currentProfile);
           if (seg?.kind !== 'tools') { seg = { kind: 'tools', group: toolGroup() }; liveBody.append(seg.group.el); }
           seg.group.add(ev);
-          setActivity(`Đang chạy ${toolIcon(ev.name).label}`);
+          setActivity(tf`Đang chạy ${toolIcon(ev.name).label}`);
         } else if (ev.type === 'rate' && ev.rateLimit?.status === 'allowed_warning') {
-          box.append(h('div', { class: 'relay' }, `${currentProfile} sắp hết quota`));
+          box.append(h('div', { class: 'relay' }, tf`${currentProfile} sắp hết quota`));
         } else if (ev.type === 'todos') {
           ensureLive(currentProfile);
           if (todoEl && todoEl.isConnected) todoEl.update(ev.todos);
@@ -2053,7 +2109,7 @@ async function send({ answers = null, attach = false } = {}) {
             ensureLive(currentProfile);
             if (bgEl?.isConnected) bgEl.update(ev.tasks);
             else { bgEl = backgroundCard(ev.tasks); seg = null; liveBody.append(bgEl); }
-            setActivity(ev.tasks.length ? `Chờ ${ev.tasks.length} tác vụ chạy ngầm` : 'Đang tổng hợp kết quả');
+            setActivity(ev.tasks.length ? tf`Chờ ${ev.tasks.length} tác vụ chạy ngầm` : tr('Đang tổng hợp kết quả'));
           }
         } else if (ev.type === 'checkpoint') {
           box.append(checkpointCard(ev.checkpoint, chatId));
@@ -2064,8 +2120,8 @@ async function send({ answers = null, attach = false } = {}) {
           const r = ev.result;
           if (!attach || !idle) {
             const name = S.chats?.find?.((x) => x.id === chatId)?.title ?? (here() ? S.chat?.title : null) ?? 'Chat';
-            if (r.ok) notify(`ACVX: xong · ${name}`, (liveText || r.text || '').replace(/```acm-(ask|next)[\s\S]*?```/g, '').replace(/[#*`>_]/g, '').trim() || 'Agent đã trả lời', chatId);
-            else if (!r.aborted) notify(`ACVX: lỗi · ${name}`, r.error?.message ?? 'Lỗi', chatId);
+            if (r.ok) notify(`ACVX: xong · ${name}`, (liveText || r.text || '').replace(/```acm-(ask|next)[\s\S]*?```/g, '').replace(/[#*`>_]/g, '').trim() || tr('Agent đã trả lời'), chatId);
+            else if (!r.aborted) notify(tf`ACVX: lỗi · ${name}`, r.error?.message ?? tr('Lỗi'), chatId);
           }
           board?.finish(r);
           if (r.ok) stopActivity('Xong');
@@ -2079,9 +2135,9 @@ async function send({ answers = null, attach = false } = {}) {
           if (r.ok) {
             if (r.cost) toast(`${r.profile} · $${r.cost.toFixed(4)}`);
           } else if (r.aborted) {
-            box.append(h('div', { class: 'relay info' }, 'Đã dừng lượt này'));
+            box.append(h('div', { class: 'relay info' }, tr('Đã dừng lượt này')));
           } else {
-            box.append(h('div', { class: 'relay bad' }, r.error?.message ?? 'Lỗi'));
+            box.append(h('div', { class: 'relay bad' }, r.error?.message ?? tr('Lỗi')));
           }
         }
         scroll();
@@ -2150,17 +2206,17 @@ function fmtLeft(at, now = Date.now()) {
   const m = Math.ceil((at - now) / 60_000);
   if (!(m > 0)) return '';
   const d = Math.floor(m / 1440), hr = Math.floor((m % 1440) / 60), mi = m % 60;
-  return `còn ${d ? `${d}n ${hr}g` : hr ? `${hr}g ${mi}p` : `${mi}p`}`;
+  return tf`còn ${d ? `${d}n ${hr}g` : hr ? `${hr}g ${mi}p` : `${mi}p`}`;
 }
 
 function resetText(at, unused) {
   const left = fmtLeft(at);
-  return `${unused ? 'chưa dùng · ' : ''}${left ? `reset ${fmtTime(at)} · ${left}` : 'đã tới giờ reset'}`;
+  return `${unused ? tr('chưa dùng · ') : ''}${left ? `reset ${fmtTime(at)} · ${left}` : tr('đã tới giờ reset')}`;
 }
 
 function resetLabel(w) {
-  if (!w.resetsAt) return w.active === false ? h('span', { class: 'gauge-reset' }, 'chưa dùng') : null;
-  return h('span', { class: 'gauge-reset', 'data-reset-at': String(w.resetsAt), 'data-unused': w.active === false ? '1' : '', title: new Date(w.resetsAt).toLocaleString('vi-VN') },
+  if (!w.resetsAt) return w.active === false ? h('span', { class: 'gauge-reset' }, tr('chưa dùng')) : null;
+  return h('span', { class: 'gauge-reset', 'data-reset-at': String(w.resetsAt), 'data-unused': w.active === false ? '1' : '', title: new Date(w.resetsAt).toLocaleString(locale()) },
     resetText(w.resetsAt, w.active === false));
 }
 
@@ -2172,22 +2228,22 @@ setInterval(() => {
 /** ChatGPT limit-reset passes ("Đặt lại giới hạn sử dụng"); Claude's usage API has no such count. */
 function resetCreditsLine(rc) {
   if (!rc) return null;
-  const why = rc.available > 0 && rc.usable === 0 ? ' · chỉ dùng được khi chạm giới hạn 5h/tuần' : '';
+  const why = rc.available > 0 && rc.usable === 0 ? tr(' · chỉ dùng được khi chạm giới hạn 5h/tuần') : '';
   // ChatGPT has no public API to spend a pass; it is applied on chatgpt.com itself.
   const use = rc.usable > 0
-    ? h('a', { class: 'linkish', href: 'https://chatgpt.com/#settings/Usage', target: '_blank', rel: 'noopener', title: 'Mở chatgpt.com > Cài đặt > Sử dụng (đăng nhập đúng tài khoản này)' }, ' · dùng lượt')
+    ? h('a', { class: 'linkish', href: 'https://chatgpt.com/#settings/Usage', target: '_blank', rel: 'noopener', title: tr('Mở chatgpt.com > Cài đặt > Sử dụng (đăng nhập đúng tài khoản này)') }, tr(' · dùng lượt'))
     : null;
-  return h('div', { class: 'acct-detail', title: 'Số lượt đặt lại giới hạn 5 giờ / hằng tuần còn có trong tài khoản ChatGPT. ChatGPT chỉ cho dùng khi một giới hạn đã chạm trần; dùng trên chatgpt.com > Cài đặt > Sử dụng.' },
-    'Lượt đặt lại giới hạn: ', h('b', { class: rc.available > 0 ? 'ok' : '' }, String(rc.available)), why, use);
+  return h('div', { class: 'acct-detail', title: tr('Số lượt đặt lại giới hạn 5 giờ / hằng tuần còn có trong tài khoản ChatGPT. ChatGPT chỉ cho dùng khi một giới hạn đã chạm trần.') },
+    tr('Lượt đặt lại giới hạn: '), h('b', { class: rc.available > 0 ? 'ok' : '' }, String(rc.available)), why, use);
 }
 
 function stateOf(p) {
-  if (!p.enabled) return ['off', 'đã tắt'];
-  if (p.loggingIn) return ['warn', 'đang đăng nhập…'];
-  if (!p.loggedIn) return ['bad', 'chưa đăng nhập'];
-  if (p.needsLogin) return ['bad', 'cần đăng nhập'];
-  if (p.unavailable) return ['warn', 'tạm nghỉ'];
-  return ['ok', 'sẵn sàng'];
+  if (!p.enabled) return ['off', tr('đã tắt')];
+  if (p.loggingIn) return ['warn', tr('đang đăng nhập…')];
+  if (!p.loggedIn) return ['bad', tr('chưa đăng nhập')];
+  if (p.needsLogin) return ['bad', tr('cần đăng nhập')];
+  if (p.unavailable) return ['warn', tr('tạm nghỉ')];
+  return ['ok', tr('sẵn sàng')];
 }
 
 function renderAccounts() {
@@ -2201,8 +2257,8 @@ function renderAccounts() {
   if (sum) {
     const tally = {};
     for (const p of S.ov.profiles) { const [c] = p.enabled ? stateOf(p) : ['off']; tally[c] = (tally[c] ?? 0) + 1; }
-    sum.textContent = [tally.ok ? `${tally.ok} sẵn sàng` : '', tally.warn ? `${tally.warn} tạm nghỉ/đang đăng nhập` : '', tally.bad ? `${tally.bad} cần đăng nhập` : '', tally.off ? `${tally.off} đang tắt` : '']
-      .filter(Boolean).join(' · ') || 'Chưa có tài khoản nào.';
+    sum.textContent = [tally.ok ? tf`${tally.ok} sẵn sàng` : '', tally.warn ? tf`${tally.warn} tạm nghỉ/đang đăng nhập` : '', tally.bad ? tf`${tally.bad} cần đăng nhập` : '', tally.off ? tf`${tally.off} đang tắt` : '']
+      .filter(Boolean).join(' · ') || tr('Chưa có tài khoản nào.');
     sum.className = `hint acct-summary${tally.ok ? '' : ' bad'}`;
   }
   for (const p of S.ov.profiles) {
@@ -2214,25 +2270,25 @@ function renderAccounts() {
         h('span', { class: 'acct-name', title: p.name }, p.name),
         renameButton(p.name),
         h('span', { class: `state ${cls}` }, label)),
-      p.identity?.email || p.identity?.org ? h('div', { class: 'acct-detail', title: 'Tài khoản đang đăng nhập trong profile này' }, [p.identity.email, p.identity.org].filter(Boolean).join(' · ')) : null,
+      p.identity?.email || p.identity?.org ? h('div', { class: 'acct-detail', title: tr('Tài khoản đang đăng nhập trong profile này') }, [p.identity.email, p.identity.org].filter(Boolean).join(' · ')) : null,
       p.unavailable ? h('div', { class: 'acct-detail' }, p.unavailable) : null,
       q?.windows?.length
         ? h('div', { class: 'gauge' }, ...q.windows.map(gauge))
-        : q?.note && !q?.error ? null : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? `Quota: ${q.error}` : 'Chưa lấy quota'),
+        : q?.note && !q?.error ? null : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? `Quota: ${q.error}` : tr('Chưa lấy quota')),
       q?.note ? h('div', { class: 'acct-detail muted' }, q.note) : null,
       resetCreditsLine(q?.resetCredits),
       q?.newFields?.length ? h('div', { class: 'acct-detail muted', title: q.newFields.map((f) => `${f.key}: ${f.preview}`).join('\n') },
-        `API quota có trường mới: ${q.newFields.map((f) => f.key).join(', ')} (có thể là lượt reset; di chuột để xem)`) : null,
-      h('div', { class: 'acct-detail' }, `${q?.plan ? `gói ${q.plan} · ` : ''}${p.effective.model ?? 'model mặc định'} · ${p.effective.effort ?? 'effort mặc định'}${q?.fetchedAt ? ` · ${q.stale ? 'số liệu cũ từ' : 'cập nhật'} ${fmtTime(q.fetchedAt)}` : ''}`),
+        tf`API quota có trường mới: ${q.newFields.map((f) => f.key).join(', ')} (có thể là lượt reset; di chuột để xem)`) : null,
+      h('div', { class: 'acct-detail' }, `${q?.plan ? tf`gói ${q.plan} · ` : ''}${p.effective.model ?? tr('model mặc định')} · ${p.effective.effort ?? tr('effort mặc định')}${q?.fetchedAt ? ` · ${q.stale ? tr('số liệu cũ từ') : tr('cập nhật')} ${fmtTime(q.fetchedAt)}` : ''}`),
       h('div', { class: 'acct-actions' },
         (p.unavailable || p.needsLogin) ? h('button', { class: 'btn small', 'data-fk': `reset:${p.name}`, onclick: () => resetAccount(p.name) }, 'Reset') : null,
-        p.apiKey ? null : h('button', { class: `btn small${!p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `login:${p.name}`, disabled: p.loggingIn, onclick: () => loginAccount(p.name) }, p.loggedIn && !p.hasKey ? 'Đăng nhập lại' : p.provider === 'gemini' ? 'Đăng nhập Google' : 'Đăng nhập'),
-        p.apiKey || p.provider === 'gemini' ? h('button', { class: `btn small${p.apiKey && (!p.loggedIn || p.needsLogin) ? '' : ' ghost'}`, 'data-fk': `key:${p.name}`, onclick: () => setAccountKey(p) }, p.hasKey ? 'Đổi API key' : 'Nhập API key') : null,
-        h('button', { class: 'btn small ghost', 'data-fk': `toggle:${p.name}`, 'aria-label': `${p.enabled ? 'Tắt' : 'Bật'} tài khoản ${p.name}`, onclick: () => toggleAccount(p) }, p.enabled ? 'Tắt' : 'Bật'))));
+        p.apiKey ? null : h('button', { class: `btn small${!p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `login:${p.name}`, disabled: p.loggingIn, onclick: () => loginAccount(p.name) }, p.loggedIn && !p.hasKey ? tr('Đăng nhập lại') : p.provider === 'gemini' ? tr('Đăng nhập Google') : tr('Đăng nhập')),
+        p.apiKey || p.provider === 'gemini' ? h('button', { class: `btn small${p.apiKey && (!p.loggedIn || p.needsLogin) ? '' : ' ghost'}`, 'data-fk': `key:${p.name}`, onclick: () => setAccountKey(p) }, p.hasKey ? tr('Đổi API key') : tr('Nhập API key')) : null,
+        h('button', { class: 'btn small ghost', 'data-fk': `toggle:${p.name}`, 'aria-label': tf`${p.enabled ? tr('Tắt') : tr('Bật')} tài khoản ${p.name}`, onclick: () => toggleAccount(p) }, p.enabled ? tr('Tắt') : tr('Bật')))));
   }
   if (had) [...box.querySelectorAll('[data-fk]')].find((b) => b.dataset.fk === had && !b.disabled)?.focus();
   const slot = $('#acct-add-slot');
-  if (slot && !slot.firstChild) slot.append(h('button', { class: 'btn small primary', type: 'button', onclick: openAddAccountDialog }, '+ Thêm tài khoản'));
+  if (slot && !slot.firstChild) slot.append(h('button', { class: 'btn small primary', type: 'button', onclick: openAddAccountDialog }, tr('+ Thêm tài khoản')));
 }
 
 const DEFAULT_KINDS = [{ id: 'claude', label: 'Claude', auth: 'login', installed: true }, { id: 'codex', label: 'Codex', auth: 'login', installed: true }];
@@ -2252,8 +2308,8 @@ function openAddAccountDialog() {
   const url = h('input', { type: 'url', placeholder: 'https://…/anthropic', autocomplete: 'off', spellcheck: 'false' });
   const model = h('input', { type: 'text', placeholder: 'VD: kimi-k2, qwen3-coder', autocomplete: 'off', spellcheck: 'false' });
   const keyField = h('label', { class: 'field' }, 'API key', key);
-  const urlField = h('label', { class: 'field' }, 'Địa chỉ API (tương thích Anthropic)', url);
-  const modelField = h('label', { class: 'field' }, 'Tên model', model);
+  const urlField = h('label', { class: 'field' }, tr('Địa chỉ API (tương thích Anthropic)'), url);
+  const modelField = h('label', { class: 'field' }, tr('Tên model'), model);
   const submit = h('button', { class: 'btn primary', type: 'submit' });
   const note = h('p', { class: 'hint acct-add-note', role: 'note' });
   const sync = () => {
@@ -2261,18 +2317,18 @@ function openAddAccountDialog() {
     name.value = suggest();
     keyField.hidden = k.auth === 'login';
     key.required = k.auth === 'key';
-    key.placeholder = k.auth === 'login-or-key' ? 'Để trống = đăng nhập Google' : '';
+    key.placeholder = k.auth === 'login-or-key' ? tr('Để trống = đăng nhập Google') : '';
     urlField.hidden = !k.needsBaseUrl;
     url.required = !!k.needsBaseUrl;
     modelField.hidden = !k.needsModel;
     model.required = !!k.needsModel;
-    submit.textContent = k.auth === 'key' ? 'Thêm' : 'Thêm & đăng nhập';
+    submit.textContent = k.auth === 'key' ? tr('Thêm') : tr('Thêm & đăng nhập');
     const parts = [];
-    if (k.installed === false) parts.push(h('span', { class: 'warn-ink' }, `Máy này chưa có ${k.provider === 'claude' ? 'Claude Code' : k.label} CLI${k.install ? `: chạy ${k.install}` : ''}. `));
-    if (k.auth !== 'key') parts.push('Một cửa sổ đăng nhập sẽ mở và tự bật trình duyệt; chọn đúng tài khoản muốn thêm. ');
+    if (k.installed === false) parts.push(h('span', { class: 'warn-ink' }, tf`Máy này chưa có ${k.provider === 'claude' ? 'Claude Code' : k.label} CLI${k.install ? tf`: chạy ${k.install}` : ''}. `));
+    if (k.auth !== 'key') parts.push(tr('Một cửa sổ đăng nhập sẽ mở và tự bật trình duyệt; chọn đúng tài khoản muốn thêm. '));
     if (k.keyHint) parts.push(k.keyHint, ' ');
-    if (k.keyUrl) parts.push(h('a', { href: k.keyUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Lấy API key'));
-    if (k.backend) parts.push(h('span', {}, ' · chạy qua Claude Code, chung lịch sử với các tài khoản Claude'));
+    if (k.keyUrl) parts.push(h('a', { href: k.keyUrl, target: '_blank', rel: 'noopener noreferrer' }, tr('Lấy API key')));
+    if (k.backend) parts.push(h('span', {}, tr(' · chạy qua Claude Code, chung lịch sử với các tài khoản Claude')));
     note.replaceChildren(...parts);
     note.hidden = !parts.length;
   };
@@ -2290,12 +2346,12 @@ function openAddAccountDialog() {
       if (ok) close();
     },
   },
-  h('div', { class: 'dialog-head' }, h('h2', { id: 'acct-add-title' }, 'Thêm tài khoản'), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': 'Đóng', onclick: close }, icon('x', { size: 16 }))),
-  h('label', { class: 'field' }, 'Loại agent', kind),
-  h('label', { class: 'field' }, 'Tên tài khoản', name),
+  h('div', { class: 'dialog-head' }, h('h2', { id: 'acct-add-title' }, tr('Thêm tài khoản')), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: close }, icon('x', { size: 16 }))),
+  h('label', { class: 'field' }, tr('Loại agent'), kind),
+  h('label', { class: 'field' }, tr('Tên tài khoản'), name),
   keyField, urlField, modelField, note,
   h('div', { class: 'dialog-actions' },
-    h('button', { type: 'button', class: 'btn', onclick: close }, 'Huỷ'),
+    h('button', { type: 'button', class: 'btn', onclick: close }, tr('Huỷ')),
     submit));
   sync();
   dlg.append(form);
@@ -2310,18 +2366,18 @@ async function addAccount(body, k) {
   await guard(async () => {
     S.ov = await api('profiles', { method: 'POST', body: { ...body, login: true } });
     ok = true;
-    toast(body.apiKey ? `Đã thêm ${body.name} (${k?.title ?? k?.label ?? body.kind})` : `Đã thêm ${body.name}, đang mở cửa sổ đăng nhập`);
+    toast(body.apiKey ? tf`Đã thêm ${body.name} (${k?.title ?? k?.label ?? body.kind})` : tf`Đã thêm ${body.name}, đang mở cửa sổ đăng nhập`);
     renderAccounts();
   });
   return ok;
 }
 
 async function setAccountKey(p) {
-  const v = prompt(`API key mới cho "${p.name}" (${p.kindLabel ?? p.provider}):`, '');
+  const v = prompt(tf`API key mới cho "${p.name}" (${p.kindLabel ?? p.provider}):`, '');
   if (!v || !v.trim()) return;
   await guard(async () => {
     S.ov = await api(`profiles/${encodeURIComponent(p.name)}/key`, { method: 'POST', body: { apiKey: v.trim() } });
-    toast(`Đã lưu API key cho ${p.name}`);
+    toast(tf`Đã lưu API key cho ${p.name}`);
     renderAccounts();
   });
 }
@@ -2329,21 +2385,21 @@ async function setAccountKey(p) {
 async function loginAccount(name) {
   await guard(async () => {
     S.ov = await api(`profiles/${encodeURIComponent(name)}/login`, { method: 'POST' });
-    toast(`Đang mở cửa sổ đăng nhập cho ${name}`);
+    toast(tf`Đang mở cửa sổ đăng nhập cho ${name}`);
     renderAccounts();
   });
 }
 
 function renameButton(name) {
-  return h('button', { class: 'btn ghost icon rename', type: 'button', title: `Đổi tên ${name}`, 'aria-label': `Đổi tên ${name}`, onclick: () => renameAccount(name) }, icon('pencil', { size: 13 }));
+  return h('button', { class: 'btn ghost icon rename', type: 'button', title: tf`Đổi tên ${name}`, 'aria-label': tf`Đổi tên ${name}`, onclick: () => renameAccount(name) }, icon('pencil', { size: 13 }));
 }
 
 async function renameAccount(name) {
-  const next = prompt(`Tên mới cho "${name}" (chữ, số, . _ -):`, name);
+  const next = prompt(tf`Tên mới cho "${name}" (chữ, số, . _ -):`, name);
   if (!next || next.trim() === name) return;
   await guard(async () => {
     S.ov = await api(`profiles/${encodeURIComponent(name)}/rename`, { method: 'POST', body: { name: next.trim() } });
-    toast(`Đã đổi ${name} → ${next.trim()}`);
+    toast(tf`Đã đổi ${name} → ${next.trim()}`);
     await loadChats();
     await refreshChat();
   });
@@ -2352,7 +2408,7 @@ async function renameAccount(name) {
 async function resetAccount(name) {
   await guard(async () => {
     S.ov = await api('reset', { method: 'POST', body: { names: [name] } });
-    toast(`Đã reset ${name}`);
+    toast(tf`Đã reset ${name}`);
     await refreshChat();
   });
 }
@@ -2375,12 +2431,12 @@ async function refreshChat() {
 
 async function refreshQuota() {
   const label = () => $('#btn-quota span');
-  if ($('#btn-quota')) { $('#btn-quota').disabled = true; label().textContent = 'Đang lấy…'; }
+  if ($('#btn-quota')) { $('#btn-quota').disabled = true; label().textContent = tr('Đang lấy…'); }
   await guard(async () => {
     S.ov = await api('quota/refresh', { method: 'POST' });
     await refreshChat();
   });
-  if ($('#btn-quota')) { $('#btn-quota').disabled = false; label().textContent = 'Làm mới quota'; }
+  if ($('#btn-quota')) { $('#btn-quota').disabled = false; label().textContent = tr('Làm mới quota'); }
 }
 
 /* ---------------- per-chat settings ---------------- */
@@ -2395,17 +2451,17 @@ function effortsFor(providerId, model) {
 }
 
 /** Model picker: catalogue list + "default" + "type another id". */
-function modelSelect(providerId, value, onchange, emptyLabel = 'mặc định') {
+function modelSelect(providerId, value, onchange, emptyLabel = tr('mặc định')) {
   const list = S.ov?.models?.[providerId] ?? [];
   const known = list.some((m) => m.id === value);
   const sel = h('select', { 'aria-label': 'Model' },
     h('option', { value: '' }, emptyLabel),
     ...list.map((m) => h('option', { value: m.id, selected: m.id === value, title: m.description ?? '' }, m.label === m.id ? m.id : `${m.label} · ${m.id}`)),
-    value && !known ? h('option', { value, selected: true }, `${value} (tự nhập)`) : null,
-    h('option', { value: '__custom' }, 'Nhập tên model khác…'));
+    value && !known ? h('option', { value, selected: true }, tf`${value} (tự nhập)`) : null,
+    h('option', { value: '__custom' }, tr('Nhập tên model khác…')));
   sel.addEventListener('change', () => {
     if (sel.value === '__custom') {
-      const typed = prompt('Tên model (id đầy đủ hoặc alias):', value ?? '');
+      const typed = prompt(tr('Tên model (id đầy đủ hoặc alias):'), value ?? '');
       if (typed && typed.trim()) onchange(typed.trim());
       else sel.value = value ?? '';
       return;
@@ -2415,12 +2471,12 @@ function modelSelect(providerId, value, onchange, emptyLabel = 'mặc định') 
   return sel;
 }
 
-function effortSelect(providerId, value, onchange, emptyLabel = 'mặc định', model = null) {
+function effortSelect(providerId, value, onchange, emptyLabel = tr('mặc định'), model = null) {
   const efforts = effortsFor(providerId, model);
   const sel = h('select', { onchange: (e) => onchange(e.target.value || null) },
     h('option', { value: '' }, emptyLabel),
     ...efforts.map((e) => h('option', { value: e, selected: e === value }, e)),
-    value && !efforts.includes(value) ? h('option', { value, selected: true }, `${value} (model này không hỗ trợ, sẽ tự hạ)`) : null);
+    value && !efforts.includes(value) ? h('option', { value, selected: true }, tf`${value} (model này không hỗ trợ, sẽ tự hạ)`) : null);
   return sel;
 }
 
@@ -2440,14 +2496,14 @@ async function loadEnv() {
 
 async function showMemory() {
   const { files } = await api(`chats/${encodeURIComponent(S.chat.id)}/memory`);
-  const dlg = h('dialog', { class: 'mem-dialog', 'aria-label': 'Bộ nhớ của Claude cho dự án này' });
+  const dlg = h('dialog', { class: 'mem-dialog', 'aria-label': tr('Bộ nhớ của Claude cho dự án này') });
   const close = () => { dlg.close(); dlg.remove(); };
   dlg.append(
-    h('div', { class: 'dlg-head' }, h('h2', {}, 'Bộ nhớ của Claude'), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': 'Đóng', onclick: close }, icon('x', { size: 16 }))),
-    h('p', { class: 'hint' }, 'Những điều Claude tự ghi nhớ về dự án này qua các phiên. Chỉ xem, ACVX không sửa.'),
+    h('div', { class: 'dlg-head' }, h('h2', {}, tr('Bộ nhớ của Claude')), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: close }, icon('x', { size: 16 }))),
+    h('p', { class: 'hint' }, tr('Những điều Claude tự ghi nhớ về dự án này qua các phiên. Chỉ xem, ACVX không sửa.')),
     files.length ? h('div', { class: 'mem-list' }, files.map((f) => h('details', { open: f.name === 'MEMORY.md' },
       h('summary', {}, f.name), h('div', { class: 'md', html: markdown(f.text.replace(/^---[\s\S]*?---\n/, '')) }))))
-      : h('p', {}, 'Chưa có ghi nhớ nào.'));
+      : h('p', {}, tr('Chưa có ghi nhớ nào.')));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();
@@ -2479,20 +2535,20 @@ function renderEnvBox() {
   const proj = S.projects.find((p) => p.key === folderKey(cwd));
 
   // Environment
-  const sec = h('section', { class: 'env-sec' }, h('h3', {}, 'Môi trường'));
+  const sec = h('section', { class: 'env-sec' }, h('h3', {}, tr('Môi trường')));
   const who = chat.running ? (chat.current ?? chat.next?.name) : chat.next?.name;
-  sec.append(envRow('laptop', 'Tài khoản', who ? `${who}${chat.pinned ? ' (cố định)' : ''}` : 'chưa có'));
-  sec.append(envRow('folder', (proj?.name ?? proj?.autoName ?? baseName(cwd)) || 'Thư mục', cwd, { onclick: () => viewer.open(''), title: `${cwd}\nBấm để xem file` }));
+  sec.append(envRow('laptop', tr('Tài khoản'), who ? `${who}${chat.pinned ? tr(' (cố định)') : ''}` : tr('chưa có')));
+  sec.append(envRow('folder', (proj?.name ?? proj?.autoName ?? baseName(cwd)) || tr('Thư mục'), cwd, { onclick: () => viewer.open(''), title: tf`${cwd}\nBấm để xem file` }));
   const ins = env?.instructions ?? [];
   const have = ins.filter((x) => x.exists);
-  sec.append(envRow('file', 'Hướng dẫn', have.length ? have.map((x) => x.name).join(', ') : null, {
+  sec.append(envRow('file', tr('Hướng dẫn'), have.length ? have.map((x) => x.name).join(', ') : null, {
     onclick: have.length ? () => viewer.open(have[0].name) : null,
-    action: have.length ? null : h('button', { type: 'button', class: 'btn ghost small', title: 'Tạo CLAUDE.md: Claude đọc file này mỗi lượt', onclick: () => addInstructions('CLAUDE.md') }, 'Thêm'),
+    action: have.length ? null : h('button', { type: 'button', class: 'btn ghost small', title: tr('Tạo CLAUDE.md: Claude đọc file này mỗi lượt'), onclick: () => addInstructions('CLAUDE.md') }, tr('Thêm')),
   }));
   const mem = env?.memory?.count ?? 0;
-  sec.append(envRow('brain', 'Bộ nhớ', mem ? `${mem} ghi nhớ` : 'trống', { onclick: mem ? () => guard(showMemory) : null }));
+  sec.append(envRow('brain', tr('Bộ nhớ'), mem ? tf`${mem} ghi nhớ` : tr('trống'), { onclick: mem ? () => guard(showMemory) : null }));
   const br = (S.browsers ?? []).find((x) => x.id === chat.browser);
-  sec.append(envRow('globe', 'Trình duyệt', br ? br.name : 'không dùng', { onclick: () => $('#toggle-browser')?.click() }));
+  sec.append(envRow('globe', tr('Trình duyệt'), br ? br.name : tr('không dùng'), { onclick: () => $('#toggle-browser')?.click() }));
   box.append(sec);
 
   // Context
@@ -2501,43 +2557,43 @@ function renderEnvBox() {
   if (ctx?.used && ctx.window) {
     const pct = Math.min(100, Math.round((ctx.used / ctx.window) * 100));
     const level = pct >= 85 ? 'hot' : pct >= 60 ? 'warm' : '';
-    ctxSec.append(h('div', { class: 'env-row ctx', title: `${fmtTok(ctx.used)} / ${fmtTok(ctx.window)} token${ctx.approx ? ' (ước tính)' : ''} · ${ctx.profile ?? ''} · cập nhật ${fmtTime(ctx.at)}` },
-      h('div', { class: 'env-main' }, h('span', { class: 'env-label strong' }, 'Ngữ cảnh'), h('span', { class: 'env-value' }, `${ctx.approx ? '≈' : ''}${pct}%`),
-        h('span', { class: `ctx-bar ${level}`, role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct), 'aria-label': 'Ngữ cảnh đã dùng' }, h('span', { style: `width:${pct}%` })))));
-    if (pct >= 85) ctxSec.append(h('p', { class: 'hint' }, 'Gần đầy: agent sẽ tự tóm tắt bớt. Nên mở chat mới cho việc khác.'));
+    ctxSec.append(h('div', { class: 'env-row ctx', title: tf`${fmtTok(ctx.used)} / ${fmtTok(ctx.window)} token${ctx.approx ? tr(' (ước tính)') : ''} · ${ctx.profile ?? ''} · cập nhật ${fmtTime(ctx.at)}` },
+      h('div', { class: 'env-main' }, h('span', { class: 'env-label strong' }, tr('Ngữ cảnh')), h('span', { class: 'env-value' }, `${ctx.approx ? '≈' : ''}${pct}%`),
+        h('span', { class: `ctx-bar ${level}`, role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct), 'aria-label': tr('Ngữ cảnh đã dùng') }, h('span', { style: `width:${pct}%` })))));
+    if (pct >= 85) ctxSec.append(h('p', { class: 'hint' }, tr('Gần đầy: agent sẽ tự tóm tắt bớt. Nên mở chat mới cho việc khác.')));
   } else {
-    ctxSec.append(envRow('gauge', 'Ngữ cảnh', 'chưa có lượt nào'));
+    ctxSec.append(envRow('gauge', tr('Ngữ cảnh'), tr('chưa có lượt nào')));
   }
   box.append(ctxSec);
 
   // Connectors
   const mcp = (S.ov.mcp ?? []).filter((s) => s.enabled !== false);
   const conSec = h('details', { class: 'env-sec env-fold' },
-    h('summary', {}, h('span', { class: 'strong' }, 'Kết nối'), icon('chevronRight', { size: 14 }), h('span', { class: 'env-value' }, `${mcp.length + (br ? 1 : 0)} đang bật`)));
+    h('summary', {}, h('span', { class: 'strong' }, tr('Kết nối')), icon('chevronRight', { size: 14 }), h('span', { class: 'env-value' }, tf`${mcp.length + (br ? 1 : 0)} đang bật`)));
   const list = h('div', { class: 'env-list' });
-  if (br) list.append(envRow('globe', `Trình duyệt ${br.name}`, 'acm_browser'));
+  if (br) list.append(envRow('globe', tf`Trình duyệt ${br.name}`, 'acm_browser'));
   for (const s of mcp) list.append(envRow('plug', s.name, (s.targets ?? []).join(', ') || null));
-  list.append(h('button', { type: 'button', class: 'btn ghost small', onclick: () => openSettings('library') }, 'Quản lý MCP và skill…'));
+  list.append(h('button', { type: 'button', class: 'btn ghost small', onclick: () => openSettings('library') }, tr('Quản lý MCP và skill…')));
   conSec.append(list);
   box.append(conSec);
 
   // Outputs
   const outs = env?.outputs ?? [];
-  const outSec = h('section', { class: 'env-sec' }, h('h3', {}, 'File đã tạo / sửa'));
-  if (!outs.length) outSec.append(h('p', { class: 'hint' }, 'Chưa có file nào trong chat này.'));
+  const outSec = h('section', { class: 'env-sec' }, h('h3', {}, tr('File đã tạo / sửa')));
+  if (!outs.length) outSec.append(h('p', { class: 'hint' }, tr('Chưa có file nào trong chat này.')));
   const LIM = 6;
   const showAll = S.envAllOutputs === chat.id;
   for (const o of showAll ? outs : outs.slice(0, LIM)) {
     const rel = relInside(cwd, o.path);
-    const when = `${o.tool === 'Write' ? 'tạo/ghi' : 'sửa'} lúc ${fmtTime(o.at)}`;
+    const when = tf`${o.tool === 'Write' ? tr('tạo/ghi') : tr('sửa')} lúc ${fmtTime(o.at)}`;
     // files outside the chat folder are not served by the viewer
     outSec.append(rel == null
-      ? envRow('code', baseName(o.path), 'ngoài dự án', { title: `${o.path}\n${when}\nNgoài thư mục của chat nên không mở trong ACVX` })
+      ? envRow('code', baseName(o.path), tr('ngoài dự án'), { title: tf`${o.path}\n${when}\nNgoài thư mục của chat nên không mở trong ACVX` })
       : envRow('code', baseName(o.path), null, { onclick: () => viewer.open(rel), title: `${o.path}\n${when}` }));
   }
   if (outs.length > LIM) {
     outSec.append(h('button', { type: 'button', class: 'btn ghost small env-more', onclick: () => { S.envAllOutputs = showAll ? null : chat.id; renderEnvBox(); } },
-      showAll ? 'Thu gọn' : `Hiện thêm ${outs.length - LIM}`));
+      showAll ? tr('Thu gọn') : tf`Hiện thêm ${outs.length - LIM}`));
   }
   box.append(outSec);
 }
@@ -2556,35 +2612,35 @@ function renderChatSettings() {
   box.replaceChildren();
   renderEnvBox();
   if (!S.chat || !S.ov) {
-    box.append(h('p', { class: 'hint' }, 'Mở một chat để chỉnh.'));
+    box.append(h('p', { class: 'hint' }, tr('Mở một chat để chỉnh.')));
     return;
   }
   const chat = S.chat;
   const pa = chat.projectAccounts;
   box.append(h('p', { class: 'hint proj-acc-hint' },
-    pa ? `Dự án: ${pa.only ? 'chỉ dùng' : 'ưu tiên'} ${pa.use.join(', ')}. ` : 'Dự án: theo thứ tự chung. ',
-    h('button', { type: 'button', class: 'linkish', onclick: () => editProjectAccounts(chat.cwd, pa) }, 'Đổi…')));
-  box.append(h('p', { class: 'hint' }, 'Agent, model và effort của chat này chọn ở nút cạnh ô nhắn.'));
+    pa ? tf`Dự án: ${pa.only ? tr('chỉ dùng') : tr('ưu tiên')} ${pa.use.join(', ')}. ` : tr('Dự án: theo thứ tự chung.') + ' ',
+    h('button', { type: 'button', class: 'linkish', onclick: () => editProjectAccounts(chat.cwd, pa) }, tr('Đổi…'))));
+  box.append(h('p', { class: 'hint' }, tr('Agent, model và effort của chat này chọn ở nút cạnh ô nhắn.')));
   box.append(teamSettings(chat));
   box.append(scheduleSettings(chat));
   const vendors = Object.entries(chat.vendors ?? {});
   if (vendors.length) {
     // technical session ids: useful when debugging, folded away otherwise (fold survives re-renders)
     box.append(h('details', { class: 'chat-adv', open: Boolean(S.chatAdvOpen), ontoggle: (e) => { S.chatAdvOpen = e.target.open; } },
-      h('summary', {}, h('span', { class: 'hint' }, `Phiên đồng bộ (${vendors.length})`)),
-      h('div', { class: 'acct-detail mono' }, ...vendors.map(([p, v]) => h('div', {}, `${p}: ${String(v.id).slice(0, 13)}… · đồng bộ ${v.synced}`)))));
+      h('summary', {}, h('span', { class: 'hint' }, `${tr('Phiên đồng bộ')} (${vendors.length})`)),
+      h('div', { class: 'acct-detail mono' }, ...vendors.map(([p, v]) => h('div', {}, tf`${p}: ${String(v.id).slice(0, 13)}… · đồng bộ ${v.synced}`)))));
   }
 }
 
 /* ---------------- team mode ---------------- */
 
-const KIND_LABEL = { planner: 'lập kế hoạch', worker: 'làm việc', reviewer: 'review' };
+const getKindLabel = () => ({ planner: tr('lập kế hoạch'), worker: tr('làm việc'), reviewer: 'review' });
 
 function agentOptions(value) {
   const on = S.ov.profiles.filter((p) => p.enabled);
   const kinds = (S.ov.kinds ?? DEFAULT_KINDS).filter((k) => k.id === 'claude' || k.id === 'codex' || on.some((p) => (p.kind ?? p.provider) === k.id) || k.id === value);
-  const opts = [['auto', 'Tự chọn'], ...kinds.map((k) => [k.id, `${k.title ?? k.label} (mọi tài khoản)`]),
-    ...on.map((p) => [p.name, `Tài khoản ${p.name}`])];
+  const opts = [['auto', tr('Tự chọn')], ...kinds.map((k) => [k.id, tf`${k.title ?? k.label} (mọi tài khoản)`]),
+    ...on.map((p) => [p.name, tf`Tài khoản ${p.name}`])];
   return opts.map(([v, l]) => h('option', { value: v, selected: v === value }, l));
 }
 
@@ -2600,16 +2656,18 @@ async function patchTeam(patch) {
  * Chat panel: only which team this chat uses, by name. What each team does and its setup
  * (roles, agents, instructions, numbers) live in Settings → Điều phối.
  */
+const presetName = p => p?.builtin ? tr(p.name) : p?.name;
+
 function teamSettings(chat) {
   const t = chat.team;
   const g = S.ov?.team ?? { mode: 'off', preset: 'default' };
   const wrap = h('div', { class: 'team-settings' });
-  const nameOf = (id) => S.presets?.find((p) => p.id === id)?.name ?? 'Mặc định';
+  const nameOf = (id) => presetName(S.presets?.find((p) => p.id === id)) ?? tr('Mặc định');
   // an older chat may still carry its own roles or mode: keep it as is until another team is picked
   const legacy = !t.preset && (t.custom || t.mode === 'auto' || t.mode === 'always');
   const value = t.mode === 'off' ? 'off' : t.preset ? `p:${t.preset}` : legacy ? 'custom' : 'inherit';
   const sel = h('select', {
-    'aria-label': 'Nhóm agent của chat này',
+    'aria-label': tr('Nhóm agent của chat này'),
     onchange: (e) => {
       const v = e.target.value;
       if (v === 'custom') return;
@@ -2618,50 +2676,50 @@ function teamSettings(chat) {
   });
   const fill = () => {
     sel.replaceChildren(
-      h('option', { value: 'inherit' }, g.mode === 'off' ? 'Theo cài đặt chung (1 agent)' : `Theo cài đặt chung (${nameOf(g.preset)})`),
-      h('option', { value: 'off' }, 'Không dùng nhóm (1 agent)'),
-      ...(legacy ? [h('option', { value: 'custom' }, 'Cấu hình riêng (cũ) của chat này')] : []),
-      ...(S.presets ?? []).map((p) => h('option', { value: `p:${p.id}` }, p.name)));
+      h('option', { value: 'inherit' }, g.mode === 'off' ? tr('Theo cài đặt chung') + ' (1 agent)' : `${tr('Theo cài đặt chung')} (${nameOf(g.preset)})`),
+      h('option', { value: 'off' }, tr('Không dùng nhóm (1 agent)')),
+      ...(legacy ? [h('option', { value: 'custom' }, tr('Cấu hình riêng (cũ) của chat này'))] : []),
+      ...(S.presets ?? []).map((p) => h('option', { value: `p:${p.id}` }, presetName(p))));
     sel.value = value;
   };
   fill();
   if (!S.presets) api('team-presets').then((r) => { S.presets = r.presets; fill(); }).catch(() => {});
-  const when = { off: 'Mỗi tin một agent làm.', auto: 'Tự quyết theo từng tin: việc nhỏ một agent, việc lớn cả nhóm.', always: 'Mọi tin chạy cả nhóm.' }[t.effective] ?? '';
+  const when = { off: tr('Mỗi tin một agent làm.'), auto: tr('Tự quyết theo từng tin: việc nhỏ một agent, việc lớn cả nhóm.'), always: tr('Mọi tin chạy cả nhóm.') }[t.effective] ?? '';
   const focus = t.preset ?? (value === 'inherit' ? g.preset : null);
-  const modeLabel = { off: 'Solo · 1 agent', auto: 'Nhóm · tự quyết', always: 'Nhóm · luôn chạy' }[t.effective];
+  const modeLabel = { off: 'Solo · 1 agent', auto: tr('Nhóm · tự quyết'), always: tr('Nhóm · luôn chạy') }[t.effective];
   wrap.append(
     h('div', { class: 'row', style: 'justify-content:space-between;gap:8px' },
-      h('b', {}, 'Nhóm agent'),
-      modeLabel ? h('span', { class: `pill${t.effective === 'off' ? '' : ' on'}`, title: 'Chế độ đang áp dụng cho chat này' }, modeLabel) : null),
-    h('label', { class: 'field' }, h('span', { class: 'hint' }, 'Nhóm dùng cho chat này'), sel),
-    h('p', { class: 'hint' }, `${when} Gõ /team hoặc /solo ở đầu tin để chọn riêng tin đó.`),
+      h('b', {}, tr('Nhóm agent')),
+      modeLabel ? h('span', { class: `pill${t.effective === 'off' ? '' : ' on'}`, title: tr('Chế độ đang áp dụng cho chat này') }, modeLabel) : null),
+    h('label', { class: 'field' }, h('span', { class: 'hint' }, tr('Nhóm dùng cho chat này')), sel),
+    h('p', { class: 'hint' }, `${when} ${tr('Gõ /team hoặc /solo ở đầu tin để chọn riêng tin đó.')}`),
     h('button', {
       type: 'button', class: 'linkish', style: 'justify-self:start;text-align:left',
       onclick: () => { S.teamFocus = focus; openSettings('pool'); },
-    }, 'Xem nhóm làm việc thế nào, sửa trong Cài đặt'));
+    }, tr('Xem nhóm làm việc thế nào, sửa trong Cài đặt')));
   return wrap;
 }
 
-const AGENT_NAME = { auto: 'tự chọn', claude: 'Claude', codex: 'Codex', gemini: 'Gemini', glm: 'GLM', deepseek: 'DeepSeek', custom: 'API tuỳ chỉnh' };
-const agentName = (a) => AGENT_NAME[a] ?? `tài khoản ${a}`;
+const getAgentName = () => ({ auto: tr('tự chọn'), claude: 'Claude', codex: 'Codex', gemini: 'Gemini', glm: 'GLM', deepseek: 'DeepSeek', custom: tr('API tuỳ chỉnh') });
+const agentName = (a) => getAgentName()[a] ?? tf`tài khoản ${a}`;
 
 /** How a team works, step by step, in plain words. */
-function teamFlow(team) {
+function teamFlow(team, builtin) {
   const planner = team.roles.find((r) => r.kind === 'planner');
   const reviewer = team.roles.find((r) => r.kind === 'reviewer');
   const workers = team.roles.filter((r) => r.kind === 'worker');
   const note = (r) => [
     r.instructions ? h('div', { class: 'hint flow-note' }, r.instructions) : null,
-    r.commands?.length ? h('div', { class: 'hint flow-note' }, `Được chạy không cần hỏi: ${r.commands.join(', ')}`) : null,
+    r.commands?.length ? h('div', { class: 'hint flow-note' }, tf`Được chạy không cần hỏi: ${r.commands.join(', ')}`) : null,
   ];
-  const who = (r) => h('b', {}, `${r.label} `, h('span', { class: 'hint' }, `(${agentName(r.agent)})`));
-  const facts = [planner ? '1 lập kế hoạch' : null, `${workers.length} vai làm việc`, reviewer ? '1 review' : null,
-    `song song ${team.parallel}`, `tối đa ${team.maxTasks} task`].filter(Boolean).join(' · ');
+  const who = (r) => h('b', {}, `${builtin ? tr(r.label) : r.label} `, h('span', { class: 'hint' }, `(${agentName(r.agent)})`));
+  const facts = [planner ? tr('1 lập kế hoạch') : null, tf`${workers.length} vai làm việc`, reviewer ? '1 review' : null,
+    `${tr('song song')} ${team.parallel}`, tf`tối đa ${team.maxTasks} task`].filter(Boolean).join(' · ');
   return h('div', { class: 'team-flow-wrap' }, h('p', { class: 'hint team-facts' }, facts), h('ol', { class: 'team-flow' },
-    planner ? h('li', {}, who(planner), ` đọc yêu cầu và chia thành tối đa ${team.maxTasks} task${team.stream ? ', gửi từng task đi làm ngay khi vừa chốt' : ''}.`, ...note(planner)) : null,
-    h('li', {}, `Làm các task, tối đa ${team.parallel} task cùng lúc${team.isolate ? ', mỗi task trong một bản sao git riêng rồi gộp lại' : ''}:`,
+    planner ? h('li', {}, who(planner), tf` đọc yêu cầu và chia thành tối đa ${team.maxTasks} task${team.stream ? tr(', gửi từng task đi làm ngay khi vừa chốt') : ''}.`, ...note(planner)) : null,
+    h('li', {}, tf`Làm các task, tối đa ${team.parallel} task cùng lúc${team.isolate ? tr(', mỗi task trong một bản sao git riêng rồi gộp lại') : ''}:`,
       h('ul', {}, ...workers.map((r) => h('li', {}, who(r), ...note(r))))),
-    reviewer ? h('li', {}, who(reviewer), team.reviewRounds ? ` kiểm kết quả; chưa đạt thì giao sửa lại, tối đa ${team.reviewRounds} vòng.` : ' kiểm kết quả (không có vòng sửa).', ...note(reviewer)) : null));
+    reviewer ? h('li', {}, who(reviewer), team.reviewRounds ? tf` kiểm kết quả; chưa đạt thì giao sửa lại, tối đa ${team.reviewRounds} vòng.` : tr(' kiểm kết quả (không có vòng sửa).'), ...note(reviewer)) : null));
 }
 
 /** Editor for one team's setup; calls onChange with the whole new team. */
@@ -2674,41 +2732,41 @@ function teamEditor(team, onChange) {
     const removable = r.kind === 'worker' && roles.filter((x) => x.kind === 'worker').length > 1;
     wrap.append(h('div', { class: 'role' },
       h('div', { class: 'role-head' },
-        h('input', { class: 'role-label', value: r.label, 'aria-label': 'Tên vai', onchange: (e) => { r.label = e.target.value; save(); } }),
-        h('span', { class: 'hint' }, KIND_LABEL[r.kind]),
-        removable ? h('button', { class: 'btn ghost icon', title: 'Bỏ vai này', 'aria-label': `Bỏ vai ${r.label}`, onclick: () => { roles.splice(i, 1); save(); } }, '×') : null),
+        h('input', { class: 'role-label', value: r.label, 'aria-label': tr('Tên vai'), onchange: (e) => { r.label = e.target.value; save(); } }),
+        h('span', { class: 'hint' }, getKindLabel()[r.kind]),
+        removable ? h('button', { class: 'btn ghost icon', title: tr('Bỏ vai này'), 'aria-label': tf`Bỏ vai ${r.label}`, onclick: () => { roles.splice(i, 1); save(); } }, '×') : null),
       h('select', { 'aria-label': `Agent cho ${r.label}`, onchange: (e) => { r.agent = e.target.value; save(); } }, ...agentOptions(r.agent)),
-      h('textarea', { class: 'role-instr', rows: 2, placeholder: 'Chỉ dẫn riêng cho vai này (tuỳ chọn)', onchange: (e) => { r.instructions = e.target.value; save(); } }, r.instructions),
+      h('textarea', { class: 'role-instr', rows: 2, placeholder: tr('Chỉ dẫn riêng cho vai này (tuỳ chọn)'), onchange: (e) => { r.instructions = e.target.value; save(); } }, r.instructions),
       r.kind === 'planner' ? null : h('input', {
-        class: 'role-cmds', value: (r.commands ?? []).join(', '), placeholder: 'Lệnh Claude được chạy không cần hỏi, VD: npm, ffmpeg (tuỳ chọn)',
-        'aria-label': `Lệnh được phép cho ${r.label}`,
-        title: 'Claude chạy các lệnh bắt đầu bằng những chương trình này mà không hỏi; lệnh khác vẫn hiện thẻ Cho phép/Từ chối. Codex chạy lệnh theo sandbox của nó.',
+        class: 'role-cmds', value: (r.commands ?? []).join(', '), placeholder: tr('Lệnh Claude được chạy không cần hỏi, VD: npm, ffmpeg (tuỳ chọn)'),
+        'aria-label': tf`Lệnh được phép cho ${r.label}`,
+        title: tr('Claude chạy các lệnh bắt đầu bằng những chương trình này mà không hỏi; lệnh khác vẫn hiện thẻ Cho phép/Từ chối. Codex chạy lệnh theo sandbox của nó.'),
         onchange: (e) => { r.commands = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); save(); },
       })));
   }
   const num = (key, min, max) => h('input', { type: 'number', min, max, value: team[key], class: 'num', onchange: (e) => commit({ [key]: Number(e.target.value) }) });
   const addWorker = () => {
-    roles.splice(roles.findIndex((r) => r.kind === 'reviewer'), 0, { id: `worker${Date.now() % 100000}`, label: 'Agent làm việc', kind: 'worker', agent: 'auto', instructions: '' });
+    roles.splice(roles.findIndex((r) => r.kind === 'reviewer'), 0, { id: `worker${Date.now() % 100000}`, label: tr('Agent làm việc'), kind: 'worker', agent: 'auto', instructions: '' });
     save();
   };
   // numbers and git/stream switches are rarely touched: keep them folded, remembering the fold across saves
   const adv = h('details', { class: 'team-adv', open: Boolean(S.teamAdvOpen), ontoggle: (e) => { S.teamAdvOpen = e.target.open; } },
-    h('summary', {}, h('b', {}, 'Tuỳ chọn nâng cao'),
-      h('span', { class: 'hint' }, ` · song song ${team.parallel}, tối đa ${team.maxTasks} task, ${team.reviewRounds} vòng sửa${team.isolate ? ', worktree riêng' : ''}${team.stream ? ', chạy ngay khi có task' : ''}`)),
+    h('summary', {}, h('b', {}, tr('Tuỳ chọn nâng cao')),
+      h('span', { class: 'hint' }, tf` · song song ${team.parallel}, tối đa ${team.maxTasks} task, ${team.reviewRounds} vòng sửa${team.isolate ? tr(', worktree riêng') : ''}${team.stream ? tr(', chạy ngay khi có task') : ''}`)),
     h('div', { class: 'grid3' },
-      h('label', { class: 'field' }, 'Chạy song song', num('parallel', 1, 4)),
-      h('label', { class: 'field' }, 'Tối đa task', num('maxTasks', 1, 8)),
-      h('label', { class: 'field' }, 'Vòng sửa', num('reviewRounds', 0, 3))),
-    h('label', { class: 'check', title: 'Mỗi task song song chạy trong một bản sao riêng của dự án (git worktree) rồi gộp lại, nên các agent không giẫm lên file của nhau. Cần thư mục là repo git có ít nhất một commit.' },
+      h('label', { class: 'field' }, tr('Chạy song song'), num('parallel', 1, 4)),
+      h('label', { class: 'field' }, tr('Tối đa task'), num('maxTasks', 1, 8)),
+      h('label', { class: 'field' }, tr('Vòng sửa'), num('reviewRounds', 0, 3))),
+    h('label', { class: 'check', title: tr('Mỗi task song song chạy trong một bản sao riêng của dự án (git worktree) rồi gộp lại, nên các agent không giẫm lên file của nhau. Cần thư mục là repo git có ít nhất một commit.') },
       h('input', { type: 'checkbox', checked: Boolean(team.isolate), onchange: (e) => commit({ isolate: e.target.checked }) }),
-      'Mỗi task một worktree riêng (git), gộp lại khi xong'),
-    h('label', { class: 'check', title: 'Agent lập kế hoạch gửi từng task ngay khi chốt xong; task đó bắt đầu chạy trong lúc kế hoạch còn đang viết. Nhanh hơn với việc nhiều phần độc lập (ảnh, section, cảnh).' },
+      tr('Mỗi task một worktree riêng (git), gộp lại khi xong')),
+    h('label', { class: 'check', title: tr('Agent lập kế hoạch gửi từng task ngay khi chốt xong; task đó bắt đầu chạy trong lúc kế hoạch còn đang viết. Nhanh hơn với việc nhiều phần độc lập (ảnh, section, cảnh).') },
       h('input', { type: 'checkbox', checked: Boolean(team.stream), onchange: (e) => commit({ stream: e.target.checked }) }),
-      'Bắt đầu task ngay khi kế hoạch vừa có (không chờ lập xong)'));
+      tr('Bắt đầu task ngay khi kế hoạch vừa có (không chờ lập xong)')));
   wrap.append(
-    h('button', { class: 'btn small ghost', style: 'justify-self:start', onclick: addWorker }, '+ Thêm vai làm việc'),
+    h('button', { class: 'btn small ghost', style: 'justify-self:start', onclick: addWorker }, tr('+ Thêm vai làm việc')),
     adv,
-    h('p', { class: 'hint' }, 'Task song song được chia theo file khác nhau. Agent hết quota tự chuyển tài khoản như chat thường.'));
+    h('p', { class: 'hint' }, tr('Task song song được chia theo file khác nhau. Agent hết quota tự chuyển tài khoản như chat thường.')));
   return wrap;
 }
 
@@ -2723,15 +2781,15 @@ function roleLabel(id) {
 
 /** Live board for one team run: overall progress, plan, each task (owner, deps, files, state, error), review. */
 function teamBoard(box) {
-  const progress = h('progress', { class: 'tb-progress', max: 1, value: 0, 'aria-label': 'Tiến độ nhóm agent' });
-  const count = h('span', { class: 'tb-count hint', role: 'status', 'aria-live': 'polite' }, 'đang chia việc…');
+  const progress = h('progress', { class: 'tb-progress', max: 1, value: 0, 'aria-label': tr('Tiến độ nhóm agent') });
+  const count = h('span', { class: 'tb-count hint', role: 'status', 'aria-live': 'polite' }, tr('đang chia việc…'));
   const el = h('div', { class: 'team-board' },
-    h('div', { class: 'tb-title' }, 'Nhóm agent', h('span', { class: 'pulse' }), count),
+    h('div', { class: 'tb-title' }, tr('Nhóm agent'), h('span', { class: 'pulse' }), count),
     progress);
   box.append(el);
   const lanes = new Map();
   const tasks = new Map(); // task id -> last status
-  const st = { running: 'đang chạy', done: 'xong', failed: 'lỗi', aborted: 'đã dừng', waiting: 'chờ' };
+  const st = { running: tr('đang chạy'), done: 'xong', failed: tr('lỗi'), aborted: tr('đã dừng'), waiting: tr('chờ') };
   const refresh = () => {
     const all = [...tasks.values()];
     if (!all.length) return;
@@ -2739,12 +2797,12 @@ function teamBoard(box) {
     const done = n('done');
     progress.max = all.length;
     progress.value = done;
-    count.textContent = [`${done}/${all.length} task xong`, n('running') ? `${n('running')} đang chạy` : '', n('failed') ? `${n('failed')} lỗi` : '', n('aborted') ? `${n('aborted')} đã dừng` : '']
+    count.textContent = [`${done}/${all.length} task xong`, n('running') ? tf`${n('running')} đang chạy` : '', n('failed') ? tf`${n('failed')} lỗi` : '', n('aborted') ? tf`${n('aborted')} đã dừng` : '']
       .filter(Boolean).join(' · ');
   };
   const lane = (key, title, meta = null) => {
     if (lanes.has(key)) return lanes.get(key);
-    const status = h('span', { class: 'tb-status' }, 'chờ');
+    const status = h('span', { class: 'tb-status' }, tr('chờ'));
     const who = h('span', { class: 'tb-who' });
     const err = h('div', { class: 'tb-error bad', hidden: true, role: 'alert' });
     const log = h('div', { class: 'tb-log' });
@@ -2757,7 +2815,7 @@ function teamBoard(box) {
       fail(msg) {
         if (!msg) return;
         err.hidden = false;
-        err.textContent = `Lỗi: ${msg}`;
+        err.textContent = tf`Lỗi: ${msg}`;
         status.title = msg;
         node.open = true; // errors are shown, not hidden behind a click
       },
@@ -2769,27 +2827,27 @@ function teamBoard(box) {
     L.log.append(h('div', { class: cls }, text));
     while (L.log.children.length > 60) L.log.firstChild.replaceWith();
   };
-  const ownerMeta = (label) => (label ? h('div', { class: 'tb-meta hint' }, 'Phụ trách: ', h('b', {}, label)) : null);
+  const ownerMeta = (label) => (label ? h('div', { class: 'tb-meta hint' }, tr('Phụ trách: '), h('b', {}, label)) : null);
   const taskLane = (t) => {
     const files = t.files ?? [];
     const L = lane(t.id, t.title ? `${t.id} · ${t.title}` : t.id, h('div', { class: 'tb-meta hint' },
-      h('span', {}, 'Phụ trách: ', h('b', {}, roleLabel(t.role))),
-      t.after?.length ? h('span', {}, ` · Cần xong trước: ${t.after.join(', ')}`) : null,
+      h('span', {}, tr('Phụ trách: '), h('b', {}, roleLabel(t.role))),
+      t.after?.length ? h('span', {}, tf` · Cần xong trước: ${t.after.join(', ')}`) : null,
       files.length ? h('span', { class: 'mono', title: files.join('\n') }, ` · ${files.length > 3 ? `${files.slice(0, 3).join(', ')} +${files.length - 3}` : files.join(', ')}`) : null));
-    if (!tasks.has(t.id)) { tasks.set(t.id, 'waiting'); L.set('waiting', t.after?.length ? `chờ ${t.after.join(', ')}` : 'chờ'); refresh(); }
+    if (!tasks.has(t.id)) { tasks.set(t.id, 'waiting'); L.set('waiting', t.after?.length ? tf`chờ ${t.after.join(', ')}` : tr('chờ')); refresh(); }
     return L;
   };
   return {
     handle(ev) {
       if (ev.type === 'team') {
         if (ev.phase === 'plan') {
-          const L = lane('plan', 'Chia việc', ownerMeta(ev.label));
+          const L = lane('plan', tr('Chia việc'), ownerMeta(ev.label));
           if (ev.profile) L.who.textContent = ` · ${ev.profile}`;
           // stream mode: one task settled while the plan is still being written, it starts now
           if (ev.status === 'task') { taskLane(ev.task); addLog(L, `→ ${ev.task.id} · ${ev.task.title}`); return; }
           if (ev.status === 'skipped') {
-            L.set('done', 'việc nhỏ: 1 agent');
-            count.textContent = 'việc nhỏ: một agent làm';
+            L.set('done', tr('việc nhỏ: 1 agent'));
+            count.textContent = tr('việc nhỏ: một agent làm');
             progress.hidden = true;
             el.querySelector('.pulse')?.replaceWith();
             return;
@@ -2797,21 +2855,21 @@ function teamBoard(box) {
           L.set(ev.status);
           if (ev.status === 'done') {
             if (ev.summary) addLog(L, ev.summary);
-            if (ev.fallback) addLog(L, 'Không đọc được kế hoạch chi tiết, chạy theo phương án dự phòng.', 'warn');
+            if (ev.fallback) addLog(L, tr('Không đọc được kế hoạch chi tiết, chạy theo phương án dự phòng.'), 'warn');
             for (const t of ev.tasks) taskLane(t);
           }
-          if (ev.error) { L.fail(ev.error); count.textContent = 'chia việc bị lỗi'; }
+          if (ev.error) { L.fail(ev.error); count.textContent = tr('chia việc bị lỗi'); }
         } else if (ev.phase === 'task') {
           const L = lanes.get(ev.id) ?? taskLane({ id: ev.id });
-          L.set(ev.status, `${ev.fix ? 'sửa: ' : ''}${st[ev.status] ?? ev.status}`);
+          L.set(ev.status, `${ev.fix ? tr('sửa: ') : ''}${st[ev.status] ?? ev.status}`);
           if (ev.profile) L.who.textContent = ` · ${ev.profile}`;
           tasks.set(ev.id, ev.status);
           if (ev.error) { L.fail(ev.error); }
           refresh();
         } else if (ev.phase === 'review') {
-          const L = lane(`review${ev.round ?? 0}`, ev.round ? `Review lại (vòng ${ev.round + 1})` : 'Review', ownerMeta(ev.label));
+          const L = lane(`review${ev.round ?? 0}`, ev.round ? tf`Review lại (vòng ${ev.round + 1})` : 'Review', ownerMeta(ev.label));
           if (ev.profile) L.who.textContent = ` · ${ev.profile}`;
-          if (ev.status === 'done') L.set(ev.ok ? 'done' : 'failed', ev.ok ? 'đạt' : `cần sửa ${ev.fixes.length}`);
+          if (ev.status === 'done') L.set(ev.ok ? 'done' : 'failed', ev.ok ? tr('đạt') : tf`cần sửa ${ev.fixes.length}`);
           else L.set(ev.status);
           if (ev.summary) addLog(L, ev.summary);
           for (const f of ev.fixes ?? []) addLog(L, `[${f.task}] ${f.detail}`, 'warn');
@@ -2829,12 +2887,12 @@ function teamBoard(box) {
       el.querySelector('.pulse')?.replaceWith();
       // a stopped or failed run leaves no lane claiming it is still working
       if (!r?.ok) {
-        for (const L of lanes.values()) if (L.state === 'running' || L.state === 'waiting') L.set('aborted', r?.aborted ? 'đã dừng' : 'không chạy');
+        for (const L of lanes.values()) if (L.state === 'running' || L.state === 'waiting') L.set('aborted', r?.aborted ? tr('đã dừng') : tr('không chạy'));
         for (const [id, s] of tasks) if (s === 'running' || s === 'waiting') tasks.set(id, 'aborted');
         refresh();
         if (r?.error?.message && !r.aborted) count.textContent += ` · ${r.error.message}`;
       }
-      if (r?.cost) toast(`Nhóm agent · $${r.cost.toFixed(4)}`);
+      if (r?.cost) toast(tf`Nhóm agent · $${r.cost.toFixed(4)}`);
     },
   };
 }
@@ -2883,9 +2941,9 @@ function renderAgentBtn() {
   if (btn.hidden) { if (!$('#agent-menu').hidden) closeAgentMenu(); return; }
   const prov = chat.next?.provider ?? providerOf(chat.current) ?? '';
   const o = chat.overrides?.byProvider?.[prov] ?? {};
-  const model = shortModel(prov, chat.next?.model ?? o.model) ?? 'Model mặc định';
+  const model = shortModel(prov, chat.next?.model ?? o.model) ?? tr('Model mặc định');
   const effort = chat.next?.effort ?? o.effort;
-  const who = chat.pinned ? chat.current : 'Tự động';
+  const who = chat.pinned ? chat.current : tr('Tự động');
   btn.replaceChildren(
     h('i', { class: `dot ${prov}` }),
     h('span', { class: 'mb-who' }, who),
@@ -2893,7 +2951,7 @@ function renderAgentBtn() {
     h('span', { class: 'mb-model' }, model),
     ...(effort ? [h('span', { class: 'mb-effort' }, effort)] : []),
     icon('chevronDown', { size: 12 }));
-  btn.setAttribute('aria-label', `Agent ${who}, model ${model}${effort ? `, effort ${effort}` : ''}. Bấm để đổi`);
+  btn.setAttribute('aria-label', tf`Agent ${who}, model ${model}${effort ? `, effort ${effort}` : ''}. Bấm để đổi`);
 }
 
 function renderAgentMenu() {
@@ -2906,11 +2964,11 @@ function renderAgentMenu() {
   extra, on ? icon('check', { size: 14 }) : h('span', { class: 'am-check' }));
 
   // Agent
-  const agents = [item(!chat.pinned, 'Tự động', 'Theo thứ tự ưu tiên, tự đổi khi hết quota', () => { closeAgentMenu(); setChatAccount(''); }, null, icon('sparkle', { size: 15 }))];
+  const agents = [item(!chat.pinned, tr('Tự động'), tr('Theo thứ tự ưu tiên, tự đổi khi hết quota'), () => { closeAgentMenu(); setChatAccount(''); }, null, icon('sparkle', { size: 15 }))];
   for (const p of S.ov.profiles.filter((x) => x.enabled)) {
     const [cls, label] = stateOf(p);
     const used = usedOf(p);
-    const meter = used == null ? null : h('span', { class: `am-quota${used >= 90 ? ' high' : used >= 70 ? ' mid' : ''}`, title: 'Quota đã dùng (cửa sổ cao nhất)' },
+    const meter = used == null ? null : h('span', { class: `am-quota${used >= 90 ? ' high' : used >= 70 ? ' mid' : ''}`, title: tr('Quota đã dùng (cửa sổ cao nhất)') },
       h('span', { class: 'am-bar' }, h('i', { style: `width:${Math.min(100, Math.round(used))}%` })), `${Math.round(used)}%`);
     agents.push(item(chat.pinned && chat.current === p.name, p.name,
       cls === 'ok' ? [p.kindLabel ?? S.ov.providers[p.provider]?.label, p.identity?.email].filter(Boolean).join(' · ') : label,
@@ -2923,20 +2981,20 @@ function renderAgentMenu() {
   const o = chat.overrides?.byProvider?.[prov] ?? {};
   const withAcct = Object.keys(S.ov.providers).filter((id) => S.ov.profiles.some((p) => p.provider === id));
   const provIds = withAcct.length ? withAcct : Object.keys(S.ov.providers);
-  const provSeg = provIds.length > 1 ? h('span', { class: 'seg am-prov', role: 'group', 'aria-label': 'Nền tảng' }, ...provIds.map((id) =>
+  const provSeg = provIds.length > 1 ? h('span', { class: 'seg am-prov', role: 'group', 'aria-label': tr('Nền tảng') }, ...provIds.map((id) =>
     h('button', { type: 'button', class: id === prov ? 'on' : '', 'aria-pressed': String(id === prov), onclick: (e) => { e.stopPropagation(); S.pickProv = id; renderAgentMenu(); } }, S.ov.providers[id].label))) : null;
   const list = S.ov.models?.[prov] ?? [];
-  const models = [item(!o.model, 'Mặc định', pinfo.model ? `Theo tài khoản / nền tảng (${shortModel(prov, pinfo.model)})` : 'Theo tài khoản / nền tảng', () => setOverride(prov, { model: null }))];
+  const models = [item(!o.model, tr('Mặc định'), pinfo.model ? tf`Theo tài khoản / nền tảng (${shortModel(prov, pinfo.model)})` : tr('Theo tài khoản / nền tảng'), () => setOverride(prov, { model: null }))];
   for (const m of list) models.push(item(o.model === m.id, m.label === m.id ? m.id : m.label, m.description ?? (m.label === m.id ? null : m.id), () => setOverride(prov, { model: m.id })));
-  if (o.model && !list.some((m) => m.id === o.model)) models.push(item(true, o.model, 'Tự nhập', () => {}));
-  models.push(item(false, 'Nhập tên model khác…', null, () => {
-    const typed = prompt('Tên model (id đầy đủ hoặc alias):', o.model ?? '');
+  if (o.model && !list.some((m) => m.id === o.model)) models.push(item(true, o.model, tr('Tự nhập'), () => {}));
+  models.push(item(false, tr('Nhập tên model khác…'), null, () => {
+    const typed = prompt(tr('Tên model (id đầy đủ hoặc alias):'), o.model ?? '');
     if (typed && typed.trim()) setOverride(prov, { model: typed.trim() });
   }, null, icon('pencil', { size: 14 })));
 
   const efforts = effortsFor(prov, o.model ?? pinfo.model);
   const effortSeg = h('div', { class: 'seg am-effort', role: 'radiogroup', 'aria-label': 'Effort' },
-    ...[[null, 'Mặc định'], ...efforts.map((e) => [e, e])].map(([v, l]) => h('button', {
+    ...[[null, tr('Mặc định')], ...efforts.map((e) => [e, e])].map(([v, l]) => h('button', {
       type: 'button', role: 'radio', 'aria-checked': String((o.effort ?? null) === v), class: (o.effort ?? null) === v ? 'on' : '',
       onclick: () => setOverride(prov, { effort: v }),
     }, l)));
@@ -2947,9 +3005,9 @@ function renderAgentMenu() {
     sec('Agent', h('div', { class: 'am-head' }, 'Agent'), ...agents),
     sec('Model', h('div', { class: 'am-head' }, h('span', {}, 'Model'), provSeg), ...models),
     sec('Effort', h('div', { class: 'am-head' }, h('span', {}, 'Effort'),
-      o.effort && efforts.length && !efforts.includes(o.effort) ? h('span', { class: 'hint' }, `${o.effort}: model này không hỗ trợ, sẽ tự hạ`) : null),
-    efforts.length ? effortSeg : h('p', { class: 'hint am-pad' }, 'Model này không chỉnh effort.')),
-    h('div', { class: 'am-foot' }, h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openSettings('accounts'); } }, 'Quota và tài khoản…')));
+      o.effort && efforts.length && !efforts.includes(o.effort) ? h('span', { class: 'hint' }, tf`${o.effort}: model này không hỗ trợ, sẽ tự hạ`) : null),
+    efforts.length ? effortSeg : h('p', { class: 'hint am-pad' }, tr('Model này không chỉnh effort.'))),
+    h('div', { class: 'am-foot' }, h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openSettings('accounts'); } }, tr('Quota và tài khoản…'))));
 }
 
 function openAgentMenu() {
@@ -3007,7 +3065,7 @@ function renderSettings() {
   $('#settings-nav').replaceChildren(...SETTINGS_TABS.map((t) => h('button', {
     type: 'button', role: 'tab', class: `fs-tab${t.id === tab.id ? ' on' : ''}`, 'aria-selected': String(t.id === tab.id),
     onclick: () => { if (S.setTab !== t.id) { S.setTab = t.id; renderSettings(); $('#settings-body').scrollTop = 0; } },
-  }, icon(t.icon, { size: 15 }), h('span', {}, t.label))));
+  }, icon(t.icon, { size: 15 }), h('span', {}, tr(t.label)))));
   const nav = $('#settings-nav');
   if (!nav.dataset.keys) {
     nav.dataset.keys = '1';
@@ -3023,13 +3081,13 @@ function renderSettings() {
     });
   }
   for (const b of nav.children) b.tabIndex = b.classList.contains('on') ? 0 : -1;
-  $('#settings-title').textContent = tab.label;
+  $('#settings-title').textContent = tr(tab.label);
   const tools = $('#settings-tools');
   tools.replaceChildren();
   const body = $('#settings-body');
   // stats keep their own range and only reload when asked: polls must not wipe them
   if (tab.id === 'stats') {
-    if (body.dataset.tab !== 'stats') { body.dataset.tab = 'stats'; body.replaceChildren(h('p', { class: 'hint' }, 'Đang tải…')); renderStats(body, S.statsDays ?? 30); }
+    if (body.dataset.tab !== 'stats') { body.dataset.tab = 'stats'; body.replaceChildren(h('p', { class: 'hint' }, tr('Đang tải…'))); renderStats(body, S.statsDays ?? 30); }
     return;
   }
   if (tab.id === 'remote') {
@@ -3050,7 +3108,7 @@ function renderSettings() {
 /** Settings › Giao diện: palette, light/dark mode, accent, text size, density, motion. Saved per machine (localStorage). */
 function settingsAppearance(body) {
   const T = window.acmTheme;
-  if (!T) { body.append(h('p', { class: 'hint' }, 'Không tải được bộ giao diện (theme.js).')); return; }
+  if (!T) { body.append(h('p', { class: 'hint' }, tr('Không tải được bộ giao diện (theme.js).'))); return; }
   const draw = () => {
     const cur = T.read();
     const live = T.apply(cur);
@@ -3060,6 +3118,7 @@ function settingsAppearance(body) {
     const seg = (name, value, opts, key) => h('div', { class: 'theme-seg', role: 'radiogroup', 'aria-label': name },
       opts.map(([v, label]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(value === v), class: value === v ? 'on' : '', onclick: () => T.set({ [key]: v }) }, label)));
     const card = (t) => {
+      t = { ...t, name: tr(t.name), note: tr(t.note) };
       const active = t.scheme === 'light' ? cur.light === t.id : cur.dark === t.id;
       const shown = live.theme === t.id;
       const [desk, panel, raised, ink, acc] = t.c;
@@ -3070,39 +3129,41 @@ function settingsAppearance(body) {
         col(desk, bar(raised, '55%'), bar(ink, '75%'), bar(raised, '90%'), bar(raised, '40%')),
         col(panel, bar(ink, '60%'), bar(acc, '85%'), bar(raised, '70%')));
       mini.style.borderColor = raised;
-      return radio(`${t.name} (${t.scheme === 'light' ? 'sáng' : 'tối'})`, active, () => {
+      return radio(`${t.name} (${t.scheme === 'light' ? tr('sáng') : tr('tối')})`, active, () => {
         const patch = t.scheme === 'light' ? { light: t.id } : { dark: t.id };
         if (cur.mode !== 'system') patch.mode = t.scheme; // picking a palette shows it right away
         T.set(patch);
       }, { class: 'theme-card', title: `${t.name} · ${t.note}` },
       mini, h('span', { class: 'tc-name' }, h('span', { class: 'tc-title' }, active ? icon('check', { size: 13 }) : null, t.name),
-        h('small', {}, `${t.scheme === 'light' ? 'Sáng' : 'Tối'}${shown ? ' · đang hiện' : ''}`)));
+        h('small', {}, `${t.scheme === 'light' ? tr('Sáng') : tr('Tối')}${shown ? ' · ' + tr('đang hiện') : ''}`)));
     };
     const swatch = (a) => {
+      a = { ...a, name: tr(a.name) };
       const b = radio(a.name, cur.accent === a.id, () => T.set({ accent: a.id }), { class: `swatch${a.id === 'auto' ? ' auto' : ''}`, title: a.name });
       if (a.c) b.style.background = a.c;
       return b;
     };
-    const size = h('input', { type: 'range', min: '12', max: '17', step: '1', value: String(cur.size), 'aria-label': 'Cỡ chữ' });
+    const size = h('input', { type: 'range', min: '12', max: '17', step: '1', value: String(cur.size), 'aria-label': tr('Cỡ chữ') });
     const sizeOut = h('span', { class: 'mono' }, `${cur.size}px`);
     size.addEventListener('input', () => { sizeOut.textContent = `${size.value}px`; T.set({ size: Number(size.value) }, { quiet: true }); });
     body.replaceChildren(
-      h('section', { class: 'theme-section' }, h('h3', {}, 'Chế độ'),
-        seg('Chế độ sáng tối', cur.mode, [['system', 'Theo hệ thống'], ['dark', 'Tối'], ['light', 'Sáng']], 'mode'),
-        h('p', { class: 'hint' }, cur.mode === 'system' ? 'Tự đổi giữa chủ đề tối và sáng bên dưới theo cài đặt Windows.' : 'Chọn "Theo hệ thống" để tự đổi theo Windows.')),
-      h('section', { class: 'theme-section' }, h('h3', {}, 'Chủ đề'),
-        h('p', { class: 'hint' }, 'Chọn một chủ đề tối và một chủ đề sáng; chế độ ở trên quyết định cái nào đang hiện.'),
-        h('div', { class: 'theme-grid', role: 'group', 'aria-label': 'Chủ đề' }, T.THEMES.map(card))),
-      h('section', { class: 'theme-section' }, h('h3', {}, 'Màu nhấn'),
-        h('div', { class: 'theme-row', role: 'radiogroup', 'aria-label': 'Màu nhấn' }, T.ACCENTS.map(swatch),
-          h('span', { class: 'hint' }, T.ACCENTS.find((a) => a.id === cur.accent)?.name ?? ''))),
-      h('section', { class: 'theme-section' }, h('h3', {}, 'Cỡ chữ & mật độ'),
+      h('section', { class: 'theme-section' }, h('h3', {}, tr('Ngôn ngữ')), languagePicker(h, changeLanguage)),
+      h('section', { class: 'theme-section' }, h('h3', {}, tr('Chế độ')),
+        seg(tr('Chế độ sáng tối'), cur.mode, [['system', tr('Theo hệ thống')], ['dark', tr('Tối')], ['light', tr('Sáng')]], 'mode'),
+        h('p', { class: 'hint' }, cur.mode === 'system' ? tr('Tự đổi giữa chủ đề tối và sáng bên dưới theo cài đặt hệ thống.') : tr('Chọn "Theo hệ thống" để tự đổi theo hệ điều hành.'))),
+      h('section', { class: 'theme-section' }, h('h3', {}, tr('Chủ đề')),
+        h('p', { class: 'hint' }, tr('Chọn một chủ đề tối và một chủ đề sáng; chế độ ở trên quyết định cái nào đang hiện.')),
+        h('div', { class: 'theme-grid', role: 'group', 'aria-label': tr('Chủ đề') }, T.THEMES.map(card))),
+      h('section', { class: 'theme-section' }, h('h3', {}, tr('Màu nhấn')),
+        h('div', { class: 'theme-row', role: 'radiogroup', 'aria-label': tr('Màu nhấn') }, T.ACCENTS.map(swatch),
+          h('span', { class: 'hint' }, tr(T.ACCENTS.find((a) => a.id === cur.accent)?.name ?? '')))),
+      h('section', { class: 'theme-section' }, h('h3', {}, tr('Cỡ chữ & mật độ')),
         h('div', { class: 'theme-row' }, size, sizeOut),
-        seg('Mật độ', cur.density, [['compact', 'Gọn'], ['normal', 'Vừa'], ['comfy', 'Thoáng']], 'density')),
-      h('section', { class: 'theme-section' }, h('h3', {}, 'Chuyển động'),
-        seg('Chuyển động', cur.motion, [['system', 'Theo hệ thống'], ['full', 'Đầy đủ'], ['reduce', 'Giảm']], 'motion'),
-        h('p', { class: 'hint' }, 'Giảm: tắt hiệu ứng trượt / mờ dần, hợp với máy yếu hoặc điều khiển từ xa.')),
-      h('div', {}, h('button', { type: 'button', class: 'btn small', onclick: () => T.set({ ...T.DEFAULTS }) }, 'Về mặc định')));
+        seg(tr('Mật độ'), cur.density, [['compact', tr('Gọn')], ['normal', tr('Vừa')], ['comfy', tr('Thoáng')]], 'density')),
+      h('section', { class: 'theme-section' }, h('h3', {}, tr('Chuyển động')),
+        seg(tr('Chuyển động'), cur.motion, [['system', tr('Theo hệ thống')], ['full', tr('Đầy đủ')], ['reduce', tr('Giảm')]], 'motion'),
+        h('p', { class: 'hint' }, tr('Giảm: tắt hiệu ứng trượt / mờ dần, hợp với máy yếu hoặc điều khiển từ xa.'))),
+      h('div', {}, h('button', { type: 'button', class: 'btn small', onclick: () => T.set({ ...T.DEFAULTS }) }, tr('Về mặc định'))));
   };
   draw();
 }
@@ -3120,49 +3181,49 @@ addEventListener('acm-theme', () => {
 
 function settingsAccounts(body, tools) {
   const ov = S.ov;
-  tools.append(h('button', { class: 'btn small with-icon', id: 'btn-quota', type: 'button', onclick: refreshQuota }, icon('refresh', { size: 13 }), h('span', {}, 'Làm mới quota')));
+  tools.append(h('button', { class: 'btn small with-icon', id: 'btn-quota', type: 'button', onclick: refreshQuota }, icon('refresh', { size: 13 }), h('span', {}, tr('Làm mới quota'))));
   body.append(h('section', {},
     h('div', { class: 'acct-head' },
-      h('div', {}, h('h3', {}, 'Quota từng tài khoản'), h('p', { id: 'accounts-summary', class: 'hint acct-summary', role: 'status' })),
+      h('div', {}, h('h3', {}, tr('Quota từng tài khoản')), h('p', { id: 'accounts-summary', class: 'hint acct-summary', role: 'status' })),
       h('div', { id: 'acct-add-slot' })),
     h('div', { id: 'accounts', class: 'acct-grid' })));
   renderAccounts();
   settingsPlatforms(body);
   body.append(h('details', { class: 'fs-adv', open: S.acctCfgOpen ?? true, ontoggle: (e) => { S.acctCfgOpen = e.target.open; } },
-    h('summary', {}, h('h3', { style: 'display:inline' }, 'Cấu hình tài khoản'), h('span', { class: 'hint' }, ' · ưu tiên, model, effort, bật/tắt, gỡ')),
+    h('summary', {}, h('h3', { style: 'display:inline' }, tr('Cấu hình tài khoản')), h('span', { class: 'hint' }, tr(' · ưu tiên, model, effort, bật/tắt, gỡ'))),
     h('table', { class: 't' },
-      h('tr', {}, h('th', {}, 'Tên'), h('th', {}, 'Ưu tiên'), h('th', {}, 'Model'), h('th', {}, 'Effort'), h('th', {}, 'Bật'), h('th', {}, '')),
+      h('tr', {}, h('th', {}, tr('Tên')), h('th', {}, tr('Ưu tiên')), h('th', {}, 'Model'), h('th', {}, 'Effort'), h('th', {}, tr('Bật')), h('th', {}, '')),
       ...ov.profiles.map((p) => {
         const path = `profiles/${encodeURIComponent(p.name)}`;
         const prio = h('input', { type: 'number', value: p.priority, style: 'width:70px' });
         prio.addEventListener('change', () => patchAndRefresh(path, { priority: Number(prio.value) }));
-        const model = modelSelect(p.provider, p.model, (v) => patchAndRefresh(path, { model: v }), 'theo nền tảng');
-        const on = h('input', { type: 'checkbox', checked: p.enabled, 'aria-label': `Bật ${p.name}` });
+        const model = modelSelect(p.provider, p.model, (v) => patchAndRefresh(path, { model: v }), tr('theo nền tảng'));
+        const on = h('input', { type: 'checkbox', checked: p.enabled, 'aria-label': tf`Bật ${p.name}` });
         on.addEventListener('change', () => patchAndRefresh(path, { enabled: on.checked }));
         return h('tr', {},
           h('td', {}, h('span', { class: 'sub' }, h('i', { class: dotOf(p), title: p.kindLabel ?? '' }), p.name, renameButton(p.name))),
           h('td', {}, prio), h('td', {}, model),
-          h('td', {}, effortSelect(p.provider, p.effort, (v) => patchAndRefresh(path, { effort: v }), 'theo nền tảng', p.model ?? ov.providers[p.provider]?.model)),
+          h('td', {}, effortSelect(p.provider, p.effort, (v) => patchAndRefresh(path, { effort: v }), tr('theo nền tảng'), p.model ?? ov.providers[p.provider]?.model)),
           h('td', {}, on),
-          h('td', {}, p.base ? h('span', { class: 'hint', title: 'Tài khoản gốc (~/.claude, ~/.codex, ~/.gemini)' }, 'gốc') : h('button', {
+          h('td', {}, p.base ? h('span', { class: 'hint', title: tr('Tài khoản gốc (~/.claude, ~/.codex, ~/.gemini)') }, tr('gốc')) : h('button', {
             class: 'btn small ghost',
-            onclick: () => { if (confirm(`Gỡ ${p.name} khỏi ACVX? Lịch sử chung không bị xoá; thư mục đăng nhập vẫn còn ở ~/.acm/profiles/${p.name}.`)) guard(async () => { S.ov = await api(path, { method: 'DELETE' }); await refreshChat(); }); },
-          }, 'Gỡ')));
+            onclick: () => { if (confirm(tf`Gỡ ${p.name} khỏi ACVX? Lịch sử chung không bị xoá; thư mục đăng nhập vẫn còn ở ~/.acm/profiles/${p.name}.`)) guard(async () => { S.ov = await api(path, { method: 'DELETE' }); await refreshChat(); }); },
+          }, tr('Gỡ'))));
       }))));
 }
 
 function settingsPlatforms(body) {
   const ov = S.ov;
   body.append(h('section', {},
-    h('h3', {}, 'Nền tảng · mặc định'),
+    h('h3', {}, tr('Nền tảng · mặc định')),
     h('table', { class: 't' },
-      h('tr', {}, h('th', {}, 'Nền tảng'), h('th', {}, 'Model'), h('th', {}, 'Effort')),
+      h('tr', {}, h('th', {}, tr('Nền tảng')), h('th', {}, 'Model'), h('th', {}, 'Effort')),
       ...Object.entries(ov.providers).map(([id, p]) => {
-        const model = modelSelect(id, p.model, (v) => patchAndRefresh(`providers/${id}`, { model: v }), 'mặc định của CLI');
+        const model = modelSelect(id, p.model, (v) => patchAndRefresh(`providers/${id}`, { model: v }), tr('mặc định của CLI'));
         return h('tr', {}, h('td', {}, h('span', { class: 'sub' }, h('i', { class: `dot ${id}` }), p.label)), h('td', {}, model),
-          h('td', {}, effortSelect(id, p.effort, (v) => patchAndRefresh(`providers/${id}`, { effort: v }), 'mặc định của CLI', p.model)));
+          h('td', {}, effortSelect(id, p.effort, (v) => patchAndRefresh(`providers/${id}`, { effort: v }), tr('mặc định của CLI'), p.model)));
       })),
-    h('p', { class: 'hint' }, 'Dùng khi tài khoản và chat không chọn riêng. Đổi cho từng chat ở nút chọn model cạnh ô nhắn.')));
+    h('p', { class: 'hint' }, tr('Dùng khi tài khoản và chat không chọn riêng. Đổi cho từng chat ở nút chọn model cạnh ô nhắn.'))));
 }
 
 function settingsPool(body) {
@@ -3170,9 +3231,9 @@ function settingsPool(body) {
   // Pool
   const pool = ov.pool;
   const seg = h('div', { class: 'seg' }, ...[
-    ['priority', 'Theo ưu tiên', 'Dùng theo thứ tự ưu tiên của tài khoản'],
-    ['least-used', 'Ít dùng nhất', 'Tài khoản có % quota đã dùng thấp nhất trước'],
-    ['reset-soon', 'Sắp reset trước', 'Tài khoản còn nhiều quota mà sắp reset (quota tuần) dùng trước, để không bỏ phí'],
+    ['priority', tr('Theo ưu tiên'), tr('Dùng theo thứ tự ưu tiên của tài khoản')],
+    ['least-used', tr('Ít dùng nhất'), tr('Tài khoản có % quota đã dùng thấp nhất trước')],
+    ['reset-soon', tr('Sắp reset trước'), tr('Tài khoản còn nhiều quota mà sắp reset (quota tuần) dùng trước, để không bỏ phí')],
   ].map(([v, l, t]) =>
     h('button', { type: 'button', title: t, class: pool.strategy === v ? 'on' : '', onclick: () => patchAndRefresh('pool', { strategy: v }) }, l)));
   const check = (key, label) => {
@@ -3185,50 +3246,50 @@ function settingsPool(body) {
   const cooldown = h('input', { type: 'number', min: 1, value: pool.defaultCooldownMinutes, style: 'width:80px' });
   cooldown.addEventListener('change', () => patchAndRefresh('pool', { defaultCooldownMinutes: Number(cooldown.value) }));
   body.append(h('section', {},
-    h('h3', {}, 'Điều phối'),
+    h('h3', {}, tr('Điều phối')),
     h('div', { style: 'display:grid;gap:10px' },
-      h('div', { class: 'row', style: 'justify-content:flex-start' }, h('span', { class: 'hint', style: 'flex:none' }, 'Chọn tài khoản'), h('span', { style: 'flex:none' }, seg)),
-      check('preferSameProvider', 'Thử hết tài khoản cùng nền tảng trước khi đổi nền tảng'),
-      check('crossProvider', 'Cho phép chuyển Claude ↔ Codex'),
+      h('div', { class: 'row', style: 'justify-content:flex-start' }, h('span', { class: 'hint', style: 'flex:none' }, tr('Chọn tài khoản')), h('span', { style: 'flex:none' }, seg)),
+      check('preferSameProvider', tr('Thử hết tài khoản cùng nền tảng trước khi đổi nền tảng')),
+      check('crossProvider', tr('Cho phép chuyển Claude ↔ Codex')),
       h('details', { class: 'fs-adv', open: Boolean(S.poolAdvOpen), ontoggle: (e) => { S.poolAdvOpen = e.target.open; } },
-        h('summary', {}, h('b', {}, 'Nâng cao'), h('span', { class: 'hint' }, ` · bỏ qua khi ≥ ${pool.switchAtPercent}%, nghỉ ${pool.defaultCooldownMinutes} phút`)),
+        h('summary', {}, h('b', {}, tr('Nâng cao')), h('span', { class: 'hint' }, tf` · bỏ qua khi ≥ ${pool.switchAtPercent}%, nghỉ ${pool.defaultCooldownMinutes} phút`)),
         h('div', { style: 'display:grid;gap:10px;padding-top:8px' },
-      h('label', { class: 'check' }, 'Bỏ qua tài khoản khi đã dùng ≥', switchAt, '%'),
-      h('label', { class: 'check' }, 'Nghỉ mặc định khi không rõ giờ reset', cooldown, 'phút'),
-      h('div', {}, h('button', { class: 'btn small', onclick: () => guard(async () => { S.ov = await api('reset', { method: 'POST', body: {} }); toast('Đã reset mọi tài khoản'); await refreshChat(); }) }, 'Reset mọi tài khoản')))))));
+      h('label', { class: 'check' }, tr('Bỏ qua tài khoản khi đã dùng ≥'), switchAt, '%'),
+      h('label', { class: 'check' }, tr('Nghỉ mặc định khi không rõ giờ reset'), cooldown, tr('phút')),
+      h('div', {}, h('button', { class: 'btn small', onclick: () => guard(async () => { S.ov = await api('reset', { method: 'POST', body: {} }); toast(tr('Đã reset mọi tài khoản')); await refreshChat(); }) }, tr('Reset mọi tài khoản'))))))));
   settingsTeam(body);
 }
 
-const TEAM_MODE_INFO = [
-  ['off', 'Luôn 1 agent', 'Mỗi tin chỉ một agent làm, như chat thường'],
-  ['auto', 'Tự quyết theo từng tin', 'Agent lập kế hoạch xem trước: câu hỏi hay việc nhỏ thì một agent làm, việc lớn thì cả nhóm làm song song'],
-  ['always', 'Luôn chạy nhóm', 'Mọi tin đều chạy thành nhóm: lập kế hoạch, làm song song, review'],
+const teamModes = () => [
+  ['off', tr('Luôn 1 agent'), tr('Mỗi tin chỉ một agent làm, như chat thường')],
+  ['auto', tr('Tự quyết theo từng tin'), tr('Agent lập kế hoạch xem trước: câu hỏi hay việc nhỏ thì một agent làm, việc lớn thì cả nhóm làm song song')],
+  ['always', tr('Luôn chạy nhóm'), tr('Mọi tin đều chạy thành nhóm: lập kế hoạch, làm song song, review')],
 ];
 
 /** Settings: when chats run as an agent team, the default team, and every team: how it works, its setup. */
 function settingsTeam(body) {
   const team = S.ov.team ?? { mode: 'off', preset: 'default' };
-  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Chế độ nhóm agent' }, ...TEAM_MODE_INFO.map(([v, l, t]) =>
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': tr('Chế độ nhóm agent') }, ...teamModes().map(([v, l, t]) =>
     h('button', { type: 'button', title: t, 'aria-pressed': String(team.mode === v), class: team.mode === v ? 'on' : '', onclick: () => patchAndRefresh('team', { mode: v }) }, l)));
-  const presetSel = h('select', { 'aria-label': 'Nhóm mặc định', onchange: (e) => patchAndRefresh('team', { preset: e.target.value }) },
-    h('option', { value: team.preset }, 'Đang tải nhóm…'));
-  const groups = h('div', { class: 'team-groups' }, h('p', { class: 'hint' }, 'Đang tải nhóm…'));
+  const presetSel = h('select', { 'aria-label': tr('Nhóm mặc định'), onchange: (e) => patchAndRefresh('team', { preset: e.target.value }) },
+    h('option', { value: team.preset }, tr('Đang tải nhóm…')));
+  const groups = h('div', { class: 'team-groups' }, h('p', { class: 'hint' }, tr('Đang tải nhóm…')));
   body.append(h('section', {},
-    h('h3', {}, 'Nhóm agent'),
+    h('h3', {}, tr('Nhóm agent')),
     h('div', { style: 'display:grid;gap:10px' },
-      h('div', { class: 'row', style: 'justify-content:flex-start' }, h('span', { class: 'hint', style: 'flex:none' }, 'Khi nào chạy nhóm'), h('span', { style: 'flex:none' }, seg)),
-      h('p', { class: 'hint' }, TEAM_MODE_INFO.find(([v]) => v === team.mode)?.[2] ?? ''),
-      h('label', { class: 'field' }, 'Nhóm mặc định cho chat chưa tự chọn', presetSel),
-      h('p', { class: 'hint' }, 'Mỗi chat chỉ chọn tên nhóm trong khung Chat này. Chat đã chọn một nhóm thì chạy theo "Khi nào chạy nhóm" ở trên; nếu đang là "Luôn 1 agent" thì chat đó tự quyết theo từng tin. Một tin bắt đầu bằng /team luôn chạy nhóm, /solo luôn chỉ 1 agent.'))),
+      h('div', { class: 'row', style: 'justify-content:flex-start' }, h('span', { class: 'hint', style: 'flex:none' }, tr('Khi nào chạy nhóm')), h('span', { style: 'flex:none' }, seg)),
+      h('p', { class: 'hint' }, teamModes().find(([v]) => v === team.mode)?.[2] ?? ''),
+      h('label', { class: 'field' }, tr('Nhóm mặc định cho chat chưa tự chọn'), presetSel),
+      h('p', { class: 'hint' }, tr('Mỗi chat chỉ chọn tên nhóm trong khung Chat này. Chat đã chọn một nhóm thì chạy theo "Khi nào chạy nhóm" ở trên; nếu đang là "Luôn 1 agent" thì chat đó tự quyết theo từng tin. Một tin bắt đầu bằng /team luôn chạy nhóm, /solo luôn chỉ 1 agent.')))),
     h('section', {},
-      h('h3', {}, 'Các nhóm'),
-      h('p', { class: 'hint' }, 'Mở một nhóm để xem nó làm việc thế nào. Nhóm có sẵn không sửa được: nhân bản rồi sửa bản của bạn. Sửa nhóm thì mọi chat đang dùng nhóm đó đổi theo.'),
+      h('h3', {}, tr('Các nhóm')),
+      h('p', { class: 'hint' }, tr('Mở một nhóm để xem nó làm việc thế nào. Nhóm có sẵn không sửa được: nhân bản rồi sửa bản của bạn. Sửa nhóm thì mọi chat đang dùng nhóm đó đổi theo.')),
       groups));
   (async () => {
     S.presets ??= (await api('team-presets')).presets;
-    presetSel.replaceChildren(...S.presets.map((p) => h('option', { value: p.id, selected: p.id === team.preset }, `${p.builtin ? '' : '★ '}${p.name}`)));
+    presetSel.replaceChildren(...S.presets.map((p) => h('option', { value: p.id, selected: p.id === team.preset }, `${p.builtin ? '' : '★ '}${presetName(p)}`)));
     renderTeamGroups(groups, team);
-  })().catch((e) => groups.replaceChildren(h('p', { class: 'hint' }, `Không tải được nhóm: ${e.message}`)));
+  })().catch((e) => groups.replaceChildren(h('p', { class: 'hint' }, tf`Không tải được nhóm: ${e.message}`)));
 }
 
 function renderTeamGroups(box, global) {
@@ -3241,16 +3302,16 @@ function renderTeamGroups(box, global) {
     $('#settings-body').scrollTop = sc;
     await refreshChat();
   };
-  const copy = (p, suggest = `${p.name} (bản của tôi)`) => guard(async () => {
-    const name = prompt('Tên nhóm mới:', suggest);
+  const copy = (p, suggest = tf`${p.name} (bản của tôi)`) => guard(async () => {
+    const name = prompt(tr('Tên nhóm mới:'), suggest);
     if (!name?.trim()) return;
     const r = await api('team-presets', { method: 'POST', body: { name, team: p.team } });
-    toast(`Đã tạo nhóm "${r.preset.name}"`);
+    toast(tf`Đã tạo nhóm "${r.preset.name}"`);
     await reload(r, r.preset.id);
   });
   const update = (p, patch) => guard(async () => reload(await api(`team-presets/${encodeURIComponent(p.id)}`, { method: 'PUT', body: patch }), p.id));
   const remove = (p) => guard(async () => {
-    if (!confirm(`Xoá nhóm "${p.name}"? Chat đang dùng nhóm này sẽ quay về nhóm mặc định.`)) return;
+    if (!confirm(tf`Xoá nhóm "${p.name}"? Chat đang dùng nhóm này sẽ quay về nhóm mặc định.`)) return;
     await reload(await api(`team-presets/${encodeURIComponent(p.id)}`, { method: 'DELETE' }), null);
   });
   const def = S.presets.find((p) => p.id === 'default') ?? S.presets[0];
@@ -3258,56 +3319,56 @@ function renderTeamGroups(box, global) {
     const open = S.teamFocus === p.id;
     const d = h('details', { class: 'team-group', open },
       h('summary', {},
-        h('b', {}, p.name),
-        h('span', { class: 'pill' }, p.builtin ? 'có sẵn' : 'của bạn'),
-        p.id === global.preset ? h('span', { class: 'pill' }, 'mặc định') : null),
+        h('b', {}, presetName(p)),
+        h('span', { class: 'pill' }, p.builtin ? tr('có sẵn') : tr('của bạn')),
+        p.id === global.preset ? h('span', { class: 'pill' }, tr('mặc định')) : null),
       h('div', { class: 'team-group-body' },
-        teamFlow(p.team),
+        teamFlow(p.team, p.builtin),
         p.builtin
           ? null
-          : h('details', { class: 'team-edit', open: S.teamEditOpen === p.id, ontoggle: (e) => { S.teamEditOpen = e.target.open ? p.id : null; } }, h('summary', {}, 'Sửa nhóm'),
-            h('label', { class: 'field' }, 'Tên nhóm', h('input', { type: 'text', value: p.name, onchange: (e) => update(p, { name: e.target.value }) })),
+          : h('details', { class: 'team-edit', open: S.teamEditOpen === p.id, ontoggle: (e) => { S.teamEditOpen = e.target.open ? p.id : null; } }, h('summary', {}, tr('Sửa nhóm')),
+            h('label', { class: 'field' }, tr('Tên nhóm'), h('input', { type: 'text', value: p.name, onchange: (e) => update(p, { name: e.target.value }) })),
             teamEditor(p.team, (next) => update(p, { team: next }))),
         h('div', { class: 'acct-actions' },
-          h('button', { type: 'button', class: 'btn small', onclick: () => copy(p) }, p.builtin ? 'Nhân bản để sửa' : 'Nhân bản'),
-          p.builtin ? null : h('button', { type: 'button', class: 'btn small ghost', onclick: () => remove(p) }, 'Xoá nhóm'))));
+          h('button', { type: 'button', class: 'btn small', onclick: () => copy(p) }, p.builtin ? tr('Nhân bản để sửa') : tr('Nhân bản')),
+          p.builtin ? null : h('button', { type: 'button', class: 'btn small ghost', onclick: () => remove(p) }, tr('Xoá nhóm')))));
     d.addEventListener('toggle', () => { if (d.open) S.teamFocus = p.id; else if (S.teamFocus === p.id) S.teamFocus = null; });
     if (open) requestAnimationFrame(() => d.scrollIntoView({ block: 'nearest' }));
     return d;
-  }), h('div', {}, h('button', { type: 'button', class: 'btn small', onclick: () => copy(def, 'Nhóm mới') }, '+ Tạo nhóm mới')));
+  }), h('div', {}, h('button', { type: 'button', class: 'btn small', onclick: () => copy(def, tr('Nhóm mới')) }, tr('+ Tạo nhóm mới'))));
 }
 
 function settingsLibrary(body) {
   const ov = S.ov;
   // Library: skills + MCP already installed, shared across platforms and accounts
-  const libBox = h('div', {}, h('span', { class: 'hint' }, 'Đang quét skill và MCP đã cài…'));
-  body.append(h('section', {}, h('h3', {}, 'Kho skill & MCP · dùng lại cái đã cài'), libBox));
+  const libBox = h('div', {}, h('span', { class: 'hint' }, tr('Đang quét skill và MCP đã cài…')));
+  body.append(h('section', {}, h('h3', {}, tr('Kho skill & MCP · dùng lại cái đã cài')), libBox));
   loadLibrary(libBox);
 
   // MCP
-  const presets = [['chrome', 'Chrome DevTools'], ['playwright', 'Playwright (CDP)'], ['codex-agent', 'Codex làm tool cho Claude'], ['claude-agent', 'Claude làm tool cho Codex']];
+  const presets = [['chrome', 'Chrome DevTools'], ['playwright', 'Playwright (CDP)'], ['codex-agent', tr('Codex làm tool cho Claude')], ['claude-agent', tr('Claude làm tool cho Codex')]];
   body.append(h('section', {},
-    h('h3', {}, 'MCP · áp cho mọi tài khoản'),
+    h('h3', {}, tr('MCP · áp cho mọi tài khoản')),
     ov.mcp.length
-      ? h('table', { class: 't' }, h('tr', {}, h('th', {}, 'Tên'), h('th', {}, 'Lệnh'), h('th', {}, 'Cho'), h('th', {}, '')),
+      ? h('table', { class: 't' }, h('tr', {}, h('th', {}, tr('Tên')), h('th', {}, tr('Lệnh')), h('th', {}, 'Cho'), h('th', {}, '')),
         ...ov.mcp.map((s) => h('tr', {},
           h('td', {}, s.name),
           h('td', { class: 'mono' }, s.url ?? [s.command, ...(s.args ?? [])].join(' ').slice(0, 70)),
-          h('td', {}, (s.targets ?? []).join(', '), s.imported ? h('span', { class: 'hint' }, ` (lấy từ ${s.origin})`) : null, s.enabled === false ? h('span', { class: 'hint' }, ' · tắt') : null),
-          h('td', {}, h('button', { class: 'btn small ghost', onclick: () => { if (confirm(`Gỡ MCP ${s.name} khỏi mọi tài khoản?`)) guard(async () => { S.ov = await api(`mcp/${encodeURIComponent(s.name)}`, { method: 'DELETE' }); renderSettings(); }); } }, 'Gỡ')))))
-      : h('p', { class: 'hint' }, 'Chưa có MCP nào do ACVX quản lý. MCP bạn tự cài vẫn giữ nguyên.'),
+          h('td', {}, (s.targets ?? []).join(', '), s.imported ? h('span', { class: 'hint' }, tf` (lấy từ ${s.origin})`) : null, s.enabled === false ? h('span', { class: 'hint' }, tr(' · tắt')) : null),
+          h('td', {}, h('button', { class: 'btn small ghost', onclick: () => { if (confirm(tf`Gỡ MCP ${s.name} khỏi mọi tài khoản?`)) guard(async () => { S.ov = await api(`mcp/${encodeURIComponent(s.name)}`, { method: 'DELETE' }); renderSettings(); }); } }, tr('Gỡ'))))))
+      : h('p', { class: 'hint' }, tr('Chưa có MCP nào do ACVX quản lý. MCP bạn tự cài vẫn giữ nguyên.')),
     h('div', { class: 'acct-actions', style: 'margin-top:8px' },
       ...presets.filter(([n]) => !ov.mcp.some((s) => s.name.startsWith(n === 'chrome' ? 'chrome-devtools' : n === 'playwright' ? 'playwright' : n))).map(([n, l]) =>
-        h('button', { class: 'btn small', onclick: () => guard(async () => { S.ov = await api('mcp/preset', { method: 'POST', body: { name: n } }); toast(`Đã thêm ${l}`); renderSettings(); }) }, `+ ${l}`)),
-      h('button', { class: 'btn small ghost', onclick: () => guard(async () => { S.ov = await api('mcp/sync', { method: 'POST' }); toast('Đã đồng bộ MCP'); }) }, 'Đồng bộ lại'))));
+        h('button', { class: 'btn small', onclick: () => guard(async () => { S.ov = await api('mcp/preset', { method: 'POST', body: { name: n } }); toast(tf`Đã thêm ${l}`); renderSettings(); }) }, `+ ${l}`)),
+      h('button', { class: 'btn small ghost', onclick: () => guard(async () => { S.ov = await api('mcp/sync', { method: 'POST' }); toast(tr('Đã đồng bộ MCP')); }) }, tr('Đồng bộ lại')))));
 }
 
 function settingsBrowsers(body) {
   // Browsers agents can drive
-  const bBox = h('div', {}, h('p', { class: 'hint' }, 'Đang kiểm tra…'));
+  const bBox = h('div', {}, h('p', { class: 'hint' }, tr('Đang kiểm tra…')));
   body.append(h('section', {},
-    h('h3', {}, 'Trình duyệt cho agent điều khiển'),
-    h('p', { class: 'hint' }, '"Chrome/Edge của bạn" là trình duyệt bạn dùng hằng ngày, đã đăng nhập sẵn: bật "Remote debugging" một lần trong trang inspect, rồi mỗi lần ACVX hoặc agent nối vào thì trình duyệt hỏi bạn cho phép. Hồ sơ riêng của ACVX là cửa sổ tách biệt, đăng nhập web một lần trong đó là giữ. Chọn trình duyệt cho từng chat ở nút cạnh ô nhập.'),
+    h('h3', {}, tr('Trình duyệt cho agent điều khiển')),
+    h('p', { class: 'hint' }, tr('"Chrome/Edge của bạn" là trình duyệt bạn dùng hằng ngày, đã đăng nhập sẵn: bật "Remote debugging" một lần trong trang inspect, rồi mỗi lần ACVX hoặc agent nối vào thì trình duyệt hỏi bạn cho phép. Hồ sơ riêng của ACVX là cửa sổ tách biệt, đăng nhập web một lần trong đó là giữ. Chọn trình duyệt cho từng chat ở nút cạnh ô nhập.')),
     bBox));
   renderBrowserSettings(bBox);
 }
@@ -3317,14 +3378,14 @@ function settingsHistory(body) {
   // Shared history
   const stats = ov.index?.stats ?? [];
   body.append(h('section', {},
-    h('h3', {}, 'Lịch sử chung'),
+    h('h3', {}, tr('Lịch sử chung')),
     h('p', { class: 'hint mono' }, ov.hub),
-    h('p', { class: 'hint' }, stats.length ? stats.map((s) => `${s.provider}: ${s.sessions.toLocaleString('vi-VN')} phiên, ${Number(s.messages).toLocaleString('vi-VN')} tin`).join(' · ') : 'Chưa index.', ' Cập nhật chỉ mục: ', h('code', { class: 'mono' }, 'acm index'))));
+    h('p', { class: 'hint' }, stats.length ? stats.map((s) => tf`${s.provider}: ${s.sessions.toLocaleString(locale())} phiên, ${Number(s.messages).toLocaleString(locale())} tin`).join(' · ') : tr('Chưa index.'), tr(' Cập nhật chỉ mục: '), h('code', { class: 'mono' }, 'acm index'))));
 }
 
 /* ---------------- move to another machine (export / import) ---------------- */
 
-const fmtMB = (n) => `${(Number(n || 0) / 1024 / 1024).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} MB`;
+const fmtMB = (n) => `${(Number(n || 0) / 1024 / 1024).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`;
 
 function xferState() {
   S.xfer ??= { exportPath: '', exportNative: false, fromDialog: false, importPath: '', info: null, map: [], importNative: true, job: null };
@@ -3345,8 +3406,8 @@ function pollTransfer() {
     clearInterval(S.xferTimer);
     S.xferTimer = null;
     if (job.error) toast(job.error, true);
-    else if (job.kind === 'export') toast('Đã xuất xong');
-    else { toast('Đã nhập xong'); x.info = null; await loadOverview().catch(() => {}); await refreshProjects().catch(() => {}); await loadChats().catch(() => {}); }
+    else if (job.kind === 'export') toast(tr('Đã xuất xong'));
+    else { toast(tr('Đã nhập xong')); x.info = null; await loadOverview().catch(() => {}); await refreshProjects().catch(() => {}); await loadChats().catch(() => {}); }
     if ($('#settings').open && S.setTab === 'transfer') renderSettings();
   }, 800);
 }
@@ -3355,34 +3416,34 @@ function transferProgress(job) {
   if (!job?.running) return [];
   const p = job.progress;
   const pct = p?.totalBytes ? Math.min(100, Math.floor((p.bytes / p.totalBytes) * 100)) : 0;
-  const label = job.kind === 'export' ? 'Đang xuất' : 'Đang nhập';
+  const label = job.kind === 'export' ? tr('Đang xuất') : tr('Đang nhập');
   return [
     h('progress', { max: '100', value: String(pct), 'aria-label': `${label} ${pct}%` }),
-    h('p', { class: 'hint', 'aria-live': 'polite' }, p ? `${label} ${pct}% · ${p.files.toLocaleString('vi-VN')}/${p.totalFiles.toLocaleString('vi-VN')} file · ${fmtMB(p.bytes)}/${fmtMB(p.totalBytes)}` : `${label}…`),
+    h('p', { class: 'hint', 'aria-live': 'polite' }, p ? `${label} ${pct}% · ${p.files.toLocaleString(locale())}/${p.totalFiles.toLocaleString(locale())} file · ${fmtMB(p.bytes)}/${fmtMB(p.totalBytes)}` : `${label}…`),
   ];
 }
 
 function transferResult(job) {
   if (!job || job.running || !job.finishedAt) return null;
-  if (job.error) return h('p', { class: 'form-error', role: 'alert' }, `${job.kind === 'export' ? 'Xuất' : 'Nhập'} lỗi: ${job.error}`);
+  if (job.error) return h('p', { class: 'form-error', role: 'alert' }, tf`${job.kind === 'export' ? tr('Xuất') : tr('Nhập')} lỗi: ${job.error}`);
   const r = job.result;
   if (job.kind === 'export') {
     const k = r.manifest.counts;
     return h('div', { class: 'xfer-done' },
-      h('p', {}, icon('check', { size: 14 }), ' Đã lưu ', h('code', { class: 'mono' }, r.file), ` (${fmtMB(r.size)})`),
-      h('p', { class: 'hint' }, `${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${r.manifest.native ? `, ${k.claude.toLocaleString('vi-VN')} phiên Claude, ${k.codex.toLocaleString('vi-VN')} phiên Codex, ${Number(k.gemini ?? 0).toLocaleString('vi-VN')} phiên Gemini` : ''}. Chép file này sang máy mới rồi mở mục Chuyển máy ở đó.`));
+      h('p', {}, icon('check', { size: 14 }), tr(' Đã lưu '), h('code', { class: 'mono' }, r.file), ` (${fmtMB(r.size)})`),
+      h('p', { class: 'hint' }, tf`${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${r.manifest.native ? tf`, ${k.claude.toLocaleString(locale())} phiên Claude, ${k.codex.toLocaleString(locale())} phiên Codex, ${Number(k.gemini ?? 0).toLocaleString(locale())} phiên Gemini` : ''}. Chép file này sang máy mới rồi mở mục Chuyển máy ở đó.`));
   }
   const lines = [
-    `Chat: ${r.chats.added} mới, ${r.chats.updated} cập nhật, ${r.chats.same} đã có, ${r.chats.keptAside} để riêng`,
-    `Nhóm dự án: ${r.projects.added} mới, ${r.projects.merged} gộp · Đính kèm: ${r.attachments.added} mới`,
-    r.native.imported ? `Lịch sử gốc: ${r.native.added.toLocaleString('vi-VN')} mới, ${r.native.updated} cập nhật, ${r.native.same.toLocaleString('vi-VN')} đã có, ${r.native.keptAside} để riêng` : null,
-    r.profiles.created.length ? `Tài khoản mới, cần đăng nhập ở mục Tài khoản: ${r.profiles.created.join(', ')}` : null,
-    ...Object.entries(r.profiles.mapped).map(([a, b]) => `Tài khoản ${a} của máy cũ dùng ${b} trên máy này`),
+    tf`Chat: ${r.chats.added} mới, ${r.chats.updated} cập nhật, ${r.chats.same} đã có, ${r.chats.keptAside} để riêng`,
+    tf`Nhóm dự án: ${r.projects.added} mới, ${r.projects.merged} gộp · Đính kèm: ${r.attachments.added} mới`,
+    r.native.imported ? tf`Lịch sử gốc: ${r.native.added.toLocaleString(locale())} mới, ${r.native.updated} cập nhật, ${r.native.same.toLocaleString(locale())} đã có, ${r.native.keptAside} để riêng` : null,
+    r.profiles.created.length ? tf`Tài khoản mới, cần đăng nhập ở mục Tài khoản: ${r.profiles.created.join(', ')}` : null,
+    ...Object.entries(r.profiles.mapped).map(([a, b]) => tf`Tài khoản ${a} của máy cũ dùng ${b} trên máy này`),
   ].filter(Boolean);
   return h('div', { class: 'xfer-done' },
-    h('p', {}, icon('check', { size: 14 }), ' Đã nhập xong. Chỉ mục tìm kiếm đang được cập nhật.'),
+    h('p', {}, icon('check', { size: 14 }), tr(' Đã nhập xong. Chỉ mục tìm kiếm đang được cập nhật.')),
     h('ul', { class: 'hint' }, lines.map((l) => h('li', {}, l))),
-    r.conflictsDir ? h('p', { class: 'hint' }, 'Các bản trùng khác nội dung được cất ở ', h('code', { class: 'mono' }, r.conflictsDir), ', không mất gì.') : null);
+    r.conflictsDir ? h('p', { class: 'hint' }, tr('Các bản trùng khác nội dung được cất ở '), h('code', { class: 'mono' }, r.conflictsDir), tr(', không mất gì.')) : null);
 }
 
 function settingsTransfer(body) {
@@ -3414,17 +3475,17 @@ function settingsTransfer(body) {
     renderSettings();
   });
   body.append(h('section', { 'aria-labelledby': 'xfer-out-h' },
-    h('h3', { id: 'xfer-out-h' }, 'Xuất sang máy khác'),
-    h('p', { class: 'hint' }, 'Gồm chat của ACVX, tên/thứ tự/tài khoản của nhóm dự án, tệp đính kèm, chat đã xoá và danh sách tài khoản. Không bao giờ gồm thông tin đăng nhập, MCP (có thể chứa khoá API) và checkpoint.'),
-    h('div', { class: 'field xfer-field' }, h('label', { for: 'xfer-out' }, 'Lưu vào'), h('span', { class: 'field-row' }, outInput, h('button', { type: 'button', class: 'btn', onclick: pickOut, disabled: busy }, 'Chọn…'))),
+    h('h3', { id: 'xfer-out-h' }, tr('Xuất sang máy khác')),
+    h('p', { class: 'hint' }, tr('Gồm chat của ACVX, tên/thứ tự/tài khoản của nhóm dự án, tệp đính kèm, chat đã xoá và danh sách tài khoản. Không bao giờ gồm thông tin đăng nhập, MCP (có thể chứa khoá API) và checkpoint.')),
+    h('div', { class: 'field xfer-field' }, h('label', { for: 'xfer-out' }, tr('Lưu vào')), h('span', { class: 'field-row' }, outInput, h('button', { type: 'button', class: 'btn', onclick: pickOut, disabled: busy }, tr('Chọn…')))),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: x.exportNative, onchange: (e) => { x.exportNative = e.target.checked; } }),
-      'Kèm lịch sử gốc Claude/Codex/Gemini', h('span', { class: 'hint' }, ' · chỉ cần khi máy mới chưa có, có thể vài GB và mất vài phút')),
-    h('p', {}, h('button', { type: 'button', class: 'btn primary', onclick: runExport, disabled: busy }, 'Xuất'))));
+      tr('Kèm lịch sử gốc Claude/Codex/Gemini'), h('span', { class: 'hint' }, tr(' · chỉ cần khi máy mới chưa có, có thể vài GB và mất vài phút'))),
+    h('p', {}, h('button', { type: 'button', class: 'btn primary', onclick: runExport, disabled: busy }, tr('Xuất')))));
 
   // ---- import
-  const inInput = h('input', { type: 'text', id: 'xfer-in', class: 'mono', value: x.importPath, placeholder: 'Đường dẫn file .acm.tar.gz', oninput: (e) => { x.importPath = e.target.value; } });
+  const inInput = h('input', { type: 'text', id: 'xfer-in', class: 'mono', value: x.importPath, placeholder: tr('Đường dẫn file .acm.tar.gz'), oninput: (e) => { x.importPath = e.target.value; } });
   const inspect = () => guard(async () => {
-    if (!x.importPath.trim()) return toast('Chọn file trước', true);
+    if (!x.importPath.trim()) return toast(tr('Chọn file trước'), true);
     x.info = await api('transfer/inspect', { method: 'POST', body: { path: x.importPath.trim() } });
     x.map = x.info.map.map((m) => ({ ...m }));
     x.importNative = Boolean(x.info.native);
@@ -3441,29 +3502,29 @@ function settingsTransfer(body) {
   });
   const info = x.info;
   const k = info?.counts ?? {};
-  const profileNote = (p) => (p.action === 'same' ? 'đã có trên máy này' : p.action === 'map' ? `dùng ${p.to} của máy này` : 'tạo mới, cần đăng nhập');
+  const profileNote = (p) => (p.action === 'same' ? tr('đã có trên máy này') : p.action === 'map' ? tf`dùng ${p.to} của máy này` : tr('tạo mới, cần đăng nhập'));
   body.append(h('section', { 'aria-labelledby': 'xfer-in-h' },
-    h('h3', { id: 'xfer-in-h' }, 'Nhập từ máy khác'),
-    h('p', { class: 'hint' }, 'Gộp vào dữ liệu đang có, không ghi đè: bản nào mới hơn (hoặc dài hơn) được dùng, bản còn lại được cất riêng.'),
+    h('h3', { id: 'xfer-in-h' }, tr('Nhập từ máy khác')),
+    h('p', { class: 'hint' }, tr('Gộp vào dữ liệu đang có, không ghi đè: bản nào mới hơn (hoặc dài hơn) được dùng, bản còn lại được cất riêng.')),
     h('div', { class: 'field xfer-field' }, h('label', { for: 'xfer-in' }, 'File'), h('span', { class: 'field-row' }, inInput,
-      h('button', { type: 'button', class: 'btn', onclick: pickIn, disabled: busy }, 'Chọn…'),
-      h('button', { type: 'button', class: 'btn', onclick: inspect, disabled: busy }, 'Đọc file'))),
+      h('button', { type: 'button', class: 'btn', onclick: pickIn, disabled: busy }, tr('Chọn…')),
+      h('button', { type: 'button', class: 'btn', onclick: inspect, disabled: busy }, tr('Đọc file')))),
     info ? h('div', { class: 'xfer-info' },
-      h('p', {}, `Xuất lúc ${fmtTime(info.createdAt)}: ${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${info.native ? `, ${Number(k.claude).toLocaleString('vi-VN')} phiên Claude, ${Number(k.codex).toLocaleString('vi-VN')} phiên Codex, ${Number(k.gemini ?? 0).toLocaleString('vi-VN')} phiên Gemini` : ''} · ${fmtMB(info.bytes)}`),
-      info.profiles.length ? h('p', { class: 'hint' }, 'Tài khoản: ', info.profiles.map((p) => `${p.name} (${profileNote(p)})`).join(' · ')) : null,
+      h('p', {}, tf`Xuất lúc ${fmtTime(info.createdAt)}: ${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${info.native ? tf`, ${Number(k.claude).toLocaleString(locale())} phiên Claude, ${Number(k.codex).toLocaleString(locale())} phiên Codex, ${Number(k.gemini ?? 0).toLocaleString(locale())} phiên Gemini` : ''} · ${fmtMB(info.bytes)}`),
+      info.profiles.length ? h('p', { class: 'hint' }, tr('Tài khoản: '), info.profiles.map((p) => `${p.name} (${profileNote(p)})`).join(' · ')) : null,
       x.map.length ? h('div', {},
-        h('p', { class: 'hint' }, 'Thư mục dự án trên máy cũ → trên máy này. Sửa cột bên phải nếu dự án nằm ở chỗ khác (VD D:\\Code → E:\\Work); giữ nguyên nếu đường dẫn giống máy cũ.'),
+        h('p', { class: 'hint' }, tr('Thư mục dự án trên máy cũ → trên máy này. Sửa cột bên phải nếu dự án nằm ở chỗ khác (VD D:\\Code → E:\\Work); giữ nguyên nếu đường dẫn giống máy cũ.')),
         h('table', { class: 't xfer-map' },
-          h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Máy cũ'), h('th', { scope: 'col' }, 'Máy này'), h('th', { scope: 'col' }, 'Số thư mục'))),
+          h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, tr('Máy cũ')), h('th', { scope: 'col' }, tr('Máy này')), h('th', { scope: 'col' }, tr('Số thư mục')))),
           h('tbody', {}, x.map.map((m) => h('tr', {},
             h('td', { class: 'mono' }, m.from),
-            h('td', {}, h('input', { type: 'text', class: 'mono', value: m.to, 'aria-label': `Đường dẫn mới cho ${m.from}`, oninput: (e) => { m.to = e.target.value; } })),
+            h('td', {}, h('input', { type: 'text', class: 'mono', value: m.to, 'aria-label': tf`Đường dẫn mới cho ${m.from}`, oninput: (e) => { m.to = e.target.value; } })),
             h('td', { class: 'hint' }, String(m.folders))))))) : null,
       info.native ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: x.importNative, onchange: (e) => { x.importNative = e.target.checked; } }),
-        'Nhập cả lịch sử gốc Claude/Codex/Gemini', h('span', { class: 'hint' }, ' · vào ~/.claude, ~/.codex và ~/.gemini của máy này')) : null,
-      h('p', {}, h('button', { type: 'button', class: 'btn primary', onclick: runImport, disabled: busy }, 'Nhập vào máy này'))) : null));
+        tr('Nhập cả lịch sử gốc Claude/Codex/Gemini'), h('span', { class: 'hint' }, tr(' · vào ~/.claude, ~/.codex và ~/.gemini của máy này'))) : null,
+      h('p', {}, h('button', { type: 'button', class: 'btn primary', onclick: runImport, disabled: busy }, tr('Nhập vào máy này')))) : null));
 
-  body.append(h('section', { 'aria-label': 'Tiến độ' },
+  body.append(h('section', { 'aria-label': tr('Tiến độ') },
     h('div', { id: 'xfer-progress' }, ...transferProgress(x.job)),
     transferResult(x.job)));
   if (busy) pollTransfer();
@@ -3476,98 +3537,98 @@ async function renderBrowserSettings(box) {
     const reload = () => renderBrowserSettings(box);
     const openIt = (b) => guard(async () => {
       const r = await api(`browsers/${encodeURIComponent(b.id)}/open`, { method: 'POST' });
-      if (b.real) toast(r.already ? `${b.name}: đã bật kết nối` : `Đã mở ${r.inspect}: bật "Remote debugging" rồi quay lại`);
-      else toast(r.warning ?? (r.already ? `${b.name} đã mở sẵn` : `Đã mở ${b.name}`), Boolean(r.warning));
+      if (b.real) toast(r.already ? tf`${b.name}: đã bật kết nối` : tf`Đã mở ${r.inspect}: bật "Remote debugging" rồi quay lại`);
+      else toast(r.warning ?? (r.already ? tf`${b.name} đã mở sẵn` : tf`Đã mở ${b.name}`), Boolean(r.warning));
       reload();
     });
     const testIt = (b) => guard(async () => {
       await api(`browsers/${encodeURIComponent(b.id)}/disconnect`, { method: 'POST' });
-      toast(`Đang nối ${b.name}: bấm "Cho phép" trong trình duyệt…`);
+      toast(tf`Đang nối ${b.name}: bấm "Cho phép" trong trình duyệt…`);
       const r = await api(`browsers/${encodeURIComponent(b.id)}/test`, { method: 'POST' });
-      toast(`Đã nối ${b.name} · ${r.tabs} tab`);
+      toast(tf`Đã nối ${b.name} · ${r.tabs} tab`);
       reload();
     });
     // "Kiểm tra": is the browser reachable for an agent right now (waits for an extension that is waking up)
     const checkIt = (b, btn) => guard(async () => {
-      if (btn) { btn.disabled = true; btn.textContent = 'Đang kiểm tra…'; }
+      if (btn) { btn.disabled = true; btn.textContent = tr('Đang kiểm tra…'); }
       try {
-        if (b.real && !b.named) toast(`Đang nối ${b.name}: bấm "Cho phép" nếu trình duyệt hỏi…`);
-        else if (b.ext && !b.enabled) toast(`Đang đợi ${b.name} nối lại (tối đa 35 giây)…`);
+        if (b.real && !b.named) toast(tf`Đang nối ${b.name}: bấm "Cho phép" nếu trình duyệt hỏi…`);
+        else if (b.ext && !b.enabled) toast(tf`Đang đợi ${b.name} nối lại (tối đa 35 giây)…`);
         const r = await api(`browsers/${encodeURIComponent(b.id)}/test`, { method: 'POST' });
-        toast(`${b.name}: kết nối tốt · ${r.tabs} tab${r.tool === 'download' ? ' · công cụ trình duyệt sẽ được tải ở lần agent dùng đầu tiên' : ''}`);
+        toast(tf`${b.name}: kết nối tốt · ${r.tabs} tab${r.tool === 'download' ? tr(' · công cụ trình duyệt sẽ được tải ở lần agent dùng đầu tiên') : ''}`);
       } finally { reload(); }
     });
     const checkBtn = (b) => {
-      const btn = h('button', { class: 'btn small', title: 'Thử nối ngay tới trình duyệt này, như khi agent dùng nó', onclick: () => checkIt(b, btn) }, 'Kiểm tra');
+      const btn = h('button', { class: 'btn small', title: tr('Thử nối ngay tới trình duyệt này, như khi agent dùng nó'), onclick: () => checkIt(b, btn) }, tr('Kiểm tra'));
       return btn;
     };
-    const cutIt = (b) => guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}/disconnect`, { method: 'POST' }); toast(`Đã ngắt ${b.name}. Lần dùng sau sẽ hỏi cho phép lại.`); reload(); });
-    const drop = (b) => { if (confirm(b.real ? `Bỏ tên "${b.name}"? Profile trong trình duyệt không bị đụng tới.` : `Bỏ ${b.name} khỏi ACVX? Hồ sơ (đăng nhập) vẫn giữ trên máy.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); };
+    const cutIt = (b) => guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}/disconnect`, { method: 'POST' }); toast(tf`Đã ngắt ${b.name}. Lần dùng sau sẽ hỏi cho phép lại.`); reload(); });
+    const drop = (b) => { if (confirm(b.real ? tf`Bỏ tên "${b.name}"? Profile trong trình duyệt không bị đụng tới.` : tf`Bỏ ${b.name} khỏi ACVX? Hồ sơ (đăng nhập) vẫn giữ trên máy.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); };
     const nameTd = (b) => h('td', { class: 'bname' }, icon('globe', { size: 14 }), ' ', h('strong', {}, b.name));
-    const renameExt = (b) => { const n = prompt('Tên cho profile này (VD: Chrome công việc)', b.name); if (n != null) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'PATCH', body: { name: n } }); reload(); }); };
+    const renameExt = (b) => { const n = prompt(tr('Tên cho profile này (VD: Chrome công việc)'), b.name); if (n != null) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'PATCH', body: { name: n } }); reload(); }); };
     const install = (k) => guard(async () => {
       const r = await api('extension', { method: 'POST', body: { kind: k } });
-      toast(`Đã mở thư mục extension và trang tiện ích của ${k === 'edge' ? 'Edge' : 'Chrome'}`);
+      toast(tf`Đã mở thư mục extension và trang tiện ích của ${k === 'edge' ? 'Edge' : 'Chrome'}`);
       steps.replaceChildren(
-        h('li', {}, 'Trong trang tiện ích vừa mở: bật ', h('strong', {}, 'Chế độ dành cho nhà phát triển'), ' (Developer mode).'),
-        h('li', {}, 'Bấm ', h('strong', {}, 'Tải tiện ích đã giải nén'), ' (Load unpacked) và chọn thư mục ', h('code', {}, r.dir), '.'),
-        h('li', {}, 'Làm vậy ở từng profile muốn cho agent dùng. Profile sẽ hiện ở bảng dưới, bấm "Đổi tên" để đặt tên.'));
+        h('li', {}, tr('Trong trang tiện ích vừa mở: bật '), h('strong', {}, tr('Chế độ dành cho nhà phát triển')), ' (Developer mode).'),
+        h('li', {}, tr('Bấm '), h('strong', {}, tr('Tải tiện ích đã giải nén')), tr(' (Load unpacked) và chọn thư mục '), h('code', {}, r.dir), '.'),
+        h('li', {}, tr('Làm vậy ở từng profile muốn cho agent dùng. Profile sẽ hiện ở bảng dưới, bấm "Đổi tên" để đặt tên.')));
       steps.hidden = false;
     });
     const steps = h('ol', { class: 'ext-steps', hidden: true });
-    const extRows = browsers.filter((b) => b.ext).map((b) => h('tr', {}, nameTd(b), h('td', { class: 'hint' }, `${kinds[b.kind] ?? b.kind} · có extension ACVX`),
-      h('td', { class: b.enabled ? 'ok' : 'hint' }, b.enabled ? 'Đang nối' : 'Chưa mở'),
-      h('td', { class: 'bactions' }, checkBtn(b), ' ', h('button', { class: 'btn small ghost', onclick: () => renameExt(b) }, 'Đổi tên'), ' ',
-        h('button', { class: 'btn small ghost', onclick: () => { if (confirm(`Bỏ "${b.name}" khỏi ACVX? Gỡ cả extension trong profile đó để nó không nối lại.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); } }, 'Bỏ'))));
+    const extRows = browsers.filter((b) => b.ext).map((b) => h('tr', {}, nameTd(b), h('td', { class: 'hint' }, tf`${kinds[b.kind] ?? b.kind} · có extension ACVX`),
+      h('td', { class: b.enabled ? 'ok' : 'hint' }, b.enabled ? tr('Đang nối') : tr('Chưa mở')),
+      h('td', { class: 'bactions' }, checkBtn(b), ' ', h('button', { class: 'btn small ghost', onclick: () => renameExt(b) }, tr('Đổi tên')), ' ',
+        h('button', { class: 'btn small ghost', onclick: () => { if (confirm(tf`Bỏ "${b.name}" khỏi ACVX? Gỡ cả extension trong profile đó để nó không nối lại.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); } }, tr('Bỏ')))));
     const extBox = h('div', { class: 'ext-box' },
-      h('p', {}, h('strong', {}, 'Cách khuyên dùng: extension acm.'), ' Cài một lần ở mỗi profile Chrome/Edge; sau đó không phải bật Remote debugging và không bị hỏi cho phép. Agent chỉ thấy tab của chat, không thấy các tab khác của bạn.'),
-      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => install('chrome') }, 'Cài cho Chrome'), ' ', h('button', { class: 'btn small', onclick: () => install('edge') }, 'Cài cho Edge')),
+      h('p', {}, h('strong', {}, tr('Cách khuyên dùng: extension acm.')), tr(' Cài một lần ở mỗi profile Chrome/Edge; sau đó không phải bật Remote debugging và không bị hỏi cho phép. Agent chỉ thấy tab của chat, không thấy các tab khác của bạn.')),
+      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => install('chrome') }, tr('Cài cho Chrome')), ' ', h('button', { class: 'btn small', onclick: () => install('edge') }, tr('Cài cho Edge'))),
       steps,
-      extRows.length ? h('table', { class: 'tbl' }, h('tbody', {}, extRows)) : h('p', { class: 'hint' }, 'Chưa có profile nào cài extension.'));
+      extRows.length ? h('table', { class: 'tbl' }, h('tbody', {}, extRows)) : h('p', { class: 'hint' }, tr('Chưa có profile nào cài extension.')));
     const rows = browsers.filter((b) => !b.ext && (!b.parent || b.named)).map((b) => {
       if (b.real && !b.named) {
-        return h('tr', {}, nameTd(b), h('td', { class: 'hint' }, `Hằng ngày · ${browsers.filter((x) => x.parent === b.id && !x.named).length} profile`),
-          h('td', { class: b.enabled ? 'ok' : 'hint' }, b.enabled ? 'Đã bật kết nối' : 'Chưa bật kết nối'),
+        return h('tr', {}, nameTd(b), h('td', { class: 'hint' }, tf`Hằng ngày · ${browsers.filter((x) => x.parent === b.id && !x.named).length} profile`),
+          h('td', { class: b.enabled ? 'ok' : 'hint' }, b.enabled ? tr('Đã bật kết nối') : tr('Chưa bật kết nối')),
           h('td', { class: 'bactions' }, b.enabled
-            ? [h('button', { class: 'btn small', title: 'Nối lại ngay: trình duyệt sẽ hỏi bạn cho phép', onclick: () => testIt(b) }, 'Nối lại'), ' ',
-              h('button', { class: 'btn small ghost', title: 'Ngắt kết nối của ACVX với trình duyệt này', onclick: () => cutIt(b) }, 'Ngắt')]
-            : h('button', { class: 'btn small', title: b.inspect, onclick: () => openIt(b) }, 'Bật kết nối')));
+            ? [h('button', { class: 'btn small', title: tr('Nối lại ngay: trình duyệt sẽ hỏi bạn cho phép'), onclick: () => testIt(b) }, tr('Nối lại')), ' ',
+              h('button', { class: 'btn small ghost', title: tr('Ngắt kết nối của ACVX với trình duyệt này'), onclick: () => cutIt(b) }, tr('Ngắt'))]
+            : h('button', { class: 'btn small', title: b.inspect, onclick: () => openIt(b) }, tr('Bật kết nối'))));
       }
       if (b.named) {
-        return h('tr', {}, nameTd(b), h('td', { class: 'hint' }, `${kinds[b.kind] ?? b.kind} của bạn · ${b.profileName}`),
-          h('td', { class: b.enabled ? 'ok' : 'hint' }, b.enabled ? 'Đã bật kết nối' : 'Chưa bật kết nối'),
-          h('td', { class: 'bactions' }, b.enabled ? [checkBtn(b), ' '] : null, h('button', { class: 'btn small ghost', onclick: () => drop(b) }, 'Bỏ')));
+        return h('tr', {}, nameTd(b), h('td', { class: 'hint' }, tf`${kinds[b.kind] ?? b.kind} của bạn · ${b.profileName}`),
+          h('td', { class: b.enabled ? 'ok' : 'hint' }, b.enabled ? tr('Đã bật kết nối') : tr('Chưa bật kết nối')),
+          h('td', { class: 'bactions' }, b.enabled ? [checkBtn(b), ' '] : null, h('button', { class: 'btn small ghost', onclick: () => drop(b) }, tr('Bỏ'))));
       }
-      return h('tr', {}, nameTd(b), h('td', { class: 'hint' }, `${kinds[b.kind] ?? b.kind} · hồ sơ riêng · cổng ${b.port}`),
-        h('td', { class: b.running ? 'ok' : 'hint' }, !b.installed ? 'Chưa cài trên máy' : b.running ? 'Đang mở' : 'Chưa mở'),
-        h('td', { class: 'bactions' }, b.running ? checkBtn(b) : h('button', { class: 'btn small', disabled: !b.installed, onclick: () => openIt(b) }, 'Mở'), ' ', h('button', { class: 'btn small ghost', onclick: () => drop(b) }, 'Bỏ')));
+      return h('tr', {}, nameTd(b), h('td', { class: 'hint' }, tf`${kinds[b.kind] ?? b.kind} · hồ sơ riêng · cổng ${b.port}`),
+        h('td', { class: b.running ? 'ok' : 'hint' }, !b.installed ? tr('Chưa cài trên máy') : b.running ? tr('Đang mở') : tr('Chưa mở')),
+        h('td', { class: 'bactions' }, b.running ? checkBtn(b) : h('button', { class: 'btn small', disabled: !b.installed, onclick: () => openIt(b) }, tr('Mở')), ' ', h('button', { class: 'btn small ghost', onclick: () => drop(b) }, tr('Bỏ'))));
     });
 
     // add: a profile you already have (Chrome/Edge của bạn), or a separate acm profile
-    const name = h('input', { placeholder: 'Đặt tên, VD: Chrome công việc', 'aria-label': 'Tên trình duyệt', class: 'grow' });
-    const kind = h('select', { 'aria-label': 'Trình duyệt' },
-      ...Object.entries(profiles ?? {}).map(([k, p]) => h('option', { value: k }, `${p.label}: profile có sẵn`)),
-      ...Object.entries(kinds).map(([k, l]) => h('option', { value: k }, `${l}: hồ sơ riêng mới của ACVX`)));
-    const prof = h('select', { 'aria-label': 'Profile có sẵn' });
+    const name = h('input', { placeholder: tr('Đặt tên, VD: Chrome công việc'), 'aria-label': tr('Tên trình duyệt'), class: 'grow' });
+    const kind = h('select', { 'aria-label': tr('Trình duyệt') },
+      ...Object.entries(profiles ?? {}).map(([k, p]) => h('option', { value: k }, tf`${p.label}: profile có sẵn`)),
+      ...Object.entries(kinds).map(([k, l]) => h('option', { value: k }, tf`${l}: hồ sơ riêng mới của ACVX`)));
+    const prof = h('select', { 'aria-label': tr('Profile có sẵn') });
     const syncProf = () => {
       const list = profiles?.[kind.value]?.list;
       prof.hidden = !list;
       prof.replaceChildren(...(list ?? []).map((p) => h('option', { value: p.dir }, `${p.name} (${p.dir})`)));
-      name.placeholder = list ? `Đặt tên, để trống = ${kinds[kind.value === 'real-edge' ? 'edge' : 'chrome']} · ${list[0]?.name ?? ''}` : 'Đặt tên, VD: Chrome công việc';
+      name.placeholder = list ? tf`Đặt tên, để trống = ${kinds[kind.value === 'real-edge' ? 'edge' : 'chrome']} · ${list[0]?.name ?? ''}` : tr('Đặt tên, VD: Chrome công việc');
     };
     kind.addEventListener('change', syncProf);
-    prof.addEventListener('change', () => { const p = profiles?.[kind.value]?.list.find((x) => x.dir === prof.value); name.placeholder = `Đặt tên, để trống = ${p?.name ?? ''}`; });
+    prof.addEventListener('change', () => { const p = profiles?.[kind.value]?.list.find((x) => x.dir === prof.value); name.placeholder = tf`Đặt tên, để trống = ${p?.name ?? ''}`; });
     syncProf();
     const add = h('button', { class: 'btn small', onclick: () => guard(async () => {
       await api('browsers', { method: 'POST', body: { name: name.value, kind: kind.value, ...(prof.hidden ? {} : { profile: prof.value }) } });
-      toast(`Đã thêm ${name.value.trim() || 'trình duyệt'}`); reload();
-    }) }, '+ Thêm');
+      toast(tf`Đã thêm ${name.value.trim() || tr('trình duyệt')}`); reload();
+    }) }, tr('+ Thêm'));
     box.replaceChildren(
       extBox,
-      h('p', { class: 'hint' }, 'Hoặc nối qua Remote debugging (trình duyệt hỏi cho phép mỗi lần ACVX khởi động):'),
+      h('p', { class: 'hint' }, tr('Hoặc nối qua Remote debugging (trình duyệt hỏi cho phép mỗi lần ACVX khởi động):')),
       h('table', { class: 'tbl' }, h('tbody', {}, rows)),
       h('div', { class: 'row badd' }, kind, prof, name, add),
-      h('p', { class: 'hint' }, 'Profile có sẵn: dùng đúng profile Chrome/Edge bạn đang dùng (đã đăng nhập), đặt tên cho dễ chọn trong chat. Hồ sơ riêng: cửa sổ tách biệt do ACVX mở.'));
+      h('p', { class: 'hint' }, tr('Profile có sẵn: dùng đúng profile Chrome/Edge bạn đang dùng (đã đăng nhập), đặt tên cho dễ chọn trong chat. Hồ sơ riêng: cửa sổ tách biệt do ACVX mở.')));
   });
 }
 
@@ -3581,8 +3642,8 @@ function renderBrowserBtn() {
   btn.hidden = !S.chat;
   const b = (S.browsers ?? []).find((x) => x.id === S.chat?.browser);
   btn.className = `perm-btn${b ? ' browser-on' : ''}`;
-  btn.replaceChildren(icon('globe', { size: 13 }), h('span', {}, b ? b.name : 'Không trình duyệt'), icon('chevronDown', { size: 12 }));
-  btn.setAttribute('aria-label', `Trình duyệt của chat: ${b ? b.name : 'không có'}. Bấm để đổi`);
+  btn.replaceChildren(icon('globe', { size: 13 }), h('span', {}, b ? b.name : tr('Không trình duyệt')), icon('chevronDown', { size: 12 }));
+  btn.setAttribute('aria-label', tf`Trình duyệt của chat: ${b ? b.name : tr('không có')}. Bấm để đổi`);
 }
 async function setBrowser(id) {
   if (!S.chat) return;
@@ -3591,9 +3652,9 @@ async function setBrowser(id) {
     S.chat = r.chat;
     renderBrowserBtn();
     const b = (S.browsers ?? []).find((x) => x.id === id);
-    toast(!b ? 'Chat này không gắn trình duyệt' : b.ext ? `Chat này dùng ${b.name} (qua extension, không phải cho phép)` : b.real
-      ? (b.enabled ? `Chat này dùng ${b.name}. Trình duyệt sẽ hỏi bạn cho phép khi agent nối vào.` : `Chat này dùng ${b.name}. Còn phải bật kết nối: Cài đặt → Trình duyệt → "Bật kết nối".`)
-      : `Chat này dùng ${b.name}; ACVX tự mở khi agent chạy`);
+    toast(!b ? tr('Chat này không gắn trình duyệt') : b.ext ? tf`Chat này dùng ${b.name} (qua extension, không phải cho phép)` : b.real
+      ? (b.enabled ? tf`Chat này dùng ${b.name}. Trình duyệt sẽ hỏi bạn cho phép khi agent nối vào.` : tf`Chat này dùng ${b.name}. Còn phải bật kết nối: Cài đặt → Trình duyệt → "Bật kết nối".`)
+      : tf`Chat này dùng ${b.name}; ACVX tự mở khi agent chạy`);
   });
 }
 async function openBrowserMenu() {
@@ -3605,21 +3666,21 @@ async function openBrowserMenu() {
     onclick: () => { closeMenus(); setBrowser(id); },
   }, icon(ico, { size: 15 }), h('span', { class: 'perm-text' }, h('span', { class: 'perm-label' }, label), h('span', { class: 'perm-desc' }, desc)), id === cur ? icon('check', { size: 14 }) : null);
   menu.replaceChildren(
-    item(null, 'Không trình duyệt', 'Agent không điều khiển trình duyệt nào', 'x'),
+    item(null, tr('Không trình duyệt'), tr('Agent không điều khiển trình duyệt nào'), 'x'),
     ...[...(S.browsers ?? []).filter((b) => b.ext), ...(S.browsers ?? []).filter((b) => b.named), ...(S.browsers ?? []).filter((b) => !b.parent && !b.ext)].flatMap((b) => {
-      if (b.ext) return [item(b.id, b.name, `${b.kind === 'edge' ? 'Edge' : 'Chrome'} · extension ACVX · ${b.enabled ? 'đang nối' : 'chưa mở'}`, 'globe')];
-      if (b.named) return [item(b.id, b.name, `${b.kind === 'edge' ? 'Edge' : 'Chrome'} của bạn · ${b.profileName}${b.enabled ? '' : ' · chưa bật kết nối'}`, 'globe')];
-      if (!b.real) return [item(b.id, b.name, !b.installed ? 'Chưa cài trên máy' : `Hồ sơ riêng của ACVX · ${b.running ? 'đang mở' : 'ACVX tự mở khi cần'} · cổng ${b.port}`, 'globe')];
+      if (b.ext) return [item(b.id, b.name, `${b.kind === 'edge' ? 'Edge' : 'Chrome'} · extension ACVX · ${b.enabled ? tr('đang nối') : tr('chưa mở')}`, 'globe')];
+      if (b.named) return [item(b.id, b.name, tf`${b.kind === 'edge' ? 'Edge' : 'Chrome'} của bạn · ${b.profileName}${b.enabled ? '' : tr(' · chưa bật kết nối')}`, 'globe')];
+      if (!b.real) return [item(b.id, b.name, !b.installed ? tr('Chưa cài trên máy') : tf`Hồ sơ riêng của ACVX · ${b.running ? tr('đang mở') : tr('ACVX tự mở khi cần')} · cổng ${b.port}`, 'globe')];
       // your everyday browser: any profile, or one of its profiles
       const profs = (S.browsers ?? []).filter((x) => x.parent === b.id && !x.named);
       return [
-        h('div', { class: 'menu-group', role: 'presentation' }, `${b.name} · ${b.enabled ? 'đã bật kết nối' : 'chưa bật kết nối'}`),
-        item(b.id, 'Profile đang dùng', 'Profile nào đang mở thì dùng nó', 'globe'),
+        h('div', { class: 'menu-group', role: 'presentation' }, `${b.name} · ${b.enabled ? tr('đã bật kết nối') : tr('chưa bật kết nối')}`),
+        item(b.id, tr('Profile đang dùng'), tr('Profile nào đang mở thì dùng nó'), 'globe'),
         ...profs.map((p) => item(p.id, p.profileName, `${b.kind === 'edge' ? 'Edge' : 'Chrome'} · ${p.profile}`, 'globe')),
       ];
     }),
-    h('div', { class: 'perm-rules' }, h('span', { class: 'hint' }, 'Thêm hồ sơ Chrome/Edge khác trong Cài đặt'),
-      cur ? h('button', { type: 'button', class: 'btn ghost small', onclick: () => guard(async () => { closeMenus(); const r = await api(`browsers/${encodeURIComponent(cur)}/open`, { method: 'POST' }); toast(r.warning ?? 'Đã mở cửa sổ', Boolean(r.warning)); }) }, 'Mở cửa sổ') : null));
+    h('div', { class: 'perm-rules' }, h('span', { class: 'hint' }, tr('Thêm hồ sơ Chrome/Edge khác trong Cài đặt')),
+      cur ? h('button', { type: 'button', class: 'btn ghost small', onclick: () => guard(async () => { closeMenus(); const r = await api(`browsers/${encodeURIComponent(cur)}/open`, { method: 'POST' }); toast(r.warning ?? tr('Đã mở cửa sổ'), Boolean(r.warning)); }) }, tr('Mở cửa sổ')) : null));
   menu.hidden = false;
   $('#browser-btn').setAttribute('aria-expanded', 'true');
   menu.querySelector('.perm-item.on')?.focus();
@@ -3631,13 +3692,13 @@ function closeMenus() {
   $('#browser-btn').setAttribute('aria-expanded', 'false');
 }
 
-const LEVEL = {
-  error: ['bad', 'Cần cài lại'],
-  action: ['warn', 'Cần bạn làm'],
-  warn: ['warn', 'Lưu ý'],
-  skip: ['mute', 'Không chép'],
-  info: ['mute', 'Ghi chú'],
-};
+const getLevel = () => ({
+  error: ['bad', tr('Cần cài lại')],
+  action: ['warn', tr('Cần bạn làm')],
+  warn: ['warn', tr('Lưu ý')],
+  skip: ['mute', tr('Không chép')],
+  info: ['mute', tr('Ghi chú')],
+});
 
 async function loadLibrary(box, report) {
   let r = report;
@@ -3649,37 +3710,59 @@ async function loadLibrary(box, report) {
   const mark = (on) => h('span', { class: on ? 'ok' : 'hint' }, on ? '✓' : '·');
   const showGemini = S.ov?.profiles?.some(p => p.provider === 'gemini');
   const tableOf = (items, type) => h('table', { class: 't lib' },
-    h('tr', {}, h('th', {}, 'Tên'), h('th', {}, 'Claude'), h('th', {}, 'Codex'), showGemini ? h('th', {}, 'Gemini') : null, h('th', {}, '')),
+    h('tr', {}, h('th', {}, tr('Tên')), h('th', {}, 'Claude'), h('th', {}, 'Codex'), showGemini ? h('th', {}, 'Gemini') : null, h('th', {}, '')),
     ...items.map((i) => h('tr', { title: i.description ?? i.summary ?? '' },
       h('td', {}, i.name, type === 'mcp' ? h('span', { class: 'hint' }, ` · ${i.summary}`) : null),
       h('td', {}, mark(i.platforms.claude)), h('td', {}, mark(i.platforms.codex)), showGemini ? h('td', {}, mark(i.platforms.gemini)) : null,
-      h('td', {}, i.canShare ? h('span', { class: 'pill' }, `→ ${i.missing.join(', ')}`) : i.sharedByAcm ? h('span', { class: 'hint' }, 'ACVX đã chia sẻ') : null,
-        i.ignored ? h('button', { class: 'btn small ghost', onclick: () => guard(async () => { await loadLibrary(box, await api('library/unignore', { method: 'POST', body: { name: i.name } })); }) }, 'Dùng lại') : null,
-        ...i.problems.filter((p) => p.level !== 'info').map((p) => h('span', { class: `lvl ${LEVEL[p.level]?.[0] ?? ''}`, title: p.text }, LEVEL[p.level]?.[1] ?? p.level))))));
-  const auto = h('input', { type: 'checkbox', checked: r.auto, onchange: (e) => guard(async () => { await api('library/auto', { method: 'POST', body: { on: e.target.checked } }); toast(e.target.checked ? 'Sẽ tự dùng chung khi setup' : 'Đã tắt tự dùng chung'); }) });
+      h('td', {}, i.canShare ? h('span', { class: 'pill' }, `→ ${i.missing.join(', ')}`) : i.sharedByAcm ? h('span', { class: 'hint' }, tr('ACVX đã chia sẻ')) : null,
+        i.ignored ? h('button', { class: 'btn small ghost', onclick: () => guard(async () => { await loadLibrary(box, await api('library/unignore', { method: 'POST', body: { name: i.name } })); }) }, tr('Dùng lại')) : null,
+        ...i.problems.filter((p) => p.level !== 'info').map((p) => h('span', { class: `lvl ${getLevel()[p.level]?.[0] ?? ''}`, title: p.text }, getLevel()[p.level]?.[1] ?? p.level))))));
+  const auto = h('input', { type: 'checkbox', checked: r.auto, onchange: (e) => guard(async () => { await api('library/auto', { method: 'POST', body: { on: e.target.checked } }); toast(e.target.checked ? tr('Sẽ tự dùng chung khi setup') : tr('Đã tắt tự dùng chung')); }) });
   box.replaceChildren(
-    h('p', { class: 'hint' }, `${r.counts.skills} skill, ${r.counts.mcp} MCP đã cài trên máy. `,
-      r.counts.toShare ? h('b', {}, `${r.counts.toShare} mục chưa dùng được ở nền tảng kia.`) : 'Mọi mục dùng được đã có ở cả hai nền tảng.',
-      ' Skill được liên kết (không chép, không cài lại) vào thư mục skill chung; MCP được thêm cho mọi tài khoản.'),
+    h('p', { class: 'hint' }, tf`${r.counts.skills} skill, ${r.counts.mcp} MCP đã cài trên máy. `,
+      r.counts.toShare ? h('b', {}, tf`${r.counts.toShare} mục chưa dùng được ở nền tảng kia.`) : tr('Mọi mục dùng được đã có ở cả hai nền tảng.'),
+      tr(' Skill được liên kết (không chép, không cài lại) vào thư mục skill chung; MCP được thêm cho mọi tài khoản.')),
     h('div', { class: 'acct-actions' },
       h('button', { class: 'btn small primary', disabled: !r.counts.toShare, onclick: () => guard(async () => {
         const res = await api('library/apply', { method: 'POST' });
-        toast(`Đã dùng chung ${res.skills.length} skill, ${res.mcp.length} MCP${res.failed.length ? ` · ${res.failed.length} lỗi` : ''}`);
+        toast(tf`Đã dùng chung ${res.skills.length} skill, ${res.mcp.length} MCP${res.failed.length ? tf` · ${res.failed.length} lỗi` : ''}`);
         S.ov = await api('overview');
         renderSettings();
-      }) }, 'Dùng chung ngay'),
-      h('button', { class: 'btn small ghost', onclick: () => { if (confirm('Gỡ các liên kết skill và MCP mà ACVX đã chia sẻ? Bản gốc trong Claude/Codex không bị đụng.')) guard(async () => { const res = await api('library/undo', { method: 'POST' }); toast(`Đã gỡ ${res.skills} skill, ${res.mcp} MCP`); S.ov = await api('overview'); renderSettings(); }); } }, 'Gỡ phần ACVX đã chia sẻ'),
-      h('label', { class: 'check small' }, auto, ' Tự làm khi setup / thêm tài khoản / mở app')),
+      }) }, tr('Dùng chung ngay')),
+      h('button', { class: 'btn small ghost', onclick: () => { if (confirm(tr('Gỡ các liên kết skill và MCP mà ACVX đã chia sẻ? Bản gốc trong Claude/Codex không bị đụng.'))) guard(async () => { const res = await api('library/undo', { method: 'POST' }); toast(tf`Đã gỡ ${res.skills} skill, ${res.mcp} MCP`); S.ov = await api('overview'); renderSettings(); }); } }, tr('Gỡ phần ACVX đã chia sẻ')),
+      h('label', { class: 'check small' }, auto, tr(' Tự làm khi setup / thêm tài khoản / mở app'))),
     issues.length ? h('div', { class: 'lib-issues' },
-      h('h4', {}, `Cần xem (${issues.length})`),
+      h('h4', {}, tf`Cần xem (${issues.length})`),
       ...issues.map((i) => h('div', { class: 'lib-issue' },
         h('b', {}, `${i.type === 'mcp' ? 'MCP' : 'Skill'} ${i.name}`),
-        ...i.problems.filter((p) => p.level !== 'info').map((p) => h('div', {}, h('span', { class: `lvl ${LEVEL[p.level]?.[0] ?? ''}` }, LEVEL[p.level]?.[1] ?? p.level), ' ', p.text))))) : null,
+        ...i.problems.filter((p) => p.level !== 'info').map((p) => h('div', {}, h('span', { class: `lvl ${getLevel()[p.level]?.[0] ?? ''}` }, getLevel()[p.level]?.[1] ?? p.level), ' ', p.text))))) : null,
     h('details', {}, h('summary', {}, `Skill (${r.skills.length})`), tableOf(r.skills, 'skill')),
     h('details', {}, h('summary', {}, `MCP (${r.mcp.length})`), tableOf(r.mcp, 'mcp')));
 }
 
 /* ---------------- wiring ---------------- */
+
+function updateLanguageControl() {
+  $('#language-control').replaceChildren(icon('globe'), languagePicker(h, changeLanguage));
+}
+
+function changeLanguage() {
+  applyLanguage();
+  INPUT_PLACEHOLDER = $('#input').placeholder;
+  updateLanguageControl();
+  renderChatList();
+  renderProjects();
+  renderChatHead();
+  renderChatSettings();
+  if (!S.chat) renderMessages();
+  else syncComposer();
+  if ($('#settings').open) {
+    $('#settings-body').removeAttribute('data-tab');
+    renderSettings();
+  }
+}
+
+updateLanguageControl();
 
 for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(el.dataset.icon, { size: Number(el.dataset.size ?? 16) }));
 initLayout({ icon });
@@ -3687,7 +3770,7 @@ initLayout({ icon });
 let blogTimer = null;
 const onBrowserLogged = () => {
   clearTimeout(blogTimer);
-  blogTimer = setTimeout(() => { if (S.chat && !S.streaming) openChat(S.chat.id).catch(() => {}); }, 6500);
+  blogTimer = setTimeout(() => { if (!pendingOpen && S.chat && !S.streaming) openChat(S.chat.id).catch(() => {}); }, 6500);
 };
 viewer = initViewer({ h, icon, api, toast, getChat: () => S.chat, $, browserPane: initBrowserPane({ h, icon, api, toast, $, getChat: () => S.chat, onLogged: onBrowserLogged }) });
 {
@@ -3722,7 +3805,7 @@ for (const m of ['#perm-menu', '#browser-menu', '#agent-menu']) $(m).addEventLis
     $('#add-project-path').value = '';
     $('#add-project-name').value = '';
     const sel = $('#add-project-folder');
-    sel.replaceChildren(h('option', { value: '' }, '— Không thuộc nhóm —'),
+    sel.replaceChildren(h('option', { value: '' }, tr('— Không thuộc nhóm —')),
       ...folderTree().map((f) => h('option', { value: f.id }, `${'\u00a0\u00a0\u00a0'.repeat(f.depth)}${f.depth ? '└ ' : ''}${f.name}`)));
     $('#add-project-folder-field').hidden = !S.folders.length;
     dlg.showModal();
@@ -3733,7 +3816,7 @@ for (const m of ['#perm-menu', '#browser-menu', '#agent-menu']) $(m).addEventLis
   $('#add-project-pick').addEventListener('click', async () => {
     const b = $('#add-project-pick');
     b.disabled = true;
-    err.textContent = 'Đang mở hộp chọn thư mục trên máy…';
+    err.textContent = tr('Đang mở hộp chọn thư mục trên máy…');
     try {
       const r = await api('pick-folder', { method: 'POST', body: { start: $('#add-project-path').value.trim() } });
       if (r.path) $('#add-project-path').value = r.path;
@@ -3750,7 +3833,7 @@ for (const m of ['#perm-menu', '#browser-menu', '#agent-menu']) $(m).addEventLis
       dlg.close();
       S.openProjects.add(r.key);
       localStorage.setItem('acm.openProjects', JSON.stringify([...S.openProjects]));
-      toast(`Đã thêm dự án ${r.name ?? baseName(r.cwd)}`);
+      toast(tf`Đã thêm dự án ${r.name ?? baseName(r.cwd)}`);
       if ($('#add-project-chat').checked) await newChat(r.cwd);
       else await refreshProjects();
     } catch (e2) { err.textContent = e2.message; }
@@ -3758,6 +3841,30 @@ for (const m of ['#perm-menu', '#browser-menu', '#agent-menu']) $(m).addEventLis
 }
 $('#btn-settings').addEventListener('click', () => openSettings());
 $('#btn-stats').addEventListener('click', () => openSettings('stats'));
+
+// Installable app (manifest.webmanifest): once installed, the Windows title bar folds into the header.
+// sw.js lets the installed app's icon start ACVX when the server is not running (caches nothing).
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+let installPrompt = null;
+const installBtn = $('#btn-install-app'); // optional: never let it stop the rest of this script
+const showInstall = (on) => { if (installBtn) installBtn.hidden = !on; };
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  showInstall(true);
+});
+addEventListener('appinstalled', () => {
+  installPrompt = null;
+  showInstall(false);
+  toast(tr('Đã cài ACVX. Từ giờ lối tắt ACVX mở bản ứng dụng, không còn thanh tiêu đề riêng.'));
+});
+installBtn?.addEventListener('click', async () => {
+  const p = installPrompt;
+  if (!p) return;
+  installPrompt = null;
+  showInstall(false);
+  await p.prompt(); // a declined prompt is spent; Edge fires beforeinstallprompt again later
+});
 $('#settings-close').addEventListener('click', () => $('#settings').close());
 $('#settings').addEventListener('close', () => { delete $('#settings-body').dataset.tab; });
 $('#settings-nav').addEventListener('keydown', (e) => {
@@ -3783,7 +3890,7 @@ $('#history-q').addEventListener('input', () => { clearTimeout(historyTimer); hi
 $('#history-provider').addEventListener('change', searchHistory);
 $('#composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
 $('#input').addEventListener('input', autosize);
-$('#attach-btn').addEventListener('click', () => { if (!S.chat) { toast('Mở một chat trước', true); return; } $('#attach-input').click(); });
+$('#attach-btn').addEventListener('click', () => { if (!S.chat) { toast(tr('Mở một chat trước'), true); return; } $('#attach-input').click(); });
 $('#attach-input').addEventListener('change', (e) => { addAttachments(e.target.files); e.target.value = ''; });
 $('#input').addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files ?? [])];
@@ -3799,9 +3906,9 @@ $('#input').addEventListener('paste', (e) => {
   box.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); box.classList.remove('dropping'); addAttachments(e.dataTransfer.files); });
 }
 /* ---------------- "@" files and "/" skills in the message box ---------------- */
-const TURN_COMMANDS = [
-  { name: 'team', description: 'Tin này chạy bằng nhóm agent (chia việc, làm song song, review)', cmd: true },
-  { name: 'solo', description: 'Tin này chỉ một agent làm', cmd: true },
+const turnCommands = () => [
+  { name: 'team', description: tr('Tin này chạy bằng nhóm agent (chia việc, làm song song, review)'), cmd: true },
+  { name: 'solo', description: tr('Tin này chỉ một agent làm'), cmd: true },
 ];
 {
   const input = $('#input');
@@ -3824,7 +3931,7 @@ const TURN_COMMANDS = [
     }, st.kind === 'file'
       ? [icon('file', { size: 13 }), h('span', { class: 'sg-main mono' }, it.path)]
       : [icon('skill', { size: 13 }), h('span', { class: 'sg-main' }, it.name), h('span', { class: 'sg-desc' }, it.description)])));
-    pop.prepend(h('div', { class: 'sg-head' }, st.kind === 'file' ? 'Tệp trong dự án · Enter/Tab để chèn' : `${st.items.some((it) => it.cmd) ? 'Lệnh & skill' : 'Skill'} · Enter/Tab để chèn`));
+    pop.prepend(h('div', { class: 'sg-head' }, st.kind === 'file' ? tr('Tệp trong dự án · Enter/Tab để chèn') : tf`${st.items.some((it) => it.cmd) ? tr('Lệnh & skill') : 'Skill'} · Enter/Tab để chèn`));
     input.setAttribute('aria-activedescendant', `sg-${st.i}`);
     pop.querySelector('.sg-item.on')?.scrollIntoView({ block: 'nearest' });
   };
@@ -3832,7 +3939,7 @@ const TURN_COMMANDS = [
     const it = st.items[st.i];
     if (!it) return close();
     const caret = input.selectionStart;
-    const insert = st.kind === 'file' ? `@${it.path} ` : it.cmd ? `/${it.name} ` : `Dùng skill \`${it.name}\`: `;
+    const insert = st.kind === 'file' ? `@${it.path} ` : it.cmd ? `/${it.name} ` : tf`Dùng skill \`${it.name}\`: `;
     input.value = input.value.slice(0, st.start) + insert + input.value.slice(caret);
     const pos = st.start + insert.length;
     input.setSelectionRange(pos, pos);
@@ -3848,7 +3955,7 @@ const TURN_COMMANDS = [
       const r = await api(`chats/${encodeURIComponent(S.chat.id)}/complete?kind=${t.kind}&q=${encodeURIComponent(t.q)}`);
       if (seq !== st.seq) return; // you typed on meanwhile
       // acm's own commands for this one message, before the skills
-      const cmds = t.kind === 'skill' ? TURN_COMMANDS.filter((c) => c.name.startsWith(t.q.toLowerCase())) : [];
+      const cmds = t.kind === 'skill' ? turnCommands().filter((c) => c.name.startsWith(t.q.toLowerCase())) : [];
       const items = [...cmds, ...r.items];
       if (!items.length) return close();
       Object.assign(st, { open: true, items, i: 0, kind: t.kind, start: t.start });
@@ -3878,7 +3985,7 @@ $('#input').addEventListener('keydown', (e) => {
     // like the Claude app: Shift+Tab cycles the permission mode
     e.preventDefault();
     // "Toàn quyền" is never reached by the shortcut: pick it from the menu on purpose.
-    const cycle = PERMS.filter((p) => p.id !== 'full');
+    const cycle = permissionOptions().filter((p) => p.id !== 'full');
     const i = cycle.findIndex((p) => p.id === permOf(S.chat).id);
     setPerm(cycle[(i + 1) % cycle.length].id);
     return;
@@ -3902,33 +4009,33 @@ $('#input').addEventListener('keydown', (e) => {
 
 /* ---------------- keyboard shortcuts (like the Claude app) ---------------- */
 
-const SHORTCUTS = [
-  ['Ctrl+Shift+O', 'Chat mới (cùng thư mục với chat đang mở)'],
-  ['Ctrl+K', 'Tìm trong lịch sử mọi phiên'],
-  ['Alt+↑ / Alt+↓', 'Chat trước / chat sau trong danh sách'],
-  ['/', 'Đưa con trỏ vào ô nhắn'],
-  ['Enter · Shift+Enter', 'Gửi · xuống dòng'],
-  ['↑ / ↓ (ô nhắn trống)', 'Gọi lại tin bạn đã gửi trong chat'],
-  ['Esc', 'Dừng lượt đang chạy · đóng menu, khung bên'],
-  ['Shift+Tab', 'Đổi chế độ quyền'],
-  ['Ctrl+Shift+C', 'Chép câu trả lời cuối'],
-  ['Ctrl+Shift+U', 'Đính kèm tệp'],
-  ['Ctrl+.', 'Mở menu agent / model'],
-  ['Ctrl+B · Ctrl+Alt+B', 'Thanh bên · cột Chat này'],
-  ['Ctrl+Alt+F · Ctrl+Alt+W', 'Khung tệp · khung trình duyệt'],
-  ['Ctrl+Shift+E', 'Đổi độ rộng vùng đọc'],
-  ['Ctrl+,', 'Cài đặt'],
-  ['Ctrl+S (khi sửa tệp)', 'Lưu tệp'],
-  ['Ctrl+/', 'Bảng phím tắt này'],
+const shortcuts = () => [
+  ['Ctrl+Shift+O', tr('Chat mới (cùng thư mục với chat đang mở)')],
+  ['Ctrl+K', tr('Tìm trong lịch sử mọi phiên')],
+  ['Alt+↑ / Alt+↓', tr('Chat trước / chat sau trong danh sách')],
+  ['/', tr('Đưa con trỏ vào ô nhắn')],
+  ['Enter · Shift+Enter', tr('Gửi · xuống dòng')],
+  [tr('↑ / ↓ (ô nhắn trống)'), tr('Gọi lại tin bạn đã gửi trong chat')],
+  ['Esc', tr('Dừng lượt đang chạy · đóng menu, khung bên')],
+  ['Shift+Tab', tr('Đổi chế độ quyền')],
+  ['Ctrl+Shift+C', tr('Chép câu trả lời cuối')],
+  ['Ctrl+Shift+U', tr('Đính kèm tệp')],
+  ['Ctrl+.', tr('Mở menu agent / model')],
+  ['Ctrl+B · Ctrl+Alt+B', tr('Thanh bên · cột Chat này')],
+  ['Ctrl+Alt+F · Ctrl+Alt+W', tr('Khung tệp · khung trình duyệt')],
+  ['Ctrl+Shift+E', tr('Đổi độ rộng vùng đọc')],
+  ['Ctrl+,', tr('Cài đặt')],
+  [tr('Ctrl+S (khi sửa tệp)'), tr('Lưu tệp')],
+  ['Ctrl+/', tr('Bảng phím tắt này')],
 ];
 function showShortcuts() {
   let d = $('#shortcuts');
   if (!d) {
     d = h('dialog', { id: 'shortcuts', class: 'small-dialog', 'aria-labelledby': 'shortcuts-title' },
-      h('div', { class: 'dialog-head' }, h('h2', { id: 'shortcuts-title' }, 'Phím tắt'),
-        h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': 'Đóng', onclick: () => d.close() }, icon('x', { size: 14 }))),
-      h('table', { class: 'tbl keys' }, h('tbody', {}, SHORTCUTS.map(([k, what]) => h('tr', {}, h('td', {}, ...k.split(' · ').flatMap((x, i) => [i ? ' · ' : null, h('kbd', {}, x)])), h('td', {}, what))))),
-      h('p', { class: 'hint keys-note' }, 'Trên macOS dùng ⌘ thay cho Ctrl.'));
+      h('div', { class: 'dialog-head' }, h('h2', { id: 'shortcuts-title' }, tr('Phím tắt')),
+        h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: () => d.close() }, icon('x', { size: 14 }))),
+      h('table', { class: 'tbl keys' }, h('tbody', {}, shortcuts().map(([k, what]) => h('tr', {}, h('td', {}, ...k.split(' · ').flatMap((x, i) => [i ? ' · ' : null, h('kbd', {}, x)])), h('td', {}, what))))),
+      h('p', { class: 'hint keys-note' }, tr('Trên macOS dùng ⌘ thay cho Ctrl.')));
     document.body.append(d);
   }
   if (!d.open) d.showModal();
@@ -3965,7 +4072,7 @@ document.addEventListener('keydown', (e) => {
     const last = [...S.transcript].reverse().find((x) => x.role === 'assistant' && x.text);
     if (!last) return;
     e.preventDefault();
-    navigator.clipboard.writeText(extractAsk(last.text).clean ?? last.text).then(() => toast('Đã chép câu trả lời cuối'), () => toast('Không chép được', true));
+    navigator.clipboard.writeText(extractAsk(last.text).clean ?? last.text).then(() => toast(tr('Đã chép câu trả lời cuối')), () => toast(tr('Không chép được'), true));
     return;
   }
   if (e.altKey && !mod && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.target.closest?.('#project-list')) {
@@ -4013,10 +4120,11 @@ $('#chat-title').addEventListener('change', (e) => guard(async () => {
     seen = key;
     await loadChats().catch(() => {});
     // the open chat got new messages (e.g. you kept talking in the Claude/Codex app): show them
-    if (S.chat && !S.streaming) {
+    if (!pendingOpen && S.chat && !S.streaming) {
+      const seq = openSeq;
       try {
         const d = await api(`chats/${encodeURIComponent(S.chat.id)}`);
-        if (S.streaming || d.chat.id !== S.chat?.id) { /* changed meanwhile */ } else if (d.chat.running) {
+        if (seq !== openSeq || S.streaming || d.chat.id !== S.chat?.id) { /* changed meanwhile */ } else if (d.chat.running) {
           S.chat = d.chat;
           renderChatHead();
           attachTurn(d.chat.id);

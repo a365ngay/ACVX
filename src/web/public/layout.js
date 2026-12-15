@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 /*
  * Panel layout: the left sidebar and the right accounts rail can each be
  *   - pinned open  (docked, takes space),
@@ -63,7 +64,7 @@ export function initLayout({ icon }) {
       const pinBtn = document.getElementById(`pin-${k}`);
       if (pinBtn) {
         pinBtn.replaceChildren(icon(p.pinned ? 'pin' : 'pinOff', { size: 15 }));
-        const label = p.pinned ? 'Bỏ ghim: thu vào, hiện khi cần' : 'Ghim cố định';
+        const label = p.pinned ? tr('Bỏ ghim: thu vào, hiện khi cần') : tr('Ghim cố định');
         pinBtn.title = label;
         pinBtn.setAttribute('aria-label', label);
         pinBtn.setAttribute('aria-pressed', String(p.pinned));
@@ -83,7 +84,7 @@ export function initLayout({ icon }) {
     const w = document.getElementById('toggle-wide');
     if (w) {
       w.replaceChildren(icon(L.wide ? 'shrink' : 'expand', { size: 15 }));
-      const label = L.wide ? 'Thu hẹp vùng đọc' : 'Mở rộng vùng đọc';
+      const label = L.wide ? tr('Thu hẹp vùng đọc') : tr('Mở rộng vùng đọc');
       w.title = label;
       w.setAttribute('aria-label', label);
       w.setAttribute('aria-pressed', String(!!L.wide));
@@ -235,11 +236,11 @@ export function initLayout({ icon }) {
     grip.className = `grip grip-${k}`;
     grip.setAttribute('role', 'separator');
     grip.setAttribute('aria-orientation', 'vertical');
-    grip.setAttribute('aria-label', k === 'side' ? 'Độ rộng thanh bên' : 'Độ rộng cột Chat này');
+    grip.setAttribute('aria-label', k === 'side' ? tr('Độ rộng thanh bên') : tr('Độ rộng cột Chat này'));
     grip.setAttribute('aria-valuemin', String(LIMITS[k][0]));
     grip.setAttribute('aria-valuemax', String(LIMITS[k][1]));
     grip.tabIndex = 0;
-    grip.title = 'Kéo để đổi độ rộng · bấm đúp để về mặc định';
+    grip.title = tr('Kéo để đổi độ rộng · bấm đúp để về mặc định');
     app.append(grip);
     const setW = (w) => {
       L[k].w = Math.round(Math.min(LIMITS[k][1], Math.max(LIMITS[k][0], w)));
