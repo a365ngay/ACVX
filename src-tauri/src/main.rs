@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod links;
 mod updates;
 use std::{
     io::{BufRead, BufReader},
@@ -8,7 +9,10 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    menu::MenuBuilder, tray::TrayIconBuilder, webview::NewWindowResponse, Manager, WebviewUrl,
+    WebviewWindowBuilder,
+};
 
 fn show(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -78,7 +82,19 @@ fn main() {
                 .initialization_script(updates::intro_script())
                 .inner_size(1360.0, 880.0)
                 .min_inner_size(780.0, 540.0)
-                .on_navigation(move |target| target.origin() == origin)
+                // Other sites open in the system browser; the window stays on ACVX.
+                .on_navigation(move |target| {
+                    let inside = target.origin() == origin;
+                    if !inside {
+                        links::open_external(target);
+                    }
+                    inside
+                })
+                // target=_blank links and window.open: there are no tabs to put them in.
+                .on_new_window(|target, _| {
+                    links::open_external(&target);
+                    NewWindowResponse::Deny
+                })
                 .build()?;
             let menu = MenuBuilder::new(app)
                 .text("open", updates::TITLE)

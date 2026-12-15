@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ['Có gì mới?', 'ACVX tự kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn quyết định lúc cài đặt.', 'Mở menu ở khay hệ thống để kiểm tra cập nhật hoặc xem lại phần giới thiệu này.', 'Đã hiểu'],
-    en: ["What’s new?", 'ACVX checks for updates at startup and every 6 hours. You choose when to install.', 'Use the tray menu to check for updates or read these notes again.', 'Got it'],
-    zh: ['新功能', 'ACVX 在启动时及每 6 小时检查更新。由你决定何时安装。', '通过系统托盘菜单检查更新或再次查看此说明。', '知道了'],
-    ja: ['新機能', '起動時と6時間ごとに更新を確認します。インストールのタイミングは自分で選べます。', 'トレイメニューから更新の確認やこの説明の再表示ができます。', '閉じる'],
-    ko: ['새로운 기능', '시작할 때와 6시간마다 업데이트를 확인합니다. 설치 시점은 직접 선택하세요.', '트레이 메뉴에서 업데이트를 확인하거나 이 안내를 다시 볼 수 있습니다.', '확인'],
-    fr: ['Nouveautés', 'ACVX recherche les mises à jour au démarrage puis toutes les 6 heures. Vous décidez quand les installer.', 'Le menu de la zone de notification permet de vérifier les mises à jour ou de relire ces notes.', 'Compris'],
-    de: ['Was ist neu?', 'ACVX sucht beim Start und alle 6 Stunden nach Updates. Sie entscheiden, wann Sie sie installieren.', 'Im Infobereich können Sie nach Updates suchen oder diese Hinweise erneut lesen.', 'Verstanden'],
-    es: ['Novedades', 'ACVX busca actualizaciones al iniciarse y cada 6 horas. Tú decides cuándo instalarlas.', 'Usa el menú de la bandeja para buscar actualizaciones o volver a leer estas notas.', 'Entendido'],
-    pt: ['Novidades', 'O ACVX procura atualizações ao iniciar e a cada 6 horas. Você decide quando instalar.', 'Use o menu da bandeja para verificar atualizações ou rever estas notas.', 'Entendi'],
-    th: ['มีอะไรใหม่', 'ACVX ตรวจหาการอัปเดตเมื่อเปิดแอปและทุก 6 ชั่วโมง คุณเลือกเวลาติดตั้งได้เอง', 'ใช้เมนูในถาดระบบเพื่อตรวจหาการอัปเดตหรืออ่านคำแนะนำนี้อีกครั้ง', 'เข้าใจแล้ว'],
+    vi: ["Có gì mới?", "Giao diện gọn hơn: công cụ ở chân thanh bên gộp thành một hàng, vùng đọc rộng hơn, bấm vào ảnh trong chat để xem lớn.", "Liên kết ngoài mở bằng trình duyệt của máy. Cảnh báo sắp hết quota chỉ còn một dòng.", "Đã hiểu"],
+    en: ["What’s new?", "A roomier layout: the sidebar tools fit on one row, the reading column is wider, and chat images open full size.", "External links open in your browser. The low-quota warning now shows as a single line.", "Got it"],
+    zh: ["新功能", "界面更紧凑：侧栏工具合并为一行，阅读区更宽，点击聊天中的图片即可放大查看。", "外部链接会在系统浏览器中打开。配额即将用尽的提醒只显示一行。", "知道了"],
+    ja: ["新機能", "レイアウトを改善：サイドバーのツールを1行にまとめ、閲覧エリアを広げ、チャット内の画像をクリックで拡大表示できます。", "外部リンクは既定のブラウザーで開きます。クォータ残りわずかの警告は1行だけ表示されます。", "閉じる"],
+    ko: ["새로운 기능", "더 넓은 화면: 사이드바 도구를 한 줄로 정리하고 읽기 영역을 넓혔으며, 채팅 이미지를 클릭하면 크게 볼 수 있습니다.", "외부 링크는 기본 브라우저에서 열립니다. 할당량 부족 경고는 한 줄만 표시됩니다.", "확인"],
+    fr: ["Nouveautés", "Une interface plus aérée : les outils de la barre latérale tiennent sur une ligne, la zone de lecture est plus large et les images du chat s’ouvrent en grand.", "Les liens externes s’ouvrent dans votre navigateur. L’alerte de quota presque épuisé n’apparaît plus qu’une fois.", "Compris"],
+    de: ["Was ist neu?", "Mehr Platz: Die Werkzeuge der Seitenleiste passen in eine Zeile, der Lesebereich ist breiter und Bilder im Chat öffnen sich groß.", "Externe Links öffnen sich im Standardbrowser. Die Warnung zum knappen Kontingent erscheint nur noch einmal.", "Verstanden"],
+    es: ["Novedades", "Interfaz más espaciosa: las herramientas de la barra lateral caben en una fila, la zona de lectura es más ancha y las imágenes del chat se abren en grande.", "Los enlaces externos se abren en tu navegador. El aviso de cuota casi agotada aparece en una sola línea.", "Entendido"],
+    pt: ["Novidades", "Layout mais espaçoso: as ferramentas da barra lateral cabem em uma linha, a área de leitura ficou mais larga e as imagens do chat abrem em tamanho grande.", "Links externos abrem no seu navegador. O aviso de cota quase esgotada aparece em uma única linha.", "Entendi"],
+    th: ["มีอะไรใหม่", "หน้าจอโล่งขึ้น: เครื่องมือแถบด้านข้างรวมเป็นแถวเดียว พื้นที่อ่านกว้างขึ้น และคลิกรูปในแชตเพื่อดูขนาดใหญ่ได้", "ลิงก์ภายนอกจะเปิดในเบราว์เซอร์ของเครื่อง คำเตือนโควตาใกล้หมดแสดงเพียงบรรทัดเดียว", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;
