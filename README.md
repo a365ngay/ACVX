@@ -10,7 +10,12 @@
 
 Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**Có gì mới trong 1.4.6**
+**Có gì mới trong 1.4.7**
+
+- Cập nhật bản desktop đáng tin hơn: ACVX chỉ cài khi không còn lượt chat, đăng nhập hay lịch hẹn nào đang chạy, kể cả khi cửa sổ đang dùng lại một ACVX mở từ trước. Hết lỗi bộ cài báo *Error opening file for writing … node.exe*; nếu đang bận, thẻ tiến trình báo rõ và không cài gì.
+- Bấm lại **Check for updates…** khi đang cập nhật sẽ mở cửa sổ và hiện bước đang chạy; hộp hỏi cập nhật không còn bị che sau cửa sổ.
+
+Từ 1.4.6:
 
 - **Chat mới** giờ mở hộp chọn dự án: bấm một dự án gần đây, hoặc bấm **Chọn…** để duyệt tới thư mục bất kỳ (hay gõ đường dẫn). Thư mục được thêm vào danh sách **Dự án** và chat bắt đầu ngay ở đó; đường dẫn sai được báo ngay trong hộp.
 

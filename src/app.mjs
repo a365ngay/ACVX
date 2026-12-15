@@ -121,7 +121,7 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     alertBox(`ACVX không khởi động được.\n\n${why}\n\nChi tiết: ${join(acmHome(env), 'app.log')}`);
     throw error;
   }
-  const { server, status, stopAll } = started;
+  const { server, status, stopAll, onPrepareUpdate } = started;
   log(`acm app: ${url}`);
   show();
   let tray = null;
@@ -155,6 +155,7 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     void quit();
     return true;
   };
+  onPrepareUpdate?.(quitIfIdle);
   return { reused: false, url, server, quitIfIdle };
 }
 

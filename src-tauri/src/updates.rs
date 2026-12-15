@@ -15,6 +15,47 @@ use tauri_plugin_updater::UpdaterExt;
 
 pub const TITLE: &str = concat!("ACVX ", env!("CARGO_PKG_VERSION"), " · Orbit");
 static CHECKING: AtomicBool = AtomicBool::new(false);
+// What the running check is doing, so a second tray click can show it instead of a bare notice.
+static STAGE: Mutex<Stage> = Mutex::new(Stage::Idle);
+
+#[derive(Clone)]
+enum Stage {
+    Idle,
+    Checking,
+    Prompt,
+    Progress(serde_json::Value),
+}
+
+fn set_stage(stage: Stage) {
+    if let Ok(mut current) = STAGE.lock() {
+        *current = stage;
+    }
+}
+
+fn stage() -> Stage {
+    STAGE.lock().map(|s| s.clone()).unwrap_or(Stage::Idle)
+}
+
+// Brings the main window up from the tray / minimized state.
+fn reveal(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+// Dialogs belong to the visible main window so they cannot hide behind it.
+fn dialog(
+    app: &AppHandle,
+    text: impl Into<String>,
+) -> tauri_plugin_dialog::MessageDialogBuilder<tauri::Wry> {
+    let builder = app.dialog().message(text).title(TITLE);
+    match app.get_webview_window("main") {
+        Some(window) if window.is_visible().unwrap_or(false) => builder.parent(&window),
+        _ => builder,
+    }
+}
 
 pub fn intro_script() -> String {
     include_str!("intro.js").replace("__ACVX_TITLE__", TITLE) + include_str!("update-progress.js")
@@ -22,6 +63,7 @@ pub fn intro_script() -> String {
 
 // Shows the update's progress in the main window (update-progress.js).
 fn progress(app: &AppHandle, state: serde_json::Value) {
+    set_stage(Stage::Progress(state.clone()));
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.eval(format!(
             "window.__acvxUpdate && window.__acvxUpdate({state})"
@@ -49,15 +91,67 @@ impl Backend {
         Self(Mutex::new((!reused).then_some((input, response))))
     }
 
-    fn prepare(&self) -> bool {
+    // The installer overwrites runtime/node.exe, so every ACVX node process must be gone first.
+    fn prepare(&self, app: &AppHandle) -> bool {
         let Ok(mut backend) = self.0.lock() else {
             return false;
         };
-        let Some((input, response)) = backend.as_mut() else {
-            return true;
+        let stopped = match backend.as_mut() {
+            Some((input, response)) => {
+                writeln!(input, "prepare-update").is_ok()
+                    && response.recv_timeout(Duration::from_secs(15)) == Ok(true)
+            }
+            // this window joined an ACVX that was already running: ask it through the page
+            None => stop_reused(app),
         };
-        writeln!(input, "prepare-update").is_ok()
-            && response.recv_timeout(Duration::from_secs(15)) == Ok(true)
+        stopped && runtime_released(app)
+    }
+}
+
+// The page holds the API token; the backend answers by quitting when idle, which closes its port.
+fn stop_reused(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    let asked = window.eval(
+        "fetch('/api/app/prepare-update',{method:'POST',headers:{'x-acm-token':document.querySelector('meta[name=\"acm-token\"]').content}}).catch(()=>{})",
+    );
+    asked.is_ok() && wait_until(Duration::from_secs(15), || !backend_listening())
+}
+
+fn backend_listening() -> bool {
+    std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], 4317)),
+        Duration::from_millis(500),
+    )
+    .is_ok()
+}
+
+// Agent tools started by ACVX (MCP servers) also run runtime/node.exe and end a moment after it.
+fn runtime_released(app: &AppHandle) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    let Ok(dir) = app.path().resource_dir() else {
+        return false;
+    };
+    let node = dir.join("runtime").join("node.exe");
+    // Windows refuses write access to an executable while any process runs it.
+    wait_until(Duration::from_secs(20), || {
+        !node.exists() || std::fs::OpenOptions::new().write(true).open(&node).is_ok()
+    })
+}
+
+fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let until = Instant::now() + limit;
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(300));
     }
 }
 
@@ -69,18 +163,17 @@ pub fn schedule(app: AppHandle) {
 }
 
 fn message(app: &AppHandle, text: &str) {
-    app.dialog().message(text).title(TITLE).blocking_show();
+    dialog(app, text).blocking_show();
 }
 
 pub fn check(app: AppHandle, manual: bool) {
     if CHECKING.swap(true, Ordering::AcqRel) {
         if manual {
-            app.dialog()
-                .message("Update check already in progress.")
-                .show(|_| {});
+            already_running(&app);
         }
         return;
     }
+    set_stage(Stage::Checking);
     thread::spawn(move || {
         let result = tauri::async_runtime::block_on(run(&app, manual));
         if let Err(err) = result {
@@ -92,8 +185,23 @@ pub fn check(app: AppHandle, manual: bool) {
                 );
             }
         }
+        set_stage(Stage::Idle);
         CHECKING.store(false, Ordering::Release);
     });
+}
+
+// A second tray click shows the running update rather than only saying it is busy.
+fn already_running(app: &AppHandle) {
+    reveal(app);
+    match stage() {
+        // the progress card may have been lost with a page reload: draw it again
+        Stage::Progress(state) => progress(app, state),
+        // the prompt is owned by the main window, which is now in front
+        Stage::Prompt => {}
+        Stage::Checking | Stage::Idle => {
+            dialog(app, "ACVX is checking for updates. Please wait a moment.").show(|_| {});
+        }
+    }
 }
 
 fn valid_url(version: &str, url: &str) -> bool {
@@ -133,22 +241,16 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
         "ACVX {}\n\n{}\n\nSave your work before continuing. Download, verify and restart ACVX?\nThe download progress shows in the ACVX window.",
         update.version, notes
     );
-    if !app
-        .dialog()
-        .message(prompt)
-        .title(TITLE)
+    set_stage(Stage::Prompt);
+    let accepted = dialog(app, prompt)
         .buttons(MessageDialogButtons::OkCancel)
-        .blocking_show()
-    {
+        .blocking_show();
+    if !accepted {
         return Ok(());
     }
     update.timeout = Some(Duration::from_secs(900));
     // the progress shows in the main window: bring it up from the tray
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    reveal(app);
     let version = update.version.clone();
     progress(
         app,
@@ -180,10 +282,18 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
             return Ok(());
         }
     };
-    if !app.state::<Backend>().prepare() {
+    if !app.state::<Backend>().prepare(app) {
+        if !backend_listening() {
+            // the service already quit but a file stayed locked: start it again instead of a dead window
+            message(
+                app,
+                "An ACVX file is still in use, so the update was not installed. ACVX will restart; retry the update afterwards.",
+            );
+            app.restart();
+        }
         failed(
             app,
-            "The ACVX service is busy or unavailable. Retry from the tray when idle.",
+            "ACVX is still busy (an agent turn, login or schedule is running, or an agent tool is still open). Nothing was installed. Retry from the tray when idle.",
         );
         return Ok(());
     }
