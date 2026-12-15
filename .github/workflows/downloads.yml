@@ -1,0 +1,71 @@
+name: Sync desktop download links
+on:
+  release:
+    types: [published, edited, released]
+  workflow_dispatch:
+  # Releases published with GITHUB_TOKEN do not trigger another workflow.
+  schedule:
+    - cron: '23 */6 * * *'
+
+permissions:
+  contents: write
+concurrency:
+  group: desktop-downloads
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify installers and add stable filenames to Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO/releases"
+          gh api "$api/latest" > release.json
+          tag=$(jq -r .tag_name release.json)
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected release tag"; exit 1; }
+          version=${tag#v}
+          asset_digest() {
+            jq -r --arg name "$1" '.assets[] | select(.name == $name and .state == "uploaded") | .digest' release.json
+          }
+
+          # Check the complete set before uploading anything. Never replace an existing asset.
+          pending=()
+          for suffix in x64-setup.exe aarch64.dmg amd64.deb amd64.AppImage; do
+            source="ACVX_${version}_$suffix"
+            target="ACVX_$suffix"
+            digest=$(asset_digest "$source")
+            [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "Missing installer or digest: $source"; exit 1; }
+            printf '%s  %s\n' "${digest#sha256:}" "$target" >> SHA256SUMS-latest.txt
+            current=$(asset_digest "$target")
+            if [[ -z $current ]]; then
+              pending+=("$suffix")
+            elif [[ $current != "$digest" ]]; then
+              echo "Conflicting asset: $target"; exit 1
+            fi
+          done
+          sums=SHA256SUMS-latest.txt
+          expected="sha256:$(sha256sum "$sums" | cut -d' ' -f1)"
+          current=$(asset_digest "$sums")
+          [[ -z $current || $current == "$expected" ]] || { echo "Conflicting checksum file"; exit 1; }
+          uploads=()
+          for suffix in "${pending[@]}"; do
+            gh release download "$tag" -p "ACVX_${version}_$suffix" -O "ACVX_$suffix"
+            uploads+=("ACVX_$suffix")
+          done
+          if (( ${#pending[@]} )); then sha256sum --check --ignore-missing "$sums"; fi
+          if [[ -z $current ]]; then uploads+=("$sums"); fi
+          if (( ${#uploads[@]} )); then
+            gh release upload "$tag" "${uploads[@]}"
+            gh api "$api/$(jq -r .id release.json)" > verified.json
+            mv verified.json release.json
+          fi
+          while read -r hash name; do
+            [[ $(asset_digest "$name") == "sha256:$hash" ]] || exit 1
+          done < "$sums"
+          [[ $(asset_digest "$sums") == "$expected" ]]
