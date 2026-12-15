@@ -229,6 +229,11 @@ export function recentSessions(db, { provider, cwd, limit = 20 } = {}) {
 }
 
 export function findSession(db, idOrPrefix) {
+  // Linked chats use full UUIDs. SQLite's default LIKE cannot use the binary id index.
+  if (/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(idOrPrefix)) {
+    const row = db.prepare('SELECT * FROM sessions WHERE id = ? ORDER BY last_ts DESC LIMIT 1').get(idOrPrefix);
+    if (row) return row;
+  }
   const rows = db.prepare('SELECT * FROM sessions WHERE id LIKE ? ORDER BY last_ts DESC LIMIT 2').all(`${idOrPrefix}%`);
   if (rows.length > 1 && rows[0].id !== idOrPrefix) throw new Error(`Id "${idOrPrefix}" khớp nhiều phiên, gõ dài hơn`);
   return rows[0] ?? null;

@@ -345,7 +345,7 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
       settings.allowedTools = commands.map((c) => (c.startsWith('mcp__') ? c : `Bash(${c} *)`));
     }
     const resume = session && session.provider === profile.provider ? session.id : null;
-    try { prepareProfile(cfg, profile); } catch { /* config sync problems are reported by normal turns */ }
+    try { prepareProfile(cfg, profile, { forTurn: true }); } catch { /* config sync problems are reported by normal turns */ }
     onEvent?.({ type: 'agent', profile: profile.name, provider: profile.provider, model: settings.model ?? null });
     busy.set(profile.name, (busy.get(profile.name) ?? 0) + 1);
     let res;

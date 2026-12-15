@@ -3,7 +3,7 @@ import { decode, encode } from './wire.js';
 
 const $ = id => document.getElementById(id);
 
-const MAX = 20 * 1024 * 1024, CHUNK = 384 * 1024, PHOTO = ['image/jpeg', 'image/png', 'image/webp'];
+const MAX = 100 * 1024 * 1024, CHUNK = 384 * 1024, PHOTO = ['image/jpeg', 'image/png', 'image/webp'];
 const size = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 
 // Phone photos are shrunk to a JPEG before upload; other files go as they are.
@@ -67,7 +67,7 @@ export function actions(request, notice) {
     try {
       for (const file of files) {
         if (items.length >= 10) { notice(tr('Mỗi tin tối đa 10 tệp.')); break; }
-        if (!file.size || file.size > MAX) { notice(file.name + tr(': chỉ gửi được tệp từ 1 byte đến 20 MB.')); continue; }
+        if (!file.size || file.size > MAX) { notice(file.name + tr(': chỉ gửi được tệp từ 1 byte đến 100 MB.')); continue; }
         let blob = file, name = file.name || 'tep';
         if (PHOTO.includes(file.type)) {
           notice(tr('Đang xử lý ảnh…'));

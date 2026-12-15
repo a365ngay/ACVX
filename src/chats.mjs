@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
@@ -127,12 +127,66 @@ export function restoreChat(cfg, key) {
 }
 
 export function readChatTranscript(cfg, id) {
+  return readChatTail(cfg, id).entries;
+}
+
+// Keep only counts, never message content. External edits invalidate the cursor.
+const cursors = new Map();
+function version(file) {
+  const s = statSync(file, { bigint: true, throwIfNoEntry: false });
+  return s && { key: [s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':'), size: s.size };
+}
+
+function remember(file, stamp, total) {
+  cursors.delete(file);
+  cursors.set(file, { stamp: stamp.key, total });
+  if (cursors.size > 128) cursors.delete(cursors.keys().next().value);
+}
+
+export function readChatTail(cfg, id, synced = 0) {
   const file = chatPaths(cfg, id).transcript;
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const stamp = version(file);
+  if (!stamp) return { entries: [], total: 0 };
+  const prior = cursors.get(file);
+  if (prior?.stamp === stamp.key && synced >= prior.total) return { entries: [], total: prior.total };
+  const data = readFileSync(file);
+  const entries = [];
+  let total = 0;
+  for (let start = 0; start < data.length;) {
+    const newline = data.indexOf(10, start);
+    const end = newline < 0 ? data.length : newline;
+    if (end > start) {
+      // a line cut short (acm stopped while writing it) is skipped, not the whole history lost
+      let e;
+      try { e = JSON.parse(data.toString('utf8', start, end)); } catch { e = undefined; }
+      if (e !== undefined && total++ >= synced) entries.push(e);
+    }
+    start = end + 1;
+  }
+  remember(file, stamp, total);
+  return { entries, total };
 }
 
 export function appendChatTranscript(cfg, id, entries) {
   const file = chatPaths(cfg, id).transcript;
-  appendFileSync(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const prior = cursors.get(file);
+  const before = version(file);
+  // after a line cut short, start on a new line so this entry is not glued onto it
+  const data = (before?.size && !endsWithNewline(file, before.size) ? '\n' : '') + entries.map((e) => `${JSON.stringify(e)}\n`).join('');
+  appendFileSync(file, data);
+  if (!before || prior?.stamp === before.key) {
+    const after = version(file);
+    const expected = (before?.size ?? 0n) + BigInt(Buffer.byteLength(data));
+    if (after?.size === expected) remember(file, after, (before ? prior.total : 0) + entries.length);
+  }
+}
+
+function endsWithNewline(file, size) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const b = Buffer.alloc(1);
+    readSync(fd, b, 0, 1, Number(size) - 1);
+    return b[0] === 10;
+  } catch { return true; } finally { if (fd !== undefined) closeSync(fd); }
 }

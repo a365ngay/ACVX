@@ -1,6 +1,11 @@
-import { createReadStream, readFileSync, openSync, readSync, closeSync } from 'node:fs';
+import { createReadStream, readFileSync, openSync, readSync, closeSync, existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export const HISTORY_FILTER = fileURLToPath(new URL('../../native/history/target/release/acm-history' +
+  (process.platform === 'win32' ? '.exe' : ''), import.meta.url));
 
 const MAX_TEXT = 4000;
 
@@ -172,11 +177,31 @@ export function sessionIdFromFile(provider, file) {
  * external: for a Codex rollout imported from another agent, the original start time in seconds
  * (0 when unknown); null otherwise.
  */
-export async function readTranscript(provider, file, { maxMessages = Infinity } = {}) {
+export async function readTranscript(provider, file, { maxMessages = Infinity, native = process.env.ACM_NATIVE_HISTORY !== '0' } = {}) {
   if (provider === 'gemini') return readGemini(file, maxMessages);
+  if (native && (provider === 'claude' || provider === 'codex') &&
+      statSync(file).size >= 16 * 1024 * 1024 && existsSync(HISTORY_FILTER)) {
+    try {
+      const child = spawn(HISTORY_FILTER, [provider, file], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      const done = new Promise((resolve) => {
+        child.once('error', () => resolve(false));
+        child.once('close', (code) => resolve(code === 0));
+      });
+      try {
+        const result = await collectTranscript(provider, file, maxMessages, child.stdout);
+        if (await done) return result;
+      } finally {
+        if (child.exitCode === null) child.kill();
+      }
+    } catch { /* Discard partial output and retry from the original file. */ }
+  }
+  return collectTranscript(provider, file, maxMessages, createReadStream(file, { encoding: 'utf8' }));
+}
+
+async function collectTranscript(provider, file, maxMessages, input) {
   const parse = provider === 'claude' ? parseClaudeLine : parseCodexLine;
   const out = { id: sessionIdFromFile(provider, file), provider, file, cwd: null, title: null, firstTs: null, lastTs: null, messages: [], external: null };
-  const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
+  const rl = createInterface({ input, crlfDelay: Infinity });
   for await (const line of rl) {
     if (!line) continue;
     const item = parse(line);

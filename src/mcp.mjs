@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -209,10 +210,40 @@ function syncGeminiProfile(cfg, profile) {
   return { changed, skipped };
 }
 
-/** Everything one account needs right before it runs: copied config files + MCP. */
-export function prepareProfile(cfg, profile) {
+// Manual sync always runs. A repeated chat turn may skip an unchanged MCP registry.
+const prepared = new Map();
+
+function profileStamp(cfg, profile, base) {
+  const files = [trackFile(profile)];
+  if (profile.provider === 'claude') {
+    files.push(claudeGlobalConfigFile(profile));
+    if (base && !profile.base) files.push(claudeGlobalConfigFile(base));
+  } else files.push(join(profile.home, profile.provider === 'codex' ? 'config.toml' : 'settings.json'));
+  const stamps = files.map(file => {
+    const st = statSync(file, { bigint: true, throwIfNoEntry: false });
+    return [file, st && [st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':')];
+  });
+  return createHash('sha256').update(JSON.stringify([cfg.mcp.servers, stamps])).digest('hex');
+}
+
+export function prepareProfile(cfg, profile, { forTurn = false } = {}) {
   const base = listProfiles(cfg).find((p) => p.provider === profile.provider && p.base);
   syncCopiedFiles(cfg, profile, base);
+  if (forTurn) {
+    const key = JSON.stringify([profile.provider, profile.home, profile.name]);
+    const stamp = profileStamp(cfg, profile, base);
+    if (prepared.get(key) === stamp) return { changed: [] };
+    const result = syncProfileServers(cfg, profile, base);
+    if (Array.isArray(result.changed) && !result.changed.length) {
+      if (prepared.size >= 64) prepared.delete(prepared.keys().next().value);
+      prepared.set(key, stamp);
+    }
+    return result;
+  }
+  return syncProfileServers(cfg, profile, base);
+}
+
+function syncProfileServers(cfg, profile, base) {
   if (profile.provider === 'claude') return syncClaudeProfile(cfg, profile, base);
   if (profile.provider === 'gemini') return syncGeminiProfile(cfg, profile);
   return syncCodexProfile(cfg, profile);

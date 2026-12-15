@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { appServerTurn } from './codex-server.mjs';
 import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -147,6 +148,8 @@ function approvalArgs(servers) {
 }
 
 /** One user message on claude's stream-json input. */
+// a message taken in mid-turn, as the chat shows it: your text and files, not the paths note the agent got
+const injectEvent = ({ id, text, shown }) => ({ type: 'inject', id, text: shown?.text ?? text, ...(shown?.attachments?.length ? { attachments: shown.attachments } : {}) });
 const userLine = (text) => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`;
 /** Stops what claude is doing (the running tool included), like Esc; the session and queued messages stay. */
 let interrupts = 0;
@@ -174,6 +177,18 @@ function warmLimits(cfg) {
   const max = Number.isFinite(Number(w.max)) ? Math.max(0, Math.floor(Number(w.max))) : 1;
   const idle = Number.isFinite(Number(w.idleMinutes)) ? Math.max(0, Number(w.idleMinutes)) : 5;
   return { max, idleMs: idle * 60_000 };
+}
+
+// A parked CLI has already loaded its hooks, credentials and project instructions.
+function claudeInputs(home, cwd) {
+  return [join(home, 'settings.json'), join(home, '.credentials.json'), join(home, 'CLAUDE.md'),
+    join(cwd, '.mcp.json'), join(cwd, 'CLAUDE.md'), join(cwd, '.claude', 'settings.json'),
+    join(cwd, '.claude', 'settings.local.json')].map(file => {
+    try {
+      const st = statSync(file, { bigint: true, throwIfNoEntry: false });
+      return st && [st.ino, st.size, st.mtimeNs].join(':');
+    } catch { return randomUUID(); } // unreadable input: do not reuse
+  });
 }
 
 /** The session's transcript in the account's Claude folder (projects/<folder>/<id>.jsonl), or null. */
@@ -274,14 +289,15 @@ export function backgroundTask(t) {
  * Claude runs with stream-json input kept open, so a message you send while it works goes in
  * at once, as in the Claude app: acm interrupts the step claude is on (the running tool included,
  * the session stays), claude takes the message in next and echoes it back (--replay-user-messages), which is when acm shows it in the conversation.
- * `inject.fn(text, id)` is set while that is possible; stdin ends once the turn's result is in,
+ * `inject.fn(text, id, shown?)` is set while that is possible; stdin ends once the turn's result is in,
  * nothing you added is still waiting and no background work (a command or agent claude left running,
  * which wakes it again when done) is left: till then you can still add messages.
  */
-export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, signal, approval, browser, attachments = [], inject = null }) {
+export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, approval, browser, attachments = [], attachDir = null, inject = null }) {
   const isNew = !vendorSessionId;
   const sessionId = vendorSessionId ?? randomUUID();
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages'];
+  if (onPreview) args.push('--include-partial-messages');
   if (settings.model) args.push('--model', settings.model);
   if (settings.effort) args.push('--effort', settings.effort);
   if (settings.permissionMode) args.push('--permission-mode', settings.permissionMode);
@@ -289,15 +305,22 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   if (settings.allowedTools?.length) args.push(`--allowedTools=${settings.allowedTools.join(',')}`);
   args.push(...settings.extraArgs);
   // attached files live outside the project: let Claude read that folder without asking
-  for (const d of new Set(attachments.map((a) => dirname(a.path)))) args.push('--add-dir', d);
+  // the chat's attachments folder too when it exists, so files sent mid-turn can be read as well
+  const dirs = new Set(attachments.map((a) => dirname(a.path)));
+  if (inject && attachDir && existsSync(attachDir)) dirs.add(attachDir);
+  for (const d of dirs) args.push('--add-dir', d);
   // the account's MCP servers as stand-ins that start the real one on first use (lazy-config.mjs)
   const servers = { ...lazyServers(cfg, profile, cwd), ...approvalServers(settings.permissionMode === 'bypassPermissions' ? null : approval, browser) };
   const bin = cfg.providers.claude?.bin || 'claude';
   const baseEnv = profileEnv(profile);
   // a chat turn (one you can add messages to) may reuse the session's warm process: see warmPool
   const limits = warmLimits(cfg);
-  const canWarm = Boolean(inject) && limits.max > 0;
-  const sig = JSON.stringify({ bin, profile: profile.name, home: baseEnv.CLAUDE_CONFIG_DIR ?? null, cwd, args, servers });
+  const canWarm = Boolean(inject) && limits.max > 0 && limits.idleMs > 0;
+  const sig = createHash('sha256').update(JSON.stringify({ bin, profile: profile.name,
+    home: baseEnv.CLAUDE_CONFIG_DIR ?? null, cwd, args, servers,
+    inputs: canWarm ? claudeInputs(baseEnv.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), cwd) : null,
+    backend: profile.backend, auth: Object.entries(baseEnv).filter(([k]) => k.startsWith('ANTHROPIC_')),
+  })).digest('hex');
   let proc = !isNew && canWarm ? takeWarm(sessionId, sig) : null;
 
   let text = '';
@@ -332,6 +355,13 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   // a new session: tell the caller its id now, so the chat owns it while the turn runs
   if (isNew) onEvent?.({ type: 'session', id: sessionId });
   const onLine = (ev) => {
+      if (ev.type === 'stream_event') {
+        if (!ev.parent_tool_use_id && ev.event?.type === 'content_block_delta' && ev.event.delta?.type === 'text_delta') {
+          const chunk = ev.event.delta.text;
+          if (typeof chunk === 'string' && chunk) onPreview?.(chunk);
+        }
+        return;
+      }
       if (ev.type === 'assistant' || (ev.type === 'user' && ev.isReplay)) {
         // claude is working again
         if (idle) { idle = false; clearTimeout(graceTimer); }
@@ -350,7 +380,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
         const it = waiting.shift();
         if (it) {
           clearTimeout(graceTimer);
-          onEvent?.({ type: 'inject', id: it.id, text: it.text });
+          onEvent?.(injectEvent(it));
         }
         return;
       }
@@ -385,8 +415,10 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       } else if (ev.type === 'rate_limit_event' || ev.rate_limit_info) {
         const info = ev.rate_limit_info ?? ev;
         const resetsAt = info.resetsAt ? Number(info.resetsAt) * (Number(info.resetsAt) < 1e12 ? 1000 : 1) : null;
+        const prev = rateLimit;
         rateLimit = { status: info.status, type: info.rateLimitType, resetsAt, utilization: info.utilization ?? null, rejected: info.status === 'rejected' };
-        onEvent?.({ type: 'rate', rateLimit });
+        // claude repeats this after every API call; pass it on only when the state actually changes
+        if (prev?.status !== rateLimit.status || prev?.type !== rateLimit.type) onEvent?.({ type: 'rate', rateLimit });
       } else if (ev.type === '_text') {
         errorTexts.push(ev.text);
       }
@@ -416,14 +448,14 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   }
   child = proc.child;
   if (inject) {
-    inject.fn = (msg, id) => {
+    inject.fn = (msg, id, shown = null) => {
       if (!open || signal?.aborted || child.exitCode !== null || !child.stdin.writable) return false;
       // Enter means now, as in the Claude app: cut the step claude is on (a long command, a reply
       // being written) and it takes this message in at once, in the same session. Idle (only waiting
       // on background work) there is nothing to cut: the message alone wakes it. A message already
       // waiting has cut the step itself: this one goes in right after it.
       if (!idle && !waiting.length) child.stdin.write(interruptLine());
-      waiting.push({ id, text: msg });
+      waiting.push({ id, text: msg, shown });
       child.stdin.write(userLine(msg));
       return true;
     };
@@ -475,7 +507,7 @@ export function codexBrowserArgs({ mcpName, mcp, approvalRelay }) {
   return flags;
 }
 
-export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, signal, browser, attachments = [] }) {
+export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, browser, attachments = [] }) {
   // pictures go in as images (the "=" form so the flag never swallows the next argument)
   const common = [...attachments.filter((a) => a.image).map((a) => `--image=${a.path}`), '--json', '--skip-git-repo-check'];
   if (browser) {
@@ -496,6 +528,7 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
   let usage = null;
   const errors = [];
   const bin = cfg.providers.codex?.bin || 'codex';
+  let preview = '';
   const { child, done } = runJsonLines(bin, args, {
     env: profileEnv(profile), cwd, stdin: prompt,
     onLine: (ev) => {
@@ -507,6 +540,11 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
           break;
         case 'item.updated':
         case 'item.started':
+          if (onPreview && item?.type === 'agent_message' && typeof item.text === 'string' && item.text.startsWith(preview)) {
+            if (item.text.length > preview.length) onPreview(item.text.slice(preview.length));
+            preview = item.text;
+            break;
+          }
           if (item?.type === 'todo_list' && Array.isArray(item.items)) {
             onEvent?.({ type: 'todos', todos: item.items.map((t) => ({ text: String(t.text ?? '').slice(0, 300), status: t.completed ? 'completed' : 'pending' })) });
             break;
@@ -517,6 +555,7 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
           break;
         case 'item.completed':
           if (item?.type === 'agent_message' && item.text) {
+            preview = '';
             text += (text ? '\n' : '') + item.text;
             onEvent?.({ type: 'text', text: item.text });
           } else if (item?.type === 'todo_list' && Array.isArray(item.items)) {
@@ -544,7 +583,9 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
           break;
         default:
           // Older event shape: {msg: {type: 'agent_message', message}}.
-          if (ev.msg?.type === 'agent_message' && ev.msg.message) {
+          if (ev.msg?.type === 'agent_message_delta' && typeof ev.msg.delta === 'string') {
+            onPreview?.(ev.msg.delta);
+          } else if (ev.msg?.type === 'agent_message' && ev.msg.message) {
             text += (text ? '\n' : '') + ev.msg.message;
             onEvent?.({ type: 'text', text: ev.msg.message });
           } else if (ev.msg?.type === 'task_complete') {
@@ -602,7 +643,7 @@ export async function runGeminiTurn(opts) {
   }
 }
 
-function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent, signal, attachments = [] }, env) {
+function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, attachments = [] }, env) {
   const isNew = !vendorSessionId;
   const sessionId = vendorSessionId ?? randomUUID();
   // --skip-trust: an untrusted folder would quietly drop the approval mode back to "default"
@@ -635,7 +676,10 @@ function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent
           if (ev.session_id) reported = ev.session_id;
           break;
         case 'message':
-          if (ev.role === 'assistant' && typeof ev.content === 'string') segment += ev.content;
+          if (ev.role === 'assistant' && typeof ev.content === 'string' && ev.content) {
+            segment += ev.content;
+            onPreview?.(ev.content);
+          }
           break;
         case 'tool_use': {
           flush();
@@ -694,9 +738,9 @@ async function runInterruptible(run, opts) {
   for (;;) {
     const step = new AbortController();
     const combined = signal ? AbortSignal.any([signal, step.signal]) : step.signal;
-    inject.fn = (text, id) => {
+    inject.fn = (text, id, shown = null) => {
       if (signal?.aborted) return false;
-      pending.push({ text, id });
+      pending.push({ text, id, shown });
       step.abort();
       return true;
     };
@@ -709,15 +753,26 @@ async function runInterruptible(run, opts) {
     if (signal?.aborted || !pending.length) return result;
     vendorSessionId = result.vendorSessionId || vendorSessionId;
     const batch = pending.splice(0);
-    for (const item of batch) onEvent?.({ type: 'inject', ...item });
+    for (const item of batch) onEvent?.(injectEvent(item));
     // Before the first thread.started there is no native context to resume.
     prompt = [...(vendorSessionId ? [] : [prompt]), ...batch.map(item => item.text)].join('\n\n');
   }
 }
 
+async function runCodexChat(opts) {
+  const response = await appServerTurn(opts);
+  if (!response) return runCodexTurn(opts);
+  const { usage, tokens, ...result } = response;
+  const last = usage?.last;
+  return finish({ ...result,
+    tokens: tokens ? turnTokens('codex', { input_tokens: tokens.inputTokens, cached_input_tokens: tokens.cachedInputTokens, output_tokens: tokens.outputTokens }) : null,
+    context: last ? { used: last.totalTokens, window: usage.modelContextWindow ?? opts.cfg.providers.codex.contextWindow ?? 272000, approx: true } : null,
+  });
+}
+
 export function runTurn(opts) {
   const p = opts.profile.provider;
   if (p === 'claude') return runClaudeTurn(opts);
-  const run = p === 'gemini' ? runGeminiTurn : runCodexTurn;
+  const run = p === 'gemini' ? runGeminiTurn : opts.inject ? runCodexChat : runCodexTurn;
   return opts.inject ? runInterruptible(run, opts) : run(opts);
 }

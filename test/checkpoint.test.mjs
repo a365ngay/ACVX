@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
-import { attachmentNote, resolveAttachments, safeName, saveAttachment } from '../src/attachments.mjs';
+import { Readable } from 'node:stream';
+
+import { MAX_ATTACHMENT, attachmentNote, attachmentsDir, resolveAttachments, safeName, saveAttachment, saveAttachmentStream, startAttachment } from '../src/attachments.mjs';
 import { changes, fileDiff, snapshot, snapshotAllowed, undo } from '../src/checkpoint.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
@@ -25,6 +27,17 @@ function project() {
   writeFileSync(join(dir, 'node_modules', 'x', 'big.js'), 'ignored');
   return dir;
 }
+
+test('checkpoint: concurrent chats reuse unchanged trees but capture outside edits', async () => {
+  const dir = project();
+  const [a, b] = await Promise.all([snapshot(cfg, dir, 'first'), snapshot(cfg, dir, 'second')]);
+  assert.equal(a, b);
+  assert.deepEqual(await changes(cfg, dir, a, b), []);
+  writeFileSync(join(dir, 'a.txt'), 'outside edit');
+  const c = await snapshot(cfg, dir);
+  assert.notEqual(b, c);
+  assert.deepEqual((await changes(cfg, dir, b, c)).map(f => f.path), ['a.txt']);
+});
 
 test('checkpoint: changes of a turn, per-file diff, heavy folders left out', async () => {
   const dir = project();
@@ -78,6 +91,24 @@ test('attachments: safe names, only this chat\'s own files, note for the agent',
   assert.throws(() => resolveAttachments(cfg, 'chat0002', [a.id]), /Không còn/);
   assert.throws(() => resolveAttachments(cfg, 'chat0001', ['../../x']), /không hợp lệ/);
   assert.match(attachmentNote([r]), /ảnh chụp\.png, image\/png/);
+});
+
+test('attachments: written to disk piece by piece, nothing left behind on failure', async () => {
+  assert.equal(MAX_ATTACHMENT, 100 * 1024 * 1024);
+  const dir = attachmentsDir(cfg, 'chat0003');
+  const a = await saveAttachmentStream(cfg, 'chat0003', 'báo cáo.pdf', Readable.from([Buffer.from('%PDF-'), Buffer.from('1.7')]));
+  assert.equal(a.size, 8);
+  assert.equal(readFileSync(resolveAttachments(cfg, 'chat0003', [a.id])[0].path, 'utf8'), '%PDF-1.7');
+  // Too large: stops reading and removes the partial file.
+  const big = Readable.from((function* () { for (let i = 0; i <= 100; i++) yield Buffer.alloc(1024 * 1024); })());
+  await assert.rejects(saveAttachmentStream(cfg, 'chat0003', 'to.bin', big), /lớn hơn 100 MB/);
+  await assert.rejects(saveAttachmentStream(cfg, 'chat0003', 'rong.txt', Readable.from([])), /trống/);
+  // Chunked (the phone's path), then abandoned.
+  const up = startAttachment(cfg, 'chat0003', 'dang-do.bin');
+  up.append(Buffer.from('abc'));
+  up.abort();
+  assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith('.part')), []);
+  assert.deepEqual(readdirSync(dir), [a.id]);
 });
 
 /* ---------------- through the web server ---------------- */

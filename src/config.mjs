@@ -13,8 +13,8 @@ export function defaultConfig(env = process.env) {
       // keepWarm: a chat's claude process stays for its next message (about 2 s faster each), at most
       // `max` at once, each ended after `idleMinutes`. max 0 = off. A claude process holds its MCP
       // servers too: 200 MB alone, up to ~1 GB with several user-scope servers (Atlassian, Figma…).
-      claude: { model: null, effort: null, permissionMode: 'acceptEdits', extraArgs: [], bin: null, keepWarm: { max: 1, idleMinutes: 5 } },
-      codex: { model: null, effort: null, sandbox: 'workspace-write', extraArgs: [], bin: null },
+      claude: { model: null, effort: null, permissionMode: 'acceptEdits', extraArgs: [], bin: null, keepWarm: { max: 3, idleMinutes: 5 } },
+      codex: { model: null, effort: null, sandbox: 'workspace-write', extraArgs: [], bin: null, keepWarm: { max: 2, idleMinutes: 5 } },
       // permissionMode is Gemini CLI's --approval-mode: auto_edit edits files and asks (refuses,
       // headless) for commands, like Claude's acceptEdits; yolo does everything.
       gemini: { model: null, effort: null, permissionMode: 'auto_edit', extraArgs: [], bin: null },

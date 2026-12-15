@@ -402,7 +402,7 @@ test('a controlling phone uploads any file in chunks, sends it, and opens a new 
   assert.equal(attachment.name, 'báo cáo.pdf');
   assert.equal(attachment.size, doc.length);
   for (const bad of [
-    { name: 'x.bin', size: 21 * 1024 * 1024, offset: 0, data: 'QQ' },
+    { name: 'x.bin', size: 101 * 1024 * 1024, offset: 0, data: 'QQ' },
     { name: 'x.bin', size: 1, offset: 0, data: 'QUJD' },
     { name: 'x.bin', size: 4, offset: 2, uploadId: 'nope', data: 'QQ' },
   ]) assert.ok((await phone.request('upload', bad)).error, JSON.stringify(bad));

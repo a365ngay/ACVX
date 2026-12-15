@@ -7,27 +7,29 @@ import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { desktopRemote } from '../../remote/desktop.mjs';
 
-import { chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
+import { appendChatTranscript, chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTail, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, listBrowsers, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
 import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState } from '../config.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
 import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, teamPresets, turnTeamMode, globalTeamMode, updateTeamPreset } from '../team.mjs';
+import { closeWarmCodex, consumeCodexResetCredit } from '../codex-server.mjs';
+import { closeWarmClaude } from '../runners.mjs';
 import { usageStats } from '../stats.mjs';
 import { MAX_SCHEDULES, describeSchedule, isDue, nextRun, normalizeSchedule } from '../schedule.mjs';
 import { watchTranscripts } from '../history/watch.mjs';
 import { activeNativeChats, nativeActivity, syncChatFromNative, syncLinkedChats } from '../native-sync.mjs';
-import { sessionIdFromFile } from '../history/parse.mjs';
+import { readTranscript, sessionIdFromFile } from '../history/parse.mjs';
 import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
 import { addProject, chatForSession, createFolder, deleteFolder, dropDuplicateChats, listFolders, listProjects, originalOf, normCwd, projectAccounts, projectItems, setFolderOrder, setHidden, setProjectAccounts, setProjectFolder, setProjectName, setProjectOrder, updateFolder } from '../projects.mjs';
 import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
 import {
-  earliestRecovery, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, unavailableReason,
+  earliestRecovery, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, titleFrom, unavailableReason,
 } from '../orchestrator.mjs';
 import { accountIdentity, addProfile, cleanBaseUrl, homeHasLogin, readApiKey, removeProfile, renameProfile, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
-import { MAX_ATTACHMENT, attachmentNote, attachmentPath, resolveAttachments, saveAttachment } from '../attachments.mjs';
+import { MAX_ATTACHMENT, attachmentNote, attachmentPath, resolveAttachments, saveAttachment, saveAttachmentStream, startAttachment } from '../attachments.mjs';
 import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, snapshotAllowed, undo as cpUndo } from '../checkpoint.mjs';
 import { officePart, readDocx, readPptx } from '../office.mjs';
 import { cleanUrl, createBrowserLog } from '../browser-log.mjs';
@@ -38,7 +40,7 @@ import { describe, resolveInside, saveText, sendFile } from './files.mjs';
 import { projectFiles, suggest } from './complete.mjs';
 import { BACKENDS, PROVIDERS, agentKind, kindLabel, kindOf, normalizeEffort } from '../providers.mjs';
 import { resolveBin } from '../spawnx.mjs';
-import { importSession, indexPath, openHubIndex } from '../sessions.mjs';
+import { importSession, indexPath, locateTranscript, openHubIndex } from '../sessions.mjs';
 import { fixClaudeCosts } from '../cost-fix.mjs';
 import { startMemoryTrim } from '../memtrim.mjs';
 import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
@@ -150,18 +152,6 @@ function sendJson(res, status, value) {
   res.end(body);
 }
 
-/** Raw request body (an uploaded file), at most `max` bytes. */
-async function readRaw(req, max) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > max) throw new HttpError(413, 'Tệp lớn hơn 20 MB');
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
 async function readBody(req) {
   const chunks = [];
   let size = 0;
@@ -211,6 +201,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
     if (!t) { res.end(`${JSON.stringify({ type: 'idle' })}\n`); return; }
     for (const ev of t.events) res.write(`${JSON.stringify(ev)}\n`);
+    if (t.preview) res.write(`${JSON.stringify({ type: 'preview', text: t.preview })}\n`);
     t.subs.add(res);
     res.on('close', () => t.subs.delete(res));
   };
@@ -298,6 +289,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     });
   }
   const logins = new Map(); // profile name -> started at
+  const redeeming = new Set(); // Codex accounts spending a limit-reset pass right now
   // version: bumped whenever the index gained or changed a session, so the page knows to refresh.
   const indexing = { running: false, lastAt: null, last: null, error: null, version: 0 };
   let queued = null; // files (Map) or 'all' waiting for the running pass to finish
@@ -495,29 +487,30 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       overrides: Object.fromEntries(ids.map(id => [id, { model: chat.overrides?.byProvider?.[id]?.model ?? null, effort: chat.overrides?.byProvider?.[id]?.effort ?? null }])),
     };
   }
-  // Files a phone uploads in chunks (any type, like the desktop's paperclip), staged in memory until complete.
+  // Files a phone uploads in chunks (any type, like the desktop's paperclip), appended to a file on disk until complete.
   const uploads = new Map();
+  const dropUpload = (u) => { uploads.delete(u.id); u.file.abort(); };
   function remoteUpload(c, chat, r) {
-    for (const [id, u] of uploads) if (Date.now() - u.at > 300000) uploads.delete(id);
+    for (const u of uploads.values()) if (Date.now() - u.at > 300000) dropUpload(u);
     if (typeof r.data !== 'string' || r.data.length > 524288 || !/^[\w-]+$/.test(r.data)) throw Error();
     const bytes = Buffer.from(r.data, 'base64url');
     let u;
     if (r.offset === 0 && r.uploadId == null) {
       if (typeof r.name !== 'string' || !r.name.trim() || r.name.length > 200) throw Error();
       if (!Number.isSafeInteger(r.size) || r.size < 1 || r.size > MAX_ATTACHMENT || uploads.size >= 8) throw Error();
-      u = { id: randomBytes(8).toString('hex'), chat: chat.id, name: r.name, size: r.size, parts: [], got: 0 };
+      u = { id: randomBytes(8).toString('hex'), chat: chat.id, size: r.size, got: 0, file: startAttachment(c, chat.id, r.name) };
       uploads.set(u.id, u);
     } else {
       u = uploads.get(r.uploadId);
       if (!u || u.chat !== chat.id || r.offset !== u.got) throw Error();
     }
     u.at = Date.now();
-    if (!bytes.length || u.got + bytes.length > u.size) { uploads.delete(u.id); throw Error(); }
-    u.parts.push(bytes);
+    if (!bytes.length || u.got + bytes.length > u.size) { dropUpload(u); throw Error(); }
+    try { u.file.append(bytes); } catch (e) { dropUpload(u); throw e; }
     u.got += bytes.length;
     if (u.got < u.size) return { upload: { uploadId: u.id, got: u.got } };
     uploads.delete(u.id);
-    const saved = saveAttachment(c, chat.id, u.name, Buffer.concat(u.parts));
+    const saved = u.file.finish();
     return { upload: { got: u.got, attachment: { id: saved.id, name: saved.name, size: saved.size, image: saved.image } } };
   }
   const remote = desktopRemote({
@@ -758,6 +751,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const st = loadState(env);
       resetProfiles(st, names);
       saveState(st, env);
+      // Re-ask the provider right away: otherwise the next background poll silently puts an account
+      // that is really at its limit back to "tạm nghỉ" and Reset looks like it did nothing.
+      await recheckQuota(c, names);
       return sendJson(res, 200, overview());
     }
 
@@ -791,6 +787,31 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       resetProfiles(st, [b]); // a new key: the old "needs login" / cooldown no longer applies
       saveState(st, env);
       return sendJson(res, 200, overview());
+    }
+
+    if (a === 'profiles' && b && c2 === 'reset-credit' && method === 'POST') {
+      const c = cfg();
+      const p = c.profiles[b];
+      if (!p) throw new HttpError(404, `Không có tài khoản ${b}`);
+      if (p.provider !== 'codex' || p.backend) throw new HttpError(400, `${b} không có lượt đặt lại giới hạn (chỉ tài khoản ChatGPT/Codex có)`);
+      const body = await readBody(req);
+      const idempotencyKey = str(body.idempotencyKey, 100);
+      if (!/^[A-Za-z0-9-]{8,100}$/.test(idempotencyKey)) throw new HttpError(400, 'Thiếu mã idempotencyKey hợp lệ');
+      if (redeeming.has(b)) throw new HttpError(409, `${b} đang dùng lượt đặt lại, chờ chút`);
+      redeeming.add(b);
+      let outcome;
+      try {
+        outcome = await consumeCodexResetCredit(c, { name: b, ...p }, { idempotencyKey });
+      } catch (error) {
+        throw new HttpError(502, `Codex không dùng được lượt đặt lại: ${error.message}`);
+      } finally { redeeming.delete(b); }
+      if (outcome === 'reset' || outcome === 'alreadyRedeemed') {
+        const st = loadState(env);
+        resetProfiles(st, [b]); // the provider cleared the limit: drop acm's own pause too
+        saveState(st, env);
+      }
+      await recheckQuota(c, [b]);
+      return sendJson(res, 200, { outcome, overview: overview() });
     }
 
     if (a === 'profiles' && b && c2 === 'login' && method === 'POST') {
@@ -1412,10 +1433,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         return sendJson(res, 200, { items: suggest(projectFiles(chat.cwd), q).map((path) => ({ path })) });
       }
       if (c2 === 'attachments' && method === 'POST') {
-        const bytes = await readRaw(req, MAX_ATTACHMENT);
+        const declared = Number(req.headers['content-length']);
+        if (declared > MAX_ATTACHMENT) throw new HttpError(413, `Tệp lớn hơn ${MAX_ATTACHMENT / 1024 / 1024} MB`);
         let name = 'tep';
         try { name = decodeURIComponent(String(req.headers['x-file-name'] ?? 'tep')); } catch { /* keep default */ }
-        try { return sendJson(res, 200, saveAttachment(c, chat.id, name, bytes)); } catch (e) { throw new HttpError(400, e.message); }
+        try { return sendJson(res, 200, await saveAttachmentStream(c, chat.id, name, req)); } catch (e) {
+          throw new HttpError(/lớn hơn/.test(e.message) ? 413 : 400, e.message);
+        }
       }
       if (c2 === 'checkpoints' && parts[3]) {
         const cp = (chat.checkpoints ?? []).find((x) => x.id === parts[3]);
@@ -1491,7 +1515,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const text = `[acm] Lượt trước (gửi lúc ${when}) bị ngắt giữa chừng vì acm đã tắt. Yêu cầu của lượt đó:\n\n${String(it.text).slice(0, 190_000)}\n\nHãy kiểm tra những gì đã làm xong (file đã sửa, lệnh đã chạy) rồi làm tiếp phần còn lại, đừng làm lại từ đầu.`;
     let files = it.attachments;
     try { resolveAttachments(c, chatId, files); } catch { files = undefined; } // attachments gone: go on without them
-    const req = { acmBody: { text, attachments: files }, acmResume: { text: it.text, auto: it.auto ?? 0 }, headers: { host }, socket: { localPort } };
+    const req = { acmBody: { text, attachments: files }, acmResume: { text: it.text, auto: it.auto ?? 0, shown: RESUME_SHOWN }, headers: { host }, socket: { localPort } };
     streamTurn(req, null, c, chat).catch(() => {});
     return true;
   }
@@ -1500,7 +1524,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   function enqueue(c, chat, body, host, localPort) {
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     const ids = Array.isArray(body.attachments) ? body.attachments.filter((x) => typeof x === 'string').slice(0, 20) : [];
-    try { resolveAttachments(c, chat.id, ids); } catch (e) { throw new HttpError(400, e.message); }
+    let files;
+    try { files = resolveAttachments(c, chat.id, ids); } catch (e) { throw new HttpError(400, e.message); }
     if (!text && !ids.length) throw new HttpError(400, 'Tin nhắn trống');
     const q = readQueue(c, chat.id);
     if (q.length >= QUEUE_MAX) throw new HttpError(429, `Hàng chờ đã đủ ${QUEUE_MAX} tin, đợi lượt này xong`);
@@ -1516,9 +1541,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       t.emit?.({ type: 'status', text: 'Đã đổi agent, model hoặc trình duyệt: dừng bước đang chạy, gửi tin này ở lượt mới với thiết lập mới' });
       sendAfterStop.add(chat.id);
       running.get(chat.id).abort();
-    } else if (!ids.length && t?.inject?.fn) {
+    } else if (t?.inject?.fn) {
+      // files go in as their paths (the agent reads them itself), like at the start of a turn;
+      // the chat shows your text and the files, not that note
+      const shown = files.length ? { text: item.text, attachments: files.map(({ id, name, mime, size, image, path }) => ({ id, name, mime, size, image, path })) } : null;
       try {
-        if (t.inject.fn(item.text, item.id)) {
+        if (t.inject.fn(files.length ? `${item.text}\n\n${attachmentNote(files)}` : item.text, item.id, shown)) {
           item.inject = true;
           writeQueue(c, chat.id, readQueue(c, chat.id).map((x) => (x.id === item.id ? item : x)));
         }
@@ -1573,12 +1601,20 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const controller = new AbortController();
     running.set(chat.id, controller);
     const inject = { fn: null }; // set by the active runner while it takes messages mid-turn
-    const turn = { inject, runKey: runKey(chat), events: [{ type: 'user', text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], subs: new Set(), startedAt: Date.now() };
+    const turn = { inject, runKey: runKey(chat), events: [{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], subs: new Set(), startedAt: Date.now() };
     turns.set(chat.id, turn);
-    const emit = (ev) => {
-      if (turn.events.length < TURN_EVENTS_MAX || ev.type === 'done') turn.events.push(ev);
+    const broadcast = (ev) => {
       const line = `${JSON.stringify(ev)}\n`;
       for (const r of turn.subs) if (!r.writableEnded) r.write(line);
+    };
+    // Keep one draft for reconnects. Only completed blocks belong in the replay log.
+    const emit = (ev) => {
+      if (turn.preview && ['text', 'inject', 'status', 'done', 'tool', 'ask'].includes(ev.type)) {
+        turn.preview = '';
+        broadcast({ type: 'preview-end' });
+      }
+      if (turn.events.length < TURN_EVENTS_MAX || ev.type === 'done') turn.events.push(ev);
+      broadcast(ev);
     };
     turn.emit = emit;
     // kept until the turn ends, so a turn cut off by acm stopping can be resumed on the next start
@@ -1707,9 +1743,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         picks: (Array.isArray(a.picks) ? a.picks : []).filter((p) => typeof p === 'string').slice(0, 12).map((p) => p.slice(0, 300)),
         ...(typeof a.other === 'string' && a.other.trim() ? { other: a.other.trim().slice(0, 2000) } : {}),
       } : null)) : null;
-      const opts = { ui, signal: controller.signal, env, approval, browser, browserIssue, answers, attachments, inject, ...(runTurn ? { runTurn } : {}) };
+      const opts = { ui, signal: controller.signal, env, approval, browser, browserIssue, answers, attachments, inject, ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
       // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
       const how = turnTeamMode(c, chat, text);
+      ui.preview = (text) => {
+        turn.preview = (turn.preview ?? '') + text;
+        broadcast({ type: 'preview', text });
+      };
       let result;
       if (how.mode === 'solo') result = await sendMessage(c, chat, how.text, opts);
       else {
@@ -1894,12 +1934,29 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const status = () => ({ lastSeen, turns: running.size, logins: logins.size, busy: remote.active() || running.size > 0 || logins.size > 0 || (scheduleCount ?? 0) > 0 });
   /** Stop every running turn (quitting from the tray): resolves once they ended, or after waitMs. */
   async function stopAll(waitMs = 10_000) {
+    closeWarmCodex();
+    closeWarmClaude();
     for (const ctl of running.values()) ctl.abort();
     const until = Date.now() + waitMs;
     while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
   }
   /** Ask the providers for quota (rate-limit aware, see refreshQuotas) and save it. One at a time. */
   let quotaRun = null;
+  /** Ask the provider for these accounts' quota now and merge it into the saved state (quiet). */
+  async function recheckQuota(c, names) {
+    try {
+      const fresh = await refreshQuotas(c, loadState(env), { names, force: true });
+      const now = loadState(env); // merge: a turn may have saved state meanwhile
+      for (const name of names) {
+        const ps = fresh.profiles?.[name];
+        if (!ps) continue;
+        now.profiles[name] = { ...(now.profiles[name] ?? {}), quota: ps.quota, quotaPause: ps.quotaPause };
+        if (!ps.quotaPause) delete now.profiles[name].quotaPause;
+      }
+      saveState(now, env);
+    } catch { /* quota is fetched on the next round */ }
+  }
+
   function syncQuota({ force = false } = {}) {
     quotaRun ??= (async () => {
       try {
@@ -1950,24 +2007,75 @@ function defaultSpawnLogin(name, env, onExit) {
   cmd.on('error', onExit);
 }
 
+/** What a resumed turn shows as your message: the request itself is already in the history. */
+const RESUME_SHOWN = '↻ Tiếp tục lượt bị ngắt';
+
+/**
+ * What the agent wrote during a turn cut off by acm stopping, read back from the native session
+ * the turn was writing (Claude/Codex/Gemini keep it on disk as it goes). Only its replies from the
+ * turn's start on; the prompt acm sent is not your words. [] when there is nothing to read.
+ */
+async function cutTurnReplies(c, chat, p) {
+  const ids = p.session?.id ? [p.session.id] : (chat.ownSessions ?? []).slice(-1); // older acm: the newest own session
+  for (const id of ids) {
+    let found = null;
+    try { found = locateTranscript(c, id); } catch { /* index busy: disk scan below failed too */ }
+    if (!found || (p.session?.provider && found.provider !== p.session.provider)) continue;
+    try {
+      const t = await readTranscript(found.provider, found.file);
+      const from = Number(p.at) - 2000;
+      const replies = t.messages.filter((m) => m.role === 'assistant' && m.text && Date.parse(m.ts) >= from);
+      return { provider: found.provider, id: t.id ?? id, replies };
+    } catch { /* unreadable: keep the request only */ }
+  }
+  return { provider: p.session?.provider ?? null, id: null, replies: [] };
+}
+
 /**
  * After acm (re)starts: turns left running by the previous run were cut off. Clear their marks,
- * keep their request as chat.interrupted, and return the chats to resume by themselves: recent
- * ones (24 h), once per request (a resumed turn cut off again waits for you), unless
- * cfg.resumeInterrupted is false.
+ * put the cut-off turn in the chat's history (your message and what the agent wrote before acm
+ * stopped, read back from its native session), keep the request as chat.interrupted, and return
+ * the chats to resume by themselves: recent ones (24 h), once per request (a resumed turn cut off
+ * again waits for you), unless cfg.resumeInterrupted is false.
  */
-export function recoverInterrupted(c, now = Date.now()) {
+export async function recoverInterrupted(c, now = Date.now()) {
   const out = [];
   for (const chat of listChats(c)) {
     if (!chat.turnAt && !chat.pendingTurn) continue;
     const full = loadChat(c, chat.id);
     delete full.turnAt;
-    if (full.pendingTurn) { full.interrupted = { ...full.pendingTurn, stoppedAt: now }; delete full.pendingTurn; }
+    const p = full.pendingTurn;
+    if (p) {
+      try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
+      const { session, ...rest } = p;
+      full.interrupted = { ...rest, stoppedAt: now };
+      delete full.pendingTurn;
+    }
     saveChat(c, full);
     const it = full.interrupted;
     if (it && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000) out.push(full.id);
   }
   return out;
+}
+
+async function keepCutTurn(c, chat, p) {
+  const ts = new Date(Number(p.at) || Date.now()).toISOString();
+  let files = [];
+  try { files = resolveAttachments(c, chat.id, p.attachments).map(({ id, name, mime, size, image, path }) => ({ id, name, mime, size, image, path })); } catch { /* gone */ }
+  const got = await cutTurnReplies(c, chat, p);
+  const who = { profile: p.session?.profile ?? null, provider: got.provider ?? null };
+  const entries = [];
+  // a resumed turn's request is in the history already, from the turn it continues
+  if (!p.auto) entries.push({ ts, role: 'user', text: String(p.text ?? ''), ...who, ...(files.length ? { attachments: files } : {}) });
+  else entries.push({ ts, role: 'user', text: RESUME_SHOWN, ...who, resumed: true });
+  entries.push({ ts: got.replies.at(-1)?.ts ?? ts, role: 'assistant', text: got.replies.map((m) => m.text).join('\n\n'), ...who, cut: 'crashed' });
+  appendChatTranscript(c, chat.id, entries);
+  chat.title ??= titleFrom(String(p.text ?? ''));
+  if (got.id && got.provider) {
+    // the native session holds this turn: the same agent resumes it next, already caught up
+    chat.vendors = { ...(chat.vendors ?? {}), [got.provider]: { id: got.id, synced: readChatTail(c, chat.id).total } };
+    chat.native = { ...(chat.native ?? {}), [got.id]: 'rebase' };
+  }
 }
 
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
@@ -1976,7 +2084,7 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
   // such a turn becomes chat.interrupted; recent ones are resumed once the server listens.
   let toResume = [];
-  try { const c = loadConfig(env); if (c) toResume = recoverInterrupted(c); } catch { /* nothing to clear */ }
+  try { const c = loadConfig(env); if (c) toResume = await recoverInterrupted(c); } catch { /* nothing to clear */ }
   // Claude turns saved by an older acm with the session's running total as their cost (once; backed up)
   try { const c = loadConfig(env); if (c) fixClaudeCosts(c); } catch { /* stats only */ }
   // chats an older acm made by importing another chat's own session (shown twice): to the trash

@@ -5,12 +5,14 @@
  * its Read tool; Codex gets pictures with --image and reads other files by path.
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, existsSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
 import { ensureDir } from './fsx.mjs';
 
-export const MAX_ATTACHMENT = 20 * 1024 * 1024;
+export const MAX_ATTACHMENT = 100 * 1024 * 1024;
+export const MAX_ATTACHMENT_MB = MAX_ATTACHMENT / 1024 / 1024;
+const TOO_BIG = `Tệp lớn hơn ${MAX_ATTACHMENT_MB} MB`;
 export const MAX_PER_MESSAGE = 10;
 
 const MIME = {
@@ -41,13 +43,71 @@ export const mimeOf = (name) => MIME[extname(String(name)).toLowerCase()] ?? 'ap
 /** Save one uploaded file. Returns { id, name, mime, size, image }. */
 export function saveAttachment(cfg, chatId, name, bytes) {
   if (!bytes?.length) throw new Error('Tệp trống');
-  if (bytes.length > MAX_ATTACHMENT) throw new Error('Tệp lớn hơn 20 MB');
+  if (bytes.length > MAX_ATTACHMENT) throw new Error(TOO_BIG);
+  const up = startAttachment(cfg, chatId, name);
+  try { up.append(bytes); } catch (e) { up.abort(); throw e; }
+  return up.finish();
+}
+
+/**
+ * An attachment written to disk piece by piece, so a large file never sits whole in memory.
+ * Pieces go to a hidden ".upload-*.part" file in the chat's folder (its name never matches an
+ * attachment id, so it cannot be served or attached) that `finish` renames into place.
+ */
+export function startAttachment(cfg, chatId, name) {
   const dir = ensureDir(attachmentsDir(cfg, chatId));
   const clean = safeName(name);
-  const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
-  const id = `${stamp}-${randomBytes(3).toString('hex')}-${clean}`;
-  writeFileSync(join(dir, id), bytes, { flag: 'wx' });
-  return { id, name: clean, mime: mimeOf(clean), size: bytes.length, image: isImage(clean) };
+  const tmp = join(dir, `.upload-${randomBytes(8).toString('hex')}.part`);
+  writeFileSync(tmp, '', { flag: 'wx' });
+  let size = 0;
+  let done = false;
+  const abort = () => { if (!done) { done = true; rmSync(tmp, { force: true }); } };
+  return {
+    tmp,
+    get size() { return size; },
+    append(bytes) {
+      if (done) throw new Error('Tệp đã đóng');
+      if (size + bytes.length > MAX_ATTACHMENT) throw new Error(TOO_BIG);
+      appendFileSync(tmp, bytes);
+      size += bytes.length;
+    },
+    /** Account for bytes another writer (a stream) put in `tmp`. */
+    grew(n) {
+      size += n;
+      if (size > MAX_ATTACHMENT) throw new Error(TOO_BIG);
+    },
+    finish() {
+      if (done) throw new Error('Tệp đã đóng');
+      if (!size) { abort(); throw new Error('Tệp trống'); }
+      const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+      const id = `${stamp}-${randomBytes(3).toString('hex')}-${clean}`;
+      const path = join(dir, id);
+      if (existsSync(path)) { abort(); throw new Error('Trùng tên tệp đính kèm'); }
+      renameSync(tmp, path);
+      done = true;
+      return { id, name: clean, mime: mimeOf(clean), size, image: isImage(clean) };
+    },
+    abort,
+  };
+}
+
+/** Save an uploaded stream (an HTTP request body) straight to disk, at most MAX_ATTACHMENT bytes. */
+export async function saveAttachmentStream(cfg, chatId, name, stream) {
+  const up = startAttachment(cfg, chatId, name);
+  const out = createWriteStream(up.tmp, { flags: 'a' });
+  try {
+    for await (const chunk of stream) {
+      up.grew(chunk.length);
+      if (!out.write(chunk)) await new Promise((ok, fail) => { out.once('drain', ok); out.once('error', fail); });
+    }
+    await new Promise((ok, fail) => out.end((e) => (e ? fail(e) : ok())));
+    return up.finish();
+  } catch (e) {
+    out.destroy();
+    await new Promise((ok) => (out.closed ? ok() : out.once('close', ok)));
+    up.abort();
+    throw e;
+  }
 }
 
 /** The attachments a message names, checked to be this chat's own files: [{ id, name, path, mime, size, image }]. */
