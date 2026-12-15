@@ -1,3 +1,4 @@
+import { tr, tf } from './i18n.js';
 /*
  * The browser pane: acm drives Chrome / Edge itself (tabs, address bar, live screen).
  * Click on the picture to click the page, type while it has focus, scroll with the wheel.
@@ -39,15 +40,15 @@ export function initBrowserPane({ h, icon, api, toast, $, getChat = () => null, 
       action ? h('div', { class: 'viewer-note-actions' }, action) : '',
     ] : []));
   };
-  const retryBtn = () => h('button', { type: 'button', class: 'btn small primary', onclick: () => reconnect() }, icon('refresh', { size: 13 }), 'Thử lại');
-  const browserName = () => sel.selectedOptions[0]?.textContent ?? 'Trình duyệt';
+  const retryBtn = () => h('button', { type: 'button', class: 'btn small primary', onclick: () => reconnect() }, icon('refresh', { size: 13 }), tr('Thử lại'));
+  const browserName = () => sel.selectedOptions[0]?.textContent ?? tr('Trình duyệt');
 
   async function loadBrowsers() {
     const g = gen;
     const { browsers } = await api('browsers');
     if (g !== gen) return null;
     if (!browsers.some((b) => b.id === browser)) browser = chatBrowser && browsers.some((b) => b.id === chatBrowser) ? chatBrowser : browsers[0]?.id ?? null;
-    sel.replaceChildren(...browsers.map((b) => h('option', { value: b.id, selected: b.id === browser || null, disabled: !b.installed || null }, `${b.name}${b.installed ? '' : ' (chưa cài)'}`)));
+    sel.replaceChildren(...browsers.map((b) => h('option', { value: b.id, selected: b.id === browser || null, disabled: !b.installed || null }, `${b.name}${b.installed ? '' : tr(' (chưa cài)')}`)));
     return browsers;
   }
 
@@ -57,14 +58,14 @@ export function initBrowserPane({ h, icon, api, toast, $, getChat = () => null, 
     const focusedX = document.activeElement?.classList?.contains('bp-tab-x');
     tabsEl.replaceChildren(...tabs.map((t) => {
       const on = t.id === tab;
-      const title = t.title || (t.url && t.url !== 'about:blank' ? t.url : 'Tab mới');
+      const title = t.title || (t.url && t.url !== 'about:blank' ? t.url : tr('Tab mới'));
       return h('div', { class: `bp-tab${on ? ' on' : ''}`, role: 'presentation', 'data-tab': t.id, title: t.url },
         h('button', {
           type: 'button', class: 'bp-tab-title', role: 'tab', 'aria-selected': String(on), tabindex: on ? '0' : '-1',
           onclick: () => selectTab(t.id),
         }, title),
         h('button', {
-          type: 'button', class: 'bp-tab-x', 'aria-label': `Đóng tab ${title}`, title: 'Đóng tab',
+          type: 'button', class: 'bp-tab-x', 'aria-label': tf`Đóng tab ${title}`, title: tr('Đóng tab'),
           onclick: async () => { await act({ action: 'close' }, t.id); if (tab === t.id) tab = null; loadTabs().catch(() => {}); },
         }, icon('x', { size: 11 })));
     }));
@@ -80,7 +81,7 @@ export function initBrowserPane({ h, icon, api, toast, $, getChat = () => null, 
   }
 
   async function loadTabs() {
-    if (!browser) { tabsEl.replaceChildren(); say('Chưa có trình duyệt nào. Thêm trong Cài đặt.', null, 'empty'); return []; }
+    if (!browser) { tabsEl.replaceChildren(); say(tr('Chưa có trình duyệt nào. Thêm trong Cài đặt.'), null, 'empty'); return []; }
     const g = gen;
     const r = await api(`browsers/${encodeURIComponent(browser)}/tabs`);
     if (g !== gen) return []; // the browser / profile changed or the pane closed meanwhile
@@ -89,19 +90,19 @@ export function initBrowserPane({ h, icon, api, toast, $, getChat = () => null, 
       tabsEl.replaceChildren();
       const name = browserName();
       if (r.ext) {
-        say(`${name} chưa nối: mở trình duyệt / profile đó (có extension ACVX) là ACVX thấy ngay.`, retryBtn());
+        say(tf`${name} chưa nối: mở trình duyệt / profile đó (có extension ACVX) là ACVX thấy ngay.`, retryBtn());
       } else if (r.real) {
-        say(`${name} chưa bật kết nối. Bấm nút bên dưới: ACVX mở trang inspect, bạn bật "Remote debugging" một lần, rồi bấm "Cho phép" khi trình duyệt hỏi.`,
-          h('button', { type: 'button', class: 'btn small', onclick: async () => { try { await api(`browsers/${encodeURIComponent(browser)}/open`, { method: 'POST' }); toast('Đã mở trang inspect trong trình duyệt của bạn'); } catch (e) { toast(e.message, true); } } }, 'Bật kết nối'));
+        say(tf`${name} chưa bật kết nối. Bấm nút bên dưới: ACVX mở trang inspect, bạn bật "Remote debugging" một lần, rồi bấm "Cho phép" khi trình duyệt hỏi.`,
+          h('button', { type: 'button', class: 'btn small', onclick: async () => { try { await api(`browsers/${encodeURIComponent(browser)}/open`, { method: 'POST' }); toast(tr('Đã mở trang inspect trong trình duyệt của bạn')); } catch (e) { toast(e.message, true); } } }, tr('Bật kết nối')));
       } else {
-        say(`${name} chưa mở.`, h('button', { type: 'button', class: 'btn small', onclick: () => newTab('about:blank') }, 'Mở trình duyệt'));
+        say(tf`${name} chưa mở.`, h('button', { type: 'button', class: 'btn small', onclick: () => newTab('about:blank') }, tr('Mở trình duyệt')));
       }
       return [];
     }
     if (!r.tabs.some((t) => t.id === tab)) tab = r.tabs[0]?.id ?? null;
     renderTabs(r.tabs);
     if (tab && noteKind && noteKind !== 'error') say('');
-    if (!tab) say('Không có tab nào.', h('button', { type: 'button', class: 'btn small', onclick: () => newTab('about:blank') }, 'Tab mới'), 'empty');
+    if (!tab) say(tr('Không có tab nào.'), h('button', { type: 'button', class: 'btn small', onclick: () => newTab('about:blank') }, tr('Tab mới')), 'empty');
     return r.tabs;
   }
 
@@ -115,7 +116,7 @@ export function initBrowserPane({ h, icon, api, toast, $, getChat = () => null, 
       fails = 0;
       size = { w: r.w, h: r.h };
       img.src = `data:image/jpeg;base64,${r.data}`;
-      img.alt = `Ảnh trang ${r.title}`;
+      img.alt = tf`Ảnh trang ${r.title}`;
       if (noteKind) say('');
       if (document.activeElement !== urlInput) urlInput.value = r.url === 'about:blank' ? '' : r.url;
     } catch (e) {
@@ -123,7 +124,7 @@ export function initBrowserPane({ h, icon, api, toast, $, getChat = () => null, 
       fails += 1;
       const tabs = await loadTabs().catch(() => null);
       // the tab is still there but the picture keeps failing: say so instead of a frozen frame
-      if (active && g === gen && tabs?.length && fails >= 3 && noteKind !== 'error') say(`Không lấy được hình trang: ${e.message}`, retryBtn(), 'error');
+      if (active && g === gen && tabs?.length && fails >= 3 && noteKind !== 'error') say(tf`Không lấy được hình trang: ${e.message}`, retryBtn(), 'error');
     } finally {
       busy = false;
     }
@@ -156,11 +157,11 @@ export function initBrowserPane({ h, icon, api, toast, $, getChat = () => null, 
     gen += 1;
     fails = 0;
     const g = gen;
-    say(`Đang kết nối ${browserName()}…`, null, 'loading');
+    say(tf`Đang kết nối ${browserName()}…`, null, 'loading');
     try {
       await loadBrowsers();
       if (g !== gen) return;
-      if (noteKind === 'loading' && browser) say(`Đang kết nối ${browserName()}…`, null, 'loading');
+      if (noteKind === 'loading' && browser) say(tf`Đang kết nối ${browserName()}…`, null, 'loading');
       await loadTabs();
       if (g !== gen) return;
       await shot();

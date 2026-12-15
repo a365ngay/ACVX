@@ -4,12 +4,18 @@
 
 **Tiếng Việt** · [English](README.en.md)
 
+**ACVX 1.3.0** · [Cài đặt](#cài-đặt) · [Desktop](desktop/README.md) · [Đóng gói](.github/workflows/desktop.yml)
+
+Khi bạn bấm liên tiếp vào nhiều chat, ACVX ưu tiên lần chọn cuối và hiện tin nhắn ngay khi tải xong. Đổi giữa 10 ngôn ngữ bằng biểu tượng quả địa cầu trên thanh bên.
+
+![Cài đặt điều phối bằng tiếng Anh](docs/screenshots/routing-en.jpg)
+
 **ACVX** (trước đây là acm, AI Control Multi-agent). Tên mới chỉ đổi phần nhìn thấy: logo, tên cửa sổ, icon khay hệ thống, shortcut **ACVX** và extension. Lệnh `acm` (thêm bí danh `acvx` sau `npm link`), thư mục `~/.acm` và biến `ACM_*` giữ nguyên để không mất dữ liệu.
 
 
 Một cửa chat duy nhất cho **Claude Code, Codex, Gemini, GLM và DeepSeek**, dùng **nhiều tài khoản**, **chung một lịch sử**,
 tự **chuyển tài khoản / nền tảng khi hết quota**.
-Node.js ≥ 22.13, không cần cài thư viện nào (dùng `node:sqlite` có sẵn).
+Bản desktop dùng Tauri 2 và tích hợp Node.js. Nếu chạy CLI từ mã nguồn, cần Node.js ≥ 22.13.
 
 ```
                  acm chat  (bạn chỉ chat ở đây)
@@ -49,6 +55,22 @@ Node.js ≥ 22.13, không cần cài thư viện nào (dùng `node:sqlite` có s
 
 ## Cài đặt
 
+### Ứng dụng desktop (khuyên dùng)
+
+Xem [hướng dẫn build](desktop/README.md) và [quy trình đóng gói](.github/workflows/desktop.yml). Chỉ tải bộ cài khi có tệp tương ứng trong [Releases](https://github.com/a365ngay/ACVX/releases).
+
+| Hệ điều hành | Tệp | Ghi chú |
+| --- | --- | --- |
+| Windows 10/11 x64 | `ACVX_<phiên bản>_x64-setup.exe` | Cài cho người dùng hiện tại, không cần quyền admin |
+| macOS | `.dmg` | Build bằng workflow **ACVX desktop installers** trên GitHub Actions |
+| Linux | `.deb`, `.AppImage` | Build bằng workflow **ACVX desktop installers** trên GitHub Actions |
+
+Ứng dụng viết bằng **Tauri 2**: cửa sổ riêng dùng WebView của hệ điều hành, có icon khay hệ thống và mang sẵn Node.js, nên máy đích không cần cài Node. Nếu ACVX đã chạy trên cổng 4317, app dùng lại dịch vụ đó và không ngắt lượt chat đang chạy. Bộ cài chưa ký số nên Windows SmartScreen có thể hỏi lại ở lần đầu. Chi tiết build: [desktop/README.md](desktop/README.md).
+
+Giao diện có **10 ngôn ngữ**: Tiếng Việt, English, 简体中文, 日本語, 한국어, Français, Deutsch, Español, Português, ไทย. Mặc định theo ngôn ngữ hệ thống. Đổi ở biểu tượng quả địa cầu trên thanh bên hoặc **Cài đặt → Giao diện**. Nội dung chat, tên dự án và tên tài khoản giữ nguyên.
+
+### Từ mã nguồn (dòng lệnh)
+
 ```powershell
 git clone https://github.com/a365ngay/ACVX.git
 cd ACVX
@@ -78,7 +100,7 @@ GLM, DeepSeek và dịch vụ tuỳ chỉnh dùng Claude Code để chạy công
 
 ACVX lưu key trong tệp `acvx-key.json` của từng tài khoản. Bảo vệ thư mục này và nhập lại key sau khi chuyển máy. Nên nhập key trên giao diện để tránh lưu trong lịch sử lệnh. CLI hỗ trợ `acm profile add <tên> --provider gemini|glm|deepseek|custom` và `acm profile key <tên> <key>`. Với dịch vụ tuỳ chỉnh, thêm `--base-url` và `--model`.
 
-## Ứng dụng Windows
+## Cửa sổ Windows khi chạy từ CLI
 
 ```powershell
 node bin/acm.mjs install-app     # tạo shortcut "ACVX" ở Start Menu + Desktop (một lần)

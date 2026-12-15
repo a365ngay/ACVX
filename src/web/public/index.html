@@ -6,6 +6,8 @@
   <meta name="acm-token" content="__ACM_TOKEN__">
   <title>ACVX</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22 width=%2264%22 height=%2264%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%23141719%22/%3E%3Cg transform=%22translate(6.4 6.4) scale(.8)%22%3E%3Cpath fill=%22%23F1EDE4%22 d=%22M4 49 L25.9 15 L35 15 L47.8 33.1 L38.7 33.9 L30.7 23.9 L14.6 49 Z%22/%3E%3Cpath fill=%22%23F1EDE4%22 d=%22M27.4 34.6 L35.6 34.3 L31.6 41.6 L22.9 41.6 Z%22/%3E%3Cpath fill=%22%2365D6C4%22 d=%22M50.1 15 L59.9 15 L47.1 33.1 L59.4 49 L48.8 49 L37.9 33.6 Z%22/%3E%3C/g%3E%3C/svg%3E">
+  <meta name="theme-color" content="#141719">
+  <link rel="manifest" href="/manifest.webmanifest">
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -63,7 +65,9 @@
         <ul class="list" id="history-list"></ul>
       </section>
       <nav class="side-foot" aria-label="Công cụ">
-        <button class="side-link" id="btn-stats" type="button" title="Báo cáo lượt chạy và chi phí" data-icon="gauge"><span>Báo cáo</span></button>
+        <label id="language-control" class="side-link"></label>
+        <button class="side-link" id="btn-install-app" type="button" title="Cài ACVX thành ứng dụng: bỏ thanh tiêu đề Windows, header của ACVX lên sát mép trên" data-icon="laptop" hidden><span>Cài ứng dụng</span></button>
+        <button class="side-link" id="btn-stats"type="button" title="Báo cáo lượt chạy và chi phí" data-icon="gauge"><span>Báo cáo</span></button>
         <button class="side-link" id="btn-settings" type="button" title="Cài đặt (Ctrl+,)" data-icon="settings"><span>Cài đặt</span></button>
         <button class="side-link" id="btn-shortcuts" type="button" data-action="shortcuts" title="Bảng phím tắt (Ctrl+/)" data-icon="code"><span>Phím tắt</span><kbd class="kbd-chip" aria-hidden="true">Ctrl /</kbd></button>
       </nav>

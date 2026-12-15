@@ -1,3 +1,4 @@
+import { tr, tf } from './i18n.js';
 // What a phone with control can change, like the desktop composer: agent, model and effort of the
 // chat, and the queue of messages waiting for the running turn.
 const $ = id => document.getElementById(id);
@@ -22,15 +23,15 @@ export function controls(request) {
     if (!options) return;
     const id = options.next?.provider ?? chosenProvider();
     const o = options.overrides[id] ?? {};
-    const model = modelLabel(id, options.next?.model ?? o.model) ?? 'Model mặc định';
+    const model = modelLabel(id, options.next?.model ?? o.model) ?? tr('Model mặc định');
     const effort = options.next?.effort ?? o.effort;
-    const who = options.pinned ? options.current : 'Tự động';
+    const who = options.pinned ? options.current : tr('Tự động');
     button.textContent = [who, model, effort].filter(Boolean).join(' · ') + ' ▾';
-    button.setAttribute('aria-label', `Agent ${who}, model ${model}${effort ? ', effort ' + effort : ''}. Bấm để đổi`);
+    button.setAttribute('aria-label', tf`Agent ${who}, model ${model}${effort ? ', effort ' + effort : ''}. Bấm để đổi`);
   }
   function paintSheet() {
     if (!options || !$('picker').open) return;
-    $('pick-agent').replaceChildren(option('', 'Tự động · đổi khi hết quota', !options.pinned),
+    $('pick-agent').replaceChildren(option('', tr('Tự động · đổi khi hết quota'), !options.pinned),
       ...options.profiles.map(p => option(p.name, p.name + ' · ' + (options.providers[p.provider]?.label ?? p.provider),
         options.pinned && options.current === p.name)));
     const id = chosenProvider();
@@ -41,13 +42,13 @@ export function controls(request) {
     const o = options.overrides[id] ?? {};
     const list = info?.models ?? [];
     $('pick-model').replaceChildren(
-      option('', 'Mặc định' + (info?.model ? ' (' + modelLabel(id, info.model) + ')' : ''), !o.model),
+      option('', tr('Mặc định') + (info?.model ? ' (' + modelLabel(id, info.model) + ')' : ''), !o.model),
       ...list.map(m => option(m.id, m.label === m.id ? m.id : m.label + ' · ' + m.id, o.model === m.id)),
-      ...(o.model && !list.some(m => m.id === o.model) ? [option(o.model, o.model + ' (tự nhập)', true)] : []),
-      option(OTHER, 'Nhập tên model khác…', false));
+      ...(o.model && !list.some(m => m.id === o.model) ? [option(o.model, o.model + tr(' (tự nhập)'), true)] : []),
+      option(OTHER, tr('Nhập tên model khác…'), false));
     const efforts = list.find(m => m.id === (o.model ?? info?.model))?.efforts ?? info?.efforts ?? [];
     $('pick-effort').hidden = !efforts.length;
-    $('pick-effort').querySelector('.seg').replaceChildren(...[[null, 'Mặc định'], ...efforts.map(e => [e, e])].map(([value, label]) => {
+    $('pick-effort').querySelector('.seg').replaceChildren(...[[null, tr('Mặc định')], ...efforts.map(e => [e, e])].map(([value, label]) => {
       const b = Object.assign(document.createElement('button'), { type: 'button', textContent: label });
       b.setAttribute('aria-pressed', String((o.effort ?? null) === value));
       b.onclick = () => request('settings', { provider: id, effort: value });
@@ -68,7 +69,7 @@ export function controls(request) {
     const id = chosenProvider();
     let model = $('pick-model').value;
     if (model === OTHER) {
-      model = prompt('Tên model (id đầy đủ hoặc alias):', options.overrides[id]?.model ?? '')?.trim();
+      model = prompt(tr('Tên model (id đầy đủ hoặc alias):'), options.overrides[id]?.model ?? '')?.trim();
       if (!model) return paintSheet();
     }
     request('settings', { provider: id, model: model || null });
@@ -80,18 +81,18 @@ export function controls(request) {
     if (!list.length) return;
     const idle = !data.turn;
     const handed = list.filter(q => q.inject).length;
-    $('queue-info').textContent = idle ? `${list.length} tin chưa gửi`
-      : handed === list.length ? 'Agent đang đọc tin của bạn' : `${list.length} tin chờ gửi khi lượt này xong`;
+    $('queue-info').textContent = idle ? tf`${list.length} tin chưa gửi`
+      : handed === list.length ? tr('Agent đang đọc tin của bạn') : tf`${list.length} tin chờ gửi khi lượt này xong`;
     $('flush').hidden = !idle && handed === list.length;
-    $('flush').textContent = idle ? 'Gửi ngay' : 'Dừng và gửi';
+    $('flush').textContent = idle ? tr('Gửi ngay') : tr('Dừng và gửi');
     $('unqueue').hidden = !idle && handed === list.length;
     $('queue-list').replaceChildren(...list.map(q => {
       const li = document.createElement('li');
-      li.append(Object.assign(document.createElement('span'), { textContent: q.text.replace(/\s+/g, ' ') + (q.files ? ` · ${q.files} tệp` : '') }));
-      if (q.inject && !idle) li.append(Object.assign(document.createElement('small'), { textContent: 'đang chèn' }));
+      li.append(Object.assign(document.createElement('span'), { textContent: q.text.replace(/\s+/g, ' ') + (q.files ? tf` · ${q.files} tệp` : '') }));
+      if (q.inject && !idle) li.append(Object.assign(document.createElement('small'), { textContent: tr('đang chèn') }));
       else {
         const x = Object.assign(document.createElement('button'), { type: 'button', textContent: '×' });
-        x.setAttribute('aria-label', 'Bỏ tin khỏi hàng chờ: ' + q.text.slice(0, 40));
+        x.setAttribute('aria-label', tr('Bỏ tin khỏi hàng chờ: ') + q.text.slice(0, 40));
         x.onclick = () => request('unqueue', { queueId: q.id });
         li.append(x);
       }
@@ -99,7 +100,7 @@ export function controls(request) {
     }));
   }
   $('flush').onclick = () => {
-    if (data?.turn && !confirm('Dừng lượt đang chạy rồi gửi các tin đang chờ?')) return;
+    if (data?.turn && !confirm(tr('Dừng lượt đang chạy rồi gửi các tin đang chờ?'))) return;
     request('flush', { turn: data?.turn });
   };
   $('unqueue').onclick = () => request('unqueue', { queueId: 'all' });

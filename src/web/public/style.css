@@ -1009,6 +1009,7 @@ label.field .hint, .field-help { color: var(--mute); font-size: 11.5px; }
 .side-link { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; background: none; border: 0; border-radius: var(--radius-sm); color: var(--ink-soft); cursor: pointer; text-align: left; }
 .side-link:hover { background: var(--raised); color: var(--ink); }
 .side-link > span { flex: 1; }
+#language-control select { min-width: 0; flex: 1; padding: 3px 6px; font: inherit; }
 .app:not(.side-float) #close-side, .app:not(.rail-float) #close-rail { display: none; }
 
 /* chat header & panels */
@@ -1353,3 +1354,25 @@ html[data-scheme="dark"] .brand-mark rect { fill: color-mix(in srgb, var(--desk)
 .remote-chats { max-height: 230px; overflow-y: auto; margin-top: 8px; }
 .remote-chats label:not([hidden]) { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
 .remote-chats small { display: block; }
+
+/* Installed app with the Windows title bar folded in (manifest display_override: window-controls-overlay).
+   The tops of the columns drag the window; the column on the far right leaves room for the
+   minimise / maximise / close buttons Windows draws over the page. */
+@media (display-mode: window-controls-overlay) {
+  :root { --wco-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); --wco-h: env(titlebar-area-height, 0px); }
+  .brand, .chat-head, .rail-head, .viewer-switch { -webkit-app-region: drag; app-region: drag; }
+  :is(.brand, .chat-head, .rail-head, .viewer-switch) :is(button, input, a, select, textarea, label, [role="tab"], [tabindex], .next) { -webkit-app-region: no-drag; app-region: no-drag; }
+  .chat-head { min-height: max(52px, var(--wco-h)); }
+  .rail-head h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .app:not(.rail-docked):not(.viewer-open) .chat-head,
+  .app.viewer-open:not(.rail-docked) .viewer-switch,
+  .app.rail-docked .rail-head,
+  .app.rail-float.rail-shown .rail-head { padding-right: calc(var(--wco-right) + 8px); }
+  /* full-window Settings sits under the same buttons */
+  dialog.fullscreen :is(.fs-head, .fs-brand) { -webkit-app-region: drag; app-region: drag; }
+  dialog.fullscreen .fs-head :is(button, input, a, select, label, [tabindex]) { -webkit-app-region: no-drag; app-region: no-drag; }
+  dialog.fullscreen .fs-head { min-height: var(--wco-h); padding-right: calc(var(--wco-right) + 12px); }
+}
+@media (display-mode: window-controls-overlay) and (max-width: 1000px) {
+  .app.viewer-open .viewer-switch { padding-right: calc(var(--wco-right) + 8px); } /* the viewer then floats at the right edge */
+}

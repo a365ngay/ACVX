@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 /*
  * Markdown -> safe HTML for agent replies, laid out in regions like the Claude app: headings,
  * paragraphs, nested and task lists, tables, block quotes, code blocks (language label, diff
@@ -19,8 +20,8 @@ const IMG_EXT = /\.(png|jpe?g|gif|webp|svg|avif)(\?\S*)?$/i;
 const VIDEO_EXT = /\.(mp4|webm|mov|m4v|ogv)(\?\S*)?$/i;
 const PROJECT_MEDIA_EXT = /\.(png|jpe?g|webp|gif|mp4|webm|m4v|ogv)$/i;
 const FILE_KIND = [
-  [/\.(pptx?|key|odp)$/i, 'Slide'], [/\.(xlsx?|csv|ods)$/i, 'Bảng tính'], [/\.(docx?|odt|rtf)$/i, 'Tài liệu'],
-  [/\.pdf$/i, 'PDF'], [IMG_EXT, 'Ảnh'], [VIDEO_EXT, 'Video'], [/\.(zip|rar|7z|tar|gz)$/i, 'Nén'],
+  [/\.(pptx?|key|odp)$/i, 'Slide'], [/\.(xlsx?|csv|ods)$/i, tr('Bảng tính')], [/\.(docx?|odt|rtf)$/i, tr('Tài liệu')],
+  [/\.pdf$/i, 'PDF'], [IMG_EXT, tr('Ảnh')], [VIDEO_EXT, 'Video'], [/\.(zip|rar|7z|tar|gz)$/i, tr('Nén')],
 ];
 
 export function markdown(src, { projectFileBase } = {}) {
@@ -211,7 +212,7 @@ function media(url, alt) {
 function fileChip(label, target) {
   const name = target.split(/[\\/]/).pop() || target;
   const kind = FILE_KIND.find(([re]) => re.test(name))?.[1] ?? 'File';
-  return `<span class="file-chip" role="button" tabindex="0" data-path="${esc(target)}" title="Xem ${esc(target)}"><span class="file-kind">${esc(kind)}</span>${esc(label || name)}</span>`;
+  return `<span class="file-chip" role="button" tabindex="0" data-path="${esc(target)}" title="${esc(tr('Xem'))} ${esc(target)}"><span class="file-kind">${esc(kind)}</span>${esc(label || name)}</span>`;
 }
 
 /* `outputs/report.xlsx`, `src\app.js`: inline code that names a file opens in the viewer. */

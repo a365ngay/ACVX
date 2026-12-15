@@ -1,0 +1,98 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::{
+    io::{BufRead, BufReader},
+    process::{Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, Manager, WebviewUrl, WebviewWindowBuilder};
+
+fn show(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn start_server(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    // Node's module resolver rejects the verbatim Windows paths returned by Tauri.
+    let runtime = dunce::simplified(&app.path().resource_dir()?).join("runtime");
+    let mut cmd = Command::new(runtime.join(if cfg!(windows) { "node.exe" } else { "node" }));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .arg(runtime.join("desktop").join("server.mjs"))
+        .current_dir(dunce::simplified(&app.path().home_dir()?))
+        .env_remove("NODE_OPTIONS")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().ok_or("Missing backend pipe")?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if line == "ACVX_READY" {
+                let _ = tx.send(());
+                break;
+            }
+        }
+        drop(tx);
+        // The backend exits on its own when idle, including after the last window closes.
+        let _ = child.wait();
+    });
+    rx.recv_timeout(Duration::from_secs(60))
+        .map_err(|_| "ACVX backend unavailable. Check port 4317 and app.log.")?;
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .setup(|app| {
+            start_server(app)?;
+            let url = "http://127.0.0.1:4317/".parse::<tauri::Url>()?;
+            let origin = url.origin();
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+                .title("ACVX")
+                .inner_size(1360.0, 880.0)
+                .min_inner_size(780.0, 540.0)
+                .on_navigation(move |target| target.origin() == origin)
+                .build()?;
+            let menu = MenuBuilder::new(app)
+                .text("open", "Open ACVX")
+                .text("quit", "Quit ACVX")
+                .build()?;
+            let tray = TrayIconBuilder::new()
+                .icon(
+                    app.default_window_icon()
+                        .ok_or("Missing ACVX icon")?
+                        .clone(),
+                )
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app);
+            if tray.is_ok() && !cfg!(target_os = "linux") {
+                let hide = window.clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        if hide.hide().is_ok() {
+                            api.prevent_close();
+                        }
+                    }
+                });
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("Cannot launch ACVX");
+}

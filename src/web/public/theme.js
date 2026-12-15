@@ -49,6 +49,9 @@
     if (s.motion === 'reduce') root.dataset.motion = 'reduce'; else delete root.dataset.motion;
     root.style.setProperty('--ui-size', `${s.size}px`);
     root.style.colorScheme = scheme;
+    // the installed app window paints its title-bar buttons on this colour
+    const bar = document.querySelector('meta[name="theme-color"]');
+    if (bar) bar.content = (byId(theme) ?? THEMES[0]).c[0];
     return { ...s, scheme, theme };
   }
 

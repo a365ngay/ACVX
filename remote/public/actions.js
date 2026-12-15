@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 import { decode, encode } from './wire.js';
 
 const $ = id => document.getElementById(id);
@@ -21,7 +22,7 @@ async function photo(file) {
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
       if (blob?.size && blob.size <= 1048576) return blob;
     }
-    throw Error('Không thể thu nhỏ ảnh. Hãy chọn ảnh khác.');
+    throw Error(tr('Không thể thu nhỏ ảnh. Hãy chọn ảnh khác.'));
   } finally { source.close(); }
 }
 
@@ -43,15 +44,15 @@ export function actions(request, notice) {
       const li = document.createElement('li');
       li.dataset.state = item.state;
       if (item.url) li.append(Object.assign(document.createElement('img'), { src: item.url, alt: '' }));
-      const pct = item.state === 'done' ? '' : item.state === 'error' ? ' · lỗi' : ' · ' + Math.floor(item.got * 100 / item.size) + '%';
+      const pct = item.state === 'done' ? '' : item.state === 'error' ? tr(' · lỗi') : ' · ' + Math.floor(item.got * 100 / item.size) + '%';
       li.append(Object.assign(document.createElement('span'), { textContent: item.name + ' · ' + size(item.size) + pct }));
       if (item.state === 'error') {
-        const again = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Thử lại' });
+        const again = Object.assign(document.createElement('button'), { type: 'button', textContent: tr('Thử lại') });
         again.onclick = () => { Object.assign(item, { state: 'wait', got: 0, uploadId: null }); paint(); };
         li.append(again);
       }
       const x = Object.assign(document.createElement('button'), { type: 'button', textContent: '×' });
-      x.setAttribute('aria-label', 'Bỏ tệp ' + item.name);
+      x.setAttribute('aria-label', tr('Bỏ tệp ') + item.name);
       x.onclick = () => drop(item);
       li.append(x);
       return li;
@@ -65,11 +66,11 @@ export function actions(request, notice) {
     preparing = $('pick').disabled = true;
     try {
       for (const file of files) {
-        if (items.length >= 10) { notice('Mỗi tin tối đa 10 tệp.'); break; }
-        if (!file.size || file.size > MAX) { notice(file.name + ': chỉ gửi được tệp từ 1 byte đến 20 MB.'); continue; }
+        if (items.length >= 10) { notice(tr('Mỗi tin tối đa 10 tệp.')); break; }
+        if (!file.size || file.size > MAX) { notice(file.name + tr(': chỉ gửi được tệp từ 1 byte đến 20 MB.')); continue; }
         let blob = file, name = file.name || 'tep';
         if (PHOTO.includes(file.type)) {
-          notice('Đang xử lý ảnh…');
+          notice(tr('Đang xử lý ảnh…'));
           try {
             blob = await photo(file);
             name = name.replace(/\.[^.]*$/, '') + '.jpg';
@@ -79,19 +80,19 @@ export function actions(request, notice) {
           url: file.type.startsWith('image/') ? URL.createObjectURL(blob) : null });
         notice();
       }
-    } catch (error) { notice(error.message || 'Không đọc được tệp.'); }
+    } catch (error) { notice(error.message || tr('Không đọc được tệp.')); }
     finally { preparing = $('pick').disabled = false; paint(); }
   };
   $('compose').onsubmit = e => {
     e.preventDefault();
-    if (preparing || items.some(x => x.state === 'wait' || x.state === 'sending')) return notice('Đợi tải tệp xong rồi gửi.');
-    if (items.some(x => x.state === 'error')) return notice('Có tệp tải lỗi. Thử lại hoặc bỏ tệp đó.');
+    if (preparing || items.some(x => x.state === 'wait' || x.state === 'sending')) return notice(tr('Đợi tải tệp xong rồi gửi.'));
+    if (items.some(x => x.state === 'error')) return notice(tr('Có tệp tải lỗi. Thử lại hoặc bỏ tệp đó.'));
     const text = $('text').value;
     const attachments = items.map(x => x.id);
     if (text.trim() || attachments.length) request('send', { text, attachments });
   };
   $('allow').onclick = () => {
-    if (!permission || permission.truncated || !confirm('Cho phép chạy ' + permission.tool + ' một lần trên PC?')) return;
+    if (!permission || permission.truncated || !confirm(tr('Cho phép chạy ') + permission.tool + tr(' một lần trên PC?'))) return;
     request('approve', { approvalId: permission.id, turn: permission.turn, allow: true });
   };
   $('deny').onclick = () => {
@@ -100,9 +101,9 @@ export function actions(request, notice) {
   $('push').onclick = async () => {
     try {
       if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
-        throw Error('Trình duyệt chưa hỗ trợ thông báo. Hãy thử mở từ màn hình chính.');
+        throw Error(tr('Trình duyệt chưa hỗ trợ thông báo. Hãy thử mở từ màn hình chính.'));
       }
-      if (!subscribed && await Notification.requestPermission() !== 'granted') throw Error('Chưa được cấp quyền thông báo.');
+      if (!subscribed && await Notification.requestPermission() !== 'granted') throw Error(tr('Chưa được cấp quyền thông báo.'));
       const registration = await navigator.serviceWorker.ready;
       const manager = registration.pushManager;
       let sub = await manager.getSubscription();
@@ -155,13 +156,13 @@ export function actions(request, notice) {
       pushKey = data.pushKey;
       subscribed = data.subscribed;
       $('push').hidden = !pushKey;
-      $('push').textContent = subscribed ? 'Tắt báo' : 'Bật báo';
-      $('push').title = subscribed ? 'Tắt thông báo' : 'Bật thông báo';
+      $('push').textContent = subscribed ? tr('Tắt báo') : tr('Bật báo');
+      $('push').title = subscribed ? tr('Tắt thông báo') : tr('Bật thông báo');
       if (!data.messages) return;
       permission = data.approval && { ...data.approval, turn: data.turn };
       $('approval').hidden = !permission;
       if (!permission) { $('input').textContent = ''; return; }
-      $('tool').textContent = 'Cần duyệt · ' + permission.tool;
+      $('tool').textContent = tr('Cần duyệt · ') + permission.tool;
       if ($('input').textContent !== permission.input) $('input').textContent = permission.input;
       $('allow').hidden = permission.truncated;
       $('limit').hidden = !permission.truncated;

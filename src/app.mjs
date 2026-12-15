@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BRAND, MARK } from './brand.mjs';
 import { findChrome } from './chrome.mjs';
 import { loadConfig } from './config.mjs';
 import { ensureDir } from './fsx.mjs';
+import { makeIco } from './icon.mjs';
 import { acmHome } from './paths.mjs';
 import { initAcm } from './profiles.mjs';
 import { startTray } from './tray.mjs';
@@ -44,12 +44,43 @@ function appBrowser(env = process.env) {
   return cfg ? findChrome(cfg, env) : null;
 }
 
-/** Open the UI in its own app window (Edge, else Chrome). Falls back to the default browser. */
+/**
+ * The id of ACVX installed as a web app (in-app "Cài ứng dụng") in the app-window profile, or null.
+ * Edge neither derives the id the way Chromium documents nor keeps the profile to ACVX alone (a
+ * signed-in profile syncs in the account's other web apps), so read it back from Edge's web-app
+ * store: the newest record whose start URL is this origin, if its files still exist (an uninstall
+ * removes them). Anything unexpected → null, and the caller opens a plain app window.
+ */
+export function installedAppId(profileDir, url) {
+  const origin = new URL('/', url).href;
+  const store = join(profileDir, 'Default', 'Sync Data', 'LevelDB');
+  let found = null;
+  try {
+    const files = readdirSync(store).filter((f) => /\.(ldb|log)$/.test(f)).sort(); // oldest first
+    for (const f of files) {
+      let text;
+      try { text = readFileSync(join(store, f)).toString('latin1'); } catch { continue; }
+      for (const m of text.matchAll(/web_apps-dt-([a-p]{32})/g)) {
+        if (text.slice(m.index, m.index + 400).includes(origin)) found = m[1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return found && existsSync(join(profileDir, 'Default', 'Web Applications', 'Manifest Resources', found)) ? found : null;
+}
+
+/**
+ * Open the UI in its own app window (Edge, else Chrome). Falls back to the default browser.
+ * Once installed as a web app it opens that instead: its title bar folds into the ACVX header.
+ */
 export function openAppWindow(url, env = process.env) {
   const exe = appBrowser(env);
   if (exe) {
     const profileDir = ensureDir(join(acmHome(env), 'app-window'));
-    spawn(exe, [`--app=${url}`, `--user-data-dir=${profileDir}`, '--window-size=1440,900', '--no-first-run', '--no-default-browser-check'], {
+    const appId = installedAppId(profileDir, url);
+    const target = appId ? ['--profile-directory=Default', `--app-id=${appId}`] : [`--app=${url}`, '--window-size=1440,900'];
+    spawn(exe, [...target, `--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check'], {
       detached: true, stdio: 'ignore',
     }).unref();
     return exe;
@@ -62,16 +93,37 @@ export function openAppWindow(url, env = process.env) {
  * Start (or reuse) the background server and open the window.
  * idleExitMs: exit after the UI has been gone this long with nothing running.
  */
-export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = process.env, log = console.log } = {}) {
+export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = process.env, log = console.log, window = true, desktopHost = false } = {}) {
   const url = `http://127.0.0.1:${port}/`;
+  const show = () => { if (window) openAppWindow(url, env); };
   if (await isAcmRunning(port)) {
-    openAppWindow(url, env);
+    show();
     return { reused: true, url };
   }
+  // keep the launcher and the acvx:// link current (older installs get them on their next start)
+  if (!desktopHost && process.platform === 'win32' && port === APP_PORT) {
+    try { writeLauncher(env); registerProtocol(env); } catch { /* the shortcut still works */ }
+  }
   if (!loadConfig(env)) initAcm({ env, log });
-  const { server, status, stopAll } = await startWebUi({ port, env });
+  let started;
+  try {
+    started = await startWebUi({ port, env });
+  } catch (error) {
+    // the previous ACVX is still closing (or busy and slow to answer): wait for it instead of failing
+    if (error?.code === 'EADDRINUSE' && await waitForAcm(port, 20_000)) {
+      show();
+      return { reused: true, url };
+    }
+    const why = error?.code === 'EADDRINUSE'
+      ? `Cổng ${port} đang bị chương trình khác giữ. Tắt chương trình đó (hoặc node.exe của ACVX cũ đang treo, trong Task Manager) rồi mở lại.`
+      : error?.message ?? String(error);
+    appLog(env, `start failed: ${error?.stack ?? why}`);
+    alertBox(`ACVX không khởi động được.\n\n${why}\n\nChi tiết: ${join(acmHome(env), 'app.log')}`);
+    throw error;
+  }
+  const { server, status, stopAll } = started;
   log(`acm app: ${url}`);
-  openAppWindow(url, env);
+  show();
   let tray = null;
   let quitting = false;
   const quit = async () => {
@@ -85,7 +137,7 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     process.exit(0);
   };
   // notification-area icon: shows acm is running, opens the window, quits it
-  try {
+  if (!desktopHost) try {
     const ico = join(ensureDir(acmHome(env)), 'acm.ico');
     writeFileSync(ico, makeIco());
     tray = startTray({ ico, url, env, log, onOpen: () => openAppWindow(url, env), onQuit: () => { quit(); } });
@@ -101,70 +153,71 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
   return { reused: false, url, server };
 }
 
-/* ---------------- icon + shortcuts ---------------- */
+export { makeIco };
 
-/** Paint one square RGBA image of the ACVX tile (bottom-up BGRA rows, as a .ico BMP wants). */
-function paintIcon(S) {
-  const px = Buffer.alloc(S * S * 4);
-  const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
-  const layers = [
-    { rgb: hex(BRAND.tile), inside: (x, y) => { // rounded square, radius 22%
-      const r = 14, cx = Math.max(r, Math.min(64 - r, x)), cy = Math.max(r, Math.min(64 - r, y));
-      return Math.hypot(x - cx, y - cy) <= r;
-    } },
-    // the mark at 80%, centred on the tile
-    ...MARK.map((p) => ({ rgb: hex(p.color), inside: (x, y) => inPoly((x - 6.4) / 0.8, (y - 6.4) / 0.8, p.points) })),
-  ];
-  const N = 4; // 4x4 supersampling for smooth edges at 16 px
-  for (let y = 0; y < S; y += 1) {
-    for (let x = 0; x < S; x += 1) {
-      let r = 0, g = 0, bl = 0, a = 0;
-      for (let sy = 0; sy < N; sy += 1) {
-        for (let sx = 0; sx < N; sx += 1) {
-          const gx = ((x + (sx + 0.5) / N) / S) * 64, gy = ((y + (sy + 0.5) / N) / S) * 64;
-          let hit = null;
-          for (const l of layers) if (l.inside(gx, gy)) hit = l.rgb;
-          if (hit) { r += hit[0]; g += hit[1]; bl += hit[2]; a += 1; }
-        }
-      }
-      const i = ((S - 1 - y) * S + x) * 4;
-      if (a) { px[i] = Math.round(bl / a); px[i + 1] = Math.round(g / a); px[i + 2] = Math.round(r / a); }
-      px[i + 3] = Math.round((255 * a) / (N * N));
-    }
+/** Wait until an ACVX on this port answers (a previous one still closing, or busy). */
+export async function waitForAcm(port = APP_PORT, ms = 20_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await isAcmRunning(port)) return true;
+    await new Promise((r) => setTimeout(r, 500));
   }
-  return px;
+  return false;
 }
 
-function inPoly(x, y, pts) {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i, i += 1) {
-    const [xi, yi] = pts[i], [xj, yj] = pts[j];
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
+function appLog(env, line) {
+  try { appendFileSync(join(ensureDir(acmHome(env)), 'app.log'), `${new Date().toISOString()} ${line}\n`); } catch { /* nowhere to write */ }
 }
 
-/** The ACVX app icon as a .ico with 16/24/32/48/64/256 px 32-bit BMP images (tray, taskbar, shortcuts). */
-export function makeIco(sizes = [16, 24, 32, 48, 64, 256]) {
-  const images = sizes.map((S) => {
-    const info = Buffer.alloc(40);
-    info.writeUInt32LE(40, 0); info.writeInt32LE(S, 4); info.writeInt32LE(S * 2, 8);
-    info.writeUInt16LE(1, 12); info.writeUInt16LE(32, 14);
-    const mask = Buffer.alloc(Math.ceil(S / 32) * 4 * S); // all opaque, alpha channel decides
-    return { S, data: Buffer.concat([info, paintIcon(S), mask]) };
-  });
-  const header = Buffer.alloc(6 + 16 * images.length);
-  header.writeUInt16LE(0, 0); header.writeUInt16LE(1, 2); header.writeUInt16LE(images.length, 4);
-  let offset = header.length;
-  images.forEach(({ S, data }, k) => {
-    const e = 6 + 16 * k;
-    header.writeUInt8(S >= 256 ? 0 : S, e); header.writeUInt8(S >= 256 ? 0 : S, e + 1);
-    header.writeUInt16LE(1, e + 4); header.writeUInt16LE(32, e + 6);
-    header.writeUInt32LE(data.length, e + 8); header.writeUInt32LE(offset, e + 12);
-    offset += data.length;
-  });
-  return Buffer.concat([header, ...images.map((i) => i.data)]);
+/** The launcher runs hidden: say why ACVX did not start in a Windows message box. */
+function alertBox(text) {
+  if (process.platform !== 'win32') return;
+  const lit = (x) => `'${String(x).replace(/'/g, "''")}'`;
+  try {
+    spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
+      `Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(${lit(text)}, 'ACVX', 'OK', 'Error')`],
+    { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } catch { /* logged in app.log */ }
 }
+
+/**
+ * The hidden launcher (~/.acm/acm-app.vbs). With an argument (the acvx:// link passes one) it only
+ * starts the server: the installed app window that asked is open already and reloads by itself.
+ */
+export function writeLauncher(env = process.env) {
+  const vbs = join(ensureDir(acmHome(env)), 'acm-app.vbs');
+  const q = (x) => x.replace(/"/g, '""');
+  const text = [
+    "' acm launcher: starts the local server hidden and opens the app window",
+    'Set sh = CreateObject("WScript.Shell")',
+    `sh.CurrentDirectory = "${q(ROOT)}"`,
+    'extra = ""',
+    'If WScript.Arguments.Count > 0 Then extra = " --no-window"',
+    `sh.Run """${q(process.execPath)}"" ""${q(BIN)}"" app" & extra, 0, False`,
+    '',
+  ].join('\r\n');
+  let old = null;
+  try { old = readFileSync(vbs, 'utf8'); } catch { /* new */ }
+  if (old !== text) writeFileSync(vbs, text, 'utf8');
+  return vbs;
+}
+
+/**
+ * acvx://start for the current user (HKCU, no admin): the page the installed app shows while the
+ * server is not running links to it, so the app's own icon can start ACVX.
+ */
+export function registerProtocol(env = process.env) {
+  const vbs = join(acmHome(env), 'acm-app.vbs');
+  const wscript = join(env.WINDIR ?? 'C:\\Windows', 'System32', 'wscript.exe');
+  const key = 'HKCU\\Software\\Classes\\acvx';
+  for (const args of [
+    ['add', key, '/ve', '/d', 'URL:ACVX', '/f'],
+    ['add', key, '/v', 'URL Protocol', '/d', '', '/f'],
+    ['add', `${key}\\shell\\open\\command`, '/ve', '/d', `"${wscript}" "${vbs}" start`, '/f'],
+  ]) spawn('reg.exe', args, { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+}
+
+/* ---------------- shortcuts ---------------- */
 
 /**
  * Windows only: write the hidden launcher + icon into ~/.acm and create "acm" shortcuts on the
@@ -176,15 +229,8 @@ export async function installApp({ env = process.env, log = console.log, desktop
   const home = ensureDir(acmHome(env));
   const ico = join(home, 'acm.ico');
   writeFileSync(ico, makeIco());
-  const vbs = join(home, 'acm-app.vbs');
-  const q = (s) => s.replace(/"/g, '""');
-  writeFileSync(vbs, [
-    "' acm launcher: starts the local server hidden and opens the app window",
-    'Set sh = CreateObject("WScript.Shell")',
-    `sh.CurrentDirectory = "${q(ROOT)}"`,
-    `sh.Run """${q(process.execPath)}"" ""${q(BIN)}"" app", 0, False`,
-    '',
-  ].join('\r\n'), 'utf8');
+  const vbs = writeLauncher(env);
+  registerProtocol(env);
   const ps1 = join(home, 'make-shortcuts.ps1');
   const lit = (s) => `'${s.replace(/'/g, "''")}'`;
   writeFileSync(ps1, '\ufeff' + [ // BOM: Windows PowerShell 5.1 reads BOM-less scripts as ANSI
