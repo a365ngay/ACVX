@@ -7,7 +7,7 @@ import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { desktopRemote } from '../../remote/desktop.mjs';
 
-import { appendChatTranscript, chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTail, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
+import { appendChatTranscript, chatPaths, chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTail, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, listBrowsers, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
 import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState } from '../config.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
@@ -1342,6 +1342,16 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         return sendJson(res, 200, { chat: chatView(c, chat) });
       }
       if (!c2 && method === 'DELETE') {
+        if (url.searchParams.has('ifEmpty')) {
+          // Recheck the original revision synchronously before moving anything to trash.
+          const paths = chatPaths(c, chat.id);
+          if (chat.id !== b || chat.updatedAt !== url.searchParams.get('ifEmpty') ||
+              running.has(chat.id) || externalOf(chat.id) || chat.title || chat.imported ||
+              chat.current || chat.schedules?.length || Object.keys(chat.vendors ?? {}).length ||
+              existsSync(paths.transcript) || existsSync(paths.queue)) {
+            return sendJson(res, 200, { skipped: true });
+          }
+        }
         if (running.has(chat.id)) throw new HttpError(409, 'Chat đang chạy, dừng nó trước');
         return sendJson(res, 200, deleteChat(c, chat.id));
       }
@@ -1998,7 +2008,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return started;
   }
   server.on('close', remote.close);
-  const status = () => ({ lastSeen, turns: running.size, logins: logins.size, busy: remote.active() || running.size > 0 || logins.size > 0 || (scheduleCount ?? 0) > 0 });
+  const status = () => {
+    // Paired devices and future schedules keep the server alive, but can survive a restart.
+    // Scheduled and remote turns use the same running map as local turns.
+    const updateBlocked = running.size > 0 || logins.size > 0;
+    return { lastSeen, turns: running.size, logins: logins.size, updateBlocked,
+      busy: updateBlocked || remote.active() || (scheduleCount ?? 0) > 0 };
+  };
   /** Stop every running turn (quitting from the tray): resolves once they ended, or after waitMs. */
   // the desktop updater asks a running ACVX to quit when idle (runApp sets it to quitIfIdle)
   let prepareUpdate = () => false;

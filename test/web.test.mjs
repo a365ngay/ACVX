@@ -144,6 +144,7 @@ test('a turn outlives the page that started it; another page attaches and follow
   assert.ok(view.chat.runningSince);
   const listed = (await call('GET', '/api/chats')).json().find((c) => c.id === chat.id);
   assert.equal(listed.running, true);
+  assert.equal(status().updateBlocked, true);
   // a new page attaches: replay (your message first) then the rest
   const follow = call('GET', `/api/chats/${chat.id}/stream`);
   await new Promise((ok) => setTimeout(ok, 50));
@@ -340,6 +341,7 @@ test('add an account from the UI starts a web login and shows its identity', asy
   assert.equal(p.loggingIn, true);
   assert.equal(logins.at(-1).name, 'codex-2');
   assert.equal(status().busy, true);
+  assert.equal(status().updateBlocked, true);
   // the login window writes auth.json, then exits
   const home = join(process.env.ACM_HOME, 'profiles', 'codex-2');
   const payload = Buffer.from(JSON.stringify({ email: 'b@example.test', 'https://api.openai.com/auth': { chatgpt_plan_type: 'team' } })).toString('base64url');
