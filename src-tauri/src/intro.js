@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ["Có gì mới?", "Lịch sử chung giờ gồm cả chat trong ứng dụng ZCode, tự cập nhật khi bạn chat ở đó.", "Thẻ tệp đã đổi trong chat đóng sẵn; bấm để mở khi cần xem.", "Đã hiểu"],
-    en: ["What’s new?", "Shared history now includes your ZCode app chats and updates as you chat there.", "Changed-file cards in a chat start closed; open one when you want to review it.", "Got it"],
-    zh: ["新功能", "共享历史现在包含 ZCode 应用中的聊天，并随你在其中聊天而自动更新。", "聊天中的已更改文件卡片默认收起，需要时再展开查看。", "知道了"],
-    ja: ["新機能", "共有履歴に ZCode アプリのチャットが加わり、ZCode での会話に合わせて自動更新されます。", "チャット内の変更ファイルカードは閉じた状態で表示されます。必要なときに開いて確認できます。", "閉じる"],
-    ko: ["새로운 기능", "공유 기록에 ZCode 앱 채팅이 포함되며, ZCode에서 대화하면 자동으로 업데이트됩니다.", "채팅의 변경 파일 카드는 접힌 상태로 표시됩니다. 필요할 때 펼쳐 확인하세요.", "확인"],
-    fr: ["Nouveautés", "L’historique partagé inclut désormais vos discussions de l’application ZCode et se met à jour pendant que vous y discutez.", "Les cartes de fichiers modifiés sont repliées par défaut ; ouvrez-les quand vous voulez les consulter.", "Compris"],
-    de: ["Was ist neu?", "Der gemeinsame Verlauf enthält jetzt Ihre Chats aus der ZCode-App und aktualisiert sich, während Sie dort chatten.", "Karten mit geänderten Dateien sind im Chat zunächst zugeklappt; öffnen Sie sie bei Bedarf.", "Verstanden"],
-    es: ["Novedades", "El historial compartido ahora incluye tus chats de la app ZCode y se actualiza mientras conversas allí.", "Las tarjetas de archivos modificados aparecen cerradas; ábrelas cuando quieras revisarlas.", "Entendido"],
-    pt: ["Novidades", "O histórico compartilhado agora inclui suas conversas do app ZCode e é atualizado enquanto você conversa nele.", "Os cartões de arquivos alterados começam fechados; abra quando quiser revisar.", "Entendi"],
-    th: ["มีอะไรใหม่", "ประวัติรวมตอนนี้รวมแชทจากแอป ZCode และอัปเดตอัตโนมัติเมื่อคุณแชทในนั้น", "การ์ดไฟล์ที่เปลี่ยนในแชทจะปิดไว้ก่อน เปิดเมื่อต้องการดู", "เข้าใจแล้ว"],
+    vi: ["Có gì mới?", "Lịch sử chung giờ gom cả chat từ Antigravity, VS Code và Cursor, bên cạnh ZCode.", "Chat Antigravity được đọc khi ứng dụng hoặc IDE Antigravity đang mở.", "Đã hiểu"],
+    en: ["What’s new?", "Shared history now also gathers chats from Antigravity, VS Code and Cursor, alongside ZCode.", "Antigravity chats are read while the Antigravity app or IDE is open.", "Got it"],
+    zh: ["新功能", "共享历史现在还汇集 Antigravity、VS Code 和 Cursor 的聊天，以及 ZCode。", "Antigravity 应用或 IDE 打开时会读取其聊天。", "知道了"],
+    ja: ["新機能", "共有履歴に ZCode に加えて Antigravity、VS Code、Cursor のチャットも集まります。", "Antigravity のチャットは、Antigravity アプリまたは IDE が開いている間に読み込まれます。", "閉じる"],
+    ko: ["새로운 기능", "공유 기록에 ZCode와 함께 Antigravity, VS Code, Cursor 채팅도 모입니다.", "Antigravity 채팅은 Antigravity 앱이나 IDE가 열려 있을 때 읽어옵니다.", "확인"],
+    fr: ["Nouveautés", "L’historique partagé rassemble aussi les discussions d’Antigravity, VS Code et Cursor, en plus de ZCode.", "Les discussions Antigravity sont lues lorsque l’application ou l’IDE Antigravity est ouvert.", "Compris"],
+    de: ["Was ist neu?", "Der gemeinsame Verlauf sammelt jetzt auch Chats aus Antigravity, VS Code und Cursor, neben ZCode.", "Antigravity-Chats werden gelesen, während die Antigravity-App oder -IDE geöffnet ist.", "Verstanden"],
+    es: ["Novedades", "El historial compartido ahora también reúne chats de Antigravity, VS Code y Cursor, junto con ZCode.", "Los chats de Antigravity se leen mientras la app o el IDE de Antigravity están abiertos.", "Entendido"],
+    pt: ["Novidades", "O histórico compartilhado agora também reúne conversas do Antigravity, VS Code e Cursor, além do ZCode.", "As conversas do Antigravity são lidas enquanto o app ou o IDE do Antigravity está aberto.", "Entendi"],
+    th: ["มีอะไรใหม่", "ประวัติรวมตอนนี้รวบรวมแชทจาก Antigravity, VS Code และ Cursor ด้วย นอกเหนือจาก ZCode", "แชท Antigravity จะถูกอ่านเมื่อแอปหรือ IDE ของ Antigravity เปิดอยู่", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;
