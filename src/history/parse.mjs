@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { ZCODE, readZcodeSession, splitZcodeRef, zcodeSessionExists, zcodeStamp } from './zcode.mjs';
+import { EXTERNAL, isExternal } from './sources.mjs';
 
 export const HISTORY_FILTER = fileURLToPath(new URL('../../native/history/target/release/acm-history' +
   (process.platform === 'win32' ? '.exe' : ''), import.meta.url));
@@ -168,7 +168,7 @@ async function readGemini(file, maxMessages) {
 }
 
 export function sessionIdFromFile(provider, file) {
-  if (provider === ZCODE) return splitZcodeRef(file).id;
+  if (isExternal(provider)) return EXTERNAL[provider].idOf(file);
   if (provider === 'gemini') return geminiSessionId(file);
   const name = basename(file, '.jsonl');
   if (provider === 'claude') return name;
@@ -183,8 +183,9 @@ export function sessionIdFromFile(provider, file) {
  */
 export async function readTranscript(provider, file, { maxMessages = Infinity, native = process.env.ACM_NATIVE_HISTORY !== '0' } = {}) {
   if (provider === 'gemini') return readGemini(file, maxMessages);
-  if (provider === ZCODE) {
-    const t = readZcodeSession(file, { maxMessages });
+  if (isExternal(provider)) {
+    // another app's chat (ZCode, Antigravity, VS Code, Cursor): its own reader
+    const t = await EXTERNAL[provider].read(file, { maxMessages });
     return { ...t, messages: t.messages.map((m) => ({ ...m, text: clip(m.text) })) };
   }
   if (native && (provider === 'claude' || provider === 'codex') &&
@@ -233,19 +234,15 @@ async function collectTranscript(provider, file, maxMessages, input) {
   return out;
 }
 
-/** Whether a transcript can still be read (a ZCode ref: its session is still in the database). */
+/** Whether a transcript can still be read (another app's chat: asked of its source). */
 export function transcriptExists(provider, file) {
   if (!file) return false;
-  return provider === ZCODE ? zcodeSessionExists(file) : existsSync(file);
+  return isExternal(provider) ? EXTERNAL[provider].exists(file) : existsSync(file);
 }
 
-/** What changes when a transcript gets new messages: "size:mtime" of a file, ZCode's own stamp. Throws when unreadable. */
+/** What changes when a transcript gets new messages: "size:mtime" of a file, a source's own stamp. Throws when unreadable. */
 export function transcriptStamp(provider, file) {
-  if (provider === ZCODE) {
-    const stamp = zcodeStamp(file);
-    if (stamp == null) throw new Error('ZCode session gone');
-    return { stamp, at: Number(stamp.split(':')[0]) };
-  }
+  if (isExternal(provider)) return EXTERNAL[provider].stamp(file);
   const st = statSync(file);
   return { stamp: `${st.size}:${st.mtimeMs}`, at: st.mtimeMs };
 }

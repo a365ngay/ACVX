@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { readTranscript, sessionIdFromFile } from './parse.mjs';
-import { ZCODE, listZcodeSessions, zcodeRef } from './zcode.mjs';
+import { EXTERNAL, isExternal } from './sources.mjs';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sessions (
@@ -118,11 +118,14 @@ export function discoverTranscripts(hub) {
  * Incremental: a file whose size and mtime did not change is skipped; a changed file is
  * re-read whole (transcripts are append-only, but re-reading keeps the logic simple and exact).
  */
-export async function indexAll(db, hub, { onProgress, limit = Infinity, provider, files: only, zcodeDb } = {}) {
+export async function indexAll(db, hub, { onProgress, limit = Infinity, provider, files: only, external, zcodeDb } = {}) {
   // `files`: index just these ({ provider, file }), e.g. the ones a file watcher saw change.
-  // ZCode keeps every chat in one database (`zcodeDb`): a { provider: 'zcode' } entry means "check it".
-  const withZcode = Boolean(zcodeDb) && (!provider || provider === ZCODE) && (!only || only.some((f) => f.provider === ZCODE));
-  let files = only ? only.filter((f) => f.provider !== ZCODE && existsSync(f.file)) : discoverTranscripts(hub);
+  // `external`: other apps' chats to read ({ zcode, antigravity, vscode, cursor }: where each keeps
+  // them, see sources.mjs). Without it none are read. A watcher entry of such a source means
+  // "check that source" (listing it is cheap; only changed chats are read).
+  const ext = external ?? (zcodeDb ? { zcode: zcodeDb } : {});
+  const sources = Object.keys(EXTERNAL).filter((id) => ext[id] && (!provider || provider === id) && (!only || only.some((f) => f.provider === id)));
+  let files = only ? only.filter((f) => !isExternal(f.provider) && existsSync(f.file)) : discoverTranscripts(hub);
   if (provider) files = files.filter((f) => f.provider === provider);
   files = files
     .map((f) => ({ ...f, st: statSync(f.file) }))
@@ -137,15 +140,15 @@ export async function indexAll(db, hub, { onProgress, limit = Infinity, provider
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const insMsg = db.prepare('INSERT INTO msgs (key, role, ts, seq, text) VALUES (?, ?, ?, ?, ?)');
   const insFts = db.prepare('INSERT INTO msgs_fts (rowid, folded) VALUES (?, ?)');
-  const stats = { total: files.length, indexed: 0, skipped: 0, failed: 0, messages: 0 };
-  if (withZcode) {
-    // size = message count, mtime = the session's last update: what tells ZCode's chats changed
-    let sessions = [];
+  // pending: chats that can only be read while their app runs (Antigravity), tried again next pass
+  const stats = { total: files.length, indexed: 0, skipped: 0, failed: 0, pending: 0, messages: 0 };
+  for (const id of sources) {
+    let items = [];
     try {
-      sessions = existsSync(zcodeDb) ? listZcodeSessions(zcodeDb) : [];
-      const live = new Set(sessions.map((s) => `${ZCODE}:${s.id}`));
-      for (const { key } of db.prepare('SELECT key FROM sessions WHERE provider = ?').all(ZCODE)) {
-        if (live.has(key)) continue; // deleted in ZCode: drop it here too
+      items = await EXTERNAL[id].list(ext[id]);
+      const live = new Set(items.map((s) => `${id}:${s.id}`));
+      for (const { key } of db.prepare('SELECT key FROM sessions WHERE provider = ?').all(id)) {
+        if (live.has(key)) continue; // deleted in that app: drop it here too
         delFts.run(key);
         delMsgs.run(key);
         delSession.run(key);
@@ -153,12 +156,10 @@ export async function indexAll(db, hub, { onProgress, limit = Infinity, provider
     } catch {
       stats.failed += 1; // locked or an unknown layout: the next pass tries again
     }
-    sessions.sort((a, b) => b.updated - a.updated);
-    for (const s of sessions) {
-      files.push({ provider: ZCODE, file: zcodeRef(zcodeDb, s.id), key: `${ZCODE}:${s.id}`, st: { size: s.count, mtimeMs: s.updated } });
-    }
-    stats.total = files.length;
+    items.sort((a, b) => b.mtime - a.mtime);
+    for (const s of items) files.push({ provider: id, file: s.ref, key: `${id}:${s.id}`, st: { size: s.size, mtimeMs: s.mtime } });
   }
+  stats.total = files.length;
   let i = 0;
   for (const f of files) {
     i += 1;
@@ -196,8 +197,9 @@ export async function indexAll(db, hub, { onProgress, limit = Infinity, provider
       }
       stats.indexed += 1;
       stats.messages += t.messages.length;
-    } catch {
-      stats.failed += 1;
+    } catch (error) {
+      if (error?.code === 'OFFLINE') stats.pending += 1; // not an error: its app is closed
+      else stats.failed += 1;
     }
     onProgress?.(i, files.length, f.file);
   }
