@@ -31,3 +31,16 @@ If publishing with `GITHUB_TOKEN`, dispatch **Sync desktop download links** afte
 Use the globe in the sidebar or Settings → Appearance. The choice is stored per WebView or browser profile. System mode uses the first supported preferred language, falling back to English. Chat content and user-defined names are excluded.
 
 Run `node --test test/i18n.test.mjs test/chat-navigation.test.mjs` for the focused checks.
+
+## In-app updates (1.4.0 and later)
+
+Install the first updater-enabled build manually. The native tray shows the version and release name. **What's new** reopens the localized introduction that appears on first launch of each version. **Check for updates…** runs the same check as startup and the six-hour timer.
+
+The updater reads `latest.json` from the latest GitHub release. It asks before downloading, verifies the Tauri signature and requests an idle shutdown from its own backend before installing. A separately started service stays running and can continue serving an older UI. Restart that service separately once its tasks finish.
+
+For each release, keep the versions in package.json, Cargo.toml and tauri.conf.json aligned. Update the release name in `src-tauri/src/updates.rs` and the ten sets of introductory notes in `src-tauri/src/intro.js`.
+
+1. Collect the versioned NSIS installer, Debian package, AppImage and `ACVX.app.tar.gz` from the desktop workflow into a clean directory. Keep the DMG for manual installations.
+2. On the trusted signing machine, sign each of those four update files with `npx --yes --package=@tauri-apps/cli@2.13.1 tauri signer sign -f <private-key-path> <file>`. Keep the key outside the repository and back it up securely. These signatures are independent of OS code signing.
+3. Put plain-text release highlights in `notes.txt` in that directory. Run `node desktop/update-feed.mjs <directory>` to verify the files and write the platform manifest. Stop on errors.
+4. Attach the four manual installers, the macOS app archive and the resulting `latest.json` to the same draft before publishing. Signatures are embedded in the manifest. The stable download aliases alone do not enable in-app updates.
