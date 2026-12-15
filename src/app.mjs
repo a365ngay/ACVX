@@ -151,7 +151,7 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     if (Date.now() - s.lastSeen > idleExitMs) quit();
   }, 15_000);
   const quitIfIdle = () => {
-    if (quitting || status().busy) return false;
+    if (quitting || status().updateBlocked) return false;
     void quit();
     return true;
   };

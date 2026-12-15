@@ -184,9 +184,38 @@ function finishOpen(seq) {
   $('#messages').removeAttribute('aria-busy');
 }
 
+const newChatRevisions = new Map();
+
+function unusedChat() {
+  const chat = S.chat;
+  if (!chat || !newChatRevisions.has(chat.id) || chat.running || S.streams.has(chat.id) ||
+      S.transcript.length || pendingOf(chat.id).length || $('#input').value.trim()) return null;
+  return chat.id;
+}
+
+async function discardUnusedChat(id) {
+  const revision = newChatRevisions.get(id);
+  if (!revision) return;
+  newChatRevisions.delete(id);
+  const result = await api(`chats/${encodeURIComponent(id)}?ifEmpty=${encodeURIComponent(revision)}`, { method: 'DELETE' });
+  if (result.id !== id) return;
+  chatCache.delete(id);
+  if (S.chat?.id === id) {
+    S.chat = null;
+    S.transcript = [];
+    localStorage.removeItem('acm.chat');
+    renderChatHead();
+    renderMessages();
+    renderChatSettings();
+  }
+  await Promise.all([loadChats(), refreshProjects()]);
+}
+
 async function openChat(id, seq = beginOpen()) {
+  const previous = unusedChat();
   try {
     await displayChat(id, seq);
+    if (previous && previous !== id && seq === openSeq) await discardUnusedChat(previous);
   } catch (error) {
     if (seq === openSeq) throw error;
   } finally {
@@ -245,6 +274,7 @@ async function newChat(folder) {
   const cwd = folder;
   await guard(async () => {
     const chat = await api('chats', { method: 'POST', body: { cwd } });
+    newChatRevisions.set(chat.id, chat.updatedAt);
     await loadChats();
     await openChat(chat.id);
     await refreshProjects();
@@ -1083,6 +1113,8 @@ async function importSession(id) {
 }
 
 function switchTab(tab) {
+  const previous = tab !== S.tab && unusedChat();
+  if (previous) guard(() => discardUnusedChat(previous));
   S.tab = tab;
   for (const t of document.querySelectorAll('.tab')) {
     const on = t.dataset.tab === tab;
@@ -2159,6 +2191,7 @@ async function send({ answers = null, attach = false } = {}) {
   if (!attach && !text) text = tr('Xem các tệp đính kèm.');
   if (!attach) askNotifyPermission();
   const chatId = S.chat.id;
+  newChatRevisions.delete(chatId);
   if (!attach) S.pending.delete(chatId);
   const here = () => S.chat?.id === chatId;
   const st = { nodes: [], hint: '' };

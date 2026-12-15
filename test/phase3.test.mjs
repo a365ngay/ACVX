@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
-import { appendChatTranscript, createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
+import { appendChatTranscript, createChat, loadChat, readChatTranscript, saveChat, writeQueue } from '../src/chats.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { describeSchedule, isDue, nextRun, normalizeSchedule } from '../src/schedule.mjs';
@@ -188,6 +188,26 @@ function call(method, path, body) {
   });
 }
 
+test('web: discard only untouched empty chats', async () => {
+  const create = async () => (await call('POST', '/api/chats', { cwd: cfg.hub })).json();
+  const discard = chat => call('DELETE', `/api/chats/${chat.id}?ifEmpty=${encodeURIComponent(chat.updatedAt)}`);
+  const empty = await create();
+  assert.equal((await discard(empty)).json().id, empty.id);
+  assert.throws(() => loadChat(cfg, empty.id));
+  const used = await create();
+  appendChatTranscript(cfg, used.id, [{ role: 'user', text: 'keep' }]);
+  assert.equal((await discard(used)).json().skipped, true);
+  assert.equal(readChatTranscript(cfg, used.id).length, 1);
+  const renamed = await create();
+  await call('PATCH', `/api/chats/${renamed.id}`, { title: 'keep' });
+  assert.equal((await discard(renamed)).json().skipped, true);
+  const queued = await create();
+  writeQueue(cfg, queued.id, [{ text: 'pending' }]);
+  assert.equal((await discard(queued)).json().skipped, true);
+  const changed = await create();
+  assert.equal((await discard({ ...changed, updatedAt: 'stale' })).json().skipped, true);
+});
+
 test('web: schedules are added, run when due (once), and keep the app from closing', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'acm-sched-'));
   const chat = (await call('POST', '/api/chats', { cwd: dir })).json();
@@ -198,6 +218,7 @@ test('web: schedules are added, run when due (once), and keep the app from closi
   assert.ok(s.nextAt > Date.now());
   assert.deepEqual(app.tickSchedules(), []);
   assert.equal(app.status().busy, true, 'an enabled schedule keeps acm running');
+  assert.equal(app.status().updateBlocked, false);
   // pretend acm was closed past two slots: one run now, next slot after now
   const c = loadChat(loadConfig(), chat.id);
   c.schedules[0].nextAt = Date.now() - 2 * 3_600_000;
