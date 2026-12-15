@@ -132,8 +132,8 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     clearInterval(timer);
     clearInterval(trayTimer);
     tray?.close();
-    await stopAll().catch(() => {});
     server.close();
+    await stopAll().catch(() => {});
     process.exit(0);
   };
   // notification-area icon: shows acm is running, opens the window, quits it
@@ -150,7 +150,12 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     if (s.busy) return;
     if (Date.now() - s.lastSeen > idleExitMs) quit();
   }, 15_000);
-  return { reused: false, url, server };
+  const quitIfIdle = () => {
+    if (quitting || status().busy) return false;
+    void quit();
+    return true;
+  };
+  return { reused: false, url, server, quitIfIdle };
 }
 
 export { makeIco };
