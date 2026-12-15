@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updates;
 use std::{
     io::{BufRead, BufReader},
     process::{Command, Stdio},
@@ -30,42 +31,59 @@ fn start_server(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .arg(runtime.join("desktop").join("server.mjs"))
         .current_dir(dunce::simplified(&app.path().home_dir()?))
         .env_remove("NODE_OPTIONS")
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
     let stdout = child.stdout.take().ok_or("Missing backend pipe")?;
+    let input = child.stdin.take().ok_or("Missing backend input")?;
     let (tx, rx) = mpsc::channel();
+    let (result, response) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if line == "ACVX_READY" {
-                let _ = tx.send(());
-                break;
+            match line.as_str() {
+                "ACVX_READY" => {
+                    let _ = tx.send(false);
+                }
+                "ACVX_REUSED" => {
+                    let _ = tx.send(true);
+                }
+                "ACVX_BUSY" => {
+                    let _ = result.send(false);
+                }
+                _ => {}
             }
         }
         drop(tx);
         // The backend exits on its own when idle, including after the last window closes.
-        let _ = child.wait();
+        let _ = result.send(child.wait().is_ok_and(|s| s.success()));
     });
-    rx.recv_timeout(Duration::from_secs(60))
+    let reused = rx
+        .recv_timeout(Duration::from_secs(60))
         .map_err(|_| "ACVX backend unavailable. Check port 4317 and app.log.")?;
+    app.manage(updates::Backend::new(reused, input, response));
     Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             start_server(app)?;
             let url = "http://127.0.0.1:4317/".parse::<tauri::Url>()?;
             let origin = url.origin();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("ACVX")
+                .title(updates::TITLE)
+                .initialization_script(updates::intro_script())
                 .inner_size(1360.0, 880.0)
                 .min_inner_size(780.0, 540.0)
                 .on_navigation(move |target| target.origin() == origin)
                 .build()?;
             let menu = MenuBuilder::new(app)
-                .text("open", "Open ACVX")
+                .text("open", updates::TITLE)
+                .text("notes", "What's new")
+                .text("update", "Check for updates…")
                 .text("quit", "Quit ACVX")
                 .build()?;
             let tray = TrayIconBuilder::new()
@@ -77,10 +95,18 @@ fn main() {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => show(app),
+                    "notes" => {
+                        show(app);
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.eval("window.dispatchEvent(new Event('acvx:notes'))");
+                        }
+                    }
+                    "update" => updates::check(app.clone(), true),
                     "quit" => app.exit(0),
                     _ => {}
                 })
                 .build(app);
+            updates::schedule(app.handle().clone());
             if tray.is_ok() && !cfg!(target_os = "linux") {
                 let hide = window.clone();
                 window.on_window_event(move |event| {
