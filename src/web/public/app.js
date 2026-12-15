@@ -1484,6 +1484,8 @@ function messageEl(e, { last = false, reply = null } = {}) {
   }
   if (parsed.questions) asks.push(...parsed.questions);
   if (asks.length) body.append(askCard(asks, { active: last && e.role === 'assistant', profile: e.profile, answered: answersFor(asks, reply) }));
+  // a turn that did not finish: stopped by you, or cut off because ACVX was closed
+  if (e.cut) body.append(h('div', { class: 'msg-cut', role: 'note' }, e.cut === 'stopped' ? tr('Đã dừng lượt này giữa chừng.') : tf`Lượt này bị ngắt giữa chừng vì ACVX đã tắt${e.text ? tr(' (phần trên đọc lại từ phiên của agent)') : ''}.`));
   return h('div', { class: `msg assistant ${prov ?? ''}` },
     h('div', { class: 'msg-who' }, h('i', { class: dotOf({ provider: prov, kind: e.kind }) }), e.profile ?? appName(prov)),
     body,
@@ -1531,7 +1533,7 @@ async function addAttachments(files) {
   const list = [...pendingOf(chatId)];
   for (const file of [...files]) {
     if (list.length >= 10) { toast(tr('Tối đa 10 tệp mỗi tin nhắn'), true); break; }
-    if (file.size > 20 * 1024 * 1024) { toast(tf`${file.name}: lớn hơn 20 MB`, true); continue; }
+    if (file.size > 100 * 1024 * 1024) { toast(tf`${file.name}: lớn hơn 100 MB`, true); continue; }
     if (!file.size) { toast(tf`${file.name}: tệp trống`, true); continue; }
     const name = file.name && file.name !== 'image.png' ? file.name : `anh-dan-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
     const a = { key: Math.random().toString(36).slice(2), name, size: file.size, image: /^image\/(png|jpe?g|gif|webp)$/.test(file.type) };
@@ -1562,6 +1564,32 @@ function attachmentsEl(list, chat = S.chat) {
       h('span', { class: 'attach-name' }, a.name));
   }));
 }
+
+/* ---------------- image zoom ---------------- */
+
+// Pictures in chat open in place. The desktop window has no tabs, so target=_blank links to
+// images did nothing there. Ctrl/Shift/middle click still follows the link in a browser.
+function zoomImage(src, alt = '') {
+  let dlg = $('#img-zoom');
+  if (!dlg) {
+    dlg = h('dialog', { id: 'img-zoom', class: 'img-zoom', 'aria-label': tr('Xem ảnh'), onclick: () => dlg.close() },
+      h('img', { alt: '' }),
+      h('button', { type: 'button', class: 'btn ghost icon img-zoom-close', title: tr('Đóng (Esc)'), 'aria-label': tr('Đóng') }, icon('x')));
+    document.body.append(dlg);
+  }
+  const img = dlg.querySelector('img');
+  img.src = src;
+  img.alt = alt;
+  dlg.showModal();
+}
+
+document.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const img = e.target.closest?.('a.md-img-link, a.attach-chip')?.querySelector('img');
+  if (!img) return;
+  e.preventDefault();
+  zoomImage(img.currentSrc || img.src, img.alt);
+});
 
 /* ---------------- checkpoints: files a turn changed, diff, undo ---------------- */
 
@@ -1837,7 +1865,7 @@ function drawQueue(box, list) {
         renderQueue();
         attachTurn(chatId);
       }) }, tr('Gửi ngay'))
-        // the agent cannot take these mid-turn (team, files, or it is only waiting on background work)
+        // the agent cannot take these mid-turn (a team turn, or a runner that does not take messages)
         : handed < list.length ? h('button', {
           type: 'button', class: 'btn small primary',
           title: tr('Dừng lượt đang chạy (kể cả lệnh nền của nó) rồi gửi các tin này ngay'),
@@ -1990,6 +2018,7 @@ async function send({ answers = null, attach = false } = {}) {
   const scroll = () => { wantScroll = true; requestFrame(); };
 
   S.streams.set(chatId, st);
+  let draft = null;
   syncComposer();
   view.scrollTop = view.scrollHeight;
   try {
@@ -2017,6 +2046,37 @@ async function send({ answers = null, attach = false } = {}) {
         buf = buf.slice(nl + 1);
         if (!line.trim()) continue;
         const ev = JSON.parse(line);
+        if (ev.type === 'preview') {
+          ensureLive(currentProfile);
+          if (!draft) {
+            setActivity(tr('Đang viết'));
+            const el = h('div', { class: 'msg-body' });
+            draft = { el, text: document.createTextNode(''), tail: '', hidden: false };
+            el.append(draft.text);
+            liveBody.append(el);
+          }
+          // An acm-next or acm-ask fence can span multiple chunks.
+          if (draft.hidden) continue;
+          const chunk = draft.tail + ev.text;
+          const marker = '```acm-';
+          const start = chunk.indexOf(marker);
+          draft.hidden = start >= 0;
+          let end = draft.hidden ? start : chunk.length;
+          if (!draft.hidden) {
+            for (let n = marker.length - 1; n > 0; n--) {
+              if (chunk.endsWith(marker.slice(0, n))) { end -= n; break; }
+            }
+          }
+          draft.tail = draft.hidden ? '' : chunk.slice(end);
+          draft.text.appendData(chunk.slice(0, end));
+          scroll();
+          continue;
+        }
+        if (ev.type === 'preview-end') {
+          draft?.el.remove();
+          draft = null;
+          continue;
+        }
         if (ev.type === 'idle') { idle = true; continue; }
         if (ev.type === 'queue') { if (here()) { S.chat.queued = ev.queued; renderQueue(); } continue; }
         if (ev.type === 'inject') {
@@ -2025,7 +2085,7 @@ async function send({ answers = null, attach = false } = {}) {
           if (live && !liveBody.children.length) box.drop(live);
           live = null;
           seg = null;
-          box.append(messageEl({ role: 'user', text: ev.text, ts: new Date().toISOString() }));
+          box.append(messageEl({ role: 'user', text: ev.text, ts: new Date().toISOString(), attachments: ev.attachments }));
           ensureLive(currentProfile);
           scroll();
           continue;
@@ -2097,7 +2157,15 @@ async function send({ answers = null, attach = false } = {}) {
           seg.group.add(ev);
           setActivity(tf`Đang chạy ${toolIcon(ev.name).label}`);
         } else if (ev.type === 'rate' && ev.rateLimit?.status === 'allowed_warning') {
-          box.append(h('div', { class: 'relay' }, tf`${currentProfile} sắp hết quota`));
+          // Every runner start (each turn, a resumed turn, a re-attached page) reports the warning
+          // again. The chat keeps a single quota line: a newer warning replaces the older one.
+          const resetsAt = Number(ev.rateLimit.resetsAt) || 0;
+          const pct = Number(ev.rateLimit.utilization);
+          const detail = [Number.isFinite(pct) ? `${Math.round(pct <= 1 ? pct * 100 : pct)}%` : '', resetsAt ? `reset ${fmtTime(resetsAt)}` : ''].filter(Boolean).join(' · ');
+          const line = h('div', { class: 'relay quota-warn', title: detail || null }, tf`${currentProfile} sắp hết quota`, detail ? ` (${detail})` : '');
+          for (const old of st.nodes.filter((n) => n.classList?.contains('quota-warn'))) box.drop(old);
+          if (here()) view.querySelectorAll('.quota-warn').forEach((n) => n.remove());
+          box.append(line);
         } else if (ev.type === 'todos') {
           ensureLive(currentProfile);
           if (todoEl && todoEl.isConnected) todoEl.update(ev.todos);
@@ -2148,6 +2216,7 @@ async function send({ answers = null, attach = false } = {}) {
     if (live && !liveBody.children.length) box.drop(live);
     box.append(h('div', { class: 'relay bad' }, error.message));
   } finally {
+    draft?.el.remove();
     flushPaint();
     if (act.el) stopActivity(liveBody?.children.length ? 'Xong' : null);
     if (live && !liveBody.children.length) box.drop(live);
@@ -2226,15 +2295,47 @@ setInterval(() => {
 }, 30_000);
 
 /** ChatGPT limit-reset passes ("Đặt lại giới hạn sử dụng"); Claude's usage API has no such count. */
-function resetCreditsLine(rc) {
+function resetCreditsLine(p, rc) {
   if (!rc) return null;
   const why = rc.available > 0 && rc.usable === 0 ? tr(' · chỉ dùng được khi chạm giới hạn 5h/tuần') : '';
-  // ChatGPT has no public API to spend a pass; it is applied on chatgpt.com itself.
-  const use = rc.usable > 0
-    ? h('a', { class: 'linkish', href: 'https://chatgpt.com/#settings/Usage', target: '_blank', rel: 'noopener', title: tr('Mở chatgpt.com > Cài đặt > Sử dụng (đăng nhập đúng tài khoản này)') }, tr(' · dùng lượt'))
+  // Spent through the account's own Codex app-server (account/rateLimitResetCredit/consume).
+  const use = rc.usable > 0 && p.provider === 'codex'
+    ? h('button', { type: 'button', class: 'linkish', style: 'margin-left:.35em', 'data-fk': `credit:${p.name}`, disabled: S.redeeming?.has(p.name), onclick: () => useResetCredit(p.name) },
+      S.redeeming?.has(p.name) ? tr('· đang dùng lượt…') : tr('· dùng lượt'))
     : null;
   return h('div', { class: 'acct-detail', title: tr('Số lượt đặt lại giới hạn 5 giờ / hằng tuần còn có trong tài khoản ChatGPT. ChatGPT chỉ cho dùng khi một giới hạn đã chạm trần.') },
     tr('Lượt đặt lại giới hạn: '), h('b', { class: rc.available > 0 ? 'ok' : '' }, String(rc.available)), why, use);
+}
+
+const RESET_OUTCOME = {
+  reset: ['Đã dùng 1 lượt đặt lại cho {}: giới hạn đã được xoá', false],
+  alreadyRedeemed: ['Lượt đặt lại cho {} đã được dùng trước đó', false],
+  nothingToReset: ['{} chưa chạm giới hạn nào nên chưa cần dùng lượt (không bị trừ lượt)', true],
+  noCredit: ['{} không còn lượt đặt lại nào', true],
+};
+
+// randomUUID needs a secure context (missing when the page is opened over plain http on the LAN)
+const newKey = () => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function useResetCredit(name) {
+  if (!confirm(tf`Dùng 1 lượt đặt lại giới hạn của ${name}?
+
+Giới hạn 5 giờ / tuần đang chạm trần sẽ được xoá ngay. Lượt đã dùng thì không lấy lại được.`)) return;
+  S.redeeming ??= new Set();
+  S.redeeming.add(name);
+  renderAccounts();
+  try {
+    await guard(async () => {
+      // one key per click: if the request is retried the backend answers "alreadyRedeemed" instead of spending twice
+      const r = await api(`profiles/${encodeURIComponent(name)}/reset-credit`, { method: 'POST', body: { idempotencyKey: newKey() } });
+      S.ov = r.overview;
+      const [msg, bad] = RESET_OUTCOME[r.outcome] ?? [`${r.outcome}`, true];
+      toast(tr(msg).replace('{}', name), bad);
+    });
+  } finally {
+    S.redeeming.delete(name);
+    await refreshChat();
+  }
 }
 
 function stateOf(p) {
@@ -2276,7 +2377,7 @@ function renderAccounts() {
         ? h('div', { class: 'gauge' }, ...q.windows.map(gauge))
         : q?.note && !q?.error ? null : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? `Quota: ${q.error}` : tr('Chưa lấy quota')),
       q?.note ? h('div', { class: 'acct-detail muted' }, q.note) : null,
-      resetCreditsLine(q?.resetCredits),
+      resetCreditsLine(p, q?.resetCredits),
       q?.newFields?.length ? h('div', { class: 'acct-detail muted', title: q.newFields.map((f) => `${f.key}: ${f.preview}`).join('\n') },
         tf`API quota có trường mới: ${q.newFields.map((f) => f.key).join(', ')} (có thể là lượt reset; di chuột để xem)`) : null,
       h('div', { class: 'acct-detail' }, `${q?.plan ? tf`gói ${q.plan} · ` : ''}${p.effective.model ?? tr('model mặc định')} · ${p.effective.effort ?? tr('effort mặc định')}${q?.fetchedAt ? ` · ${q.stale ? tr('số liệu cũ từ') : tr('cập nhật')} ${fmtTime(q.fetchedAt)}` : ''}`),
@@ -2408,7 +2509,10 @@ async function renameAccount(name) {
 async function resetAccount(name) {
   await guard(async () => {
     S.ov = await api('reset', { method: 'POST', body: { names: [name] } });
-    toast(tf`Đã reset ${name}`);
+    // Reset only clears acm's own pause; an account the provider still limits stays paused.
+    const still = S.ov.profiles?.find((p) => p.name === name)?.unavailable;
+    if (still) toast(tf`${name} vẫn bị nhà cung cấp giới hạn: ${still}. Reset chỉ xoá trạng thái tạm nghỉ của acm, không trả lại quota.`, true);
+    else toast(tf`Đã reset ${name}`);
     await refreshChat();
   });
 }
@@ -2620,7 +2724,6 @@ function renderChatSettings() {
   box.append(h('p', { class: 'hint proj-acc-hint' },
     pa ? tf`Dự án: ${pa.only ? tr('chỉ dùng') : tr('ưu tiên')} ${pa.use.join(', ')}. ` : tr('Dự án: theo thứ tự chung.') + ' ',
     h('button', { type: 'button', class: 'linkish', onclick: () => editProjectAccounts(chat.cwd, pa) }, tr('Đổi…'))));
-  box.append(h('p', { class: 'hint' }, tr('Agent, model và effort của chat này chọn ở nút cạnh ô nhắn.')));
   box.append(teamSettings(chat));
   box.append(scheduleSettings(chat));
   const vendors = Object.entries(chat.vendors ?? {});
@@ -2687,16 +2790,19 @@ function teamSettings(chat) {
   const when = { off: tr('Mỗi tin một agent làm.'), auto: tr('Tự quyết theo từng tin: việc nhỏ một agent, việc lớn cả nhóm.'), always: tr('Mọi tin chạy cả nhóm.') }[t.effective] ?? '';
   const focus = t.preset ?? (value === 'inherit' ? g.preset : null);
   const modeLabel = { off: 'Solo · 1 agent', auto: tr('Nhóm · tự quyết'), always: tr('Nhóm · luôn chạy') }[t.effective];
+  // The explanation sits in tooltips: the panel keeps one row for the picker.
+  const about = `${when} ${tr('Gõ /team hoặc /solo ở đầu tin để chọn riêng tin đó.')}`;
+  sel.title = about;
+  const edit = tr('Xem nhóm làm việc thế nào, sửa trong Cài đặt');
   wrap.append(
-    h('div', { class: 'row', style: 'justify-content:space-between;gap:8px' },
+    h('div', { class: 'team-head' },
       h('b', {}, tr('Nhóm agent')),
-      modeLabel ? h('span', { class: `pill${t.effective === 'off' ? '' : ' on'}`, title: tr('Chế độ đang áp dụng cho chat này') }, modeLabel) : null),
-    h('label', { class: 'field' }, h('span', { class: 'hint' }, tr('Nhóm dùng cho chat này')), sel),
-    h('p', { class: 'hint' }, `${when} ${tr('Gõ /team hoặc /solo ở đầu tin để chọn riêng tin đó.')}`),
-    h('button', {
-      type: 'button', class: 'linkish', style: 'justify-self:start;text-align:left',
-      onclick: () => { S.teamFocus = focus; openSettings('pool'); },
-    }, tr('Xem nhóm làm việc thế nào, sửa trong Cài đặt')));
+      modeLabel ? h('span', { class: `pill${t.effective === 'off' ? '' : ' on'}`, title: `${tr('Chế độ đang áp dụng cho chat này')}: ${about}` }, modeLabel) : null),
+    h('div', { class: 'team-pick' }, sel,
+      h('button', {
+        type: 'button', class: 'btn ghost icon small', title: edit, 'aria-label': edit,
+        onclick: () => { S.teamFocus = focus; openSettings('pool'); },
+      }, icon('settings', { size: 14 }))));
   return wrap;
 }
 

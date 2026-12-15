@@ -68,16 +68,29 @@ async function ensureRepo(gitDir, cwd, env) {
   writeFileSync(join(ensureDir(join(gitDir, 'info')), 'exclude'), `${EXCLUDES.join('\n')}\n`);
 }
 
-/** Record the folder now. Returns the snapshot's commit id. */
+// Chats sharing a project also share a shadow index. Keep add/write-tree pairs together.
+const snapshots = new Map();
+
 export async function snapshot(cfg, cwd, label = 'acm', { env = process.env } = {}) {
   const gitDir = repoFor(cfg, cwd);
+  const next = (snapshots.get(gitDir) ?? Promise.resolve()).then(() => capture(gitDir, cwd, label, env));
+  const tail = next.catch(() => {});
+  snapshots.set(gitDir, tail);
+  try { return await next; }
+  finally { if (snapshots.get(gitDir) === tail) snapshots.delete(gitDir); }
+}
+
+async function capture(gitDir, cwd, label, env) {
   await ensureRepo(gitDir, cwd, env);
+  const latest = git(['log', '-1', '--format=%H %T', 'refs/acm/latest', '--'], { gitDir, cwd, env })
+    .then((b) => b.toString().trim().split(' '), () => []);
   await git(['add', '-A', '--ignore-errors', '.'], { gitDir, cwd, env }).catch(async (e) => {
     // a file locked by another program: record the rest
     if (!/unable to index|failed to insert|Permission denied/i.test(e.message)) throw e;
   });
   const tree = (await git(['write-tree'], { gitDir, cwd, env })).toString().trim();
-  const parent = (await git(['rev-parse', '-q', '--verify', 'refs/acm/latest'], { gitDir, cwd, env }).catch(() => Buffer.from(''))).toString().trim();
+  const [parent, previousTree] = await latest;
+  if (parent && tree === previousTree) return parent;
   const commitEnv = { ...env, GIT_AUTHOR_NAME: 'acm', GIT_AUTHOR_EMAIL: 'acm@localhost', GIT_COMMITTER_NAME: 'acm', GIT_COMMITTER_EMAIL: 'acm@localhost' };
   const id = (await git(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', label], { gitDir, cwd, env: commitEnv })).toString().trim();
   await git(['update-ref', 'refs/acm/latest', id], { gitDir, cwd, env });
@@ -92,9 +105,10 @@ function checkSha(...ids) {
 /** Files that differ between two snapshots: [{ status: 'A'|'M'|'D', path, add, del, binary }]. */
 export async function changes(cfg, cwd, pre, post, { env = process.env } = {}) {
   checkSha(pre, post);
+  if (pre === post) return [];
   const gitDir = repoFor(cfg, cwd);
-  const names = (await git(['diff', '--name-status', '--no-renames', '-z', pre, post], { gitDir, cwd, env })).toString('utf8').split('\0');
-  const stats = (await git(['diff', '--numstat', '--no-renames', '-z', pre, post], { gitDir, cwd, env })).toString('utf8').split('\0');
+  const [names, stats] = await Promise.all(['--name-status', '--numstat'].map(async (format) =>
+    (await git(['diff', format, '--no-renames', '-z', pre, post], { gitDir, cwd, env })).toString('utf8').split('\0')));
   const num = new Map();
   for (const s of stats) {
     const m = /^(-|\d+)\t(-|\d+)\t(.+)$/.exec(s);

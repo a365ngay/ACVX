@@ -20,6 +20,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { npxCommand } from './npx-local.mjs';
 import { resolveBin } from './spawnx.mjs';
@@ -65,12 +66,12 @@ export function realCommand(command, args) {
  * The stand-in itself, on any streams (tests drive it directly). `send` writes one message to the
  * client; returns { onMessage, close }.
  */
-export function createLazyServer({ cacheFile, command, args, send, onExit, spawnServer = spawnReal }) {
-  let cache = readCache(cacheFile);
+export function createLazyServer({ cacheFile, command, args, send, onExit, spawnServer = spawnReal, resume }) {
+  let cache = resume?.cache ?? readCache(cacheFile);
   let child = null;
   let ready = false; // messages go straight through
   const queue = [];
-  let clientInit = null;
+  let clientInit = resume?.init ?? null;
   const asked = new Map(); // id -> method of the client's requests while filling the cache
 
   const reply = (id, result) => send({ jsonrpc: '2.0', id, result });
@@ -87,7 +88,7 @@ export function createLazyServer({ cacheFile, command, args, send, onExit, spawn
     }
     if (msg.id === TOOLS_ID) {
       if (Array.isArray(msg.result?.tools) && !msg.result.nextCursor) {
-        const changed = JSON.stringify(msg.result.tools) !== JSON.stringify(cache?.tools);
+        const changed = !isDeepStrictEqual(msg.result.tools, cache?.tools);
         cache = { ...cache, tools: msg.result.tools, at: Date.now() };
         writeCache(cacheFile, cache);
         if (changed) send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
@@ -183,13 +184,15 @@ function spawnReal(command, args, { onMessage, onExit }) {
 
 // run as a program (not when imported by tests)
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {
-  const [cacheFile, command, ...args] = process.argv.slice(2);
-  const server = createLazyServer({
-    cacheFile, command, args,
+  const resumed = process.argv[2] === '--resume';
+  const [cacheFile, command, ...args] = process.argv.slice(resumed ? 3 : 2);
+  const create = (resume) => createLazyServer({
+    cacheFile, command, args, resume,
     send: (m) => process.stdout.write(`${JSON.stringify(m)}\n`),
     onExit: (code) => process.exit(code),
   });
   let buf = '';
+  let server = resumed ? null : create();
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (d) => {
     buf += d;
@@ -200,8 +203,9 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
       if (!line) continue;
       let msg;
       try { msg = JSON.parse(line); } catch { continue; }
-      server.onMessage(msg);
+      if (!server) server = create(msg);
+      else server.onMessage(msg);
     }
   });
-  process.stdin.on('end', () => { server.close(); setTimeout(() => process.exit(0), 200); });
+  process.stdin.on('end', () => { server?.close(); setTimeout(() => process.exit(0), 200); });
 }

@@ -32,7 +32,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
 .app {
-  --side-w: 300px; --rail-w: 320px; --read-w: 860px;
+  --side-w: 300px; --rail-w: 320px; --read-w: 960px;
   --side-col: 0px; --rail-col: 0px; --viewer-col: 0px; --viewer-w: 560px;
   display: grid; grid-template-columns: var(--side-col) minmax(0, 1fr) var(--viewer-col) var(--rail-col); height: 100vh; height: 100dvh; position: relative;
   transition: grid-template-columns .18s ease;
@@ -107,7 +107,7 @@ label.field { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
 .tab.active { color: var(--ink); border-bottom-color: var(--ink); }
 .tabpane { padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; overflow: auto; }
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.item { padding: 8px 10px; border-radius: 6px; cursor: pointer; display: grid; gap: 2px; border: 1px solid transparent; }
+.item { padding: 6px 10px; border-radius: 6px; cursor: pointer; display: grid; gap: 2px; border: 1px solid transparent; }
 .item:hover { background: var(--raised); }
 .item.active { background: var(--raised); border-color: var(--line-strong); }
 .item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
@@ -125,7 +125,7 @@ label.field { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
 #index-status:empty { display: none; }
 .check.small { font-size: 12px; color: var(--mute); }
 .proj { border-radius: 6px; }
-.proj-head { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
+.proj-head { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
 .proj-head:hover { background: var(--raised); }
 .proj.open > .proj-head { background: none; }
 .proj.open > .proj-head:hover { background: var(--raised); }
@@ -164,6 +164,9 @@ details > summary { cursor: pointer; font-size: 12px; color: var(--ink-soft); ma
 .team-settings .role-label { flex: 1 1 8em; }
 .team-settings .role select, .team-settings .role textarea { width: 100%; }
 .team-settings .preset-row { flex-wrap: wrap; }
+.team-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.team-pick { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.team-pick select { flex: 1; min-width: 0; }
 .team-settings .preset-row select { flex: 1 1 10em; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .num { width: 100%; }
@@ -331,11 +334,12 @@ details > summary { cursor: pointer; font-size: 12px; color: var(--ink-soft); ma
 .relay.info { color: var(--mute); }
 .relay.info::before, .relay.info::after { background: var(--line); }
 .relay.bad { color: var(--bad); }
+.msg-cut { margin-top: 8px; font-size: 12px; color: var(--warn); border-left: 2px solid var(--warn-line); padding-left: 8px; }
 .more { align-self: center; }
 
 /* composer: one rounded box like the Claude app, round send / stop button */
 .composer { padding: 8px 24px 18px; }
-.composer-box { max-width: var(--read-w); margin: 0 auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 14px; padding: 10px 10px 8px 14px; transition: border-color .12s, box-shadow .12s; }
+.composer-box { max-width: var(--read-w); margin: 0 auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 14px; padding: 10px 10px 8px 14px; transition: border-color .12s, box-shadow .12s; container-type: inline-size; }
 .composer-box:focus-within { border-color: var(--line-hover); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 8%, transparent); }
 .composer textarea { width: 100%; display: block; resize: none; min-height: 28px; max-height: 40vh; padding: 2px 0; border: 0; background: transparent; line-height: 1.55; font-size: 14.5px; }
 .composer textarea:focus { border: 0; }
@@ -941,7 +945,8 @@ dialog.fullscreen::backdrop { background: var(--desk); }
 .am-pad { padding: 2px 10px 6px; }
 .am-foot { border-top: 1px solid var(--line); padding: 8px 10px 4px; font-size: 12px; }
 .composer-row .kbd-hint { white-space: nowrap; }
-@media (max-width: 1500px) { .composer-row .kbd-hint { display: none; } }
+/* The hint only fits beside the pickers in a wide composer; otherwise the agent and model names would be cut. */
+@container (max-width: 1100px) { .composer-row .kbd-hint { display: none; } }
 
 /* settings: agent teams, each with how it works and (yours) its setup */
 .team-groups { display: grid; gap: 8px; }
@@ -1005,11 +1010,16 @@ label.field .hint, .field-help { color: var(--mute); font-size: 11.5px; }
 .side .tab.active { color: var(--ink); border-bottom-color: var(--accent-ink); }
 .item.active { box-shadow: inset 2px 0 0 var(--accent-ink); }
 .proj-body .item.active { background: var(--accent-soft); box-shadow: none; }
-.side-foot { display: grid; gap: 1px; padding: 8px; border-top: 1px solid var(--line); flex: none; }
-.side-link { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; background: none; border: 0; border-radius: var(--radius-sm); color: var(--ink-soft); cursor: pointer; text-align: left; }
+/* One toolbar row instead of a stacked list: the project tree keeps the height. Labels stay
+   in the DOM for screen readers and show as tooltips. */
+.side-foot { display: flex; align-items: center; gap: 2px; padding: 6px 8px; border-top: 1px solid var(--line); flex: none; }
+.side-link { display: flex; align-items: center; gap: 8px; flex: none; padding: 7px; background: none; border: 0; border-radius: var(--radius-sm); color: var(--ink-soft); cursor: pointer; text-align: left; }
 .side-link:hover { background: var(--raised); color: var(--ink); }
-.side-link > span { flex: 1; }
-#language-control select { min-width: 0; flex: 1; padding: 3px 6px; font: inherit; }
+.side-foot button.side-link > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.side-foot .kbd-chip { display: none; }
+#language-control { flex: 1; min-width: 0; padding: 4px 6px; cursor: default; }
+#language-control:hover { background: none; }
+#language-control select { min-width: 0; flex: 1; padding: 3px 6px; font: inherit; font-size: 12.5px; }
 .app:not(.side-float) #close-side, .app:not(.rail-float) #close-rail { display: none; }
 
 /* chat header & panels */
@@ -1283,8 +1293,8 @@ html[data-scheme="light"][data-accent="gold"]   { --accent: #7d5c06; --accent-ho
 html[data-accent] { --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent); --focus: var(--accent); }
 
 /* --- density --- */
-html[data-density="compact"] .item { padding: 5px 8px; }
-html[data-density="compact"] .proj-head { padding: 5px 8px; }
+html[data-density="compact"] .item { padding: 4px 8px; }
+html[data-density="compact"] .proj-head { padding: 3px 8px; }
 html[data-density="compact"] .messages { row-gap: 10px; }
 html[data-density="comfy"] .item { padding: 10px 12px; }
 html[data-density="comfy"] .proj-head { padding: 9px 10px; }
@@ -1376,3 +1386,10 @@ html[data-scheme="dark"] .brand-mark rect { fill: color-mix(in srgb, var(--desk)
 @media (display-mode: window-controls-overlay) and (max-width: 1000px) {
   .app.viewer-open .viewer-switch { padding-right: calc(var(--wco-right) + 8px); } /* the viewer then floats at the right edge */
 }
+
+/* --- image zoom (chat pictures open in place, also in the desktop window) --- */
+dialog.img-zoom { position: fixed; inset: 0; margin: auto; width: 96vw; height: 94vh; max-width: none; max-height: none; padding: 0; border: 0; background: transparent; overflow: visible; cursor: zoom-out; }
+dialog.img-zoom::backdrop { background: rgba(0, 0, 0, .82); }
+dialog.img-zoom img { display: block; width: 100%; height: 100%; object-fit: contain; }
+dialog.img-zoom .img-zoom-close { position: fixed; top: 12px; right: 12px; background: var(--raised); }
+.md-img-link, .msg-files .attach-chip:has(img) { cursor: zoom-in; }

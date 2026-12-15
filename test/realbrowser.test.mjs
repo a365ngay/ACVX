@@ -23,6 +23,7 @@ test('everyday browser: port read from DevToolsActivePort only when debugging is
 });
 
 test('agent tools reach the everyday browser by its socket, and are told to leave your tabs alone', () => {
+  for (const real of [true, false]) assert.match(browserNote({ real }), /kiểm tra ngay điều kiện cần/);
   assert.ok(browserMcp({ ws: 'ws://127.0.0.1:9333/devtools/browser/a' }).args.includes('--wsEndpoint=ws://127.0.0.1:9333/devtools/browser/a'));
   assert.ok(browserMcp(9222).args.includes('--browser-url=http://127.0.0.1:9222'));
   assert.match(browserNote({ name: 'Chrome của bạn', real: true, mcpName: 'acm_browser' }), /không đóng hay sửa các tab người dùng/);

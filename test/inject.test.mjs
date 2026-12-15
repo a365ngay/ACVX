@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { createChat, readChatTranscript } from '../src/chats.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { sendMessage } from '../src/orchestrator.mjs';
-import { initAcm } from '../src/profiles.mjs';
+import { addProfile, initAcm } from '../src/profiles.mjs';
 import { backgroundTask, closeWarmClaude, runClaudeTurn, warmClaudeInfo } from '../src/runners.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
@@ -60,8 +60,13 @@ async function turn() {
       if (inbox.length) turn();
     }, 500);
   }
+  if (args.includes('--include-partial-messages')) {
+    for (const [parent_tool_use_id, type, text] of [['sub', 'text_delta', 'private'], [null, 'thinking_delta', 'hidden'], [null, 'text_delta', 'saw: ']]) {
+      out({ type: 'stream_event', parent_tool_use_id, event: { type: 'content_block_delta', delta: { type, text } } });
+    }
+  }
   out({ type: 'assistant', message: { content: [{ type: 'text', text: 'saw: ' + seen.join(' + ') }] } });
-  out({ type: 'result', subtype: 'success', is_error: false, result: 'saw: ' + seen.join(' + '), session_id: 'sess-fake' });
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'saw: ' + seen.join(' + '), session_id: args.includes('--resume') ? args[args.indexOf('--resume')+1] : 'sess-fake' });
   busy = false;
   if (inbox.length) turn();
 }
@@ -116,6 +121,19 @@ test('claude: a message sent mid-turn cuts the running step and goes in at once,
   assert.equal(inject.fn, null, 'closed once the turn ended');
 });
 
+test('claude: a message with files goes in mid-turn too; the chat shows your text and files, the agent gets their paths', async () => {
+  const events = [];
+  const inject = { fn: null };
+  const p = runClaudeTurn({ ...baseOpts(), prompt: 'việc dài [slow]', inject, onEvent: (ev) => events.push(ev) });
+  while (!events.some((e) => e.type === 'tool')) await new Promise((r) => setTimeout(r, 20));
+  const files = [{ id: 'f1', name: 'a.png', mime: 'image/png', size: 3, image: true, path: 'C:/x/a.png' }];
+  assert.equal(inject.fn('xem ảnh\n\n[acm] tệp: C:/x/a.png', 'q1', { text: 'xem ảnh', attachments: files }), true);
+  const res = await p;
+  assert.equal(res.ok, true, res.error?.message);
+  assert.match(res.text, /C:\/x\/a\.png/, 'the agent got the file path');
+  assert.deepEqual(events.find((e) => e.type === 'inject'), { type: 'inject', id: 'q1', text: 'xem ảnh', attachments: files });
+});
+
 test('claude: messages sent together interrupt once and are read together', async () => {
   const events = [];
   const inject = { fn: null };
@@ -127,6 +145,16 @@ test('claude: messages sent together interrupt once and are read together', asyn
   assert.equal(res.ok, true, res.error?.message);
   assert.equal(res.text, 'saw: A + B', 'the second did not cut the reply to the first');
   assert.deepEqual(events.filter((e) => e.type === 'inject').map((e) => e.id), ['q1', 'q2']);
+});
+
+for (const kind of ['claude', 'glm', 'deepseek']) test(kind + ': previews precede complete text without exposing thinking or subagents', async () => {
+  const events = [];
+  const opts = baseOpts();
+  if (kind !== 'claude') opts.profile = addProfile(opts.cfg, { name: kind, kind, apiKey: 'demo-key' }, { log: silent });
+  const res = await runClaudeTurn({ ...opts, prompt: 'hi', onPreview: s => events.push(s),
+    onEvent: e => { if (e.type === 'text') events.push(e.text); } });
+  assert.deepEqual(events, ['saw: ', 'saw: hi']);
+  assert.equal(res.text, 'saw: hi');
 });
 
 test('claude: without mid-turn messages the run ends at its result', async () => {
@@ -183,6 +211,21 @@ test('claude: a chat turn leaves its process warm and the next message of the se
   assert.notEqual(warmClaudeInfo()[0].pid, w1.pid);
   closeWarmClaude();
   assert.deepEqual(warmClaudeInfo(), []);
+});
+
+test('claude: independent warm chats evict the least recently used session', async t => {
+  closeWarmClaude();
+  t.after(closeWarmClaude);
+  const opts = baseOpts();
+  opts.cfg.providers.claude.keepWarm.max = 2;
+  const send = vendorSessionId => runClaudeTurn({ ...opts, vendorSessionId, prompt: 'hello', inject: {} });
+  await send('one');
+  const first = warmClaudeInfo()[0].pid;
+  await send('two');
+  await send('one');
+  await send('three');
+  assert.deepEqual(warmClaudeInfo().map(p => p.sessionId), ['one', 'three']);
+  assert.equal(warmClaudeInfo()[0].pid, first);
 });
 
 test('claude: no warm process without a chat turn or with keepWarm.max 0', async () => {

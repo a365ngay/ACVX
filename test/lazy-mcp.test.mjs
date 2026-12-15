@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 
-import { LAZY_MCP, configuredServers, lazyServers } from '../src/lazy-config.mjs';
+import { LAZY_MCP, NATIVE_LAZY, configuredServers, lazyServers } from '../src/lazy-config.mjs';
 import { realCommand } from '../src/lazy-mcp.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'acm-lazy-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
 const marker = join(dir, 'started.txt');
 // a real MCP server that notes each start; tool "echo" answers with its argument
 const server = join(dir, 'server.mjs');
@@ -25,8 +26,9 @@ process.stdin.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\\n'
 `);
 
 /** Runs the stand-in as Claude would and talks to it. */
-function client(cache) {
-  const p = spawn(process.execPath, [LAZY_MCP, cache, process.execPath, server], { stdio: ['pipe', 'pipe', 'inherit'] });
+function client(cache, native = false) {
+  const args = [LAZY_MCP, cache, process.execPath, server];
+  const p = spawn(native ? NATIVE_LAZY : process.execPath, native ? [process.execPath, ...args] : args, { stdio: ['pipe', 'pipe', 'inherit'] });
   let buf = '';
   const waiting = new Map();
   const notes = [];
@@ -70,6 +72,25 @@ test('lazy-mcp: first run passes through and fills the cache; later runs start t
   await b.end();
 });
 
+test('native lazy: corrupt cache, cached startup and concurrent handoff', { skip: !existsSync(NATIVE_LAZY), timeout: 15000 }, async () => {
+  const cache = join(dir, 'native.json');
+  writeFileSync(cache, '{');
+  const initial = starts();
+  const a = client(cache, true);
+  try { await handshake(a); } finally { await a.end(); }
+  const b = client(cache, true);
+  try {
+    assert.equal((await handshake(b)).tools.result.tools[0].name, 'echo');
+    assert.equal(starts(), initial + 1);
+    assert.deepEqual((await b.ask('resources/templates/list', {})).result, { resourceTemplates: [] });
+    const replies = await Promise.all(['one', 'two'].map(v => b.ask('tools/call', { name: 'echo', arguments: { v } })));
+    assert.deepEqual(replies.map(r => r.result.content[0].text), ['echo:one', 'echo:two']);
+    await b.ask('ping', {});
+    assert.equal(b.notes.length, 0);
+    assert.equal(starts(), initial + 2);
+  } finally { await b.end(); }
+});
+
 test('lazy-mcp: npx servers run their local copy; other commands resolve as before', () => {
   assert.deepEqual(realCommand(process.execPath, ['a.js']), { command: process.execPath, args: ['a.js'] });
   const viaCmd = realCommand('cmd', ['/c', 'npx', '-y', 'acm-surely-not-installed-pkg@latest', '--x']);
@@ -77,7 +98,7 @@ test('lazy-mcp: npx servers run their local copy; other commands resolve as befo
 });
 
 test('lazy-config: the account\'s stdio servers for a folder, minus disabled, http and acm\'s own', () => {
-  const home = mkdtempSync(join(tmpdir(), 'acm-lazy-home-'));
+  const home = mkdtempSync(join(dir, 'acm-lazy-home-'));
   const folder = join(home, 'proj');
   writeFileSync(join(home, '.claude.json'), JSON.stringify({
     mcpServers: {
@@ -91,7 +112,8 @@ test('lazy-config: the account\'s stdio servers for a folder, minus disabled, ht
   const profile = { name: 'p', provider: 'claude', home };
   assert.deepEqual(Object.keys(configuredServers(profile, folder)).sort(), ['jira', 'local', 'own']);
   const env = { ...process.env, ACM_HOME: join(home, 'acm') };
-  const lazy = lazyServers({ mcp: {} }, profile, folder, env);
+  const lazy = lazyServers({ mcp: { nativeLazy: false } }, profile, folder, env);
+  assert.equal(lazyServers({}, profile, folder, env).jira.command, existsSync(NATIVE_LAZY) ? NATIVE_LAZY : process.execPath);
   assert.deepEqual(Object.keys(lazy).sort(), ['jira', 'local'], "acm's own server is not wrapped");
   assert.equal(lazy.jira.args[0], LAZY_MCP);
   assert.deepEqual(lazy.jira.args.slice(2), ['uvx', 'mcp-atlassian']);

@@ -214,7 +214,7 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
 
 ### Attachments, diffs and per-turn undo
 
-- **Attachments**: 📎, paste an image (Ctrl+V) or drop files on the composer (up to 10 files, 20 MB each). Files are
+- **Attachments**: 📎, paste an image (Ctrl+V) or drop files on the composer (up to 10 files, 100 MB each). Files are
   stored in `~/.acm/shared/attachments/<chat>/`, never in the project. Claude reads them through `--add-dir`, Codex
   gets images through `--image`.
 - **What a turn changed**: before and after each turn ACVX snapshots the folder into a private git store,
@@ -315,9 +315,21 @@ first. The turn then **stays open**: a **Running in background: N** card lists e
 task ends the card turns into "Background tasks finished", Claude reports the result and the turn closes. **Stop**
 also stops the turn's background tasks. Codex (`codex exec`) has no background tasks.
 
+### Reusing chat sessions
+
+ACM keeps up to three idle processes for Claude, GLM and DeepSeek combined and two for Codex.
+Each belongs to one conversation and expires after five idle minutes. Configure `max` and
+`idleMinutes` in `providers.claude.keepWarm` or `providers.codex.keepWarm` in `acm.json`.
+Set `max` to zero to disable reuse. Saved values take precedence.
+
+Codex chat uses `codex app-server` over stdio. Set `providers.codex.appServer` to `false` to use
+`codex exec`. Browser turns, extra CLI arguments and team jobs still use `exec`. ACM can fall
+back to `exec` if setup fails before submission. Gemini uses `--resume` and streams partial text.
+All agents share change detection for MCP settings and transcript counts.
+
 ### Failover when a quota runs out
 
-Every turn runs the agent headless (`claude -p --output-format stream-json`, `codex exec --json`), so ACVX can read
+Every turn runs the agent headless, so ACVX can read
 its errors. When an account reports **quota exhausted** (or **signed out**):
 
 1. That account is parked until its reset time (from the error / quota API; 60 minutes if unknown).

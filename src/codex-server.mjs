@@ -1,0 +1,238 @@
+import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { profileEnv } from './profiles.mjs';
+import { killTree, runJsonLines } from './spawnx.mjs';
+
+// One private stdio server per conversation. Only idle servers are eligible for eviction.
+const idle = new Map();
+const policies = new Map([['read-only', 'readOnly'], ['workspace-write', 'workspaceWrite'], ['danger-full-access', 'dangerFullAccess']]);
+
+function stamp(path) {
+  try {
+    const s = statSync(path, { bigint: true });
+    return [s.ino, s.size, s.mtimeNs].join(':');
+  } catch { return null; }
+}
+
+function identity(opts, env) {
+  const home = env.CODEX_HOME || join(homedir(), '.codex');
+  const files = [join(home, 'config.toml'), join(home, 'auth.json'), join(home, 'AGENTS.md'),
+    join(opts.cwd, 'AGENTS.md'), join(opts.cwd, '.codex', 'config.toml')];
+  return createHash('sha256').update(JSON.stringify([opts.profile.name, home, opts.cwd, opts.settings,
+    opts.cfg.providers.codex?.bin, env.OPENAI_API_KEY, env.CODEX_API_KEY, files.map(stamp)])).digest('hex');
+}
+
+function dispose(proc) {
+  clearTimeout(proc.timer);
+  if (idle.get(proc.threadId) === proc) idle.delete(proc.threadId);
+  if (proc.closed) return;
+  proc.closed = true;
+  proc.child.stdin.end();
+  if (proc.child.pid && proc.child.exitCode === null && proc.child.signalCode === null) killTree(proc.child);
+}
+
+export function closeWarmCodex() {
+  for (const proc of idle.values()) dispose(proc);
+}
+
+export function warmCodexInfo() {
+  return [...idle.values()].map(p => ({ sessionId: p.threadId, pid: p.child.pid }));
+}
+
+process.once('exit', () => {
+  for (const p of idle.values()) p.child.kill();
+});
+
+function hold(proc, active) {
+  for (const h of [proc.child, proc.child.stdin, proc.child.stdout, proc.child.stderr]) {
+    if (active) h.ref?.(); else h.unref?.();
+  }
+}
+
+function launch(bin, env, cwd) {
+  let seq = 0;
+  const pending = new Map();
+  const { child, done } = runJsonLines(bin, ['app-server'], { cwd, env, stdin: '', keepStdin: true,
+    onLine(msg) {
+      if (msg.id != null && msg.method) {
+        // Headless mode has no interactive client for server-initiated approvals.
+        send({ id: msg.id, error: { code: -32601, message: 'Unsupported client request' } });
+      } else if (msg.id != null) {
+        const request = pending.get(msg.id);
+        if (!request) return;
+        pending.delete(msg.id);
+        clearTimeout(request.timer);
+        if (msg.error) request.reject(new Error(msg.error.message));
+        else request.resolve(msg.result);
+      } else if (msg.method) proc.notify?.(msg.method, msg.params ?? {});
+    },
+  });
+  const send = msg => child.stdin.write(JSON.stringify(msg) + '\n');
+  const proc = { child, done, send, call(method, params) {
+    if (proc.closed || !child.stdin.writable) throw new Error('Codex app-server closed');
+    return new Promise((resolve, reject) => {
+      const id = ++seq;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('Codex timeout: ' + method));
+      }, 30000);
+      pending.set(id, { resolve, reject, timer });
+      send({ id, method, params });
+    });
+  } };
+  done.then(({ code }) => {
+    const err = new Error('Codex app-server exited (' + code + ')');
+    for (const req of pending.values()) { clearTimeout(req.timer); req.reject(err); }
+    pending.clear();
+    proc.failed?.(err);
+    dispose(proc);
+  });
+  return proc;
+}
+
+async function openThread(proc, opts) {
+  await proc.call('initialize', { clientInfo: { name: 'acvx', title: 'ACVX', version: '1.0.0' } });
+  proc.send({ method: 'initialized', params: {} });
+  const { cwd, settings, vendorSessionId } = opts;
+  const params = { cwd, sandbox: settings.sandbox, approvalPolicy: 'never', model: settings.model ?? null };
+  const result = vendorSessionId
+    ? await proc.call('thread/resume', { ...params, threadId: vendorSessionId, excludeTurns: true })
+    : await proc.call('thread/start', params);
+  if (!result.thread?.id || (vendorSessionId && result.thread.id !== vendorSessionId) ||
+      result.sandbox?.type !== policies.get(settings.sandbox) || result.approvalPolicy !== 'never' ||
+      resolve(result.cwd) !== resolve(cwd)) throw new Error('Incompatible Codex thread');
+  proc.threadId = result.thread.id;
+  proc.file = result.thread.path;
+}
+
+const RESET_OUTCOMES = new Set(['reset', 'nothingToReset', 'noCredit', 'alreadyRedeemed']);
+
+/**
+ * Spend one ChatGPT limit-reset pass of this Codex account through its own app-server
+ * (account/rateLimitResetCredit/consume). The same idempotencyKey makes a retry safe: the backend
+ * answers "alreadyRedeemed" instead of spending a second pass.
+ */
+export async function consumeCodexResetCredit(cfg, profile, { idempotencyKey, creditId = null, launchImpl = launch } = {}) {
+  if (!idempotencyKey) throw new Error('idempotencyKey required');
+  const env = profileEnv(profile);
+  const proc = launchImpl(cfg.providers.codex?.bin || 'codex', env, env.CODEX_HOME || homedir());
+  try {
+    await proc.call('initialize', { clientInfo: { name: 'acvx', title: 'ACVX', version: '1.0.0' } });
+    proc.send({ method: 'initialized', params: {} });
+    const res = await proc.call('account/rateLimitResetCredit/consume', { idempotencyKey, ...(creditId ? { creditId } : {}) });
+    if (!RESET_OUTCOMES.has(res?.outcome)) throw new Error(`Codex trả kết quả lạ: ${JSON.stringify(res)?.slice(0, 200)}`);
+    return res.outcome;
+  } finally {
+    dispose(proc);
+  }
+}
+
+function tool(item) {
+  if (item.type === 'commandExecution') return { name: 'shell', detail: String(item.command ?? '').slice(0, 100) };
+  if (item.type === 'mcpToolCall') return { name: item.server + '.' + item.tool, detail: '' };
+  if (item.type === 'fileChange') return { name: 'edit', detail: (item.changes ?? []).map(c => c.path).join(', ').slice(0, 160) };
+}
+
+// null means the prompt was never submitted and exec is safe to try.
+export async function appServerTurn(opts) {
+  const { cfg, profile, vendorSessionId, settings, signal, onEvent, onPreview } = opts;
+  const config = cfg.providers.codex ?? {};
+  if (config.appServer === false || (config.bin && config.bin !== 'codex' && config.appServer !== true) ||
+      opts.browser || settings.extraArgs?.length || !policies.has(settings.sandbox)) {
+    const parked = idle.get(vendorSessionId);
+    if (parked) dispose(parked);
+    return null;
+  }
+  const env = profileEnv(profile);
+  const key = identity(opts, env);
+  let proc = idle.get(vendorSessionId);
+  if (proc) {
+    idle.delete(vendorSessionId);
+    clearTimeout(proc.timer);
+    if (proc.key !== key || proc.closed || !proc.child.stdin.writable || stamp(proc.file) !== proc.stamp ||
+        config.keepWarm?.max === 0 || config.keepWarm?.idleMinutes === 0) {
+      dispose(proc);
+      proc = null;
+    } else hold(proc, true);
+  }
+  let submitted = false;
+  let parked = false;
+  let text = '';
+  let usage;
+  let firstUsage;
+  const abort = () => { if (proc) dispose(proc); };
+  try {
+    signal?.throwIfAborted();
+    if (!proc) proc = launch(config.bin || 'codex', env, opts.cwd);
+    signal?.addEventListener('abort', abort, { once: true });
+    if (!proc.threadId) await openThread(proc, opts);
+    signal?.throwIfAborted();
+    let turnId;
+    const completed = new Promise((resolve, reject) => {
+      proc.failed = reject;
+      proc.notify = (method, p) => {
+        if (p.threadId !== proc.threadId) return;
+        const id = p.turnId ?? p.turn?.id;
+        if (turnId && id && id !== turnId) return;
+        if (method === 'turn/started') turnId = p.turn.id;
+        if (method === 'item/agentMessage/delta' && p.delta) onPreview?.(p.delta);
+        if (method === 'thread/tokenUsage/updated' && p.tokenUsage?.last) {
+          firstUsage ??= p.tokenUsage;
+          usage = p.tokenUsage;
+        }
+        if (method === 'turn/plan/updated' && Array.isArray(p.plan)) {
+          onEvent?.({ type: 'todos', todos: p.plan.map(x => ({ text: x.step, status: x.status === 'inProgress' ? 'in_progress' : x.status })) });
+        }
+        if (method === 'item/started' && p.item) {
+          const event = tool(p.item);
+          if (event) onEvent?.({ type: 'tool', ...event });
+        }
+        if (method === 'item/completed' && p.item?.type === 'agentMessage' && p.item.text) {
+          text += (text ? '\n' : '') + p.item.text;
+          onEvent?.({ type: 'text', text: p.item.text });
+        }
+        if (method === 'turn/completed') resolve(p.turn);
+      };
+    });
+    const input = (opts.attachments ?? []).filter(a => a.image).map(a => ({ type: 'localImage', path: a.path }));
+    input.push({ type: 'text', text: opts.prompt, text_elements: [] });
+    if (!vendorSessionId) onEvent?.({ type: 'session', id: proc.threadId });
+    submitted = true;
+    const [, turn] = await Promise.all([proc.call('turn/start', { threadId: proc.threadId, input,
+      ...(settings.effort ? { effort: settings.effort } : {}) }).then(r => { turnId = r.turn.id; }), completed]);
+    const ok = turn.status === 'completed' && !signal?.aborted;
+    // Last is one model call. Include intermediate calls without billing earlier turns again.
+    const tokens = { ...firstUsage?.last };
+    for (const key of ['inputTokens', 'cachedInputTokens', 'outputTokens']) {
+      const diff = usage?.total?.[key] - firstUsage?.total?.[key];
+      if (Number.isFinite(diff) && diff > 0) tokens[key] = (tokens[key] ?? 0) + diff;
+    }
+    const max = config.keepWarm?.max ?? 2;
+    const minutes = config.keepWarm?.idleMinutes ?? 5;
+    const mark = stamp(proc.file);
+    if (ok && !proc.closed && Number.isInteger(max) && max > 0 && Number.isFinite(minutes) && minutes > 0 && mark) {
+      const old = idle.get(proc.threadId);
+      if (old) dispose(old);
+      proc.key = key;
+      proc.stamp = mark;
+      proc.timer = setTimeout(() => dispose(proc), minutes * 60000);
+      proc.timer.unref();
+      hold(proc, false);
+      idle.set(proc.threadId, proc);
+      while (idle.size > max) dispose(idle.values().next().value);
+      parked = true;
+    }
+    return { ok, text, vendorSessionId: proc.threadId, usage, tokens, errText: turn.error?.message || turn.status, aborted: signal?.aborted };
+  } catch (error) {
+    if (!submitted && !signal?.aborted) return null;
+    return { ok: false, text, vendorSessionId: proc?.threadId ?? vendorSessionId, errText: error.message, aborted: signal?.aborted };
+  } finally {
+    signal?.removeEventListener('abort', abort);
+    if (proc) {
+      proc.notify = proc.failed = null;
+      if (!parked) dispose(proc);
+    }
+  }
+}

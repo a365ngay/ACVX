@@ -216,7 +216,7 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
 
 ### Đính kèm, diff và hoàn tác từng lượt
 
-- **Đính kèm**: nút 📎, dán ảnh (Ctrl+V) hoặc kéo thả tệp vào ô nhập (tối đa 10 tệp, 20 MB/tệp). Tệp lưu ở
+- **Đính kèm**: nút 📎, dán ảnh (Ctrl+V) hoặc kéo thả tệp vào ô nhập (tối đa 10 tệp, 100 MB/tệp). Tệp lưu ở
   `~/.acm/shared/attachments/<chat>/`, không vào thư mục dự án. Claude đọc qua `--add-dir`, Codex nhận ảnh qua `--image`.
 - **Thay đổi của lượt**: trước và sau mỗi lượt acm chụp thư mục vào kho git riêng `~/.acm/shared/checkpoints/`
   (không đụng `.git` của dự án; bỏ `node_modules`, `dist`, `.venv`…; không chụp ở chế độ Plan, ổ gốc hay thư mục home).
@@ -315,9 +315,22 @@ xong thì thẻ chuyển thành "Tác vụ chạy ngầm đã xong", Claude tự
 tác vụ ngầm của lượt. Thẻ chỉ hiện lúc lượt đang chạy, không lưu vào lịch sử. Codex (`codex exec`) không có tác vụ
 chạy ngầm nên không có thẻ này.
 
+### Giữ phiên giữa các lượt chat
+
+ACM giữ tối đa 3 tiến trình chờ dùng chung cho Claude, GLM và DeepSeek, cùng 2 tiến trình Codex.
+Mỗi tiến trình thuộc một phiên riêng và tự đóng sau 5 phút chờ. Trong `acm.json`, chỉnh
+`providers.claude.keepWarm` hoặc `providers.codex.keepWarm` qua `max` và `idleMinutes`.
+Đặt `max` bằng 0 để tắt giữ phiên. Cấu hình đã lưu được ưu tiên.
+
+Chat Codex dùng `codex app-server` qua stdio. Đặt `providers.codex.appServer` thành `false`
+để dùng `codex exec`. Các lượt có trình duyệt, tham số CLI bổ sung và tác vụ nhóm vẫn dùng
+`exec`. Nếu không khởi tạo được phiên, ACM có thể chuyển sang `exec` trước khi gửi tin.
+Gemini dùng `--resume` và trả từng phần nội dung. Các agent dùng chung bộ nhớ đệm cấu hình MCP
+và số bản ghi đã đồng bộ. ACM kiểm tra thay đổi trước khi dùng lại.
+
 ### Điều phối khi hết quota
 
-Mỗi lượt chạy agent ở chế độ headless (`claude -p --output-format stream-json`, `codex exec --json`) nên acm
+Mỗi lượt chạy agent ở chế độ headless nên acm
 đọc được lỗi. Khi một tài khoản báo **hết quota** (hoặc **mất đăng nhập**):
 
 1. Tài khoản đó bị tạm gác tới giờ reset (đọc từ thông báo lỗi / API quota; không rõ thì 60 phút).

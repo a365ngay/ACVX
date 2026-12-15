@@ -56,7 +56,7 @@ Từ thư mục gốc chạy `npm test --prefix remote`. Để thử trên cùng
 
 ## Dùng trên điện thoại
 
-- **Tệp và ảnh** — Khi có quyền điều khiển, bấm + để chọn tối đa 10 tệp mỗi tin, mỗi tệp tối đa 20 MB, loại nào cũng được như trên PC. Tệp được tải lên ngay theo từng phần qua kênh mã hoá. Gửi được khi mọi tệp đã tải xong. Ảnh JPEG, PNG, WebP được thu nhỏ sang JPEG tối đa 1 MiB, cạnh dài tối đa 1920 px. Trong lịch sử, điện thoại thấy ảnh và tên các tệp khác, không mở được nội dung tệp. Khả năng đọc tệp phụ thuộc vào agent.
+- **Tệp và ảnh** — Khi có quyền điều khiển, bấm + để chọn tối đa 10 tệp mỗi tin, mỗi tệp tối đa 100 MB, loại nào cũng được như trên PC. Tệp được tải lên ngay theo từng phần qua kênh mã hoá. Gửi được khi mọi tệp đã tải xong. Ảnh JPEG, PNG, WebP được thu nhỏ sang JPEG tối đa 1 MiB, cạnh dài tối đa 1920 px. Trong lịch sử, điện thoại thấy ảnh và tên các tệp khác, không mở được nội dung tệp. Khả năng đọc tệp phụ thuộc vào agent.
 - **Chat mới** — Khi có quyền điều khiển, nút **Chat mới** tạo chat trong cùng dự án với chat đang xem. Chat mới được thêm vào danh sách của điện thoại với cùng quyền, tối đa 20 chat.
 - **Duyệt công cụ** — Cấp quyền riêng trên PC khi ghép nối. Điện thoại có thể từ chối hoặc cho phép một lần. Nếu yêu cầu quá dài để hiển thị đầy đủ, hãy duyệt trên PC.
 - **Các bước của agent** — Mỗi câu trả lời có dòng gộp các bước công cụ và phần suy nghĩ (bấm để mở) cùng danh sách việc cần làm. Điện thoại chỉ nhận tên công cụ và mô tả ngắn, không nhận nội dung tệp.

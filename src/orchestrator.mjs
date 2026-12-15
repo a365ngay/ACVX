@@ -1,5 +1,5 @@
-import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat } from './chats.mjs';
-import { attachmentNote } from './attachments.mjs';
+import { appendChatTranscript, chatPaths, loadChat, readChatTail, saveChat } from './chats.mjs';
+import { attachmentNote, attachmentsDir } from './attachments.mjs';
 import { listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { dropDuplicateChats, projectAccounts } from './projects.mjs';
@@ -199,12 +199,13 @@ export const browserNote = (b) => (b.real
   ? `[acm] Trình duyệt của chat này: ${b.name}, trình duyệt hằng ngày của người dùng (đã đăng nhập sẵn các trang). Khi cần dùng web, điều khiển nó bằng các công cụ MCP "${b.mcpName}"; ${b.workTab
     ? `tab làm việc của chat này${b.profileName ? ` (profile "${b.profileName}")` : ''} đang ở ${b.workTab.url}${b.workTab.title ? ` — "${b.workTab.title.slice(0, 80)}"` : ''}: list_pages rồi select_page đúng tab đó (so địa chỉ, đừng dựa vào số thứ tự vì nó đổi khi có tab mới) và làm trong tab đó; không dùng new_page (có thể mở ở profile khác)`
     : 'mở tab mới cho việc của bạn'}, không đóng hay sửa các tab người dùng đang mở, không đổi cài đặt trình duyệt; không mở trình duyệt khác.`
-  : `[acm] Trình duyệt của chat này: ${b.name} (đã mở sẵn, cổng ${b.port}). Khi cần dùng web, điều khiển nó bằng các công cụ MCP "${b.mcpName}"; không mở trình duyệt khác.`);
+  : `[acm] Trình duyệt của chat này: ${b.name} (đã mở sẵn, cổng ${b.port}). Khi cần dùng web, điều khiển nó bằng các công cụ MCP "${b.mcpName}"; không mở trình duyệt khác.`)
+  + ' Khi chờ trang, kiểm tra ngay điều kiện cần. Nếu chưa đạt, chờ có giới hạn và tiếp tục ngay khi đạt, tránh sleep hoặc setTimeout cố định.';
 
 // the chat has a browser but this turn could not connect to it: say so, so the agent tells the user why
 export const browserIssueNote = (x) => `[acm] Chat này được gắn trình duyệt ${x.name} nhưng ACVX không nối được ở lượt này (${String(x.reason ?? '').slice(0, 300)}), nên lượt này không có công cụ trình duyệt. Nếu việc cần trình duyệt, nói rõ cho người dùng lý do trên và cách khắc phục rồi dừng; đừng tự mở trình duyệt khác.`;
 
-export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [] } = {}) {
+export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [], tailOnly = false } = {}) {
   const vendor = chat.vendors[providerId];
   const max = cfg.handoff?.maxChars ?? 16000;
   const file = chatPaths(cfg, chat.id).transcript;
@@ -214,7 +215,7 @@ export function buildPrompt(cfg, chat, transcript, providerId, userText, { inter
     ? `(Lượt trước bị ngắt giữa chừng vì tài khoản hết quota/đăng nhập. Kiểm tra lại những gì đã làm dở rồi hoàn thành yêu cầu.)\n${userText}`
     : userText) + (attachments.length ? `\n\n${attachmentNote(attachments)}` : '') + ask;
   if (vendor) {
-    const missed = transcript.slice(vendor.synced ?? transcript.length);
+    const missed = tailOnly ? transcript : transcript.slice(vendor.synced ?? transcript.length);
     if (missed.length === 0) return body;
     const { text, omitted } = renderEntries(missed, max);
     const onlyBrowser = missed.every((e) => e.role === 'browser');
@@ -318,6 +319,17 @@ export function titleFrom(text) {
 }
 
 /**
+ * Which native session the running turn writes (on the chat's pendingTurn, set by the app), so a
+ * turn cut off by acm stopping can be read back from it on the next start. Returns true if changed.
+ */
+function noteTurnSession(chat, profile, id) {
+  const p = chat.pendingTurn;
+  if (!p || (p.session?.id === id && p.session.provider === profile.provider)) return false;
+  p.session = { provider: profile.provider, profile: profile.name, id };
+  return true;
+}
+
+/**
  * Save the chat at the end of (part of) a turn without undoing what you changed meanwhile in the
  * app: "always allow" rules, permission mode, browser, model, account pin, title, team.
  */
@@ -351,7 +363,7 @@ export async function sendMessage(cfg, chat, userText, opts = {}) {
   }
 }
 
-async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null } = {}) {
+async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null, shownText = null } = {}) {
   const state = loadState(env);
   const tried = new Set();
   let interrupted = false;
@@ -359,12 +371,12 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
   let profile = pickProfile(cfg, state, chat, { exclude: tried });
   const startedAt = Date.now();
   while (profile) {
-    const transcript = readChatTranscript(cfg, chat.id);
     const vendor = chat.vendors[profile.provider];
+    const { entries: transcript, total } = readChatTail(cfg, chat.id, vendor ? vendor.synced ?? Infinity : 0);
     const settings = resolveRunSettings(cfg, profile, chat.overrides);
-    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments });
+    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true });
     try {
-      prepareProfile(cfg, profile);
+      prepareProfile(cfg, profile, { forTurn: true });
     } catch (error) {
       ui.warn?.(`Không đồng bộ được cấu hình cho ${profile.name}: ${error.message}`);
     }
@@ -377,11 +389,13 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
         // The native session this turn writes belongs to this chat from its first line, and stays
         // so even if the turn fails or is stopped: lists and import never show it as another chat.
         const id = String(ev.id ?? '');
-        if (id && !chat.ownSessions?.includes(id)) { chat.ownSessions = [...(chat.ownSessions ?? []), id].slice(-100); saveTurnChat(cfg, chat); }
+        const own = id && !chat.ownSessions?.includes(id);
+        if (own) chat.ownSessions = [...(chat.ownSessions ?? []), id].slice(-100);
+        if ((id && noteTurnSession(chat, profile, id)) || own) saveTurnChat(cfg, chat);
         return;
       }
       if (ev?.type === 'inject') {
-        segs.push({ flow: recordFlow(), text: '', at: Date.now(), user: String(ev.text ?? ''), ts: new Date().toISOString() });
+        segs.push({ flow: recordFlow(), text: '', at: Date.now(), user: String(ev.text ?? ''), ts: new Date().toISOString(), ...(Array.isArray(ev.attachments) && ev.attachments.length ? { attachments: ev.attachments } : {}) });
       } else {
         const seg = segs.at(-1);
         seg.flow.add(ev);
@@ -390,24 +404,33 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       ui.event?.(ev);
     };
     if (approval) approval.record = (ev) => segs.at(-1).flow.add(ev); // your Allow / Deny answers are saved with the turn
-    const res = await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, signal, approval, browser, attachments, inject });
+    // a resumed native session: remember it now, so a turn cut off by acm stopping can be read back
+    if (vendor?.id && noteTurnSession(chat, profile, vendor.id)) saveTurnChat(cfg, chat);
+    const res = await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, onPreview: ui.preview, signal, approval, browser, attachments, attachDir: attachmentsDir(cfg, chat.id), inject });
 
     if (res.rateLimit?.utilization != null) {
       const ps = profileState(state, profile.name);
       ps.lastRateLimit = { ...res.rateLimit, at: Date.now() };
     }
 
-    if (res.ok) {
+    // The turn as history entries: your message, then for each part the agent's reply (and the
+    // message you added mid-turn that started the next part).
+    const turnEntries = (finalText) => {
       const now = new Date().toISOString();
       const who = { profile: profile.name, provider: profile.provider, ...(profile.backend ? { kind: profile.backend } : {}) };
       const entries = [
-        { ts: now, role: 'user', text: userText, ...who, ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path }) => ({ id, name, mime, size, image, path })) } : {}) },
+        { ts: now, role: 'user', text: shownText ?? userText, ...who, ...(shownText ? { resumed: true } : {}), ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path }) => ({ id, name, mime, size, image, path })) } : {}) },
       ];
       segs.forEach((seg, i) => {
-        if (i > 0) entries.push({ ts: seg.ts, role: 'user', text: seg.user, ...who, injected: true });
+        if (i > 0) entries.push({ ts: seg.ts, role: 'user', text: seg.user, ...who, injected: true, ...(seg.attachments ? { attachments: seg.attachments } : {}) });
         const end = segs[i + 1]?.at ?? Date.now();
-        entries.push({ ts: now, role: 'assistant', text: segs.length > 1 ? seg.text : res.text, ...who, ...seg.flow.entry(end - (i ? seg.at : startedAt)) });
+        entries.push({ ts: now, role: 'assistant', text: segs.length > 1 || finalText == null ? seg.text : finalText, ...who, ...seg.flow.entry(end - (i ? seg.at : startedAt)) });
       });
+      return entries;
+    };
+
+    if (res.ok) {
+      const entries = turnEntries(res.text);
       if (Number.isFinite(res.cost)) {
         entries.at(-1).cost = res.cost; // for the usage stats
         // the turn's own cost (not the session's running total, see cost-fix.mjs)
@@ -415,7 +438,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       }
       if (res.tokens) entries.at(-1).tokens = res.tokens;
       appendChatTranscript(cfg, chat.id, entries);
-      chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: transcript.length + entries.length };
+      chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: total + entries.length };
       if (res.context) chat.context = { ...res.context, provider: profile.provider, profile: profile.name, at: Date.now() };
       chat.current = profile.name;
       chat.title ??= titleFrom(userText);
@@ -429,8 +452,17 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
 
     const { kind, message, resetAt } = res.error;
     // messages you added mid-turn go with the request when it is sent again (next account)
-    if (segs.length > 1) userText = [userText, ...segs.slice(1).map((x) => x.user)].join('\n\n');
+    if (segs.length > 1) userText = [userText, ...segs.slice(1).map((x) => (x.attachments ? `${x.user}\n\n${attachmentNote(x.attachments)}` : x.user))].join('\n\n');
     if (kind === 'aborted') {
+      // Stopped by you: keep your message and what the agent did so far, so the chat does not lose them.
+      const entries = turnEntries(res.text || null);
+      entries.at(-1).cut = 'stopped';
+      appendChatTranscript(cfg, chat.id, entries);
+      const sid = res.vendorSessionId ?? vendor?.id;
+      // the native session holds this part too: the same agent resumes it, already caught up
+      if (sid) chat.vendors[profile.provider] = { id: sid, synced: total + entries.length };
+      chat.title ??= titleFrom(userText);
+      saveTurnChat(cfg, chat);
       saveState(state, env);
       return { ok: false, aborted: true, profile: profile.name };
     }

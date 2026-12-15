@@ -105,6 +105,26 @@ test('send streams events and fails over to the next account on quota', async ()
   assert.equal(ov.profiles.find((p) => p.name === 'claude-main').unavailable, null);
 });
 
+test('reconnect receives one preview and only final text is saved', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  let ready, release;
+  const started = new Promise(resolve => { ready = resolve; });
+  script.push({ text: 'final', gate: new Promise(resolve => { release = resolve; }),
+    onRun: opts => { opts.onPreview?.('dra'); opts.onPreview?.('ft'); ready(); } });
+  const send = call('POST', `/api/chats/${chat.id}/send`, { body: { text: '/solo hello' } });
+  await started;
+  const follow = call('GET', `/api/chats/${chat.id}/stream`);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  release();
+  await send;
+  const events = (await follow).text.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(e => e.type === 'preview').map(e => e.text), ['draft']);
+  assert.ok(events.some(e => e.type === 'preview-end'));
+  const saved = (await call('GET', `/api/chats/${chat.id}`)).json().transcript;
+  assert.equal(saved.at(-1).text, 'final');
+  assert.ok(!JSON.stringify(saved).includes('draft'));
+});
+
 test('a turn outlives the page that started it; another page attaches and follows it', async () => {
   const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
   let release;

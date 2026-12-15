@@ -11,7 +11,7 @@
  * cfg.mcp.lazy = false turns it off; cfg.mcp.eager lists server names that always start.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,6 +19,8 @@ import { acmHome, claudeGlobalConfigFile } from './paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const LAZY_MCP = join(HERE, 'lazy-mcp.mjs');
+export const NATIVE_LAZY = join(HERE, '..', 'native', 'lazy-mcp', 'target', 'release',
+  process.platform === 'win32' ? 'acm-lazy.exe' : 'acm-lazy');
 
 const folderKey = (cwd) => resolve(cwd).replace(/\\/g, '/');
 
@@ -45,6 +47,7 @@ const isAcmOwn = (s) => [s.command, ...(s.args ?? [])].some((a) => typeof a === 
 export function lazyServers(cfg, profile, cwd, env = process.env) {
   if (cfg?.mcp?.lazy === false) return {};
   const eager = new Set(cfg?.mcp?.eager ?? []);
+  const native = cfg?.mcp?.nativeLazy !== false && existsSync(NATIVE_LAZY);
   const out = {};
   for (const [name, s] of Object.entries(configuredServers(profile, cwd, env))) {
     if (eager.has(name) || isAcmOwn(s)) continue;
@@ -52,7 +55,11 @@ export function lazyServers(cfg, profile, cwd, env = process.env) {
     // the cache follows the server's command line (not its env, which may hold secrets)
     const id = createHash('sha256').update(JSON.stringify([profile.name, name, s.command, args])).digest('hex').slice(0, 16);
     const cache = join(acmHome(env), 'mcp-cache', `${name.replace(/[^\w.-]/g, '_')}-${id}.json`);
-    out[name] = { type: 'stdio', command: process.execPath, args: [LAZY_MCP, cache, s.command, ...args], ...(s.env ? { env: s.env } : {}) };
+    const launch = [LAZY_MCP, cache, s.command, ...args];
+    out[name] = {
+      type: 'stdio', command: native ? NATIVE_LAZY : process.execPath,
+      args: native ? [process.execPath, ...launch] : launch, ...(s.env ? { env: s.env } : {}),
+    };
   }
   return out;
 }

@@ -70,6 +70,7 @@ for (const provider of ['codex', 'gemini']) {
     const inject = {};
     const events = [];
     const result = await runTurn({ cfg, profile, settings: { extraArgs: [] }, prompt: 'start', cwd: root, inject,
+      onPreview: text => events.push({ type: 'preview', text }),
       browser: provider === 'gemini' ? { mcpName: 'acm_browser', mcp: { command: 'demo-browser' } } : null,
       onEvent(e) {
         events.push(e);
@@ -82,6 +83,8 @@ for (const provider of ['codex', 'gemini']) {
     assert.equal(result.vendorSessionId, events.find(e => e.type === 'session').id);
     assert.deepEqual(events.filter(e => e.type === 'inject').map(e => e.id), ['1', '2']);
     assert.equal(result.text, 'alpha\n\nbeta');
+    assert.equal(events.filter(e => e.type === 'preview').map(e => e.text).join(''), result.text);
+    assert.equal(events.filter(e => e.type === 'text').length, 1);
     assert.equal(inject.fn, null);
   });
 }
@@ -173,7 +176,9 @@ if (prompt.startsWith('start')) {
   setTimeout(() => process.exit(3), 15000);
 } else {
   if (!args.includes(gem ? '--resume' : 'resume') || !args.includes(id)) process.exit(2);
-  emit(gem ? {type:'message',role:'assistant',content:prompt} : {type:'item.completed',item:{type:'agent_message',text:prompt}});
+  emit(gem ? {type:'message',role:'assistant',content:prompt.slice(0,2)} : {type:'item.started',item:{type:'agent_message',text:prompt.slice(0,2)}});
+  emit(gem ? {type:'message',role:'assistant',content:prompt.slice(2)} : {type:'item.updated',item:{type:'agent_message',text:prompt}});
+  if (!gem) emit({type:'item.completed',item:{type:'agent_message',text:prompt}});
   emit(gem ? {type:'result',status:'success'} : {type:'turn.completed'});
 }
 `, { mode: 0o755 });
