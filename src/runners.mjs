@@ -155,6 +155,15 @@ const interruptLine = () => `${JSON.stringify({ type: 'control_request', request
 const INJECT_GRACE_MS = 30_000;
 // background work just ended with claude idle: how long to wait for claude to start on its report
 const BG_DONE_GRACE_MS = 15_000;
+/*
+ * A resumed session can hold a note claude queued about background work of a turn you stopped
+ * ("<task-notification> ... stopped"). Claude reads it together with your next message and may take
+ * the whole turn for that note: it answers "No response requested." (or nothing) and your message
+ * goes unanswered. Such a turn is not the answer: acm waits for your message to be taken in, and if
+ * it was and still got no answer, sends it once more with this note.
+ */
+const NO_ANSWER = /^\s*(no response requested\.?)?\s*$/i;
+const RESEND_NOTE = '(The task notification before this was only about background work of an earlier, stopped turn; nothing to do about it. The user\'s message follows: answer it.)\n\n';
 
 /*
  * Warm Claude processes. Starting `claude -p` costs about 2 s before it can answer (its MCP servers
@@ -312,6 +321,8 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   let graceTimer = null;
   let idle = false; // claude gave a result and has not started again
   let background = 0; // background tasks claude has running
+  let acted = false; // claude used a tool for your message
+  let resent = false; // your message was sent again after a turn that did not answer it
   const settle = () => {
     // claude is idle: end the turn unless something can still wake it
     clearTimeout(graceTimer);
@@ -346,7 +357,12 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       }
       if (ev.type === 'user' && ev.isReplay) {
         // claude took one of your messages in
-        if (replays++ === 0) return;
+        if (replays++ === 0) {
+          // anything before it was claude busy with something else (a note left from an earlier turn)
+          text = '';
+          acted = false;
+          return;
+        }
         const it = waiting.shift();
         if (it) {
           clearTimeout(graceTimer);
@@ -362,6 +378,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
             if (c.type === 'tool_use') onEvent?.({ type: 'tool', name: c.name, detail: summarizeToolInput(c.name, c.input), sub: true });
             continue;
           }
+          if (c.type === 'tool_use') acted = true;
           if (c.type === 'tool_use' && c.name === 'TodoWrite' && Array.isArray(c.input?.todos)) {
             // the agent's own task list: acm shows it as a checklist
             onEvent?.({ type: 'todos', todos: c.input.todos.map((t) => ({ text: String(t.content ?? '').slice(0, 300), status: t.status })) });
@@ -379,6 +396,19 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
         }
       } else if (ev.type === 'result') {
         result = ev;
+        if (!ev.is_error && !resent && replays <= 1 && !waiting.length && !acted && !signal?.aborted && NO_ANSWER.test(text)) {
+          // a turn that did not answer your message (see NO_ANSWER): it is not the end
+          idle = true;
+          clearTimeout(graceTimer);
+          if (replays === 1 && open && child?.stdin.writable) {
+            resent = true;
+            text = '';
+            child.stdin.write(userLine(RESEND_NOTE + prompt));
+          }
+          // not taken in yet: it comes next; either way end the turn if claude stays quiet
+          graceTimer = setTimeout(close, INJECT_GRACE_MS);
+          return;
+        }
         // done, unless a message you added is still to be taken in or background work will wake claude
         idle = true;
         settle();
