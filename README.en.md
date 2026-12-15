@@ -10,7 +10,12 @@
 
 Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**What’s new in 1.4.6**
+**What’s new in 1.4.7**
+
+- More reliable desktop updates: ACVX installs only when no chat turn, login or schedule is running, even when the window joined an ACVX that was already open. No more *Error opening file for writing … node.exe* from the installer; when busy, the progress card says so and nothing is installed.
+- Clicking **Check for updates…** again during an update brings up the window and shows the running step; the update prompt no longer hides behind the window.
+
+From 1.4.6:
 
 - **New chat** now opens a project picker: click a recent project, or **Browse…** to any folder (or type a path). The folder is added to **Projects** and the chat starts there; a wrong path is reported right in the dialog.
 

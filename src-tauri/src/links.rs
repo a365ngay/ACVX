@@ -39,10 +39,19 @@ mod tests {
 
     #[test]
     fn only_web_and_mail_links_leave_the_app() {
-        for ok in ["https://github.com/a365ngay/ACVX", "http://127.0.0.1:4317/x", "mailto:a@b.c"] {
+        for ok in [
+            "https://github.com/a365ngay/ACVX",
+            "http://127.0.0.1:4317/x",
+            "mailto:a@b.c",
+        ] {
             assert!(allowed(&ok.parse().unwrap()), "{ok}");
         }
-        for bad in ["file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "ms-settings:display", "vscode://x"] {
+        for bad in [
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "ms-settings:display",
+            "vscode://x",
+        ] {
             assert!(!allowed(&bad.parse().unwrap()), "{bad}");
         }
     }

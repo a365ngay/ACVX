@@ -1879,6 +1879,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           return sendJson(res, 200, await requestApproval(turn, body));
         }
         if (!tokenOk(req.headers['x-acm-token'])) throw new HttpError(401, 'Sai token');
+        // the update installer replaces runtime/node.exe: this ACVX must exit first, but only when idle
+        if (url.pathname === '/api/app/prepare-update' && req.method === 'POST') return sendJson(res, 200, { ok: prepareUpdate() });
         await api(req, res, url);
       } else if (url.pathname.startsWith('/fa/') && (req.method === 'GET' || req.method === 'HEAD')) {
         // an attachment of a chat (shown in your message); same per-chat key as /f/
@@ -1933,6 +1935,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   server.on('close', remote.close);
   const status = () => ({ lastSeen, turns: running.size, logins: logins.size, busy: remote.active() || running.size > 0 || logins.size > 0 || (scheduleCount ?? 0) > 0 });
   /** Stop every running turn (quitting from the tray): resolves once they ended, or after waitMs. */
+  // the desktop updater asks a running ACVX to quit when idle (runApp sets it to quitIfIdle)
+  let prepareUpdate = () => false;
+  const onPrepareUpdate = (fn) => { prepareUpdate = fn; };
   async function stopAll(waitMs = 10_000) {
     closeWarmCodex();
     closeWarmClaude();
@@ -1991,7 +1996,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!['127.0.0.1', 'localhost'].includes(host) || !m || req.headers.origin) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     relay.handle(req, socket, m[1]).catch(() => socket.destroy());
   });
-  return { server, token, status, stopAll, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules };
+  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules };
 }
 
 /**
@@ -2079,7 +2084,7 @@ async function keepCutTurn(c, chat, p) {
 }
 
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
-  const { server, token, status, stopAll, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules } = createAcmServer({ env });
+  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules } = createAcmServer({ env });
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
   // such a turn becomes chat.interrupted; recent ones are resumed once the server listens.
@@ -2118,5 +2123,5 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   if (toResume.length) setTimeout(() => { for (const id of toResume) resumeInterrupted(id, `127.0.0.1:${actual}`, actual); }, 2000).unref();
   // keep an installed extension pointing at this acm (same folder: the browser reloads it)
   try { const c = loadConfig(env); if (c?.extension?.key && existsSync(extensionDir(env))) writeExtension(c, actual, env); } catch { /* shown in Settings */ }
-  return { server, token, status, stopAll, url: `http://127.0.0.1:${actual}/` };
+  return { server, token, status, stopAll, onPrepareUpdate, url: `http://127.0.0.1:${actual}/` };
 }
