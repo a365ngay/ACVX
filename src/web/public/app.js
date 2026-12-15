@@ -25,6 +25,7 @@ let viewer = null; // file viewer panel, set up at start
 
 const S = {
   ov: null, // overview: profiles, providers, pool, mcp, chrome, index
+  cpOpen: new Set(), // change cards you opened ("chat:checkpoint"): kept open across redraws
   chats: [],
   chat: null,
   transcript: [],
@@ -1800,7 +1801,7 @@ function showChanges() {
       if (filter.value && filter.value !== cp.id) continue;
       const entry = S.transcript[cp.idx];
       const card = checkpointCard(cp, chat.id);
-      if (filter.value) card.open = true;
+      if (filter.value) { card.dataset.temp = '1'; card.open = true; } // opened for you here: not remembered
       content.append(h('section', {}, h('h3', {}, [fmtTime(cp.at), entry?.profile].filter(Boolean).join(' · ')), card));
     }
   }
@@ -1900,7 +1901,10 @@ function checkpointCard(cp, chatId = S.chat?.id) {
       expanded.open = true;
       card.replaceWith(expanded);
     }) }, tf`… và ${cp.files - files.length} tệp khác`)));
-  const card = h('details', { open: cp.live || cp.id === S.chat?.checkpoints?.at(-1)?.id, class: `cp-card${cp.undone ? ' undone' : ''}` },
+  // Closed by default; one you opened stays open when the chat is redrawn.
+  const openKey = `${chatId}:${cp.live ? 'live' : cp.id}`;
+  const card = h('details', { open: S.cpOpen.has(openKey), class: `cp-card${cp.undone ? ' undone' : ''}`,
+    ontoggle: (e) => { if (e.target.dataset.temp) return; if (e.target.open) S.cpOpen.add(openKey); else S.cpOpen.delete(openKey); } },
     h('summary', {}, icon('chevronRight', { size: 12 }), icon('file', { size: 14 }), head, stat, state, h('span', { class: 'cp-spacer' }), undoBtn),
     cp.concurrent ? h('p', { class: 'hint' }, tr('Nhiều chat cùng sửa thư mục. Đã khóa hoàn tác.')) : null, list);
   card.mark = (undone) => { card.classList.add('undone'); undoBtn.disabled = true; state.textContent = undone; };
