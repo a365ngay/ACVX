@@ -33,6 +33,22 @@ const textOf = (m) => m.message.content.map((c) => c.text).join('');
 async function turn() {
   busy = true;
   const first = inbox.shift();
+  if (textOf(first).includes('[early]') && !globalThis.early) {
+    // a note left from a stopped turn is handled first, with no answer, before your message is taken in
+    globalThis.early = true;
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: 'sess-fake' });
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (textOf(first).includes('[stale]') && !globalThis.stale) {
+    // that note read together with your message: the whole turn taken for the note
+    globalThis.stale = true;
+    out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(first) }] } });
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'No response requested.' }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'No response requested.', session_id: 'sess-fake' });
+    busy = false;
+    if (inbox.length) setTimeout(turn, 20);
+    return;
+  }
   out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(first) }] } });
   out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'sleep' } }] } });
   const interrupted = await new Promise((r) => { const t = setTimeout(() => r(false), textOf(first).includes('[slow]') ? 5000 : 300); cut = () => { clearTimeout(t); r(true); }; });
@@ -132,6 +148,18 @@ test('claude: a message with files goes in mid-turn too; the chat shows your tex
   assert.equal(res.ok, true, res.error?.message);
   assert.match(res.text, /C:\/x\/a\.png/, 'the agent got the file path');
   assert.deepEqual(events.find((e) => e.type === 'inject'), { type: 'inject', id: 'q1', text: 'xem ảnh', attachments: files });
+});
+
+test('claude: a turn that only answered a note left from a stopped turn sends your message again', async () => {
+  const res = await runClaudeTurn({ ...baseOpts(), prompt: 'câu hỏi [stale]', inject: { fn: null }, onEvent: () => {} });
+  assert.equal(res.ok, true, res.error?.message);
+  assert.match(res.text, /^saw: \(The task notification[^]*câu hỏi \[stale\]$/, 'it answered your message, not "No response requested."');
+});
+
+test('claude: an empty result before your message is taken in does not end the turn', async () => {
+  const res = await runClaudeTurn({ ...baseOpts(), prompt: 'câu hỏi [early]', inject: { fn: null }, onEvent: () => {} });
+  assert.equal(res.ok, true, res.error?.message);
+  assert.equal(res.text, 'saw: câu hỏi [early]');
 });
 
 test('claude: messages sent together interrupt once and are read together', async () => {

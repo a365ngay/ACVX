@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ['Có gì mới?', 'ACVX tự kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn quyết định lúc cài đặt.', 'Mở menu ở khay hệ thống để kiểm tra cập nhật hoặc xem lại phần giới thiệu này.', 'Đã hiểu'],
-    en: ["What’s new?", 'ACVX checks for updates at startup and every 6 hours. You choose when to install.', 'Use the tray menu to check for updates or read these notes again.', 'Got it'],
-    zh: ['新功能', 'ACVX 在启动时及每 6 小时检查更新。由你决定何时安装。', '通过系统托盘菜单检查更新或再次查看此说明。', '知道了'],
-    ja: ['新機能', '起動時と6時間ごとに更新を確認します。インストールのタイミングは自分で選べます。', 'トレイメニューから更新の確認やこの説明の再表示ができます。', '閉じる'],
-    ko: ['새로운 기능', '시작할 때와 6시간마다 업데이트를 확인합니다. 설치 시점은 직접 선택하세요.', '트레이 메뉴에서 업데이트를 확인하거나 이 안내를 다시 볼 수 있습니다.', '확인'],
-    fr: ['Nouveautés', 'ACVX recherche les mises à jour au démarrage puis toutes les 6 heures. Vous décidez quand les installer.', 'Le menu de la zone de notification permet de vérifier les mises à jour ou de relire ces notes.', 'Compris'],
-    de: ['Was ist neu?', 'ACVX sucht beim Start und alle 6 Stunden nach Updates. Sie entscheiden, wann Sie sie installieren.', 'Im Infobereich können Sie nach Updates suchen oder diese Hinweise erneut lesen.', 'Verstanden'],
-    es: ['Novedades', 'ACVX busca actualizaciones al iniciarse y cada 6 horas. Tú decides cuándo instalarlas.', 'Usa el menú de la bandeja para buscar actualizaciones o volver a leer estas notas.', 'Entendido'],
-    pt: ['Novidades', 'O ACVX procura atualizações ao iniciar e a cada 6 horas. Você decide quando instalar.', 'Use o menu da bandeja para verificar atualizações ou rever estas notas.', 'Entendi'],
-    th: ['มีอะไรใหม่', 'ACVX ตรวจหาการอัปเดตเมื่อเปิดแอปและทุก 6 ชั่วโมง คุณเลือกเวลาติดตั้งได้เอง', 'ใช้เมนูในถาดระบบเพื่อตรวจหาการอัปเดตหรืออ่านคำแนะนำนี้อีกครั้ง', 'เข้าใจแล้ว'],
+    vi: ["Có gì mới?", "Bấm Dừng rồi gửi tin ngay giờ vẫn được trả lời, không còn bị “No response requested.” hay câu trả lời rỗng.", "Kéo thả tệp vào ô chat đã hoạt động lại trên bản desktop.", "Đã hiểu"],
+    en: ["What’s new?", "Stopping a turn and sending right away now gets a real answer, no more “No response requested.” or empty replies.", "Dragging files onto the chat works again in the desktop app.", "Got it"],
+    zh: ["新功能", "停止当前回合后立即发送消息，现在也会得到正常回复，不再出现 “No response requested.” 或空回复。", "桌面版再次支持将文件拖放到聊天中。", "知道了"],
+    ja: ["新機能", "ターンを停止してすぐ送信しても、正しく返信されるようになりました（“No response requested.” や空の返信は出ません）。", "デスクトップ版でファイルをチャットにドラッグ＆ドロップできるようになりました。", "閉じる"],
+    ko: ["새로운 기능", "응답을 중지한 뒤 바로 보내도 이제 제대로 답변합니다. “No response requested.”나 빈 답변이 더 이상 나오지 않습니다.", "데스크톱 앱에서 파일을 채팅으로 끌어다 놓을 수 있습니다.", "확인"],
+    fr: ["Nouveautés", "Arrêter un tour puis envoyer aussitôt donne désormais une vraie réponse, sans « No response requested. » ni réponse vide.", "Le glisser-déposer de fichiers dans le chat fonctionne à nouveau dans l’application de bureau.", "Compris"],
+    de: ["Was ist neu?", "Wer einen Durchlauf stoppt und sofort weiterschreibt, bekommt jetzt eine echte Antwort statt „No response requested.“ oder einer leeren Antwort.", "Dateien lassen sich in der Desktop-App wieder in den Chat ziehen.", "Verstanden"],
+    es: ["Novedades", "Detener un turno y enviar enseguida ya obtiene una respuesta real, sin “No response requested.” ni respuestas vacías.", "Arrastrar archivos al chat vuelve a funcionar en la app de escritorio.", "Entendido"],
+    pt: ["Novidades", "Parar uma resposta e enviar logo em seguida agora recebe uma resposta de verdade, sem “No response requested.” nem respostas vazias.", "Arrastar arquivos para o chat voltou a funcionar no app para desktop.", "Entendi"],
+    th: ["มีอะไรใหม่", "กดหยุดแล้วส่งข้อความต่อทันทีจะได้คำตอบจริงแล้ว ไม่มี “No response requested.” หรือคำตอบว่างอีก", "ลากไฟล์ใส่แชตได้อีกครั้งในแอปเดสก์ท็อป", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;
