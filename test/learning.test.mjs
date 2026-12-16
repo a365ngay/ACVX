@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { makeSandbox, silent } from './helpers.mjs';
 import { initAcm } from '../src/profiles.mjs';
@@ -14,7 +14,7 @@ import { learningTurn, root, learningRequest, startLearning } from '../src/learn
 import { operate } from '../src/learning/store.mjs';
 import { detect, relevant, week } from '../src/learning/policy.mjs';
 import { conversation,validateLesson } from '../src/learning/ai.mjs';
-import { analyzeAgent,candidateText,extractDecision,signals } from '../src/learning/agent.mjs';
+import { analyzeAgent,analyzeAny,candidateText,extractDecision,signals } from '../src/learning/agent.mjs';
 
 const { root:dir } = makeSandbox();
 const main = initAcm({log:silent});
@@ -547,4 +547,51 @@ test('progress refresh preserves unsaved form and shows quota, running, completi
   assert.equal(panel.children[0],form);
   assert.match(JSON.stringify(panel),/5 \/ 5 lượt đã xét/);
   assert.match(JSON.stringify(panel),/Hết hạn mức tài khoản/);
+});
+
+test('history may use another available agent only when any-agent fallback is enabled',()=>{
+  const {cfg,f,query,add}=historyFixture();
+  add('Báo cáo phải tách tiền thuế riêng');
+  add('Tôi muốn báo cáo hiển thị phần doanh thu thuần');
+  cfg.agents={[profiles[1]]:{}};
+  const selection=Object.fromEntries(f('previewHistory',query).chats.map(c=>[c.key,c.signature]));
+  f('importHistory',{...query,selection});
+  assert.equal(f('tick').job,undefined);
+  assert.throws(()=>f('settings',{...f().settings,anyAgent:'yes'}));
+  const reset=historyFixture();
+  reset.add('Báo cáo phải tách tiền thuế riêng');
+  reset.add('Tôi muốn báo cáo hiển thị phần doanh thu thuần');
+  reset.cfg.agents={[profiles[1]]:{},[profiles[0]]:{}};
+  const s=reset.f().settings;
+  assert.equal(reset.f('settings',{mode:s.mode,profiles:s.profiles,epoch:s.epoch,ai:true,agentConsent:true,anyAgent:true,
+    trial:s.trial,reports:s.reports,muted:s.muted}).settings.anyAgent,true);
+  const fresh={...reset.query,epoch:reset.f().settings.epoch};
+  const pick=Object.fromEntries(reset.f("previewHistory",fresh).chats.map(c=>[c.key,c.signature]));
+  reset.f("importHistory",{...fresh,selection:pick});
+  const {job}=reset.f('tick');
+  assert.equal(job.profile,profiles[0]);
+  assert.deepEqual(job.runners,[profiles[0],profiles[1]]);
+});
+
+test('agent fallback skips blocked accounts and moves past quota errors to the next account',async()=>{
+  const signal=new AbortController().signal;
+  const calls=[];
+  const spawn=(bin,args,opts)=>{
+    const home=opts.env.CODEX_HOME??opts.env.CLAUDE_CONFIG_DIR;
+    calls.push(home);
+    if (home.endsWith('empty')) opts.onLine({type:'turn.failed',error:{message:'usage limit reached'}});
+    else {
+      opts.onLine({type:'item.completed',item:{type:'agent_message',text:'{}'}});
+      opts.onLine({type:'turn.completed',usage:{input_tokens:10,output_tokens:2}});
+    }
+    return {child:{},done:Promise.resolve({code:home.endsWith('empty')?1:0})};
+  };
+  const agents={src:{provider:'codex',home:join(dir,'src-blocked'),blocked:true},
+    a:{provider:'codex',home:join(dir,'a-empty')},b:{provider:'codex',home:join(dir,'b-ok')}};
+  const parts=[{role:'user',text:feedback}];
+  const done=await analyzeAny(parts,agents,['src','a','b'],signal,spawn);
+  assert.equal(done.runner,'b');
+  assert.deepEqual(calls.map(c=>basename(c)),["a-empty","b-ok"]);
+  await assert.rejects(analyzeAny(parts,agents,['src'],signal,spawn),{reason:'quota'});
+  await assert.rejects(analyzeAny(parts,agents,['src','a'],signal,spawn),{reason:'quota'});
 });

@@ -130,10 +130,11 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
     }
     if (op === 'settings') {
       if (body.epoch !== settings.epoch) fail(409);
-      if (Object.keys(body).some(k=>!['mode','profiles','reports','epoch','trial','muted','ai','agentConsent'].includes(k))) fail();
+      if (Object.keys(body).some(k=>!['mode','profiles','reports','epoch','trial','muted','ai','agentConsent','anyAgent'].includes(k))) fail();
       if (body.ai===true && body.agentConsent!==true) fail();
       if (body.agentConsent!==undefined && body.agentConsent!==body.ai) fail();
       if (body.ai!==undefined && typeof body.ai!=='boolean') fail();
+      if (body.anyAgent!==undefined && typeof body.anyAgent!=='boolean') fail();
       if (!['off','shadow','balanced'].includes(body.mode) || !Array.isArray(body.profiles) ||
           body.profiles.some(p=>!cfg.profiles.includes(p)) || typeof body.reports !== 'boolean' ||
           typeof body.trial !== 'boolean' || !Array.isArray(body.muted) ||
@@ -327,6 +328,9 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
     run('DELETE FROM events WHERE at<? AND id NOT IN (SELECT event FROM evidence)',now-90*day);
     run('DELETE FROM receipts WHERE at<?',now-90*day);
     let job;
+    // The source account goes first; with anyAgent any other signed-in agent may analyze it.
+    const runners=profile=>!cfg.agents?[]:settings.anyAgent?[profile,...Object.keys(cfg.agents).filter(n=>n!==profile)]
+      .filter(n=>Object.hasOwn(cfg.agents,n)):Object.hasOwn(cfg.agents,profile)?[profile]:[];
     const enabled = settings.ai && settings.agentConsent && settings.mode!=='off';
     run("DELETE FROM ai_turns WHERE event IN (SELECT id FROM events WHERE at<? AND id NOT LIKE 'history:%')",now-7*day);
     if (op==='tick' && enabled && one('SELECT calls FROM agent_budget').calls<dailyLimit && !one("SELECT 1 FROM ai_turns WHERE lease IS NOT NULL AND ready>?",now)) {
@@ -342,7 +346,7 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
             WHERE e.chat=? AND e.scope=? AND e.profile=? AND a.state='pending' AND a.ready<=? AND e.at<=?
             ORDER BY a.offset LIMIT 64`,row.chat,row.scope,row.profile,now,cutoff);
           const sources=new Map();
-          if (Object.hasOwn(cfg.agents,row.profile) && settings.profiles.includes(row.profile) &&
+          if (runners(row.profile).length && settings.profiles.includes(row.profile) &&
               !settings.muted.includes(row.scope) && !excluded(cfg,row.chat)) {
             for (const entry of batch) {
               try {
@@ -362,7 +366,7 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
           }
           if (parts.length) {
             run('UPDATE agent_budget SET calls=calls+1');
-            job={event:parts[0].event,lease,parts,profile:row.profile};
+            job={event:parts[0].event,lease,parts,profile:row.profile,runners:runners(row.profile)};
           }
           continue;
         }
@@ -379,13 +383,13 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
         } catch { /* Gone or unreadable source. Never infer from incomplete history. */ }
         if (cfg.agents) {
           const current=candidateText(parts);
-          if (!current || current!==parts.findLast(p=>p.role==='user')?.text || !Object.hasOwn(cfg.agents,row.profile)) parts=[];
+          if (!current || current!==parts.findLast(p=>p.role==='user')?.text || !runners(row.profile).length) parts=[];
         }
         if (parts.length && !excluded(cfg,row.chat) && settings.profiles.includes(row.profile) && !settings.muted.includes(row.scope)) {
           const lease=randomUUID();
           run('UPDATE ai_turns SET lease=?,ready=? WHERE event=?',lease,now+120000,row.event);
           run('UPDATE agent_budget SET calls=calls+1');
-          job={event:row.event,lease,parts,profile:row.profile};
+          job={event:row.event,lease,parts,profile:row.profile,runners:runners(row.profile)};
         } else run("UPDATE ai_turns SET state='skipped', lease=NULL WHERE event=?",row.event);
       }
     }

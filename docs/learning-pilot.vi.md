@@ -12,7 +12,7 @@ Mở [bản chạy thử](http://127.0.0.1:43591/) trên máy đang chạy ACM. 
 
 ## Phân tích bằng tài khoản của chat gốc
 
-Chọn chế độ học, chọn tài khoản, bật **Phân tích nền bằng agent của chat gốc** và lưu. Mỗi kho thử có tối đa 100 lần gọi nền mỗi ngày, tính cả lần thử lại. Lượt gọi dùng quota Codex hoặc Claude. Thống kê token chỉ gồm số CLI trả về trong các lượt đã ghi nhận.
+Chọn chế độ học, chọn tài khoản, bật **Phân tích nền bằng agent của chat gốc** và lưu. Bật thêm **Dùng tài khoản khác khi tài khoản gốc hết hạn mức** nếu chấp nhận gửi câu cần xét sang tài khoản Codex hoặc Claude khác trên máy. Mỗi kho thử có tối đa 100 lần gọi nền mỗi ngày, tính cả lần thử lại. Lượt gọi dùng quota Codex hoặc Claude. Thống kê token chỉ gồm số CLI trả về trong các lượt đã ghi nhận.
 
 ACM chỉ chuyển các câu ngắn có dấu hiệu góp ý hoặc chỉ dẫn lâu dài tới tài khoản gốc trong phiên CLI riêng. CLI có thể dùng model khác lựa chọn trong chat. Không chuyển sang tài khoản khác. Không cần Ollama. Từng bài học AI vẫn phải được duyệt.
 

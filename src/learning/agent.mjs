@@ -114,3 +114,17 @@ export async function analyzeAgent(parts,profile,signal,spawn=runJsonLines) {
     try {rmdirSync(cwd);} catch { /* Do not recursively remove files created by the CLI. */ }
   }
 }
+
+/** Try the source account first, then the other allowed agents that are not quota- or login-blocked. */
+export async function analyzeAny(parts,agents,names,signal,spawn=runJsonLines) {
+  const order=names.filter(n=>agents[n]);
+  const ready=order.filter(n=>!agents[n].blocked);
+  if (!ready.length) throw Object.assign(Error('No available agent'),{reason:order.length?'quota':'unavailable'});
+  for (const [i,name] of ready.entries()) {
+    try {
+      return {...await analyzeAgent(parts,agents[name],signal,spawn),runner:name};
+    } catch (error) {
+      if (signal.aborted || error.name==='TimeoutError' || error instanceof SyntaxError || i===ready.length-1) throw error;
+    }
+  }
+}

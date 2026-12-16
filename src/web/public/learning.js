@@ -17,10 +17,11 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
     const weekly = h('input',{type:'checkbox',checked:s.reports});
     const ai = h('input',{type:'checkbox',checked:!!s.ai});
     const trial = h('input',{type:'checkbox',checked:s.trial});
+    const anyAgent = h('input',{type:'checkbox',checked:!!s.anyAgent});
     const save = () => {
       const allowed = boxes.filter(b=>b.checked).map(b=>b.value);
       if (mode.value!=='off' && !allowed.length) throw Error(t('Hãy chọn tài khoản được phép học.','Select a profile first.'));
-      return load('settings',{mode:mode.value,profiles:allowed,epoch:s.epoch,ai:ai.checked,agentConsent:ai.checked,trial:trial.checked,reports:weekly.checked,muted:s.muted});
+      return load('settings',{mode:mode.value,profiles:allowed,epoch:s.epoch,ai:ai.checked,agentConsent:ai.checked,anyAgent:anyAgent.checked,trial:trial.checked,reports:weekly.checked,muted:s.muted});
     };
     const states = { active:t('Đang áp dụng','Active'),candidate:t('Đề xuất','Proposed'),later:t('Đã hoãn','Deferred'),
       trial:t('Đang thử','Trial'),rejected:t('Đã bỏ qua','Rejected'),suspended:t('Đã tạm ngưng','Suspended') };
@@ -187,8 +188,11 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
         pendingTurns),
       section(t('Phân tích hội thoại bằng AI','AI conversation analysis'),
         check(t('Phân tích nền bằng agent của chat gốc','Analyze in the background with the original agent'),ai),
+        check(t('Dùng tài khoản khác khi tài khoản gốc hết hạn mức','Use another account when the original is out of quota'),anyAgent),
         hint(t(`Gửi câu có dấu hiệu cần ghi nhớ tới Codex hoặc Claude bằng tài khoản gốc. Dùng quota của bạn, tối đa ${data.dailyLimit} lần gọi mỗi ngày. Bạn duyệt từng đề xuất trước khi áp dụng.`,
           `Send likely preferences to Codex or Claude using the original account. Uses your quota, up to ${data.dailyLimit} calls daily. Each suggestion needs approval.`)),
+        hint(t('Khi bật, câu cần xét có thể được gửi tới tài khoản Codex hoặc Claude khác đang còn hạn mức trên máy này.',
+          'When on, selected messages may be sent to another Codex or Claude account on this machine that still has quota.')),
         usage,s.ai?newTurns:null,
         data.aiStats?.failed?hint(t('Kiểm tra đăng nhập và hạn mức agent. Các quy tắc cục bộ vẫn hoạt động.',
           'Check agent sign-in and quota. Local rules still work.')):null),
