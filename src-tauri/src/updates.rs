@@ -17,6 +17,10 @@ pub const TITLE: &str = concat!("ACVX ", env!("CARGO_PKG_VERSION"), " · Focus")
 static CHECKING: AtomicBool = AtomicBool::new(false);
 // What the running check is doing, so a second tray click can show it instead of a bare notice.
 static STAGE: Mutex<Stage> = Mutex::new(Stage::Idle);
+// Version found by the last check, offered as the "update now" button in the window.
+static AVAILABLE: Mutex<Option<String>> = Mutex::new(None);
+// The button navigates here; main.rs cancels that navigation and starts the update instead.
+pub const NOW_PATH: &str = "/__acvx/update-now";
 
 #[derive(Clone)]
 enum Stage {
@@ -58,13 +62,44 @@ fn dialog(
 }
 
 pub fn intro_script() -> String {
-    include_str!("intro.js").replace("__ACVX_TITLE__", TITLE) + include_str!("update-progress.js")
+    include_str!("intro.js").replace("__ACVX_TITLE__", TITLE)
+        + &include_str!("update-progress.js")
+            .replace("__ACVX_VERSION__", env!("CARGO_PKG_VERSION"))
 }
 
 // Shows the update's progress in the main window (update-progress.js).
 fn progress(app: &AppHandle, state: serde_json::Value) {
     set_stage(Stage::Progress(state.clone()));
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval(format!(
+            "window.__acvxUpdate && window.__acvxUpdate({state})"
+        ));
+    }
+}
+
+// Shows or hides the "update now" button (update-progress.js).
+fn announce(app: &AppHandle, version: Option<String>) {
+    if let Ok(mut current) = AVAILABLE.lock() {
+        current.clone_from(&version);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval(format!(
+            "window.__acvxUpdateReady && window.__acvxUpdateReady({})",
+            serde_json::json!(version)
+        ));
+    }
+}
+
+// A reload of the page drops the button and the progress card: draw them again.
+pub fn restore(window: &tauri::WebviewWindow) {
+    let version = AVAILABLE.lock().ok().and_then(|v| v.clone());
+    if version.is_some() {
+        let _ = window.eval(format!(
+            "window.__acvxUpdateReady && window.__acvxUpdateReady({})",
+            serde_json::json!(version)
+        ));
+    }
+    if let Stage::Progress(state) = stage() {
         let _ = window.eval(format!(
             "window.__acvxUpdate && window.__acvxUpdate({state})"
         ));
@@ -219,6 +254,7 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
         "linux-x86_64-deb"
     });
     let Some(mut update) = builder.build()?.check().await? else {
+        announce(app, None);
         if manual {
             message(app, "ACVX is up to date.");
         }
@@ -230,6 +266,8 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
         }
         return Ok(());
     }
+    // declining the prompt below keeps the button, so the update can be started later
+    announce(app, Some(update.version.clone()));
     let notes: String = update
         .body
         .as_deref()
