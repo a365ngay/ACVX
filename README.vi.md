@@ -10,21 +10,51 @@
 
 Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**ACVX** là không gian làm việc trên máy tính cho các agent lập trình AI: chat với tất cả trong một cửa sổ, chạy trên
-nhiều tài khoản và giữ mọi cuộc trò chuyện trong một lịch sử tìm được.
+### Mọi agent lập trình AI, mọi tài khoản, một cửa sổ. Agent biết tự học cách bạn làm việc, và hết quota không còn làm bạn dừng việc.
 
-## Điểm nổi bật
+**ACVX** là trung tâm điều khiển miễn phí, mã nguồn mở cho các agent lập trình AI. Chat với Claude Code, Codex, Gemini,
+Antigravity, ZCode, GLM và DeepSeek trong một cửa sổ, bằng chính các tài khoản bạn đang trả tiền. Khi một tài khoản hết
+lượt, ACVX chuyển sang tài khoản hoặc nền tảng khác và gửi lại tin nhắn kèm đủ ngữ cảnh, bạn chỉ việc làm tiếp. Mọi cuộc
+trò chuyện từ mọi agent và IDE đều nằm trong một lịch sử tìm được, và ACVX học từ những lần bạn sửa agent để agent không
+lặp lại lỗi cũ.
 
-- **Một cửa chat cho mọi agent.** Claude Code, Codex, Gemini CLI, GLM, DeepSeek và API tương thích Anthropic, đổi agent,
-  model và mức effort ngay trong chat.
-- **Không kẹt vì hết quota.** Thêm nhiều tài khoản cho mỗi nền tảng. Khi hết lượt hoặc hết phiên đăng nhập, ACVX chuyển
-  tài khoản, rồi chuyển nền tảng và gửi lại tin nhắn kèm đủ ngữ cảnh.
-- **Mọi lịch sử AI ở một chỗ.** Phiên Claude, Codex, Gemini cùng chat từ **ZCode, Antigravity, VS Code và Cursor**, gom theo
-  dự án, tìm không cần dấu và cập nhật trực tiếp.
-- **Nhóm agent.** Một tin nhắn chạy theo lập kế hoạch → làm song song → review → sửa, mỗi vai một agent hoặc tài khoản.
-- **Xem lại trước khi tin.** So sánh thay đổi theo lượt, xem song song và hoàn tác một tệp hoặc cả lượt.
-- **Chạy trên máy của bạn.** Ứng dụng Tauri cho Windows, macOS và Linux, server chỉ nghe `127.0.0.1`, tự cập nhật có ký
-  số và ghép đôi điện thoại khi cần.
+## Vì sao chọn ACVX
+
+- **Hết quota không còn là chuyện của bạn.** Thêm bao nhiêu tài khoản tùy thích. Khi một tài khoản hết lượt hoặc bị đăng
+  xuất, ACVX chuyển tài khoản, rồi chuyển nền tảng và làm tiếp với đủ ngữ cảnh. Không chép dán, không làm lại.
+- **Agent biết tự học từ bạn.** ACVX đọc lại những lần bạn sửa hoặc nhắc agent trong các cuộc chat trước, rút thành bài
+  học theo từng dự án để bạn duyệt, rồi tự nhắc bài học phù hợp ở các lượt sau. Agent nhớ cách bạn làm việc và không lặp
+  lại lỗi bạn đã sửa. Bật khi bạn muốn, chạy bằng chính tài khoản của bạn.
+- **Mọi agent trong một cửa sổ.** Chọn agent, model, effort theo từng tin nhắn. Xem quota 5 giờ và hằng tuần của mọi tài
+  khoản trong nháy mắt.
+- **Không bao giờ lạc mất cuộc trò chuyện.** Lịch sử Claude, Codex, Gemini, ZCode, Antigravity, VS Code và Cursor ở một
+  chỗ, gom theo dự án, tìm không cần dấu và làm tiếp bằng tài khoản bất kỳ.
+- **Cả đội dev trong một tin nhắn.** Lập kế hoạch → làm song song → review & test → sửa, Claude và Codex cùng làm một việc
+  ở các vai khác nhau.
+- **Dùng đúng thứ bạn đã trả tiền.** ACVX chạy CLI chính hãng với tài khoản của bạn. Không thêm gói thuê bao, ACVX miễn
+  phí.
+- **Hoàn tác mọi thứ AI đã làm.** Diff theo lượt, hoàn tác một tệp hoặc cả lượt bằng một cú bấm, không đụng lịch sử Git.
+- **Ít token hơn, chi phí rõ ràng.** Chế độ tiết kiệm token, cảnh báo ở 80% ngân sách, báo cáo chi phí theo ngày, tài
+  khoản và dự án.
+- **Chạy trên máy bạn, mã nguồn mở.** Giấy phép MIT, dữ liệu nằm trên máy bạn, server chỉ nghe `127.0.0.1`.
+
+## ACVX so với các công cụ khác
+
+Claude Code, Codex, Cursor hay Copilot đều là agent tốt. ACVX là lớp **phía trên** chúng, làm những việc mà từng công cụ
+riêng lẻ không làm.
+
+| Tình huống | ❌ Không có ACVX | ✅ Có ACVX |
+| --- | --- | --- |
+| **Đang làm dở thì hết quota** | Đứng việc. Đổi tài khoản, dán lại ngữ cảnh | Tự chuyển tài khoản, rồi nền tảng và **gửi lại kèm đủ ngữ cảnh** |
+| **Nhiều agent, nhiều tài khoản** | Mỗi agent một terminal hoặc app, tự nhớ quota | **Một cửa sổ**, đổi theo từng tin nhắn, thẻ quota trực tiếp cho mọi tài khoản |
+| **Tìm lại cuộc chat tuần trước** | Rải rác ở tới 7 app và IDE | **Một lịch sử**, theo dự án, tìm được, làm tiếp bằng tài khoản bất kỳ |
+| **Việc lớn** | Tự điều phối, chép kết quả qua lại giữa các công cụ | **Đội agent** lập kế hoạch, làm song song, review và sửa, trộn nhiều nền tảng |
+| **Tiền AI** | Thêm công cụ, thường thêm gói thuê bao | **Dùng tài khoản sẵn có**, bản thân ACVX miễn phí |
+| **Agent lặp lại lỗi bạn đã sửa** | Giải thích lại ở mỗi chat mới, trên từng tài khoản | **Tự học** biến lời sửa của bạn thành bài học theo dự án và tự nhắc agent ở các lượt sau |
+| **Skill và MCP server** | Cài lại cho từng công cụ, từng tài khoản | **Cài một lần**, dùng chung mọi nơi |
+| **Không ngồi ở máy** | Việc phải chờ bạn | **Lịch chạy**, điều khiển từ điện thoại, lượt vẫn chạy khi đã đóng cửa sổ |
+
+<sub>Gói trả phí hoặc API credit của từng nền tảng vẫn áp dụng. Bản thân ACVX miễn phí, giấy phép MIT.</sub>
 
 <sub>Trước đây là *acm* (AI Control Multi-agent). Lệnh `acm` (bí danh `acvx`), thư mục `~/.acm` và biến `ACM_*` giữ
 nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js ≥ 22.13.</sub>
@@ -109,50 +139,55 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 
 ## Tính năng của ACVX 1.4.19
 
-**Một cửa chat cho nhiều agent**
+### 🤖 Nhiều agent, nhiều tài khoản
 
-- Chat với **Claude Code, Codex, Antigravity, Gemini, GLM, DeepSeek** và API tương thích Anthropic tuỳ chỉnh trong cùng một cửa sổ; đổi agent, model và mức effort ngay trong chat.
-- **Nhiều tài khoản** cho mỗi nền tảng, đăng nhập qua web. Mỗi tài khoản có thẻ quota 5 giờ/tuần, giờ reset, và tự tạm nghỉ khi hết quota.
-- **Tự chuyển khi hết quota hoặc mất đăng nhập**: sang tài khoản khác cùng nền tảng, rồi sang nền tảng kia, gửi lại tin nhắn và mang theo ngữ cảnh. Chọn chiến lược *Theo ưu tiên*, *Ít dùng nhất* hoặc *Sắp reset trước*, và gán tài khoản riêng cho từng dự án.
-- Giữ phiên giữa các lượt (Claude, GLM, DeepSeek; Codex qua `codex app-server`) để trả lời nhanh hơn.
+- Chat với **Claude Code, Codex, Antigravity, Gemini, ZCode, GLM, DeepSeek** và API tùy chỉnh tương thích Anthropic trong một cửa sổ; đổi agent, model và effort ngay trong chat.
+- **Nhiều tài khoản** cho mỗi nền tảng, đăng nhập qua web. Mỗi tài khoản có thẻ quota 5 giờ/tuần kèm giờ reset và tự tạm dừng khi hết lượt.
+- **Tự chuyển khi hết quota hoặc hết phiên đăng nhập**: ưu tiên tài khoản khác cùng nền tảng, rồi sang nền tảng khác, gửi lại tin nhắn kèm ngữ cảnh.
+- Chọn *Theo ưu tiên*, *Dùng ít nhất* hoặc *Reset sớm nhất*, gán tài khoản theo dự án; ACVX tự cài CLI còn thiếu khi bạn thêm tài khoản.
+- Phiên được giữ ấm giữa các lượt (Claude, GLM, DeepSeek; Codex qua `codex app-server`) nên trả lời nhanh hơn.
 
-**Chat**
+### 💬 Chat và kiểm soát thay đổi
 
-- Gửi thêm tin, kể cả tin kèm tệp, ngay khi agent đang làm. **Dừng** vẫn giữ lại tin của bạn và phần agent đã làm.
-- Đính kèm tối đa 10 tệp, mỗi tệp 100 MB (nút 📎, dán ảnh, kéo thả). `@` chèn tệp của dự án, `/` chọn skill, bấm ảnh để xem lớn.
-- Thẻ **Đã đổi N tệp** dưới mỗi câu trả lời: xem diff từng tệp và **Hoàn tác** lượt đó (checkpoint riêng, không đụng `.git` của dự án).
-- Checklist việc cần làm, bước của subagent, tác vụ chạy ngầm và thẻ **Cho phép/Từ chối** khi agent cần quyền.
-- Lượt chạy ở server: đóng hay tải lại cửa sổ không dừng lượt; lượt bị ngắt (tắt máy, treo) tự chạy tiếp khi mở lại.
-- Thông báo Windows khi xong lượt, gặp lỗi hoặc cần bạn duyệt.
+- Gửi thêm tin nhắn, tệp trong lúc agent đang làm. **Dừng** vẫn giữ tin nhắn của bạn và phần agent đã làm.
+- Đính kèm tối đa 10 tệp, mỗi tệp 100 MB (📎, dán, kéo thả). `@` chèn tệp trong dự án, `/` chọn skill.
+- **Xem thay đổi**: diff từng tệp dạng gộp hoặc song song, mở bằng VS Code, **Hoàn tác** một tệp hoặc cả lượt từ checkpoint riêng. Không đụng tới `.git` của dự án, và tắt hoàn tác khi có chat khác cùng sửa thư mục đó.
+- Danh sách việc cần làm, bước của subagent, tác vụ nền và thẻ **Cho phép/Từ chối** khi agent cần quyền.
+- Lượt chạy trong server: đóng cửa sổ không dừng lượt, lượt bị ngắt do crash hay khởi động lại sẽ chạy tiếp khi mở lại ACVX. Thông báo Windows khi lượt xong, lỗi hoặc cần bạn duyệt.
 
-**Dự án và lịch sử**
+### 📂 Dự án và lịch sử chung
 
-- **Chat mới** mở hộp chọn dự án: bấm một dự án gần đây hoặc chọn thư mục bất kỳ.
-- Tab **Dự án** gom chat ACVX và phiên gốc Claude/Codex của mọi tài khoản theo thư mục; đặt tên và kéo thả để xếp nhóm.
-- **Một lịch sử chung** cho mọi tài khoản và nền tảng (gồm cả chat trong ZCode, Antigravity, VS Code và Cursor), cập nhật realtime, tìm toàn văn không cần dấu. Mở một phiên cũ thành chat rồi làm tiếp bằng tài khoản bất kỳ.
-- Xuất/nhập sang máy khác: đổi đường dẫn dự án, gộp chứ không ghi đè.
+- **Chat mới** bắt đầu trong dự án gần đây hoặc thư mục bất kỳ. Tab **Dự án** gom chat ACVX và phiên gốc của mọi tài khoản theo thư mục; đổi tên, kéo để sắp xếp.
+- **Một lịch sử chung** cho mọi tài khoản và nền tảng (Claude, Codex, Gemini, ZCode, Antigravity, VS Code và Cursor), cập nhật theo thời gian thực, tìm toàn văn không cần dấu. Mở phiên cũ và làm tiếp bằng tài khoản bất kỳ.
+- Xuất/nhập sang máy khác: đổi đường dẫn dự án, gộp thay vì ghi đè.
 
-**Nhóm agent**
+### 👥 Đội agent
 
-- Một tin nhắn chạy thành nhóm: **lập kế hoạch → làm song song → review & test → sửa**. Mỗi vai chọn được agent hoặc tài khoản riêng.
-- Mẫu có sẵn: Mặc định, *Jira: BA → Dev → Test*, *Sửa lỗi*, *Giao diện*, *Làm web*, *Làm slide*, *Làm video*; lưu được mẫu riêng.
-- Chế độ *Luôn 1 agent*, *Tự quyết theo từng tin* hoặc *Luôn chạy nhóm*; gõ `/team` hoặc `/solo` để ép từng tin. Task bắt đầu ngay khi kế hoạch vừa có, và có thể chạy mỗi task trong một git worktree riêng.
+- Một tin nhắn chạy theo đội: **lập kế hoạch → làm song song → review & kiểm thử → sửa**, mỗi vai một agent hoặc tài khoản.
+- Mẫu có sẵn: Mặc định, *Jira: BA → Dev → Test*, *Sửa lỗi*, *UI*, *Website*, *Slide*, *Video*; lưu mẫu của riêng bạn.
+- *Luôn một agent*, *Quyết định theo tin nhắn* hoặc *Luôn dùng đội*; ép chế độ bằng `/team` hoặc `/solo`. Việc bắt đầu ngay khi kế hoạch nêu tên, có thể chạy trong git worktree riêng.
 
-**Tự động hoá và công cụ**
+### ⚡ Tự động hóa và tiết kiệm
 
-- **Lịch hẹn**: tự gửi tin hằng ngày, theo thứ trong tuần hoặc mỗi N phút.
-- **Kho skill & MCP**: quét skill và MCP đã cài, dùng lại cho mọi tài khoản của cả hai nền tảng.
-- **Điều khiển trình duyệt** (profile riêng, Remote debugging hoặc extension) có viền cam, con trỏ của agent và nhóm tab "acm".
-- **Điều khiển desktop Windows** qua MCP (chụp màn hình, bấm, gõ tiếng Việt), có lớp phủ báo hiệu và tự dừng khi bạn giành lại chuột.
-- **Báo cáo** số lượt, thời gian agent làm và chi phí quy đổi theo ngày, tài khoản và dự án.
-- Điều khiển từ điện thoại với [ACVX Remote](remote/README.md) (thử nghiệm).
+- **Lịch chạy**: tự gửi tin nhắn hằng ngày, theo thứ trong tuần hoặc mỗi N phút.
+- **Thư viện Skill & MCP**: tìm skill và MCP server đã cài và dùng chung cho mọi tài khoản.
+- **Tiết kiệm token**: Bình thường, Cân bằng hoặc Tiết kiệm tối đa, đổi riêng từng chat, cảnh báo ở 80% ngân sách và model nhẹ (tùy chọn) cho yêu cầu ngắn. Thanh trạng thái hiện ngữ cảnh, token và chi phí.
+- **Tự học cá nhân** (mặc định tắt): học từ phản hồi của bạn, gợi ý việc cụ thể có căn cứ, chạy hằng ngày hoặc khi bấm chạy ngay; có thể bật dùng tài khoản khác khi tài khoản gốc hết lượt.
+- **Báo cáo**: số lượt, thời gian agent và chi phí quy đổi theo API theo ngày, tài khoản và dự án.
 
-**Giao diện và ứng dụng**
+### 🛠️ Trình duyệt, máy tính và điện thoại
 
-- 10 ngôn ngữ, 7 chủ đề sáng/tối, màu nhấn, cỡ chữ, mật độ và giảm chuyển động.
-- App desktop **Tauri 2** cho Windows, macOS và Linux, mang sẵn Node.js, có icon khay hệ thống.
-- Tự cập nhật có chữ ký, hiện tiến trình ngay trong cửa sổ. Bộ cài Windows tự đề nghị đóng ACVX đang chạy nền trước khi cài.
-- Server chỉ nghe `127.0.0.1` và mọi API cần token sinh ra mỗi lần chạy, nên trang web khác không điều khiển được agent.
+- **Điều khiển trình duyệt** (profile riêng, remote debugging hoặc extension) với viền cam, con trỏ của agent và nhóm tab "acm".
+- **Điều khiển máy tính Windows** qua MCP (chụp màn hình, click, gõ tiếng Việt) với lớp phủ hiển thị, tự dừng khi bạn cầm lại chuột.
+- Dùng điện thoại với [ACVX Remote](remote/README.md) để theo dõi và điều khiển chat đang chạy (thử nghiệm).
+
+### 🎨 Ứng dụng, quyền riêng tư và bảo mật
+
+- Ứng dụng desktop **Tauri 2** cho Windows, macOS và Linux, kèm sẵn Node.js và biểu tượng ở khay hệ thống.
+- 10 ngôn ngữ, 7 giao diện sáng/tối, màu nhấn, cỡ chữ, mật độ và giảm chuyển động.
+- Tự cập nhật có ký số, hiện tiến trình ngay trong cửa sổ; chat đủ điều kiện chạy tiếp sau khi khởi động lại.
+- Dữ liệu nằm trong `~/.acm`; dữ liệu gốc của Claude/Codex được nối bằng junction, không bị di chuyển hay sao chép.
+- Server chỉ nghe `127.0.0.1` và mọi lệnh API cần token riêng của mỗi lần chạy, nên trang web khác không điều khiển được agent của bạn.
 
 ## Ảnh giao diện
 

@@ -10,21 +10,50 @@
 
 Unsigned installers · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
 
-**ACVX** is one desktop workspace for your AI coding agents: chat with all of them in one window, run them on many
-accounts, and keep every conversation in one searchable history.
+### Your AI coding agents, all accounts, one window. Agents that learn how you work, and a quota limit that no longer stops you.
 
-## Highlights
+**ACVX** is a free, open-source command center for AI coding agents. Chat with Claude Code, Codex, Gemini, Antigravity,
+ZCode, GLM and DeepSeek in one window, using the accounts you already pay for. When one account hits its limit, ACVX
+moves to the next account or platform and re-sends your message with full context, so you just keep working. Every
+conversation from every agent and IDE lands in one searchable history, and ACVX learns from the corrections you make
+so your agents stop repeating the same mistakes.
 
-- **One chat, every agent.** Claude Code, Codex, Gemini CLI, GLM, DeepSeek and any Anthropic-compatible API, side by
-  side. Switch agent, model and effort mid-chat.
-- **Never stuck on a quota.** Add many accounts per platform. When a limit or a login runs out, ACVX moves to another
-  account, then another platform, and re-sends your message with its full context.
-- **All your AI history in one place.** Claude, Codex and Gemini sessions plus chats from **ZCode, Antigravity, VS Code
-  and Cursor**, grouped by project, searchable without accents and updated live.
-- **Agent teams.** One message can run as plan → parallel work → review → fix, each role on its own agent or account.
-- **Review before you trust.** Per-turn diffs, side-by-side view and undo for a file or a whole turn.
-- **Yours, on your machine.** A Tauri desktop app for Windows, macOS and Linux with a loopback-only server, signed
-  self-updates and optional phone pairing.
+## Why ACVX
+
+- **Quota limits stop being your problem.** Add as many accounts as you like. When one runs out or logs out, ACVX
+  switches account, then platform, and carries on with full context. No copy-paste, no restart.
+- **Agents that learn from you.** ACVX reads the corrections you gave in past chats, turns them into per-project
+  lessons you can review, and adds the relevant ones to later turns. Your agents remember how you work and stop
+  repeating mistakes you already fixed. Opt-in, runs on your own accounts.
+- **Every agent in one window.** Pick agent, model and effort per message. See every account's 5-hour and weekly quota
+  at a glance.
+- **Never lose a conversation again.** Claude, Codex, Gemini, ZCode, Antigravity, VS Code and Cursor history in one
+  place, grouped by project, searchable and resumable with any account.
+- **A dev team in one message.** Plan → parallel work → review & test → fix, with Claude and Codex in different roles on
+  the same task.
+- **Use what you already pay for.** ACVX runs the official CLIs with your own sign-ins. No extra subscription, no ACVX
+  fee.
+- **Undo anything the AI did.** Per-turn diffs and one-click undo of a file or a whole turn, Git history untouched.
+- **Fewer tokens, clear costs.** Token-saver modes, an 80% budget warning and cost reports by day, account and project.
+- **Local-first and open source.** MIT-licensed, data on your machine, a server that only listens on `127.0.0.1`.
+
+## How ACVX compares
+
+Claude Code, Codex, Cursor and Copilot are great agents. ACVX is the layer **above** them that none of them provide on
+their own.
+
+| Situation | ❌ Without ACVX | ✅ With ACVX |
+| --- | --- | --- |
+| **Quota runs out mid-task** | Work stops. Switch account, paste the context again | Switches account, then platform, and **re-sends with full context**, automatically |
+| **Several agents and accounts** | A terminal or app per agent, quota tracked in your head | **One window**, switch per message, a live quota card for every account |
+| **Finding last week's chat** | Spread across up to 7 apps and IDEs | **One history**, by project, searchable, resume with any account |
+| **A big task** | You orchestrate and copy output between tools | **Agent team** plans, works in parallel, reviews and fixes, mixing providers |
+| **Paying for AI** | Another tool, often another subscription | **Your existing sign-ins**, ACVX itself is free |
+| **The agent repeats a mistake you already corrected** | Explain it again, in every new chat and on every account | **Self-learning** turns your corrections into project lessons and reminds your agents in later turns |
+| **Skills and MCP servers** | Set up again for every tool and account | **Set up once**, shared everywhere |
+| **Away from your desk** | The work waits for you | **Schedules**, phone access, turns keep running after you close the window |
+
+<sub>Each platform's own subscription or API credits still apply. ACVX itself is free and MIT-licensed.</sub>
 
 <sub>Formerly *acm* (AI Control Multi-agent). The CLI is still `acm` (alias `acvx`), data lives in `~/.acm` and
 environment variables keep the `ACM_` prefix. Running from source needs Node.js ≥ 22.13. Written from scratch; the
@@ -110,49 +139,54 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 
 ## Features in ACVX 1.4.19
 
-**One chat for many agents**
+### 🤖 Many agents, many accounts
 
-- Chat with **Claude Code, Codex, Antigravity, Gemini, GLM, DeepSeek** and a custom Anthropic-compatible API in one window; switch agent, model and effort right in the chat.
+- Chat with **Claude Code, Codex, Antigravity, Gemini, ZCode, GLM, DeepSeek** and a custom Anthropic-compatible API in one window; switch agent, model and effort right in the chat.
 - **Many accounts** per platform, signed in through the web. Each account has a 5-hour/weekly quota card with reset times and pauses itself when used up.
-- **Automatic failover when a quota runs out or a login expires**: another account on the same platform, then the other platform, re-sending the message with its context. Pick *By priority*, *Least used* or *Resets soonest*, and assign accounts per project.
+- **Automatic failover when a quota runs out or a login expires**: another account on the same platform first, then another platform, re-sending the message with its context.
+- Route *By priority*, *Least used* or *Resets soonest*, assign accounts per project, and let ACVX install a missing CLI when you add an account.
 - Sessions stay warm between turns (Claude, GLM, DeepSeek; Codex through `codex app-server`) for faster replies.
 
-**Chat**
+### 💬 Chat and change control
 
-- Send more messages, including ones with files, while the agent is working. **Stop** keeps your message and what the agent already did.
-- Attach up to 10 files of 100 MB each (📎, paste an image, drag and drop). `@` inserts a project file, `/` picks a skill, click an image to see it full size.
-- A **Changed N files** card under each answer: per-file diffs and **Undo** for that turn (separate checkpoints, the project's `.git` is untouched).
+- Keep sending messages and files while the agent works. **Stop** keeps your message and what the agent already did.
+- Attach up to 10 files of 100 MB each (📎, paste, drag and drop). `@` inserts a project file, `/` picks a skill.
+- **View changes**: per-file unified or side-by-side diffs, open in VS Code, and **Undo** a file or a whole turn from separate checkpoints. The project's `.git` is untouched, and undo is disabled when overlapping chats edit the same folder.
 - To-do checklists, subagent steps, background tasks and **Allow/Deny** cards when the agent needs permission.
-- Turns run in the server: closing or reloading the window does not stop them, and a turn cut off by a crash or restart resumes when ACVX opens again.
-- Windows notifications when a turn finishes, fails or needs your approval.
+- Turns run in the server: closing the window doesn't stop them, and a turn cut off by a crash or restart resumes when ACVX opens again. Windows notifications when a turn finishes, fails or needs you.
 
-**Projects and history**
+### 📂 Projects and one shared history
 
-- **New chat** opens a project picker: click a recent project or browse to any folder.
-- The **Projects** tab groups ACVX chats and the native Claude/Codex sessions of every account by folder; rename groups and drag to reorder.
-- **One shared history** across accounts and platforms (ZCode, Antigravity, VS Code and Cursor chats included), updated in real time, with accent-insensitive full-text search. Open an old session as a chat and continue with any account.
+- **New chat** starts in a recent project or any folder. The **Projects** tab groups ACVX chats and native sessions of every account by folder; rename and reorder groups.
+- **One shared history** across accounts and platforms (Claude, Codex, Gemini, ZCode, Antigravity, VS Code and Cursor), updated in real time, with accent-insensitive full-text search. Open an old session and continue with any account.
 - Export/import to another machine: remap project paths, merge instead of overwrite.
 
-**Agent teams**
+### 👥 Agent teams
 
-- One message runs as a team: **plan → work in parallel → review & test → fix**. Each role can use its own agent or account.
+- One message runs as a team: **plan → work in parallel → review & test → fix**, each role on its own agent or account.
 - Built-in presets: Default, *Jira: BA → Dev → Test*, *Bug fix*, *UI*, *Website*, *Slides*, *Video*; save your own.
-- Modes *Always one agent*, *Decide per message* or *Always use a team*; start a message with `/team` or `/solo` to force it. Tasks can start as soon as the plan names them, each optionally in its own git worktree.
+- *Always one agent*, *Decide per message* or *Always use a team*; force it with `/team` or `/solo`. Tasks start as soon as the plan names them, each optionally in its own git worktree.
 
-**Automation and tools**
+### ⚡ Automation and savings
 
-- **Schedules**: send a message automatically every day, on chosen weekdays, or every N minutes.
-- **Skill & MCP library**: scans installed skills and MCP servers and makes them available to every account on both platforms.
+- **Schedules**: send a message every day, on chosen weekdays, or every N minutes.
+- **Skill & MCP library**: finds installed skills and MCP servers and shares them with every account.
+- **Token saver**: Normal, Balanced or Maximum savings, per-chat override, a warning at 80% of your budget and an optional lightweight model for short requests. The status bar shows context, tokens and cost.
+- **Personal learning** (off by default): learns from your feedback, suggests concrete, evidence-based improvements and runs daily or on demand; it can optionally fall back to another signed-in account.
+- **Reports**: turns, agent time and API-equivalent cost by day, account and project.
+
+### 🛠️ Browser, desktop and phone
+
 - **Browser control** (own profile, remote debugging or the extension) with an orange frame, the agent's cursor and an "acm" tab group.
 - **Windows desktop control** through MCP (screenshots, clicks, Vietnamese typing) with a visible overlay that pauses when you take the mouse back.
-- **Reports**: turns, agent time and API-equivalent cost by day, account and project.
-- Phone access with [ACVX Remote](remote/README.md) (experimental).
+- Phone access with [ACVX Remote](remote/README.md) to follow and steer running chats (experimental).
 
-**Interface and app**
+### 🎨 App, privacy and security
 
-- 10 languages, 7 light/dark themes, accent colour, text size, density and reduced motion.
 - **Tauri 2** desktop app for Windows, macOS and Linux with a bundled Node.js runtime and a tray icon.
-- Signed self-updates with progress shown in the window. The Windows installer offers to close an ACVX still running in the background first.
+- 10 languages, 7 light/dark themes, accent colour, text size, density and reduced motion.
+- Signed self-updates with progress in the window; eligible chats resume after the restart.
+- Your data stays in `~/.acm`; original Claude/Codex data is linked through junctions, never moved or copied.
 - The server listens on `127.0.0.1` only and every API call needs a per-run token, so other web pages cannot drive your agents.
 
 ## Screenshots
