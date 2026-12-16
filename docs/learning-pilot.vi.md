@@ -5,14 +5,14 @@ Mở [bản chạy thử](http://127.0.0.1:43591/) trên máy đang chạy ACM. 
 ## Thử trong năm phút
 
 1. Mở Cài đặt → Tự học. Chọn **Tự áp dụng an toàn**, đánh dấu các tài khoản được dùng chung kinh nghiệm, bấm **Lưu cài đặt**. Nếu muốn xem trước mà không đổi prompt, chọn **Chỉ quan sát**.
-2. Trong một chat mới gửi riêng câu “Từ nay trả lời ngắn gọn”. Đợi lượt hoàn thành. Khi không có lượt đang chạy, worker kiểm tra hàng đợi mỗi 30 giây. Mở Tự học và bấm Làm mới để xem bài đã chọn.
+2. Trong một chat mới gửi riêng câu “Từ nay trả lời ngắn gọn”. Đợi lượt hoàn thành. Chọn **Chạy ngay** hoặc đợi đợt tự động hằng ngày. Mở Tự học và bấm Làm mới để xem bài đã chọn.
 3. Mở chat khác cùng thư mục, dùng một tài khoản đã chọn. Gửi “Giải thích chức năng của dự án”. Sau đó thử “Riêng lần này viết chi tiết”. So sánh với chat khác thư mục.
 4. Gửi “Sai rồi, phải lấy đủ cả 3 miền”. Trong phần Đề xuất, xem nguồn, thử Duyệt rồi Tạm ngưng. Chỉ bài đã duyệt mới được gợi ý khi giao việc báo cáo.
 5. Thử hoãn, loại trừ chat hoặc dự án. Tắt để ngừng học và áp dụng. Quên tất cả và tắt sẽ xóa dữ liệu học trong kho thử, vẫn giữ transcript. Mở chat mới để kiểm tra vì model có thể còn nhớ nội dung của phiên cũ.
 
 ## Phân tích bằng tài khoản của chat gốc
 
-Chọn chế độ học, chọn tài khoản, bật **Dùng agent của chat gốc khi rảnh** và lưu. Mỗi kho thử có tối đa 100 lần gọi nền mỗi ngày, tính cả lần thử lại. Lượt gọi dùng quota Codex hoặc Claude. Thống kê token chỉ gồm số CLI trả về trong các lượt đã ghi nhận.
+Chọn chế độ học, chọn tài khoản, bật **Phân tích nền bằng agent của chat gốc** và lưu. Mỗi kho thử có tối đa 100 lần gọi nền mỗi ngày, tính cả lần thử lại. Lượt gọi dùng quota Codex hoặc Claude. Thống kê token chỉ gồm số CLI trả về trong các lượt đã ghi nhận.
 
 ACM chỉ chuyển các câu ngắn có dấu hiệu góp ý hoặc chỉ dẫn lâu dài tới tài khoản gốc trong phiên CLI riêng. CLI có thể dùng model khác lựa chọn trong chat. Không chuyển sang tài khoản khác. Không cần Ollama. Từng bài học AI vẫn phải được duyệt.
 
@@ -23,7 +23,7 @@ Khi chuyển từ bản cũ, hàng đợi lịch sử tạm dừng. Bật tùy c
 1. Lưu chế độ học, các tài khoản muốn dùng chung kinh nghiệm và tùy chọn dùng agent của chat gốc. **Chỉ quan sát** cho phép phân tích nhưng chưa chèn gợi ý vào chat mới.
 2. Tại **Học từ lịch sử hội thoại**, chọn **ACM chính** hoặc **Bản thử**, chọn 7 ngày, 30 ngày, 90 ngày hoặc tất cả thời gian. Bấm **Xem trước lịch sử**. Bước này đọc và lọc tệp trên máy, chưa gửi nội dung tới model.
 3. Chọn dự án rồi đánh dấu các chat cần học, hoặc chọn tất cả đang hiện. Kiểm tra số lượt và bấm **Học từ chat đã chọn**. Nếu nguồn thay đổi sau khi xem trước, hãy xem trước lại. Các lượt đã nhập được nhận diện theo kho, chat, vị trí và dấu kiểm nội dung.
-4. Khi rảnh, worker ưu tiên chat mới trước, sau đó xét lịch sử theo nhóm tối đa 64 lượt cùng chat, dự án và tài khoản. Đọc theo thứ tự lưu, bao gồm lời bổ sung giữa lượt có thể xác minh. Chỉ gửi các câu người dùng đã lọc có dấu hiệu góp ý. Các câu trùng chỉ tính một lần. Mỗi nhóm gửi đi dùng một lần gọi agent. Bấm **Cập nhật tiến độ** để xem số đã phân tích, đang chờ, lỗi hoặc bỏ qua. Có thể tạm dừng, tiếp tục và thử lại lượt lỗi. Việc đổi chế độ, tắt AI hoặc thu hẹp tài khoản có thể hủy phần hàng đợi chưa chạy. Chọn nhập lại để tiếp tục.
+4. Mỗi ngày lúc 08:00 giờ máy hoặc khi mở ACM sau giờ này, một đợt chạy nền xử lý các lượt đang chờ. Chat mới phát sinh trong đợt sẽ chờ đợt sau. **Chạy ngay** xử lý hàng đợi hiện có ngay cả khi đang chat, giữ nguyên lịch sử đã tạm dừng. Nhập lịch sử, tiếp tục hoặc thử lại sẽ bắt đầu ngay. Mỗi đợt ưu tiên chat mới trước, sau đó xét lịch sử theo nhóm tối đa 64 lượt cùng chat, dự án và tài khoản. Đọc theo thứ tự lưu, bao gồm lời bổ sung giữa lượt có thể xác minh. Chỉ gửi các câu người dùng đã lọc có dấu hiệu góp ý. Các câu trùng chỉ tính một lần. Mỗi nhóm gửi đi dùng một lần gọi agent. Khi mở mục Tự học, tiến độ cập nhật mỗi 5 giây. Số đã xét bao gồm lượt AI phân tích, lượt lọc tại máy và lượt lỗi. Có thể tạm dừng, tiếp tục và thử lại lượt lỗi. Việc đổi chế độ, tắt AI hoặc thu hẹp tài khoản có thể hủy phần hàng đợi chưa chạy. Chọn nhập lại để tiếp tục.
 5. Mỗi nhóm cho tối đa một đề xuất dưới dạng “Khi …, …”. Cần trích dẫn khớp từ hai lời nhắn khác nhau hoặc một chỉ dẫn rõ ràng cho tương lai. Agent có thể trả về rỗng. Kiểm tra tự động chỉ xác thực nguồn và từ khóa, người dùng vẫn cần đánh giá ý nghĩa trước khi duyệt. **Quên phần đã nhập** gỡ hàng đợi và bằng chứng lịch sử trong kho học. Bài còn bằng chứng độc lập từ chat mới vẫn được giữ. Các tệp gốc không bị sửa.
 
 Chỉ đọc các cặp tin người dùng và trả lời hoàn chỉnh trong thư mục chats của ACM, có cùng tài khoản xác định và dự án được phép. Bỏ qua lượt nhóm, tin chèn giữa lượt, lượt khôi phục, tệp đính kèm và nội dung không đạt bộ lọc. Không quét trực tiếp kho riêng của nhà cung cấp. Lịch sử cũ không tính vào số lượt làm việc mới trong báo cáo tuần. Giới hạn 7 ngày của AI trực tiếp không áp dụng cho phần nhập đã chọn.

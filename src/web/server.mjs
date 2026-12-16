@@ -748,8 +748,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         previewHistory:'POST', importHistory:'POST', controlHistory:'POST' };
       if (parts.length !== 2 || routes[b] !== method) throw new HttpError(404, 'Unknown learning action');
       const c = cfg();
-      const result = await learningRequest({...c,historyHub}, b, method === 'GET' ? {} : await readBody(req));
+      const op=b==='status' && url.searchParams.has('progress')?'progress':b;
+      const result = await learningRequest({...c,historyHub}, op, method === 'GET' ? {} : await readBody(req));
       if (result.error) throw new HttpError(result.error, result.error === 409 ? 'Refresh and retry' : 'Learning request failed');
+      if (result.settings?.batchAt && ['controlHistory','importHistory'].includes(b)) void stopLearning.wake();
       return sendJson(res, 200, { ...result, hasMainHistory:!!historyHub, profiles:Object.keys(c.profiles) });
     }
     if (a === 'remote') {
@@ -2054,7 +2056,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return started;
   }
   server.on('close', remote.close);
-  server.on('close', startLearning(() => ({...cfg(),historyHub}), () => running.size > 0));
+  const stopLearning=startLearning(() => ({...cfg(),historyHub}));
+  server.on('close', stopLearning);
   const status = () => {
     // Paired devices and future schedules keep the server alive, but can survive a restart.
     // Scheduled and remote turns use the same running map as local turns.

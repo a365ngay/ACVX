@@ -58,14 +58,37 @@ function readEntries(cfg, event) {
 export function operate(cfg, op, body = {}, now = Date.now()) {
   const dir = root(cfg);
   const file = join(dir,'memory.sqlite');
-  if (!existsSync(file) && op === 'status') return {dailyLimit,settings:empty(), lessons:[], reports:[], pending:0, blocked:[], audit:[]};
-  for (const name of ['pending','blocked']) mkdirSync(join(dir,name),{recursive:true,mode:0o700});
-  const db = new DatabaseSync(file);
+  if (!existsSync(file) && ['status','progress'].includes(op)) return {dailyLimit,settings:empty(), lessons:[], reports:[], pending:0, blocked:[], audit:[]};
+  if (op!=='progress') for (const name of ['pending','blocked']) mkdirSync(join(dir,name),{recursive:true,mode:0o700});
+  const db = new DatabaseSync(file,{readOnly:op==='progress'});
   const run = (query,...args) => db.prepare(query).run(...args);
   const all = (query,...args) => db.prepare(query).all(...args);
   const one = (query,...args) => db.prepare(query).get(...args);
   const processed = [];
   try {
+    const pendingFiles=()=>readdirSync(join(dir,'pending')).filter(name=>/^(?:\d{13}-)?[a-f0-9-]{36}$/.test(name));
+    function progress() {
+      const aiStats=one(`SELECT count(*) FILTER (WHERE state='pending') pending,
+        count(*) FILTER (WHERE state='failed') failed,count(*) FILTER (WHERE state='done') done FROM ai_turns WHERE event NOT LIKE 'history:%'`);
+      const history=one(`SELECT count(*) total,count(*) FILTER (WHERE state='pending') pending,
+        count(*) FILTER (WHERE lease IS NOT NULL AND ready>?) running,
+        min(ready) FILTER (WHERE state='pending' AND lease IS NULL) nextReady,
+        count(*) FILTER (WHERE state='done') done,count(*) FILTER (WHERE state='failed') failed,
+        count(*) FILTER (WHERE state='skipped') skipped FROM ai_turns WHERE event LIKE 'history:%'`,now);
+
+      history.lessons=one(`SELECT count(DISTINCT e.lesson) n FROM evidence e JOIN lessons l ON e.lesson=l.id
+        WHERE e.event LIKE 'history:%' AND l.state NOT IN ('rejected','suspended')`).n;
+      history.issues=all(`SELECT e.profile,a.reason,a.state,count(*) n FROM ai_turns a JOIN events e ON e.id=a.event
+        WHERE a.event LIKE 'history:%' AND a.state IN ('pending','failed') AND a.reason IS NOT NULL
+        GROUP BY e.profile,a.reason,a.state`);
+      return {aiStats,history};
+    }
+    if (op==='progress') {
+      db.exec('PRAGMA busy_timeout=1500; BEGIN');
+      const settings=JSON.parse(one('SELECT value FROM settings')?.value??'null')??empty();
+      const budget=one('SELECT * FROM agent_budget WHERE day=?',weekId(new Date(now)))??{calls:0,input:0,output:0};
+      return {settings,budget,dailyLimit,pending:pendingFiles().length,...progress()};
+    }
     let scan;
     if (op==='previewHistory' || op==='importHistory') {
       if (!one("SELECT name FROM sqlite_master WHERE name='settings'")) fail(409);
@@ -86,6 +109,11 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       db.exec("DELETE FROM ai_turns WHERE event NOT LIKE 'history:%'");
     }
     const dayKey=weekId(new Date(now));
+    if (op==='tick' && body.scheduled && settings.mode!=='off' && new Date(now).getHours()>=8 && settings.autoDay!==dayKey) {
+      settings.autoDay=dayKey;
+      settings.batchAt=now;
+    }
+    if (op==='tick' && body.scheduled && !settings.batchAt) return {settings};
     run('DELETE FROM agent_budget WHERE day<>?',dayKey);
     run('INSERT OR IGNORE INTO agent_budget(day) VALUES(?)',dayKey);
     if (scan && settings.epoch!==body.epoch) fail(409);
@@ -116,6 +144,7 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       Object.assign(settings,body,{epoch:settings.epoch+1});
       settings.agentConsent=!!settings.ai;
       if (invalidate) {
+        delete settings.batchAt;
         settings.floor=settings.epoch;
         db.exec("DELETE FROM ai_turns WHERE event NOT LIKE 'history:%'");
         db.exec("UPDATE ai_turns SET lease=NULL,ready=0 WHERE state='pending'");
@@ -166,7 +195,7 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
         run("INSERT INTO ai_turns(event,offset,bytes,state) VALUES(?,?,?,'pending')",item.id,item.offset,item.bytes);
         added++;
       }
-      if (added) settings.historyPaused=false;
+      if (added) { settings.historyPaused=false; settings.batchAt=now; }
       settings.historyVersion=randomUUID();
     }
     // Local maintenance only. Preserve decisions and the daily call counter.
@@ -180,9 +209,11 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       settings.historyVersion=randomUUID();
     }
     if (op==='controlHistory') {
-      if (body.epoch!==settings.epoch || !['pause','resume','clear','retry'].includes(body.action)) fail();
+      if (body.epoch!==settings.epoch || !['pause','resume','clear','retry','run'].includes(body.action)) fail();
       if (['resume','retry'].includes(body.action) && (!settings.agentConsent || !settings.ai || settings.mode==='off')) fail();
-      settings.historyPaused=['pause','clear'].includes(body.action);
+      if (body.action==='run' && settings.mode==='off') fail();
+      if (body.action!=='run') settings.historyPaused=['pause','clear'].includes(body.action);
+      if (['run','resume','retry'].includes(body.action)) settings.batchAt=now;
       settings.historyVersion=randomUUID();
       if (body.action==='clear') {
         db.exec('DELETE FROM events WHERE id IN (SELECT event FROM history_refs)');
@@ -263,9 +294,11 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       }
     }
     const pending = join(dir,'pending');
-    const files = readdirSync(pending).filter(name=>/^(?:\d{13}-)?[a-f0-9-]{36}$/.test(name)).sort();
+    const files = pendingFiles().sort();
+    const cutoff=body.scheduled && op==='tick'?settings.batchAt:Number.MAX_SAFE_INTEGER;
+    const eligibleFiles=files.filter(name=>!/^\d{13}-/.test(name) || Number(name.slice(0,13))<=cutoff);
     if (op==='tick' && settings.mode!=='off') {
-      for (const name of files.slice(0,20)) {
+      for (const name of eligibleFiles.slice(0,20)) {
         const path = join(pending,name);
         let event, entries;
         try {
@@ -299,15 +332,15 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
     if (op==='tick' && enabled && one('SELECT calls FROM agent_budget').calls<dailyLimit && !one("SELECT 1 FROM ai_turns WHERE lease IS NOT NULL AND ready>?",now)) {
       for (let scan=0;scan<12 && !job;scan++) {
         const row=one(`SELECT a.event,e.chat,e.scope,e.profile,e.at FROM ai_turns a JOIN events e ON e.id=a.event
-          WHERE state='pending' AND ready<=? AND (?=0 OR a.event NOT LIKE 'history:%')
-          ORDER BY a.event LIKE 'history:%',e.at,e.rowid LIMIT 1`,now,Number(!!settings.historyPaused));
+          WHERE state='pending' AND ready<=? AND e.at<=? AND (?=0 OR a.event NOT LIKE 'history:%')
+          ORDER BY a.event LIKE 'history:%',e.at,e.rowid LIMIT 1`,now,cutoff,Number(!!settings.historyPaused));
         if (!row) break;
         if (cfg.agents && row.event.startsWith('history:')) {
           // Only selected, independently verified turns of this account may share a prompt.
           const batch=all(`SELECT a.event,e.chat,e.scope,a.offset,a.bytes,h.source,h.hash
             FROM ai_turns a JOIN events e ON e.id=a.event JOIN history_refs h ON h.event=e.id
-            WHERE e.chat=? AND e.scope=? AND e.profile=? AND a.state='pending' AND a.ready<=?
-            ORDER BY a.offset LIMIT 64`,row.chat,row.scope,row.profile,now);
+            WHERE e.chat=? AND e.scope=? AND e.profile=? AND a.state='pending' AND a.ready<=? AND e.at<=?
+            ORDER BY a.offset LIMIT 64`,row.chat,row.scope,row.profile,now,cutoff);
           const sources=new Map();
           if (Object.hasOwn(cfg.agents,row.profile) && settings.profiles.includes(row.profile) &&
               !settings.muted.includes(row.scope) && !excluded(cfg,row.chat)) {
@@ -383,20 +416,24 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
         }
       }
     }
-    const aiStats=one(`SELECT count(*) FILTER (WHERE state='pending') pending,
-      count(*) FILTER (WHERE state='failed') failed,count(*) FILTER (WHERE state='done') done FROM ai_turns WHERE event NOT LIKE 'history:%'`);
-    const history=one(`SELECT count(*) total,count(*) FILTER (WHERE state='pending') pending,
-      count(*) FILTER (WHERE state='done') done,count(*) FILTER (WHERE state='failed') failed,
-      count(*) FILTER (WHERE state='skipped') skipped FROM ai_turns WHERE event LIKE 'history:%'`);
+    const {aiStats,history}=progress();
     history.added=added;
-    history.lessons=one(`SELECT count(DISTINCT e.lesson) n FROM evidence e JOIN lessons l ON e.lesson=l.id
-      WHERE e.event LIKE 'history:%' AND l.state NOT IN ('rejected','suspended')`).n;
     const lessons = all(sql`SELECT l.*, d.content, d.trigger, d.kind, group_concat(DISTINCT e.chat) sources, count(*) signals,
       max(e.explicit) explicit FROM lessons l JOIN evidence e ON e.lesson=l.id
       LEFT JOIN ai_details d ON d.lesson=l.id
       GROUP BY l.id ORDER BY l.scope='*', l.changed DESC, l.id DESC`)
       .map(r=>({...r,sources:r.sources.split(','),safe:safe(r.key),text:r.content??rules[r.key][0],english:r.content??rules[r.key][1]}));
     const pendingCount = files.length-processed.length;
+    let waiting=false;
+    if (op==='tick' && body.scheduled && eligibleFiles.length===processed.length) {
+      const next=enabled && one(`SELECT min(a.ready) due FROM ai_turns a JOIN events e ON e.id=a.event
+        WHERE a.state='pending' AND e.at<=? AND (?=0 OR a.event NOT LIKE 'history:%')`,cutoff,+!!settings.historyPaused);
+      if (!job && (next?.due==null || one('SELECT calls FROM agent_budget').calls>=dailyLimit)) {
+        settings.lastBatch=now;
+        delete settings.batchAt;
+      }
+      waiting=!job && (next?.due>now || !!one('SELECT 1 FROM ai_turns WHERE lease IS NOT NULL AND ready>?',now));
+    }
     if (op==='tick' && settings.reports && settings.mode!=='off' && !pendingCount) {
       const end = week(now);
       const due = new Date(end);
@@ -444,6 +481,6 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
     db.exec('COMMIT');
     for (const path of processed) try { unlinkSync(path); } catch { /* idempotent replay */ }
     if (op==='restore' && blocked.includes(body.chat)) unlinkSync(join(dir,'blocked',body.chat));
-    return {dailyLimit,settings,lessons,reports,audit,aiStats,budget:one('SELECT * FROM agent_budget'),history,job,pending:pendingCount,blocked:blocked.filter(id=>op!=='restore'||id!==body.chat)};
+    return {dailyLimit,settings,lessons,reports,audit,aiStats,budget:one('SELECT * FROM agent_budget'),history,job,waiting,pending:pendingCount,blocked:blocked.filter(id=>op!=='restore'||id!==body.chat)};
   } finally { db.close(); }
 }

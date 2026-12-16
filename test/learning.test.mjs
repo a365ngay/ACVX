@@ -10,7 +10,7 @@ import { appendChatTranscript, createChat, deleteChat, readChatTranscript } from
 import { sendMessage } from '../src/orchestrator.mjs';
 import { runTeam } from '../src/team.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
-import { learningTurn, root, learningRequest } from '../src/learning/client.mjs';
+import { learningTurn, root, learningRequest, startLearning } from '../src/learning/client.mjs';
 import { operate } from '../src/learning/store.mjs';
 import { detect, relevant, week } from '../src/learning/policy.mjs';
 import { conversation,validateLesson } from '../src/learning/ai.mjs';
@@ -55,7 +55,7 @@ test('agent requires provider consent, rejects one-offs and sends only the curre
       assert.equal(bin,provider);
       assert.ok(!opts.stdin.includes('private context') && !opts.stdin.includes('earlier response'));
       assert.ok(!args.includes('resume'));
-      const answer=JSON.stringify({type:'workflow',trigger:'báo cáo doanh thu',quotes:['từ nay khi xuất báo cáo doanh thu'],lesson:'Khi xuất báo cáo doanh thu, tách cột tiền thuế và doanh thu thuần để kế toán đối chiếu.'});
+      const answer=JSON.stringify({type:'workflow',trigger:'báo cáo doanh thu',quotes:[feedback],lesson:'Khi xuất báo cáo doanh thu, tách cột tiền thuế và doanh thu thuần để kế toán đối chiếu.'});
       const usage={input_tokens:80,output_tokens:15};
       if(provider==='codex'){
         opts.onLine({type:'item.completed',item:{type:'agent_message',text:answer}});
@@ -377,7 +377,7 @@ test('synthesis requires distinct grounded feedback or an explicit durable quote
   const parts=texts.map(text=>({role:'user',text}));
   assert.deepEqual(signals([parts[0],parts[0]]),[]);
   assert.deepEqual(signals(parts),texts);
-  const decision={type:'workflow',trigger:'tiền thuế',lesson:'Khi lập báo cáo, tách cột tiền thuế khỏi doanh thu.',quotes:texts};
+  const decision={type:'workflow',trigger:'tiền thuế',lesson:'Khi lập báo cáo tiền thuế, tách cột tiền thuế khỏi doanh thu.',quotes:texts};
   const parse=patch=>extractDecision(JSON.stringify({...decision,...patch}),texts);
   assert.deepEqual(parse({}).indices,[0,1]);
   for (const quotes of [[texts[0]], [texts[0],texts[0]], [texts[0],'trích dẫn không có thật']])
@@ -437,4 +437,114 @@ test('agent reports provider quota without persisting provider messages',async()
       opts.onLine({type:'turn.failed',error:{message:'You hit the usage limit for account test'}});
       return {child:{},done:Promise.resolve({code:1})};
     }),{reason:'quota',message:'Agent unavailable'});
+});
+
+test('daily background run uses local time and persists across workers, manual run bypasses schedule',()=>{
+  const {f,send}=fixture();
+  const today=new Date();
+  today.setDate(today.getDate()+1);
+  const eight=today.setHours(8,0,0,0);
+  const scheduled={scheduled:true};
+  send('Từ nay trả lời ngắn gọn');
+  assert.equal(f('tick',scheduled,eight-1).settings.autoDay,undefined);
+  assert.equal(f().pending,1);
+  const first=f('tick',scheduled,eight);
+  assert.equal(first.pending,0);
+  assert.ok(first.settings.autoDay);
+  send('Từ nay trả lời chi tiết');
+  f('tick',scheduled,eight+60000);
+  assert.equal(f().pending,1);
+  f('controlHistory',{action:'run',epoch:first.settings.epoch},eight+61000);
+  assert.equal(f('tick',scheduled,eight+61001).pending,0);
+  send('Từ nay trả lời ngắn gọn');
+  assert.equal(f('tick',scheduled,eight+86400000).pending,0);
+});
+
+test('manual history runs immediately, progress reads are side-effect free and explain retries',()=>{
+  const {f,request}=historyFixture();
+  const before=new Date().setHours(7,0,0,0);
+  const imported=f('importHistory',request,before);
+  assert.equal(imported.settings.batchAt,before);
+  const {job}=f('tick',{scheduled:true},before+1);
+  assert.ok(job);
+  const progress=f('progress',{},before+2);
+  assert.equal(progress.history.running,1);
+  assert.equal(progress.settings.revision,f('progress',{},before+3).settings.revision);
+  assert.equal(progress.budget.calls,1);
+  assert.equal(f('tick',{scheduled:true},before+4).job,undefined);
+  f('finishAI',{...job,failure:'quota'},before+5);
+  const retry=f('progress',{},before+6);
+  assert.equal(retry.history.issues[0].reason,'quota');
+  assert.equal(retry.history.issues[0].profile,job.profile);
+  assert.equal(retry.history.running,0);
+});
+
+test('topic alone, vague advice, unsupported actions and reversed negation are rejected',()=>{
+  const text='Từ nay khi lập báo cáo đừng gộp các cột tiền thuế vào doanh thu';
+  const parse=lesson=>extractDecision(JSON.stringify({lesson,type:'workflow',trigger:'báo cáo',quotes:[text]}),[text]);
+  for (const lesson of ['Khi làm báo cáo, làm đúng yêu cầu.', 'Khi làm báo cáo, đừng thay đổi tên dự án.',
+    'Khi lập báo cáo, gộp các cột tiền thuế vào doanh thu.']) assert.equal(parse(lesson),null);
+  assert.ok(parse('Khi lập báo cáo, không gộp tiền thuế vào doanh thu.'));
+});
+
+test('manual wake drains new turns without depending on a foreground conversation ending',async t=>{
+  const {cfg,send,f}=fixture();
+  send('Từ nay trả lời ngắn gọn');
+  const stop=startLearning(()=>({...cfg,profiles:main.profiles}));
+  t.after(stop);
+  f('controlHistory',{action:'run',epoch:1});
+  await stop.wake();
+  assert.equal(f().pending,0);
+  assert.equal(f().lessons[0].key,'short');
+});
+
+test('one batch drains more than twenty turns across worker passes',()=>{
+  const {send,f}=fixture();
+  for (let i=0;i<21;i++) send('Từ nay trả lời ngắn gọn');
+  const now=Date.now()+5000;
+  f('controlHistory',{action:'run',epoch:1},now);
+  const first=f('tick',{scheduled:true},now);
+  assert.equal(first.pending,1);
+  assert.equal(first.settings.batchAt,now);
+  const final=f('tick',{scheduled:true},now+100);
+  assert.equal(final.pending,0);
+  assert.equal(final.settings.batchAt,undefined);
+});
+
+test('progress refresh preserves unsaved form and shows quota, running, completion and manual actions',async t=>{
+  const {learningSettings}=await import('../src/web/public/learning.js');
+  let poll;
+  t.mock.method(globalThis,'setTimeout',fn=>{poll=fn;});
+  const old=globalThis.document;
+  globalThis.document={hidden:false};
+  t.after(()=>{if (old) globalThis.document=old; else delete globalThis.document;});
+  const h=(tag,attrs,...children)=>({tag,...attrs,children,dataset:{},isConnected:true,closest:()=>null,
+    replaceChildren(...items){this.children=items;},append(item){this.children.push(item);}});
+  const panel=h('main');
+  const config={mode:'balanced',profiles:['test'],ai:true,muted:[],epoch:1};
+  const history={total:5,pending:5,done:0,failed:0,skipped:0,lessons:0};
+  const state={profiles:['test'],settings:config,history,budget:{calls:0},dailyLimit:100,lessons:[],reports:[],blocked:[],audit:[]};
+  let last;
+  const api=async(path,opts)=>{last={path,opts};return state;};
+  await learningSettings(panel,{h,api,guard:fn=>fn(),vi:true});
+  const first=panel.children[0];
+  const nodes=x=>x?.children?[x,...x.children.flatMap(nodes)]:[];
+  const button=nodes(panel).find(x=>x.children.includes('Chạy ngay'));
+  await button.onclick();
+  assert.equal(last.opts.body.action,'run');
+  const form=panel.children[0];
+  assert.notEqual(first,form);
+  history.running=2;
+  await poll();
+  assert.equal(last.path,'learning/status?progress=1');
+  assert.ok(JSON.stringify(panel).includes('AI đang phân tích'));
+  history.running=0;
+  history.pending=0;
+  history.failed=2;
+  history.skipped=3;
+  history.issues=[{profile:'test',reason:'quota',state:'failed',n:2}];
+  await poll();
+  assert.equal(panel.children[0],form);
+  assert.match(JSON.stringify(panel),/5 \/ 5 lượt đã xét/);
+  assert.match(JSON.stringify(panel),/Hết hạn mức tài khoản/);
 });

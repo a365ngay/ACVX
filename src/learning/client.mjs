@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, renameS
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
-import { relevant, rules } from './policy.mjs';
+import { relevant, rules, weekId } from './policy.mjs';
 import { aiRelevant } from './ai.mjs';
 
 export const root = cfg => join(cfg.hub, 'learning-v1');
@@ -85,7 +85,7 @@ export function recordTurn(cfg, turn, offset, bytes) {
   } catch { /* Disk pressure must not turn a successful agent reply into a failure. */ }
 }
 
-export function learningRequest(cfg, op, body = {}, busy) {
+export function learningRequest(cfg, op, body = {}) {
   return new Promise((resolveRequest,reject) => {
     const agents={};
     if (op==='tick') for (const [name,p] of Object.entries(cfg.profiles??{})) {
@@ -98,9 +98,9 @@ export function learningRequest(cfg, op, body = {}, busy) {
       workerData:{ hub:cfg.hub, historyHub:cfg.historyHub, op, body, agents, profiles:Object.keys(cfg.profiles ?? {}) },
     });
     const timer = setTimeout(() => { worker.terminate(); reject(new Error('Learning timeout')); },op==='tick'||op.endsWith('History')?100000:15000);
-    const check = busy && setInterval(()=>{
+    const check = op==='tick' && setInterval(()=>{
       const state=snapshot(cfg);
-      if (busy() || !state?.ai) worker.postMessage('pause');
+      if (!state?.ai || state.mode==='off') worker.postMessage('pause');
       else if (state.historyPaused) worker.postMessage('history');
     },1000);
     worker.once('message', resolveRequest);
@@ -109,28 +109,29 @@ export function learningRequest(cfg, op, body = {}, busy) {
   });
 }
 
-export function startLearning(getConfig, busy) {
-  let running = false;
-  let lastCheck = 0;
-  let lastStamp;
-  const tick = async () => {
-    if (running || busy()) return;
-    running = true;
+export function startLearning(getConfig) {
+  let running=false, stopped=false, timer;
+  const tick=async()=>{
+    if (running || stopped) return;
+    running=true;
+    clearTimeout(timer);
+    let delay=30000;
     try {
-      const cfg = getConfig();
-      const state = snapshot(cfg);
-      if (!state || state.mode === 'off') return;
-      const stamp = statSync(join(root(cfg),'pending')).mtimeMs+'-'+state.historyVersion;
-      if (lastStamp === stamp && Date.now()-lastCheck < 300000) return;
-      const result = await learningRequest(cfg,'tick',{},state.ai?busy:null);
-      if (!result.error && !result.pending && !result.aiStats?.pending && !result.history?.pending) {
-        lastStamp = stamp;
-        lastCheck = Date.now();
-      }
-    } catch { /* Retry on the next idle cycle. */ }
-    finally { running = false; }
+      const cfg=getConfig();
+      const state=snapshot(cfg);
+      if (!state || state.mode==='off') return;
+      const now=new Date();
+      if (!state.batchAt && (now.getHours()<8 || state.autoDay===weekId(now))) return;
+      const result=await learningRequest(cfg,'tick',{scheduled:true});
+      if (result.settings?.batchAt && !result.waiting) delay=1500;
+    } catch { /* Retry after transient worker or disk errors. */ }
+    finally {
+      running=false;
+      if (!stopped) timer=setTimeout(tick,delay).unref();
+    }
   };
-  const timer = setInterval(tick, 30000);
-  timer.unref();
-  return () => clearInterval(timer);
+  timer=setTimeout(tick,1000).unref();
+  const stop=()=>{ stopped=true; clearTimeout(timer); };
+  stop.wake=tick;
+  return stop;
 }
