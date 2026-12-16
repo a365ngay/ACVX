@@ -1,3 +1,4 @@
+import { learningTurn } from './learning/client.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
 import { listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
@@ -383,7 +384,7 @@ export async function sendMessage(cfg, chat, userText, opts = {}) {
   }
 }
 
-async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null, shownText = null } = {}) {
+async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true } = {}) {
   const state = loadState(env);
   const tried = new Set();
   let interrupted = false;
@@ -399,7 +400,8 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       settings.model = light;
       settings.effort = null;
     }
-    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true });
+    const experience = learningTurn(cfg, chat, userText, profile.name, learning && !shownText);
+    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true }) + (experience?.note ?? '');
     try {
       prepareProfile(cfg, profile, { forTurn: true });
     } catch (error) {
@@ -462,7 +464,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
         if (profile.provider === 'claude') entries.at(-1).costTurn = true;
       }
       if (res.tokens) entries.at(-1).tokens = res.tokens;
-      appendChatTranscript(cfg, chat.id, entries);
+      appendChatTranscript(cfg, chat.id, entries, inject?.skipLearning ? null : experience);
       chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: total + entries.length };
       if (res.context) chat.context = { ...res.context, provider: profile.provider, profile: profile.name, at: Date.now() };
       chat.current = profile.name;

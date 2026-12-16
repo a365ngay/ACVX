@@ -244,7 +244,7 @@ export function profileEnv(profile, env = process.env) {
   const desc = provider(profile.provider);
   const out = { ...env };
   if (!desc.homeEnv) { /* agy: one sign-in per computer user, nothing to point at */ }
-  else if (profile.base) delete out[desc.homeEnv];
+  else if (profile.base && !(profile.pilotReference && profile.setEnv)) delete out[desc.homeEnv];
   else out[desc.homeEnv] = homeEnvValue(profile.provider, profile.home);
   if (profile.backend) Object.assign(out, backendEnv(profile));
   else if (profile.provider === 'zcli') Object.assign(out, zcliEnv(env));

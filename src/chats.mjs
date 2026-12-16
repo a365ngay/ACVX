@@ -1,3 +1,4 @@
+import { blockSource, recordTurn } from './learning/client.mjs';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -80,6 +81,7 @@ export function listChats(cfg) {
  */
 export function deleteChat(cfg, id) {
   const chat = loadChat(cfg, id);
+  blockSource(cfg, chat.id);
   const trash = ensureDir(join(cfg.hub, 'trash', 'chats'));
   const p = chatPaths(cfg, chat.id);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -167,13 +169,14 @@ export function readChatTail(cfg, id, synced = 0) {
   return { entries, total };
 }
 
-export function appendChatTranscript(cfg, id, entries) {
+export function appendChatTranscript(cfg, id, entries, learning = null) {
   const file = chatPaths(cfg, id).transcript;
   const prior = cursors.get(file);
   const before = version(file);
   // after a line cut short, start on a new line so this entry is not glued onto it
   const data = (before?.size && !endsWithNewline(file, before.size) ? '\n' : '') + entries.map((e) => `${JSON.stringify(e)}\n`).join('');
   appendFileSync(file, data);
+  if (learning) recordTurn(cfg, learning, Number(before?.size ?? 0), Buffer.byteLength(data));
   if (!before || prior?.stamp === before.key) {
     const after = version(file);
     const expected = (before?.size ?? 0n) + BigInt(Buffer.byteLength(data));

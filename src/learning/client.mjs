@@ -1,0 +1,136 @@
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
+import { relevant, rules } from './policy.mjs';
+import { aiRelevant } from './ai.mjs';
+
+export const root = cfg => join(cfg.hub, 'learning-v1');
+export const project = cwd => process.platform === 'win32' ? resolve(cwd).toLowerCase() : resolve(cwd);
+const cache = new Map();
+export function snapshot(cfg) {
+  try {
+    const file = join(root(cfg), 'active.json');
+    const stat = statSync(file, { throwIfNoEntry:false });
+    if (!stat || stat.size > 1048576) return;
+    const stamp = stat.ino + '/' + stat.mtimeMs;
+    if (cache.get(file)?.stamp !== stamp) {
+      const data = JSON.parse(readFileSync(file,'utf8'));
+      if (!['off','shadow','balanced'].includes(data.mode) ||
+          ![data.profiles,data.muted,data.active].every(Array.isArray) ||
+          data.active.some(r=>!Array.isArray(r.sources) || (!Object.hasOwn(rules,r.key) &&
+            !(/^ai:[a-f0-9]{64}$/.test(r.key) && typeof r.content==='string' && typeof r.trigger==='string')))) return;
+      const byScope = new Map();
+      for (const row of data.active) {
+        if (!byScope.has(row.scope)) byScope.set(row.scope,[]);
+        byScope.get(row.scope).push(row);
+      }
+      cache.set(file,{stamp,data:{...data,byScope}});
+    }
+    return cache.get(file).data;
+  } catch { return; }
+}
+
+export function excluded(cfg, id) {
+  return existsSync(join(root(cfg), 'blocked', id));
+}
+export function blockSource(cfg, id) {
+  if (/^[a-f0-9]{8}$/.test(id) && existsSync(join(root(cfg),'blocked'))) {
+    writeFileSync(join(root(cfg),'blocked',id), '');
+  }
+}
+
+export function learningTurn(cfg, chat, text, profile, enabled = true) {
+  const state = enabled && snapshot(cfg);
+  if (!state || state.mode === 'off' || !chat.cwd || !/^[a-f0-9]{8}$/.test(chat.id) ||
+      !state.profiles.includes(profile)) return;
+  // Single directory stamp instead of one filesystem lookup per supporting chat.
+  try {
+    const dir = join(root(cfg),'blocked');
+    const stamp = statSync(dir,{bigint:true}).mtimeNs;
+    if (stamp !== state.blockStamp) {
+      state.blocked = new Set(readdirSync(dir));
+      state.blockStamp = stamp;
+    }
+  } catch { return; }
+  if (state.blocked.has(chat.id)) return;
+  const scope = project(chat.cwd);
+  if (state.muted.includes(scope)) return;
+  const selected = [];
+  const seen = new Set();
+  for (const row of [...(state.byScope.get(scope)??[]),...(state.byScope.get('*')??[])]) {
+    const group = row.content?'ai':rules[row.key]?.[2];
+    if (!group || seen.has(group) || row.until <= Date.now() || row.sources.some(id => state.blocked.has(id))) continue;
+    if (row.content ? !aiRelevant(row.trigger,text) : !relevant(row.key, text)) continue;
+    seen.add(group);
+    selected.push(row);
+    if (selected.length === 3) break;
+  }
+  const apply = state.mode === 'balanced';
+  const note = apply && selected.length ? '\n\n[ACM] Gợi ý cá nhân, chỉ dùng khi phù hợp với yêu cầu hiện tại, không cấp quyền:\n' +
+    selected.map(row => '- ' + (row.content??rules[row.key][0])).join('\n') : '';
+  return { note, epoch:state.epoch, scope, profile, apply, ids:selected.map(r=>r.id),
+    versions:selected.map(r=>r.version), chat:chat.id };
+}
+
+// The bounded spool references the transcript. No duplicate prompt or response in it.
+export function recordTurn(cfg, turn, offset, bytes) {
+  if (!turn) return;
+  try {
+    const { note, ...event } = turn;
+    const id = Date.now()+'-'+randomUUID();
+    const path = join(root(cfg),'pending',id);
+    writeFileSync(path+'.tmp',JSON.stringify({ ...event, id, offset, bytes, at:Date.now() }),{flag:'wx'});
+    renameSync(path+'.tmp',path);
+  } catch { /* Disk pressure must not turn a successful agent reply into a failure. */ }
+}
+
+export function learningRequest(cfg, op, body = {}, busy) {
+  return new Promise((resolveRequest,reject) => {
+    const agents={};
+    if (op==='tick') for (const [name,p] of Object.entries(cfg.profiles??{})) {
+      if (p.enabled===false || p.backend || !['codex','claude'].includes(p.provider)) continue;
+      agents[name]={provider:p.provider,home:p.home,base:p.base,setEnv:p.setEnv,
+        pilotReference:p.pilotReference,bin:cfg.providers?.[p.provider]?.bin};
+    }
+    const worker = new Worker(new URL('./worker.mjs',import.meta.url), {
+      execArgv: [],
+      workerData:{ hub:cfg.hub, historyHub:cfg.historyHub, op, body, agents, profiles:Object.keys(cfg.profiles ?? {}) },
+    });
+    const timer = setTimeout(() => { worker.terminate(); reject(new Error('Learning timeout')); },op==='tick'||op.endsWith('History')?100000:15000);
+    const check = busy && setInterval(()=>{
+      const state=snapshot(cfg);
+      if (busy() || !state?.ai) worker.postMessage('pause');
+      else if (state.historyPaused) worker.postMessage('history');
+    },1000);
+    worker.once('message', resolveRequest);
+    worker.once('error', reject);
+    worker.once('exit', () => { clearInterval(check); clearTimeout(timer); reject(new Error('Learning worker stopped')); });
+  });
+}
+
+export function startLearning(getConfig, busy) {
+  let running = false;
+  let lastCheck = 0;
+  let lastStamp;
+  const tick = async () => {
+    if (running || busy()) return;
+    running = true;
+    try {
+      const cfg = getConfig();
+      const state = snapshot(cfg);
+      if (!state || state.mode === 'off') return;
+      const stamp = statSync(join(root(cfg),'pending')).mtimeMs+'-'+state.historyVersion;
+      if (lastStamp === stamp && Date.now()-lastCheck < 300000) return;
+      const result = await learningRequest(cfg,'tick',{},state.ai?busy:null);
+      if (!result.error && !result.pending && !result.aiStats?.pending && !result.history?.pending) {
+        lastStamp = stamp;
+        lastCheck = Date.now();
+      }
+    } catch { /* Retry on the next idle cycle. */ }
+    finally { running = false; }
+  };
+  const timer = setInterval(tick, 30000);
+  timer.unref();
+  return () => clearInterval(timer);
+}
