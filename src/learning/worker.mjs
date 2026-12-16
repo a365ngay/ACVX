@@ -1,18 +1,18 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { operate } from './store.mjs';
-import { analyzeAgent } from './agent.mjs';
+import { analyzeAny } from './agent.mjs';
 
 try {
   let response=operate(workerData,workerData.op,workerData.body);
   if (response.job) {
-    const {event,lease,parts,profile}=response.job;
+    const {event,lease,parts,profile,runners=[profile]}=response.job;
     const controller=new AbortController();
     const abort=(mode)=>{ if (mode!=='history' || event.startsWith('history:')) controller.abort(); };
     parentPort.on('message',abort);
     let result, failure, usage, skipped;
     try {
       if (!response.settings.agentConsent) throw Error('Missing opt-in');
-      ({result,usage,skipped}=await analyzeAgent(parts,workerData.agents[profile],
+      ({result,usage,skipped}=await analyzeAny(parts,workerData.agents,runners,
         AbortSignal.any([controller.signal,AbortSignal.timeout(75000)])));
     } catch (error) {
       failure=controller.signal.aborted?'paused':error.name==='TimeoutError'?'timeout':

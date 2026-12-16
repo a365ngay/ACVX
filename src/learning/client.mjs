@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { relevant, rules, weekId } from './policy.mjs';
 import { aiRelevant } from './ai.mjs';
+import { blockingWindow } from '../quota.mjs';
 
 export const root = cfg => join(cfg.hub, 'learning-v1');
 export const project = cwd => process.platform === 'win32' ? resolve(cwd).toLowerCase() : resolve(cwd);
@@ -88,10 +89,16 @@ export function recordTurn(cfg, turn, offset, bytes) {
 export function learningRequest(cfg, op, body = {}) {
   return new Promise((resolveRequest,reject) => {
     const agents={};
+    let state={profiles:{}};
+    // Same availability the chat router uses, so a quota-blocked account is not tried again.
+    if (op==='tick') try { state=JSON.parse(readFileSync(join(dirname(cfg.hub),'state.json'),'utf8')); } catch { /* No saved state yet. */ }
     if (op==='tick') for (const [name,p] of Object.entries(cfg.profiles??{})) {
       if (p.enabled===false || p.backend || !['codex','claude'].includes(p.provider)) continue;
+      const ps=state.profiles?.[name], now=Date.now();
+      let blocked=!!ps?.needsLogin || ps?.cooldownUntil>now;
+      try { blocked ||= !!(cfg.pool && blockingWindow(ps?.quota,cfg.pool.switchAtPercent,now)); } catch { /* Treat as available. */ }
       agents[name]={provider:p.provider,home:p.home,base:p.base,setEnv:p.setEnv,
-        pilotReference:p.pilotReference,bin:cfg.providers?.[p.provider]?.bin};
+        pilotReference:p.pilotReference,bin:cfg.providers?.[p.provider]?.bin,blocked};
     }
     const worker = new Worker(new URL('./worker.mjs',import.meta.url), {
       execArgv: [],
