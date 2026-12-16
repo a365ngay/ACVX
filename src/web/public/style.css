@@ -1064,6 +1064,13 @@ label.field .hint, .field-help { color: var(--mute); font-size: 11.5px; }
 .side-foot { display: flex; align-items: center; gap: 2px; padding: 6px 8px; border-top: 1px solid var(--line); flex: none; }
 .side-link { display: flex; align-items: center; gap: 8px; flex: none; padding: 7px; background: none; border: 0; border-radius: var(--radius-sm); color: var(--ink-soft); cursor: pointer; text-align: left; }
 .side-link:hover { background: var(--raised); color: var(--ink); }
+/* home-screen update button, top of the sidebar: only present when the desktop app has a newer version ready */
+.btn.side-update { justify-content: flex-start; gap: 8px; padding: 8px 12px; border-radius: var(--radius); background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.side-update:hover { background: var(--accent); color: var(--on-accent, #fff); }
+.btn.side-update:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.btn.side-update:disabled { opacity: .7; cursor: progress; }
+.btn.side-update svg { animation: update-nudge 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .btn.side-update svg { animation: none; } }
 .side-foot button.side-link > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .side-foot .kbd-chip { display: none; }
 #language-control { flex: 1; min-width: 0; padding: 4px 6px; cursor: default; }

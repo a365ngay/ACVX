@@ -54,6 +54,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 
 - **Gemini chỉ dùng API key**: Google đã ngừng cho tài khoản Google cá nhân đăng nhập Gemini CLI, nên tài khoản Gemini giờ nhập key từ [Google AI Studio](https://aistudio.google.com/apikey) và không còn nút đăng nhập Google. Chat trên tài khoản Gemini chưa có key sẽ chuyển ngay sang tài khoản khác. Tài khoản Google cá nhân hãy dùng **Antigravity**.
 - **Sửa lỗi cài Antigravity**: thêm tài khoản Antigravity không còn báo “mã 2316632107” khi máy đã cài Antigravity CLI nhưng thiếu lối tắt của winget.
+- **Nút cập nhật ở trang chủ**: khi có bản mới, nút **Cập nhật lên x.y.z** hiện ngay đầu thanh bên, không cần mở Cài đặt.
 
 ## Điểm mới trong 1.4.14
 
