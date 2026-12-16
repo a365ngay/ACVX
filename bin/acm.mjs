@@ -12,7 +12,7 @@ import { externalConfig } from '../src/history/sources.mjs';
 import { addServer, presetServer, removeServer, syncAll } from '../src/mcp.mjs';
 import { fmtTime, poolProfiles, refreshQuotas, resetProfiles, unavailableReason } from '../src/orchestrator.mjs';
 import { configFile } from '../src/paths.mjs';
-import { accountIdentity, addProfile, doctor, initAcm, linkProfile, profileEnv, removeProfile, renameProfile, setApiKey } from '../src/profiles.mjs';
+import { accountIdentity, addProfile, doctor, initAcm, linkProfile, profileEnv, removeProfile, readApiKey, renameProfile, setApiKey, useGeminiKeyAuth } from '../src/profiles.mjs';
 import { BACKENDS, agentKind, kindLabel, normalizeEffort, provider } from '../src/providers.mjs';
 import { prepareProfile } from '../src/mcp.mjs';
 import { indexPath, locateTranscript, openHubIndex } from '../src/sessions.mjs';
@@ -36,7 +36,7 @@ Khởi tạo
   acm profile list | link <tên>|--all | remove <tên> | enable <tên> | disable <tên>
   acm profile rename <tên cũ> <tên mới>     đổi tên (thư mục đăng nhập giữ nguyên)
   acm profile set <tên> model=<m> effort=<e> priority=<n>
-  acm login <tên> [--device-auth]          đăng nhập qua trình duyệt (claude auth login / codex login)
+  acm login <tên> [--device-auth]          đăng nhập qua trình duyệt (claude / codex / agy); Gemini chỉ dùng API key: acm profile key
   acm doctor                               kiểm tra link lịch sử và đăng nhập
 
 Chat (một cửa duy nhất)
@@ -145,6 +145,10 @@ async function cmdProfile(pos, flags) {
         return 0;
       }
       if (flags.key) { log(`Đã lưu API key cho ${name}.`); return 0; }
+      if (p.provider === 'gemini') {
+        log(`Tiếp theo: acm profile key ${name} <api key> (lấy ở https://aistudio.google.com/apikey). Gemini CLI chỉ chạy bằng API key; tài khoản Google cá nhân dùng loại agy (Antigravity).`);
+        return 0;
+      }
       if (flags.login) return cmdLogin([name]);
       log(`Tiếp theo: acm login ${name}`);
       return 0;
@@ -230,11 +234,22 @@ async function cmdLogin([name], flags = {}) {
       return 1;
     }
   }
-  // The CLIs sign in through the browser: claude auth login / codex login (local callback); Gemini CLI
-  // has no login command: it starts interactive and asks how to sign in (Login with Google).
+  if (p.provider === 'gemini') {
+    // Google no longer serves personal sign-ins to Gemini CLI: it runs on the account's API key only.
+    if (!readApiKey(p)) {
+      log(c.red(`✗ ${name} chưa có API key. Lấy key ở https://aistudio.google.com/apikey rồi chạy: acm profile key ${name} <api key>. Tài khoản Google cá nhân: thêm tài khoản loại Antigravity.`));
+      if (flags.pause) await waitEnter();
+      return 1;
+    }
+    useGeminiKeyAuth(p);
+    log(c.green(`✓ ${name} sẵn sàng (chạy bằng API key)`));
+    if (flags.pause) await waitEnter();
+    return 0;
+  }
+  // The CLIs sign in through the browser: claude auth login / codex login (local callback).
   // agy login opens Google's sign-in in the browser and keeps the token in the OS keyring.
   const args = p.provider === 'codex' ? ['login', ...(flags['device-auth'] ? ['--device-auth'] : [])]
-    : p.provider === 'gemini' ? [] : p.provider === 'agy' ? ['login'] : ['auth', 'login'];
+    : p.provider === 'agy' ? ['login'] : ['auth', 'login'];
   const code = await runInteractive(bin, args, { env: profileEnv(p) });
   forgetAgyStatus();
   const st = loadState();

@@ -134,6 +134,24 @@ export function setApiKey(profile, key) {
   const k = checkApiKey(key);
   ensureDir(profile.home);
   writeJsonAtomic(join(profile.home, API_KEY_FILE), { key: k, savedAt: new Date().toISOString() });
+  if (profile.provider === 'gemini') useGeminiKeyAuth(profile);
+}
+
+/**
+ * Make Gemini CLI sign in with the account's API key. Headless, it takes the auth type saved in
+ * settings.json before GEMINI_API_KEY, so an account once signed in with Google ("oauth-personal",
+ * which Google no longer serves for personal accounts) would ignore the key. Other settings stay.
+ * Returns true when the file was changed.
+ */
+export function useGeminiKeyAuth(profile) {
+  if (profile.provider !== 'gemini' || profile.backend) return false;
+  const file = join(profile.home, 'settings.json');
+  const settings = readJson(file, null) ?? {};
+  if (settings?.security?.auth?.selectedType === 'gemini-api-key') return false;
+  settings.security = { ...(settings.security ?? {}), auth: { ...(settings.security?.auth ?? {}), selectedType: 'gemini-api-key' } };
+  ensureDir(profile.home);
+  writeJsonAtomic(file, settings);
+  return true;
 }
 
 export function readApiKey(profile) {

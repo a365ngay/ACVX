@@ -61,6 +61,7 @@ import { makePng } from '../icon.mjs';
  */
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), 'public');
+const GEMINI_KEY_ONLY = 'Gemini CLI chỉ chạy bằng API key từ Google AI Studio (Google đã ngừng cho tài khoản Google cá nhân). Nhập API key, hoặc thêm tài khoản loại Antigravity.';
 const ACM_BIN = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'acm.mjs');
 // Installable app: the title bar folds into the ACVX header (window-controls-overlay) once installed.
 // id/start_url fixed to '/' so the installed app id stays stable (see appIdFor in app.mjs).
@@ -789,6 +790,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       try { kind = agentKind(kindId); } catch (error) { throw new HttpError(400, error.message); }
       const apiKey = body.apiKey == null ? '' : String(body.apiKey).trim();
       if (kind.backend && !apiKey) throw new HttpError(400, `${BACKENDS[kind.backend].label} cần API key`);
+      if (kind.provider === 'gemini' && !apiKey) throw new HttpError(400, GEMINI_KEY_ONLY);
       if (kind.backend === 'custom' && !str(body.model, 100)) throw new HttpError(400, 'Dịch vụ tuỳ chỉnh cần tên model');
       const wantsLogin = Boolean(body.login && !kind.backend && !apiKey);
       // Refuse before creating the account: failing after it would leave a half-made account and a
@@ -799,6 +801,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       } catch (error) { throw new HttpError(400, error.message); }
       autoLibrary(cfg(), { env }); // skills + MCP already installed work for the new account at once
       if (wantsLogin) startLogin(name);
+      // a Gemini account runs on its key; the window only installs a missing CLI
+      else if (kind.provider === 'gemini' && !installed(c.providers.gemini?.bin || PROVIDERS.gemini.bin) && canAutoInstall('gemini', env)) startLogin(name);
       return sendJson(res, 200, overview());
     }
 
@@ -843,6 +847,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (a === 'profiles' && b && c2 === 'login' && method === 'POST') {
       const c = cfg();
       if (!c.profiles[b]) throw new HttpError(404, `Không có tài khoản ${b}`);
+      if (c.profiles[b].provider === 'gemini' && !readApiKey(c.profiles[b])) throw new HttpError(400, GEMINI_KEY_ONLY);
       startLogin(b);
       return sendJson(res, 200, overview());
     }
@@ -1873,7 +1878,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return [
       { id: 'claude', label: 'Claude', provider: 'claude', auth: 'login', installed: cli('claude') },
       { id: 'codex', label: 'Codex', provider: 'codex', auth: 'login', installed: cli('codex') },
-      { id: 'gemini', label: 'Gemini', provider: 'gemini', auth: 'login-or-key', installed: cli('gemini'), install: 'npm install -g @google/gemini-cli', autoInstall: canAutoInstall('gemini', env), keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'Google đã ngừng cho tài khoản Google cá nhân dùng Gemini CLI (chuyển sang Antigravity): dùng API key từ Google AI Studio, hoặc thêm loại Antigravity.' },
+      { id: 'gemini', label: 'Gemini', provider: 'gemini', auth: 'key', installed: cli('gemini'), install: 'npm install -g @google/gemini-cli', autoInstall: canAutoInstall('gemini', env), keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'Gemini CLI chỉ chạy bằng API key từ Google AI Studio (Google đã ngừng cho tài khoản Google cá nhân). Tài khoản Google cá nhân: chọn loại Antigravity.' },
       { id: 'agy', label: 'Antigravity', provider: 'agy', auth: 'login', single: true, installed: cli('agy'), install: 'winget install Google.AntigravityCLI', autoInstall: canAutoInstall('agy', env), keyHint: 'Antigravity CLI của Google, thay cho Gemini CLI: dùng được tài khoản Google cá nhân. Máy này chỉ giữ một tài khoản Antigravity.' },
       ...Object.values(BACKENDS).map((b) => ({
         id: b.id, label: b.short, title: b.label, provider: 'claude', backend: b.id, auth: 'key', installed: cli('claude'),

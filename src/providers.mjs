@@ -56,10 +56,12 @@ export const PROVIDERS = Object.freeze({
     // settings.json holds the account's own sign-in type, so it is not copied between accounts
     copiedFiles: ['GEMINI.md'],
     secrets: ['oauth_creds.json', 'google_accounts.json', API_KEY_FILE],
-    loginFiles: ['oauth_creds.json', API_KEY_FILE],
+    // Google no longer serves personal Google sign-ins in Gemini CLI (those accounts use agy):
+    // a Gemini account runs on a Google AI Studio API key only
+    loginFiles: [API_KEY_FILE],
     // Gemini CLI has no reasoning-effort flag
     efforts: [],
-    loginHint: 'Một cửa sổ Gemini CLI sẽ mở: chọn "Login with Google" rồi đăng nhập đúng tài khoản Google trên trình duyệt. Xong thì gõ /quit để đóng.',
+    loginHint: 'Gemini CLI chỉ dùng API key từ Google AI Studio. Tài khoản Google cá nhân: thêm loại Antigravity.',
   },
   /*
    * Antigravity CLI (agy), Google's successor to Gemini CLI for personal Google accounts. Its sign-in

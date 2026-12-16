@@ -67,6 +67,8 @@ async function installNative(desc, env, log) {
     code = await runVisible(winget, args, env);
     // winget answers "already installed" with a non-zero code; the CLI being there is what counts
     if (code !== 0 && installedBin(desc, env)) code = 0;
+    // 0x8A15002B "no applicable upgrade": winget has the package on record but its files are gone
+    if (code === 0x8A15002B) throw new Error(`winget ghi là đã cài ${desc.label} nhưng không thấy lệnh ${desc.bin}. Chạy: winget uninstall --id ${desc.wingetId} rồi thử lại.`);
   } else {
     log(`Đang cài ${desc.label}: curl -fsSL ${desc.installScript} | bash`);
     code = await runVisible(resolveBin('bash', env), ['-c', 'curl -fsSL "$1" | bash', 'acm-install', desc.installScript], env);
