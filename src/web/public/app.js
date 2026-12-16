@@ -133,7 +133,7 @@ function ago(v) {
   return tf`${Math.floor(s / 86400)} ngày trước`;
 }
 
-const appName = (prov) => ({ codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', zcode: 'ZCode', antigravity: 'Antigravity', vscode: 'VS Code', cursor: 'Cursor' }[prov] ?? 'Claude');
+const appName = (prov) => ({ codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', zcli: 'ZCode', zcode: 'ZCode', antigravity: 'Antigravity', vscode: 'VS Code', cursor: 'Cursor' }[prov] ?? 'Claude');
 /** Dot classes of an account or message: its platform, plus its API service (glm, deepseek…) when it has one. */
 const dotOf = (x) => `dot ${x?.provider ?? ''}${x?.kind && x.kind !== x.provider ? ` ${x.kind}` : ''}`;
 /** The run state of a chat in the lists: running in acm, or its linked session running outside acm. */
@@ -3086,7 +3086,7 @@ function teamSettings(chat) {
   return wrap;
 }
 
-const getAgentName = () => ({ auto: tr('tự chọn'), claude: 'Claude', codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', glm: 'GLM', deepseek: 'DeepSeek', custom: tr('API tuỳ chỉnh') });
+const getAgentName = () => ({ auto: tr('tự chọn'), claude: 'Claude', codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', zcli: 'ZCode', glm: 'GLM', deepseek: 'DeepSeek', custom: tr('API tuỳ chỉnh') });
 const agentName = (a) => getAgentName()[a] ?? tf`tài khoản ${a}`;
 
 /** How a team works, step by step, in plain words. */

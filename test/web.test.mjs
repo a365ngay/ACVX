@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { makeIco } from '../src/app.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { createAcmServer } from '../src/web/server.mjs';
+import { loadChat } from '../src/chats.mjs';
+import { createAcmServer, recoverInterrupted } from '../src/web/server.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
@@ -30,7 +31,7 @@ const runTurn = async (opts) => {
 
 const logins = [];
 const spawnLogin = (name, env, onExit) => { logins.push({ name, onExit }); };
-const { server, token, status } = createAcmServer({ runTurn, token: 'test-token', spawnLogin });
+const { server, token, status, stopAll } = createAcmServer({ runTurn, token: 'test-token', spawnLogin });
 let port;
 
 before(async () => {
@@ -144,7 +145,8 @@ test('a turn outlives the page that started it; another page attaches and follow
   assert.ok(view.chat.runningSince);
   const listed = (await call('GET', '/api/chats')).json().find((c) => c.id === chat.id);
   assert.equal(listed.running, true);
-  assert.equal(status().updateBlocked, true);
+  assert.equal(status().updateBlocked, false);
+  assert.equal(status().busy, true);
   // a new page attaches: replay (your message first) then the rest
   const follow = call('GET', `/api/chats/${chat.id}/stream`);
   await new Promise((ok) => setTimeout(ok, 50));
@@ -182,6 +184,26 @@ async function startGated(chatId, text) {
   await sleep(30);
   return () => release();
 }
+
+test('update stops a running chat and startup recovers its request once', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  script.push({ gate: gate.promise, fail: true, onRun({ signal }) {
+    signal.addEventListener('abort', () => gate.resolve(), { once: true });
+    started.resolve();
+  } });
+  const sending = call('POST', '/api/chats/' + chat.id + '/send', { body: { text: 'resume me' } });
+  await started.promise;
+  assert.equal(status().updateBlocked, false);
+  await stopAll(2000, { forUpdate: true });
+  await sending;
+  assert.equal(status().turns, 0);
+  const cfg = loadConfig();
+  assert.ok((await recoverInterrupted(cfg)).includes(chat.id));
+  assert.equal(loadChat(cfg, chat.id).interrupted.text, 'resume me');
+  assert.ok(!(await recoverInterrupted(cfg)).includes(chat.id));
+});
 
 test('messages sent while a turn runs wait in the queue and go out as the next turn', async () => {
   const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();

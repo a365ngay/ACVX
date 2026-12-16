@@ -177,6 +177,7 @@ const str = (v, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : 
 const nullable = (v) => (v === '' || v === null || v === undefined ? null : v);
 
 export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin } = {}) {
+  const updateAbort = new Error("ACVX update");
   const running = new Map(); // chat id -> AbortController
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
    * does not stop it, and any page can attach again (GET /api/chats/<id>/stream) to replay what it
@@ -1731,6 +1732,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let relayToken = null;
     // Checkpoint: the folder before the turn, so its changes can be shown and undone afterwards.
     let pre = null;
+    let finished = false;
     const recordCheckpoint = async (ok) => {
       if (!pre) return;
       try {
@@ -1847,10 +1849,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           result = await sendMessage(c, chat, how.text, opts);
         }
       }
+      finished = result?.ok || !controller.signal.aborted;
       await recordCheckpoint(result?.ok);
       emit({ type: 'done', result });
       if (!controller.signal.aborted) remote.notify(chat, result?.ok ? 'done' : 'failed');
     } catch (error) {
+      finished = !controller.signal.aborted;
       await recordCheckpoint(false);
       emit({ type: 'done', result: { ok: false, error: { kind: 'error', message: error.message } } });
       if (!controller.signal.aborted) remote.notify(chat, 'failed');
@@ -1861,7 +1865,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         relay.revoke(relayToken);
       }
       for (const a of [...approvals.values()]) if (a.chatId === chat.id) a.finish({ allow: false, message: 'Lượt đã kết thúc.' });
-      try { const fresh = loadChat(c, chat.id); if (fresh.pendingTurn) { delete fresh.pendingTurn; saveChat(c, fresh); } } catch { /* chat deleted */ }
+      // Startup recovery needs the saved request only for turns interrupted by the updater.
+      if (finished || controller.signal.reason !== updateAbort) {
+        try { const fresh = loadChat(c, chat.id); if (fresh.pendingTurn) { delete fresh.pendingTurn; saveChat(c, fresh); } } catch { /* chat deleted */ }
+      }
       running.delete(chat.id);
       turns.delete(chat.id);
       turnEndedAt.set(chat.id, Date.now());
@@ -1879,6 +1886,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       { id: 'claude', label: 'Claude', provider: 'claude', auth: 'login', installed: cli('claude') },
       { id: 'codex', label: 'Codex', provider: 'codex', auth: 'login', installed: cli('codex') },
       { id: 'gemini', label: 'Gemini', provider: 'gemini', auth: 'key', installed: cli('gemini'), install: 'npm install -g @google/gemini-cli', autoInstall: canAutoInstall('gemini', env), keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'Gemini CLI chỉ chạy bằng API key từ Google AI Studio (Google đã ngừng cho tài khoản Google cá nhân). Tài khoản Google cá nhân: chọn loại Antigravity.' },
+      { id: 'zcli', label: 'ZCode', provider: 'zcli', auth: 'login', single: true, installed: cli('zcli'), autoInstall: false, keyHint: 'Chạy agent của ứng dụng ZCode bằng đăng nhập Z.ai (gói GLM Coding Plan), không cần API key. Dùng chung đăng nhập với ứng dụng ZCode; máy này chỉ giữ một tài khoản ZCode.' },
       { id: 'agy', label: 'Antigravity', provider: 'agy', auth: 'login', single: true, installed: cli('agy'), install: 'winget install Google.AntigravityCLI', autoInstall: canAutoInstall('agy', env), keyHint: 'Antigravity CLI của Google, thay cho Gemini CLI: dùng được tài khoản Google cá nhân. Máy này chỉ giữ một tài khoản Antigravity.' },
       ...Object.values(BACKENDS).map((b) => ({
         id: b.id, label: b.short, title: b.label, provider: 'claude', backend: b.id, auth: 'key', installed: cli('claude'),
@@ -1902,7 +1910,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (installed(c?.providers?.[providerId]?.bin || PROVIDERS[providerId].bin)) return;
     // the login window installs it first (npm / winget), then signs in
     if (canAutoInstall(providerId, env)) return;
-    throw new HttpError(409, `Chưa cài ${PROVIDERS[providerId].label} trên máy này${providerId === 'gemini' ? ': chạy npm install -g @google/gemini-cli rồi thử lại' : ''}`);
+    throw new HttpError(409, `Chưa cài ${PROVIDERS[providerId].label} trên máy này${providerId === 'gemini' ? ': chạy npm install -g @google/gemini-cli rồi thử lại' : providerId === 'zcli' ? ': cài ứng dụng ZCode từ z.ai rồi thử lại' : ''}`);
   }
 
   function startLogin(name) {
@@ -1974,7 +1982,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           return sendJson(res, 200, await requestApproval(turn, body));
         }
         if (!tokenOk(req.headers['x-acm-token'])) throw new HttpError(401, 'Sai token');
-        // the update installer replaces runtime/node.exe: this ACVX must exit first, but only when idle
+        // the update installer replaces runtime/node.exe: this ACVX must exit first
         if (url.pathname === '/api/app/prepare-update' && req.method === 'POST') return sendJson(res, 200, { ok: prepareUpdate() });
         await api(req, res, url);
       } else if (url.pathname.startsWith('/fa/') && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -2031,18 +2039,18 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const status = () => {
     // Paired devices and future schedules keep the server alive, but can survive a restart.
     // Scheduled and remote turns use the same running map as local turns.
-    const updateBlocked = running.size > 0 || logins.size > 0;
+    const updateBlocked = logins.size > 0;
     return { lastSeen, turns: running.size, logins: logins.size, updateBlocked,
-      busy: updateBlocked || remote.active() || (scheduleCount ?? 0) > 0 };
+      busy: running.size > 0 || updateBlocked || remote.active() || (scheduleCount ?? 0) > 0 };
   };
   /** Stop every running turn (quitting from the tray): resolves once they ended, or after waitMs. */
-  // the desktop updater asks a running ACVX to quit when idle (runApp sets it to quitIfIdle)
+  // the desktop updater asks a running ACVX to quit after verifying the download
   let prepareUpdate = () => false;
   const onPrepareUpdate = (fn) => { prepareUpdate = fn; };
-  async function stopAll(waitMs = 10_000) {
+  async function stopAll(waitMs = 10_000, { forUpdate = false } = {}) {
     closeWarmCodex();
     closeWarmClaude();
-    for (const ctl of running.values()) ctl.abort();
+    for (const ctl of running.values()) ctl.abort(forUpdate ? updateAbort : undefined);
     const until = Date.now() + waitMs;
     while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
   }

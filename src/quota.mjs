@@ -286,15 +286,18 @@ export function codexResetCredits(rc) {
   return { available, usable: Number.isFinite(usable) ? usable : null };
 }
 
-/** Accounts with no usage endpoint acm can read: API keys (billed per use) and Gemini CLI. */
+/** Accounts with no usage endpoint acm can read: API keys (billed per use), Gemini CLI and ZCode. */
 export function quotaUnsupported(profile) {
-  return Boolean(profile.backend) || profile.provider === 'gemini';
+  return Boolean(profile.backend) || profile.provider === 'gemini' || profile.provider === 'zcli';
 }
 
 export function fetchQuota(profile, fetchImpl = fetch, cfg = null) {
   if (quotaUnsupported(profile)) {
     // nothing to ask: limits show up as errors when hit, and the account then waits its cooldown
-    return Promise.resolve({ plan: profile.backend ? 'API key' : null, windows: [], note: profile.backend ? 'Trả theo lượng dùng: không có hạn mức để theo dõi' : 'Gemini CLI không công bố hạn mức: tự chuyển tài khoản khi gặp lỗi hết lượt' });
+    const note = profile.backend ? 'Trả theo lượng dùng: không có hạn mức để theo dõi'
+      : profile.provider === 'zcli' ? 'ZCode không công bố hạn mức cho công cụ ngoài: xem trong ứng dụng ZCode; tự chuyển tài khoản khi gặp lỗi hết lượt'
+        : 'Gemini CLI không công bố hạn mức: tự chuyển tài khoản khi gặp lỗi hết lượt';
+    return Promise.resolve({ plan: profile.backend ? 'API key' : profile.provider === 'zcli' ? 'GLM Coding Plan' : null, windows: [], note });
   }
   if (profile.provider === 'agy') return fetchAgyQuota(cfg);
   return profile.provider === 'claude' ? fetchClaudeQuota(profile.home, fetchImpl) : fetchCodexQuota(profile.home, fetchImpl);

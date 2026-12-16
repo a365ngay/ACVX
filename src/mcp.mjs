@@ -248,6 +248,8 @@ function syncProfileServers(cfg, profile, base) {
   if (profile.provider === 'gemini') return syncGeminiProfile(cfg, profile);
   // agy reads ~/.gemini/config/mcp_config.json, which the Antigravity app shares: acm leaves it alone
   if (profile.provider === 'agy') return { changed: [] };
+  // ZCode keeps its MCP servers in ~/.zcode/cli/config.json, which the ZCode app owns
+  if (profile.provider === 'zcli') return { changed: [] };
   return syncCodexProfile(cfg, profile);
 }
 

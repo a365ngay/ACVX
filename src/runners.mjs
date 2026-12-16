@@ -11,6 +11,7 @@ import { lazyServers } from './lazy-config.mjs';
 import { profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
 import { killTree, runJsonLines } from './spawnx.mjs';
+import { explainZcliError } from './zcli.mjs';
 
 const RESUME_MISSING = /no conversation found|session not found|no (such )?session|could not find (session|rollout|thread)|no rollout found|thread not found|failed to find session|no sessions found|conversation "[^"]*" not found/i;
 
@@ -120,7 +121,10 @@ export function turnTokens(provider, u) {
       : provider === 'agy'
         // Antigravity CLI: input_tokens leaves out cache_read_tokens; output_tokens includes thinking
         ? { input: n(u.input_tokens), cached: n(u.cache_read_tokens), output: n(u.output_tokens) }
-        : { input: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), output: n(u.output_tokens) };
+        : provider === 'zcli'
+          // ZCode's result usage (camelCase); inputTokens includes the cached part when it is reported
+          ? { input: Math.max(0, n(u.inputTokens) - n(u.cachedInputTokens ?? u.cacheReadTokens)), cached: n(u.cachedInputTokens ?? u.cacheReadTokens), output: n(u.outputTokens) }
+          : { input: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), output: n(u.output_tokens) };
   return t.input + t.cached + t.output ? t : null;
 }
 
@@ -869,6 +873,118 @@ export function runAgyTurn({ cfg, profile, settings, vendorSessionId, prompt, cw
   });
 }
 
+/* ---------------- ZCode (zcode.cjs -p … --output-format stream-json) ---------------- */
+
+// Windows caps a command line at 32 767 characters; a longer prompt goes in as an attached file.
+const ZCLI_ARG_MAX = 24_000;
+
+/*
+ * One headless ZCode run per turn: zcode -p <prompt> --output-format stream-json. The prompt is an
+ * argument (the CLI reads no stdin), so a very long one is written to a file and attached.
+ * ZCode names the session itself (every event carries sessionId); later turns pass --resume <id>.
+ * It has no per-run model flag: the plan's default model answers.
+ * Events (ZCode protocol): session.created, turn.started, model.streaming (payload.kind text_delta
+ * with payload.delta), tool.updated (payload.kind scheduled with toolName and input), turn.completed,
+ * turn.failed; the last line is {type:"result", sessionId, response, usage, projection}.
+ */
+export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, attachments = [] }) {
+  const isNew = !vendorSessionId;
+  const args = ['--output-format', 'stream-json'];
+  if (settings.permissionMode) args.push('--mode', settings.permissionMode);
+  if (cwd) args.push('--cwd', cwd);
+  for (const a of attachments) if (a?.path) args.push('--attach', a.path);
+  let promptFile = null;
+  let text0 = prompt;
+  if (prompt.length > ZCLI_ARG_MAX) {
+    promptFile = join(tmpdir(), `acm-zcode-${randomUUID()}.md`);
+    writeFileSync(promptFile, prompt, 'utf8');
+    args.push('--attach', promptFile);
+    text0 = 'Yêu cầu đầy đủ nằm trong tệp đính kèm (quá dài để gửi trực tiếp). Đọc và làm theo đúng nội dung tệp đó.';
+  }
+  args.push(...(settings.extraArgs ?? []));
+  if (!isNew) args.push('--resume', vendorSessionId);
+  args.push('-p', text0);
+
+  let text = '';
+  let segment = '';
+  let result = null;
+  let reported = vendorSessionId ?? null;
+  const errors = [];
+  const flush = () => {
+    const t = segment.trim();
+    segment = '';
+    if (!t) return;
+    text += (text ? '\n' : '') + t;
+    onEvent?.({ type: 'text', text: t });
+  };
+  const seen = (id) => {
+    if (!id || id === reported) return;
+    reported = String(id);
+    if (isNew) onEvent?.({ type: 'session', id: reported });
+  };
+  const toolsShown = new Set();
+  const { child, done } = runJsonLines(cfg.providers.zcli?.bin || 'zcode', args, {
+    env: profileEnv(profile), cwd,
+    onLine: (ev) => {
+      if (ev.type === '_text') { if (ev.text) errors.push(ev.text); return; }
+      seen(ev.sessionId);
+      const p = ev.payload ?? {};
+      switch (ev.type) {
+        case 'model.streaming':
+          if (p.kind === 'text_delta' && typeof p.delta === 'string' && p.delta) {
+            segment += p.delta;
+            onPreview?.(p.delta);
+          }
+          break;
+        case 'tool.updated': {
+          // one line per call: shown when it is scheduled (the input is known then)
+          const id = p.toolCallId ?? p.id;
+          if ((p.kind === 'scheduled' || p.kind === 'started') && !(id && toolsShown.has(id))) {
+            if (id) toolsShown.add(id);
+            flush();
+            const name = p.toolName ?? p.display?.name ?? 'tool';
+            onEvent?.({ type: 'tool', name, detail: summarizeToolInput(name, p.input) });
+          }
+          break;
+        }
+        case 'turn.failed': {
+          const e = p.error ?? p.message ?? p.reason;
+          if (e) errors.push(typeof e === 'string' ? e : e.message ?? JSON.stringify(e));
+          break;
+        }
+        case 'result':
+          flush();
+          result = ev;
+          break;
+        default:
+      }
+    },
+  });
+  const abort = () => killTree(child);
+  signal?.addEventListener('abort', abort, { once: true });
+  return done.then(({ code, stderr }) => {
+    signal?.removeEventListener('abort', abort);
+    if (promptFile) try { rmSync(promptFile, { force: true }); } catch { /* temp file */ }
+    flush();
+    if (!text && typeof result?.response === 'string' && result.response.trim()) {
+      text = result.response.trim();
+      onEvent?.({ type: 'text', text });
+    }
+    const failed = code !== 0 || !result;
+    const errText = explainZcliError([...errors, stderr].filter(Boolean).join('\n').trim());
+    const proj = result?.projection ?? {};
+    return finish({
+      ok: !failed,
+      text,
+      vendorSessionId: reported,
+      errText: failed && !errText ? `ZCode thoát với mã ${code}` : errText,
+      tokens: turnTokens('zcli', result?.usage),
+      aborted: signal?.aborted,
+      context: Number.isFinite(proj.contextUsed) && proj.contextUsed > 0 ? { used: proj.contextUsed, window: proj.contextWindow || 200_000, approx: true } : null,
+    });
+  });
+}
+
 // One-shot CLIs close stdin after the prompt. Stop only this child, wait for its
 // exit, then resume the same native conversation inside the existing ACVX turn.
 async function runInterruptible(run, opts) {
@@ -913,6 +1029,6 @@ async function runCodexChat(opts) {
 export function runTurn(opts) {
   const p = opts.profile.provider;
   if (p === 'claude') return runClaudeTurn(opts);
-  const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : opts.inject ? runCodexChat : runCodexTurn;
+  const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : p === 'zcli' ? runZcliTurn : opts.inject ? runCodexChat : runCodexTurn;
   return opts.inject ? runInterruptible(run, opts) : run(opts);
 }

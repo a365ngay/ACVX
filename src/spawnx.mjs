@@ -68,12 +68,48 @@ function wingetPackageExe(name, env) {
   return null;
 }
 
+/** Name acm uses for the agent CLI inside the ZCode app (it has no command of its own on PATH). */
+export const ZCODE_BIN = 'zcode';
+
+/**
+ * ZCode (Z.ai's desktop app) carries its agent CLI as resources/glm/zcode.cjs, run by the app's own
+ * Electron binary in Node mode (ELECTRON_RUN_AS_NODE=1, set by profileEnv). Returns
+ * { command, prefix, resources } or null when ZCode is not installed. ACM_ZCODE_APP names the
+ * app's executable (or its folder) when it lives elsewhere.
+ */
+export function findZcodeApp(env = process.env) {
+  const dirs = [];
+  if (env.ACM_ZCODE_APP) dirs.push(/\.exe$|[\\/]ZCode$/i.test(env.ACM_ZCODE_APP) ? dirname(env.ACM_ZCODE_APP) : env.ACM_ZCODE_APP);
+  if (process.platform === 'win32') {
+    const programFiles = env.ProgramFiles ?? env.PROGRAMFILES ?? process.env.ProgramFiles;
+    const local = env.LOCALAPPDATA ?? process.env.LOCALAPPDATA;
+    if (programFiles) dirs.push(join(programFiles, 'ZCode'));
+    if (local) dirs.push(join(local, 'Programs', 'ZCode'));
+  } else if (process.platform === 'darwin') {
+    dirs.push('/Applications/ZCode.app/Contents/MacOS');
+  } else {
+    dirs.push('/opt/ZCode', '/usr/lib/zcode');
+  }
+  for (const dir of dirs) {
+    const exe = join(dir, process.platform === 'win32' ? 'ZCode.exe' : 'ZCode');
+    // macOS keeps resources beside MacOS; Windows and Linux in the app folder
+    const resources = process.platform === 'darwin' ? join(dir, '..', 'Resources') : join(dir, 'resources');
+    const script = join(resources, 'glm', 'zcode.cjs');
+    if (existsSync(exe) && existsSync(script)) return { command: exe, prefix: [script], resources };
+  }
+  return null;
+}
+
 /** Resolve a CLI name (or explicit path) to {command, prefix} runnable with shell:false. */
 export function resolveBin(nameOrPath, env = process.env) {
-  const key = `${nameOrPath}|${env.PATH ?? env.Path ?? ''}`;
+  const key = `${nameOrPath}|${env.PATH ?? env.Path ?? ''}|${nameOrPath === ZCODE_BIN ? env.ACM_ZCODE_APP ?? '' : ''}`;
   if (cache.has(key)) return cache.get(key);
   let found = null;
-  if (/[\\/]/.test(nameOrPath)) {
+  if (nameOrPath === ZCODE_BIN) {
+    const app = findZcodeApp(env);
+    if (!app) throw new Error('Không tìm thấy ứng dụng ZCode. Cài ZCode từ z.ai, hoặc đặt ACM_ZCODE_APP là đường dẫn tới ZCode.exe');
+    found = { command: app.command, prefix: app.prefix };
+  } else if (/[\\/]/.test(nameOrPath)) {
     found = nameOrPath.toLowerCase().endsWith('.cmd') ? parseCmdShim(nameOrPath) : { command: nameOrPath, prefix: [] };
   } else if (process.platform === 'win32') {
     for (const dir of pathDirs(env)) {

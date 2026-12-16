@@ -99,7 +99,7 @@ label.field { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
 .dot.codex { background: var(--codex); }
 .dot.gemini { background: var(--gemini); }
 /* ZCode (Z.ai's own app): GLM's colour, no Claude ring */
-.dot.zcode { background: var(--glm); }
+.dot.zcode, .dot.zcli { background: var(--glm); }
 /* other apps' and IDEs' chats, read into the shared history */
 .dot.antigravity, .dot.agy { background: var(--antigravity); }
 .dot.vscode { background: var(--vscode); }
