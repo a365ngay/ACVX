@@ -43,6 +43,7 @@ export function makeSandbox() {
     ACM_AGENTS_SKILLS: join(root, 'dot-agents', 'skills'), // never the real ~/.agents
     ACM_ZCODE_HOME: join(root, 'dot-zcode'), // never the real ZCode chats (absent unless a test makes one)
     ACM_ANTIGRAVITY_HOME: join(root, 'dot-gemini-home'), // never the real Antigravity chats or servers
+    ACM_AGY_BASE: join(root, 'dot-agy'), // never the real Antigravity CLI data dir
     ACM_VSCODE_USER: join(root, 'vscode-user'), // never the real VS Code chats
     ACM_CURSOR_USER: join(root, 'cursor-user'), // never the real Cursor chats
   };

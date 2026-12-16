@@ -116,7 +116,7 @@ export function resetProfiles(state, names) {
 
 // How often one account is asked at most. Claude's usage endpoint answers 429 quickly (the Claude
 // app asks it too), so Claude accounts are asked every 5 minutes, Codex every minute.
-export const QUOTA_MIN_GAP_MS = { claude: 5 * 60_000 - 10_000, codex: 60_000 - 10_000 };
+export const QUOTA_MIN_GAP_MS = { claude: 5 * 60_000 - 10_000, codex: 60_000 - 10_000, agy: 5 * 60_000 - 10_000 };
 const QUOTA_BACKOFF_MS = [5, 10, 20, 40, 60].map((m) => m * 60_000);
 
 /**
@@ -134,7 +134,7 @@ export async function refreshQuotas(cfg, state, { names, fetchImpl, now = Date.n
     if (ps.quota?.askedAt && now - ps.quota.askedAt < gap) return;
     const asked = Date.now();
     try {
-      const q = await fetchQuota(p, fetchImpl);
+      const q = await fetchQuota(p, fetchImpl, cfg);
       ps.quota = { ...q, fetchedAt: asked, askedAt: asked, error: null };
       delete ps.quotaPause;
     } catch (error) {

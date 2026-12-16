@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 
 import { readJson, writeJsonAtomic } from './fsx.mjs';
+import { fetchAgyQuota } from './agy.mjs';
 
 /* ---------- classify a failed turn ---------- */
 
@@ -35,6 +36,9 @@ const AUTH_PATTERNS = [
   /api key not valid/i,
   /please set an auth method/i,
   /authentication fails/i,
+  /authentication required/i, // Antigravity CLI, signed out
+  // Gemini CLI with a personal Google login since Google moved those accounts to Antigravity
+  /no longer supported for gemini code assist/i,
 ];
 
 /** @returns {'quota'|'auth'|null} */
@@ -287,11 +291,12 @@ export function quotaUnsupported(profile) {
   return Boolean(profile.backend) || profile.provider === 'gemini';
 }
 
-export function fetchQuota(profile, fetchImpl = fetch) {
+export function fetchQuota(profile, fetchImpl = fetch, cfg = null) {
   if (quotaUnsupported(profile)) {
     // nothing to ask: limits show up as errors when hit, and the account then waits its cooldown
     return Promise.resolve({ plan: profile.backend ? 'API key' : null, windows: [], note: profile.backend ? 'Trả theo lượng dùng: không có hạn mức để theo dõi' : 'Gemini CLI không công bố hạn mức: tự chuyển tài khoản khi gặp lỗi hết lượt' });
   }
+  if (profile.provider === 'agy') return fetchAgyQuota(cfg);
   return profile.provider === 'claude' ? fetchClaudeQuota(profile.home, fetchImpl) : fetchCodexQuota(profile.home, fetchImpl);
 }
 

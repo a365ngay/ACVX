@@ -7,6 +7,7 @@ import {
 } from './fsx.mjs';
 import { acmHome, claudeGlobalConfigFile, defaultProviderHome } from './paths.mjs';
 import { API_KEY_FILE, BACKENDS, PROVIDER_IDS, agentKind, homeEnvValue, kindLabel, loginFiles, provider } from './providers.mjs';
+import { agyStatus } from './agy.mjs';
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,40}$/i;
 
@@ -58,6 +59,8 @@ export function initAcm({ hub, adopt = true, env = process.env, log = console.lo
       const home = defaultProviderHome(providerId, env);
       const name = `${providerId}-main`;
       if (!existsSync(home) || baseProfile(cfg, providerId)) continue;
+      // one keyring sign-in for the whole computer: added on request only (Accounts → Add)
+      if (provider(providerId).singleAccount) continue;
       // ~/.gemini is made by other tools too: adopt it only when it holds a Gemini CLI login
       if (providerId === 'gemini' && !homeHasLogin({ provider: providerId, home })) continue;
       cfg.profiles[name] = { provider: providerId, home, base: true, enabled: true, priority: { claude: 10, codex: 50 }[providerId] ?? 70 };
@@ -81,11 +84,16 @@ export function addProfile(cfg, { name, providerId, kind, model, effort, priorit
   if (cfg.profiles[name]) throw new Error(`Profile "${name}" đã tồn tại`);
   const { provider: platform, backend } = agentKind(kind ?? providerId);
   const desc = provider(platform);
+  if (desc.singleAccount) {
+    const had = listProfiles(cfg).find((p) => p.provider === platform);
+    if (had) throw new Error(`Máy này đã có tài khoản ${desc.label} (${had.name}). ${desc.label} chỉ giữ một đăng nhập cho mỗi người dùng máy tính: đăng nhập lại tài khoản đó để đổi tài khoản Google.`);
+  }
   const url = backend ? cleanBaseUrl(baseUrl || BACKENDS[backend].baseUrl) : null;
   if (backend && !url) throw new Error('Cần địa chỉ API dạng https://… (ví dụ https://api.example.com/anthropic)');
   if (apiKey != null && apiKey !== '') checkApiKey(apiKey);
-  const home = join(acmHome(env), 'profiles', name, ...(desc.homeSub ? [desc.homeSub] : []));
-  ensureDir(home);
+  // a CLI with no home variable runs with its own data dir: the account just points there
+  const home = desc.homeEnv ? join(acmHome(env), 'profiles', name, ...(desc.homeSub ? [desc.homeSub] : [])) : defaultProviderHome(platform, env);
+  if (desc.homeEnv) ensureDir(home);
   const nextPriority = Math.max(0, ...listProfiles(cfg).map((p) => p.priority ?? 0)) + 10;
   cfg.profiles[name] = {
     provider: platform, home, base: false, enabled: true,
@@ -216,7 +224,8 @@ export function removeProfile(cfg, name, { env = process.env } = {}) {
 export function profileEnv(profile, env = process.env) {
   const desc = provider(profile.provider);
   const out = { ...env };
-  if (profile.base) delete out[desc.homeEnv];
+  if (!desc.homeEnv) { /* agy: one sign-in per computer user, nothing to point at */ }
+  else if (profile.base) delete out[desc.homeEnv];
   else out[desc.homeEnv] = homeEnvValue(profile.provider, profile.home);
   if (profile.backend) Object.assign(out, backendEnv(profile));
   else if (profile.provider === 'gemini') {
@@ -261,11 +270,17 @@ export function doctor(cfg) {
   const problems = [];
   const ok = [];
   for (const profile of listProfiles(cfg)) {
+    const desc = provider(profile.provider);
+    if (!desc.homeEnv) {
+      // agy: signed in through the OS keyring, asked from agy itself
+      if (homeHasLogin(profile, cfg)) ok.push(`${profile.name}: đã đăng nhập ${desc.label}`);
+      else problems.push(`${profile.name}: chưa đăng nhập ${desc.label}. Chạy: acm login ${profile.name}`);
+      continue;
+    }
     if (!existsSync(profile.home)) {
       problems.push(`${profile.name}: thiếu thư mục ${profile.home}`);
       continue;
     }
-    const desc = provider(profile.provider);
     if (!homeHasLogin(profile)) problems.push(`${profile.name}: chưa đăng nhập (thiếu ${(profile.backend ? [API_KEY_FILE] : loginFiles(profile.provider)).join(' hoặc ')}). Chạy: acm login ${profile.name}`);
     if (profile.base) {
       ok.push(`${profile.name}: tài khoản gốc`);
@@ -295,7 +310,8 @@ export function doctor(cfg) {
   return { ok, problems };
 }
 
-export function homeHasLogin(profile) {
+export function homeHasLogin(profile, cfg = null) {
+  if (profile.provider === 'agy') return agyStatus(cfg ?? loadConfig()).loggedIn;
   // an API account needs its key: a browser login left in its folder would not be used
   const files = profile.backend ? [API_KEY_FILE] : loginFiles(profile.provider);
   return files.some((f) => {
@@ -316,6 +332,10 @@ export function accountIdentity(profile, env = process.env) {
     if (profile.backend) {
       const key = readApiKey(profile);
       return { email: null, org: `${kindLabel(profile)} · API key${key ? ` …${key.slice(-4)}` : ''}` };
+    }
+    if (profile.provider === 'agy') {
+      const s = agyStatus(loadConfig(env), { env });
+      return { email: s.email, org: s.loggedIn ? 'Google' : null };
     }
     if (profile.provider === 'gemini') {
       const accounts = readJson(join(profile.home, 'google_accounts.json'), {});

@@ -12,7 +12,7 @@ import { profileEnv } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
 import { killTree, runJsonLines } from './spawnx.mjs';
 
-const RESUME_MISSING = /no conversation found|session not found|no (such )?session|could not find (session|rollout|thread)|no rollout found|thread not found|failed to find session|no sessions found/i;
+const RESUME_MISSING = /no conversation found|session not found|no (such )?session|could not find (session|rollout|thread)|no rollout found|thread not found|failed to find session|no sessions found|conversation "[^"]*" not found/i;
 
 function oneLine(value, max = 120) {
   const s = typeof value === 'string' ? value : JSON.stringify(value ?? '');
@@ -24,6 +24,8 @@ function summarizeToolInput(name, input) {
   if (!input || typeof input !== 'object') return '';
   if (typeof input.file_path === 'string' || typeof input.notebook_path === 'string') return oneLine(input.file_path ?? input.notebook_path, 500);
   if (typeof input.absolute_path === 'string') return oneLine(input.absolute_path, 500); // Gemini CLI's file tools
+  if (typeof input.Path === 'string' || typeof input.AbsolutePath === 'string') return oneLine(input.Path ?? input.AbsolutePath, 500); // Antigravity CLI
+  if (typeof input.CommandLine === 'string') return oneLine(input.CommandLine, 100);
   return oneLine(input.command ?? input.file_path ?? input.path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input, 100);
 }
 
@@ -115,7 +117,10 @@ export function turnTokens(provider, u) {
     : provider === 'gemini'
       // Gemini CLI's result stats: input_tokens includes the cached part
       ? { input: Math.max(0, n(u.input_tokens) - n(u.cached)), cached: n(u.cached), output: n(u.output_tokens) }
-      : { input: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), output: n(u.output_tokens) };
+      : provider === 'agy'
+        // Antigravity CLI: input_tokens leaves out cache_read_tokens; output_tokens includes thinking
+        ? { input: n(u.input_tokens), cached: n(u.cache_read_tokens), output: n(u.output_tokens) }
+        : { input: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), output: n(u.output_tokens) };
   return t.input + t.cached + t.output ? t : null;
 }
 
@@ -759,6 +764,101 @@ function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent
   });
 }
 
+/* ---------------- Antigravity CLI (agy --output-format stream-json) ---------------- */
+
+/*
+ * One headless agy run per turn. The prompt goes in on stdin as one stream-json message
+ * ({"event":"user","message":{"content":…}}), so its length is not bound by the command line.
+ * agy names the conversation itself (init.conversation_id); later turns pass --conversation <id>.
+ * Events: init, step_update (agent_response text in text_delta; tool steps with tool_name and
+ * tool_info.parameters, ACTIVE then DONE), result (status, response, error, usage).
+ * agy has no home variable and reads MCP servers from ~/.gemini/config, which the Antigravity app
+ * shares, so acm adds no per-chat browser server here.
+ */
+export function runAgyTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, attachments = [] }) {
+  const isNew = !vendorSessionId;
+  const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
+  if (settings.model) args.push('--model', settings.model);
+  if (settings.effort) args.push('--effort', settings.effort);
+  if (settings.permissionMode === 'full') args.push('--dangerously-skip-permissions');
+  else if (settings.permissionMode) args.push('--mode', settings.permissionMode);
+  for (const d of new Set(attachments.map((a) => dirname(a.path)))) args.push('--add-dir', d);
+  args.push(...(settings.extraArgs ?? []));
+  if (!isNew) args.push('--conversation', vendorSessionId);
+
+  let text = '';
+  let segment = '';
+  let result = null;
+  let reported = vendorSessionId ?? null;
+  let lastUsage = null;
+  const errors = [];
+  const flush = () => {
+    const t = segment.trim();
+    segment = '';
+    if (!t) return;
+    text += (text ? '\n' : '') + t;
+    onEvent?.({ type: 'text', text: t });
+  };
+  const bin = cfg.providers.agy?.bin || 'agy';
+  const { child, done } = runJsonLines(bin, args, {
+    env: profileEnv(profile), cwd,
+    stdin: JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',
+    onLine: (ev) => {
+      switch (ev.event) {
+        case 'init':
+          if (ev.conversation_id && ev.conversation_id !== reported) {
+            reported = ev.conversation_id;
+            if (isNew) onEvent?.({ type: 'session', id: reported });
+          }
+          break;
+        case 'step_update': {
+          const s = ev.step_update ?? {};
+          if (s.usage) lastUsage = s.usage;
+          if (s.step_type === 'agent_response' && typeof s.text_delta === 'string' && s.text_delta) {
+            segment += s.text_delta;
+            onPreview?.(s.text_delta);
+          } else if (s.step_type === 'tool' && s.state === 'ACTIVE') {
+            flush();
+            const name = s.tool_name ?? s.tool_info?.name ?? 'tool';
+            onEvent?.({ type: 'tool', name, detail: summarizeToolInput(name, s.tool_info?.parameters) });
+          }
+          break;
+        }
+        case 'result':
+          flush();
+          result = ev.result ?? {};
+          if (result.status !== 'SUCCESS' && result.error) errors.push(String(result.error));
+          break;
+        default:
+          // stderr-like lines (warnings) arrive as _text; they matter only if the turn fails
+          if (ev.type === '_text' && ev.text) errors.push(ev.text);
+      }
+    },
+  });
+  const abort = () => killTree(child);
+  signal?.addEventListener('abort', abort, { once: true });
+  return done.then(({ code, stderr }) => {
+    signal?.removeEventListener('abort', abort);
+    flush();
+    if (!text && result?.status === 'SUCCESS' && typeof result.response === 'string' && result.response.trim()) {
+      text = result.response.trim();
+      onEvent?.({ type: 'text', text });
+    }
+    const failed = code !== 0 || !result || result.status !== 'SUCCESS';
+    const errText = [...errors, stderr].filter(Boolean).join('\n');
+    const u = result?.usage ?? null;
+    return finish({
+      ok: !failed,
+      text,
+      vendorSessionId: reported,
+      errText: failed && !errText ? `agy thoát với mã ${code}` : errText,
+      tokens: turnTokens('agy', u),
+      aborted: signal?.aborted,
+      context: lastUsage ? { used: (lastUsage.input_tokens ?? 0) + (lastUsage.cache_read_tokens ?? 0) + (lastUsage.output_tokens ?? 0), window: cfg.providers.agy?.contextWindow ?? 1_000_000, approx: true } : null,
+    });
+  });
+}
+
 // One-shot CLIs close stdin after the prompt. Stop only this child, wait for its
 // exit, then resume the same native conversation inside the existing ACVX turn.
 async function runInterruptible(run, opts) {
@@ -803,6 +903,6 @@ async function runCodexChat(opts) {
 export function runTurn(opts) {
   const p = opts.profile.provider;
   if (p === 'claude') return runClaudeTurn(opts);
-  const run = p === 'gemini' ? runGeminiTurn : opts.inject ? runCodexChat : runCodexTurn;
+  const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : opts.inject ? runCodexChat : runCodexTurn;
   return opts.inject ? runInterruptible(run, opts) : run(opts);
 }
