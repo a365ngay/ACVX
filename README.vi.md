@@ -50,6 +50,11 @@ nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js �
 
 ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và chỉ cài khi ACVX rảnh. Nếu đang bận, hãy thử lại khi các lượt chạy đã xong. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
 
+## Điểm mới trong 1.4.16
+
+- D?ng t?i kho?n ?? ??ng nh?p trong ZCode ?? chat v?i ZCode ngay trong ACVX.
+- Khi b?n ??ng ? c?p nh?t, ACVX ng?t chat ?ang ch?y v? t? ti?p t?c c?c l??t ?? ?i?u ki?n sau khi kh?i ??ng l?i.
+
 ## Điểm mới trong 1.4.15
 
 - **Gemini chỉ dùng API key**: Google đã ngừng cho tài khoản Google cá nhân đăng nhập Gemini CLI, nên tài khoản Gemini giờ nhập key từ [Google AI Studio](https://aistudio.google.com/apikey) và không còn nút đăng nhập Google. Chat trên tài khoản Gemini chưa có key sẽ chuyển ngay sang tài khoản khác. Tài khoản Google cá nhân hãy dùng **Antigravity**.
@@ -88,7 +93,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
 - **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
 
-## Tính năng của ACVX 1.4.15
+## Tính năng của ACVX 1.4.16
 
 **Một cửa chat cho nhiều agent**
 

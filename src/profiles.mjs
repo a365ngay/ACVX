@@ -8,6 +8,7 @@ import {
 import { acmHome, claudeGlobalConfigFile, defaultProviderHome } from './paths.mjs';
 import { API_KEY_FILE, BACKENDS, PROVIDER_IDS, agentKind, homeEnvValue, kindLabel, loginFiles, provider } from './providers.mjs';
 import { agyStatus } from './agy.mjs';
+import { zcliEnv, zcliStatus } from './zcli.mjs';
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,40}$/i;
 
@@ -86,7 +87,7 @@ export function addProfile(cfg, { name, providerId, kind, model, effort, priorit
   const desc = provider(platform);
   if (desc.singleAccount) {
     const had = listProfiles(cfg).find((p) => p.provider === platform);
-    if (had) throw new Error(`Máy này đã có tài khoản ${desc.label} (${had.name}). ${desc.label} chỉ giữ một đăng nhập cho mỗi người dùng máy tính: đăng nhập lại tài khoản đó để đổi tài khoản Google.`);
+    if (had) throw new Error(`Máy này đã có tài khoản ${desc.label} (${had.name}). ${desc.label} chỉ giữ một đăng nhập cho mỗi người dùng máy tính: đăng nhập lại tài khoản đó để đổi tài khoản.`);
   }
   const url = backend ? cleanBaseUrl(baseUrl || BACKENDS[backend].baseUrl) : null;
   if (backend && !url) throw new Error('Cần địa chỉ API dạng https://… (ví dụ https://api.example.com/anthropic)');
@@ -246,6 +247,7 @@ export function profileEnv(profile, env = process.env) {
   else if (profile.base) delete out[desc.homeEnv];
   else out[desc.homeEnv] = homeEnvValue(profile.provider, profile.home);
   if (profile.backend) Object.assign(out, backendEnv(profile));
+  else if (profile.provider === 'zcli') Object.assign(out, zcliEnv(env));
   else if (profile.provider === 'gemini') {
     // signed in with an API key instead of Google: the key goes in for this run only
     const key = readApiKey(profile);
@@ -290,7 +292,7 @@ export function doctor(cfg) {
   for (const profile of listProfiles(cfg)) {
     const desc = provider(profile.provider);
     if (!desc.homeEnv) {
-      // agy: signed in through the OS keyring, asked from agy itself
+      // agy / ZCode: one sign-in per computer user, outside acm's folders
       if (homeHasLogin(profile, cfg)) ok.push(`${profile.name}: đã đăng nhập ${desc.label}`);
       else problems.push(`${profile.name}: chưa đăng nhập ${desc.label}. Chạy: acm login ${profile.name}`);
       continue;
@@ -330,6 +332,7 @@ export function doctor(cfg) {
 
 export function homeHasLogin(profile, cfg = null) {
   if (profile.provider === 'agy') return agyStatus(cfg ?? loadConfig()).loggedIn;
+  if (profile.provider === 'zcli') return zcliStatus().loggedIn;
   // an API account needs its key: a browser login left in its folder would not be used
   const files = profile.backend ? [API_KEY_FILE] : loginFiles(profile.provider);
   return files.some((f) => {
@@ -354,6 +357,11 @@ export function accountIdentity(profile, env = process.env) {
     if (profile.provider === 'agy') {
       const s = agyStatus(loadConfig(env), { env });
       return { email: s.email, org: s.loggedIn ? 'Google' : null };
+    }
+    if (profile.provider === 'zcli') {
+      // the sign-in is encrypted by the OS: only its region is known, not the email
+      const s = zcliStatus(env);
+      return { email: null, org: s.region };
     }
     if (profile.provider === 'gemini') {
       const accounts = readJson(join(profile.home, 'google_accounts.json'), {});

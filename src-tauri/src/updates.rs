@@ -118,7 +118,7 @@ fn failed(app: &AppHandle, text: &str) {
     }
 }
 
-// Only the child started by this window accepts an idle shutdown request.
+// Only the child started by this window accepts a shutdown request.
 pub struct Backend(Mutex<Option<(ChildStdin, Receiver<bool>)>>);
 
 impl Backend {
@@ -143,7 +143,7 @@ impl Backend {
     }
 }
 
-// The page holds the API token; the backend answers by quitting when idle, which closes its port.
+// The page holds the API token; the backend answers by quitting, which closes its port.
 fn stop_reused(app: &AppHandle) -> bool {
     let Some(window) = app.get_webview_window("main") else {
         return false;
@@ -276,7 +276,7 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
         .take(600)
         .collect();
     let prompt = format!(
-        "ACVX {}\n\n{}\n\nSave your work before continuing. Download, verify and restart ACVX?\nThe download progress shows in the ACVX window.",
+        "ACVX {}\n\n{}\n\nRunning chats will be interrupted. Eligible chats resume automatically if enabled. Download, verify and restart ACVX?\nThe download progress shows in the ACVX window.",
         update.version, notes
     );
     set_stage(Stage::Prompt);
@@ -331,7 +331,7 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
         }
         failed(
             app,
-            "ACVX is still busy (an agent turn, login or schedule is running, or an agent tool is still open). Nothing was installed. Retry from the tray when idle.",
+            "ACVX could not stop. Finish any active login and retry from the tray. Nothing was installed.",
         );
         return Ok(());
     }

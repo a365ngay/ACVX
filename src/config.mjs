@@ -21,6 +21,8 @@ export function defaultConfig(env = process.env) {
       // permissionMode is agy's --mode (accept-edits, auto, plan) or "full" (--dangerously-skip-permissions).
       // Headless agy refuses what it would have asked and goes on.
       agy: { model: null, effort: null, permissionMode: 'accept-edits', extraArgs: [], bin: null },
+      // permissionMode is ZCode's --mode (edit, plan, yolo); headless it refuses what it would have asked
+      zcli: { model: null, effort: null, permissionMode: 'edit', extraArgs: [], bin: null },
     },
     profiles: {},
     pool: {
@@ -103,15 +105,15 @@ export function listProfiles(cfg) {
  *   full  – do everything without asking        (Claude bypassPermissions, Codex danger-full-access)
  * Gemini CLI: default / auto_edit / plan / yolo (headless it refuses what it would have asked).
  * Antigravity CLI: accept-edits / plan / full; it has no ask-only mode, so "ask" runs as accept-edits
- * (commands still need approval, which headless refuses).
+ * (commands still need approval, which headless refuses). ZCode: edit / plan / yolo, "ask" runs as edit.
  * Asking happens through acm's Allow / Deny card (Claude). Codex exec cannot ask: its sandbox
  * decides instead. No chat mode: the account/platform settings apply.
  */
 export const PERMISSION_MODES = {
-  ask: { claude: 'default', codex: 'workspace-write', gemini: 'default', agy: 'accept-edits' },
-  edits: { claude: 'acceptEdits', codex: 'workspace-write', gemini: 'auto_edit', agy: 'accept-edits' },
-  plan: { claude: 'plan', codex: 'read-only', gemini: 'plan', agy: 'plan' },
-  full: { claude: 'bypassPermissions', codex: 'danger-full-access', gemini: 'yolo', agy: 'full' },
+  ask: { claude: 'default', codex: 'workspace-write', gemini: 'default', agy: 'accept-edits', zcli: 'edit' },
+  edits: { claude: 'acceptEdits', codex: 'workspace-write', gemini: 'auto_edit', agy: 'accept-edits', zcli: 'edit' },
+  plan: { claude: 'plan', codex: 'read-only', gemini: 'plan', agy: 'plan', zcli: 'plan' },
+  full: { claude: 'bypassPermissions', codex: 'danger-full-access', gemini: 'yolo', agy: 'full', zcli: 'yolo' },
 };
 
 export function permissionSettings(providerId, mode, permissionMode, sandbox) {

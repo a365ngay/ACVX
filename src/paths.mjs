@@ -13,6 +13,8 @@ export function defaultProviderHome(provider, env = process.env) {
   if (provider === 'gemini') return resolve(env.ACM_GEMINI_BASE || join(homedir(), '.gemini'));
   // Antigravity CLI cannot be pointed elsewhere: this is only where its conversations and settings are
   if (provider === 'agy') return resolve(env.ACM_AGY_BASE || join(homedir(), '.gemini', 'antigravity-cli'));
+  // ZCode's data dir (sign-in, chats), shared with the ZCode app
+  if (provider === 'zcli') return resolve(env.ACM_ZCODE_HOME || join(homedir(), '.zcode'));
   throw new Error(`Unknown provider: ${provider}`);
 }
 

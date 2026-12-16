@@ -86,6 +86,27 @@ export const PROVIDERS = Object.freeze({
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     loginHint: 'Trình duyệt sẽ mở trang đăng nhập Google của Antigravity: chọn đúng tài khoản (tài khoản Google cá nhân dùng được). Máy này chỉ giữ một tài khoản Antigravity.',
   },
+  /*
+   * ZCode (Z.ai's desktop app) and the agent CLI inside it (resources/glm/zcode.cjs, see spawnx
+   * findZcodeApp). It runs on the Z.ai / BigModel sign-in that the app and the CLI share in
+   * ~/.zcode/v2 (OS-encrypted), so like agy a computer user has one ZCode account. The model is the
+   * one the account's plan offers (the CLI has no per-run model flag). Its chats land in ZCode's own
+   * database, which the history already reads as the "zcode" source.
+   */
+  zcli: {
+    id: 'zcli',
+    label: 'ZCode',
+    bin: 'zcode',
+    homeEnv: null,
+    singleAccount: true,
+    sharedDirs: [],
+    sharedFiles: [],
+    copiedFiles: [],
+    secrets: [],
+    loginFiles: [],
+    efforts: [],
+    loginHint: 'Trình duyệt sẽ mở trang đăng nhập Z.ai: đăng nhập tài khoản có gói GLM Coding Plan. Đăng nhập này dùng chung với ứng dụng ZCode.',
+  },
 });
 
 export const PROVIDER_IDS = Object.keys(PROVIDERS);

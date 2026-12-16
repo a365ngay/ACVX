@@ -36,7 +36,7 @@ Khởi tạo
   acm profile list | link <tên>|--all | remove <tên> | enable <tên> | disable <tên>
   acm profile rename <tên cũ> <tên mới>     đổi tên (thư mục đăng nhập giữ nguyên)
   acm profile set <tên> model=<m> effort=<e> priority=<n>
-  acm login <tên> [--device-auth]          đăng nhập qua trình duyệt (claude / codex / agy); Gemini chỉ dùng API key: acm profile key
+  acm login <tên> [--device-auth]          đăng nhập qua trình duyệt (claude / codex / agy / zcli); Gemini chỉ dùng API key: acm profile key
   acm doctor                               kiểm tra link lịch sử và đăng nhập
 
 Chat (một cửa duy nhất)
@@ -133,7 +133,7 @@ async function cmdProfile(pos, flags) {
       return 0;
     }
     case 'add': {
-      if (!name || !flags.provider) throw new Error('Dùng: acm profile add <tên> --provider claude|codex|gemini|agy|glm|deepseek|custom');
+      if (!name || !flags.provider) throw new Error('Dùng: acm profile add <tên> --provider claude|codex|gemini|agy|zcli|glm|deepseek|custom');
       const kind = agentKind(flags.provider);
       const effort = flags.effort ? normalizeEffort(kind.provider, flags.effort) : undefined;
       const p = addProfile(cfg, { name, kind: flags.provider, model: flags.model, effort, priority: flags.priority ? Number(flags.priority) : undefined, apiKey: flags.key, baseUrl: flags['base-url'] }, { log });
@@ -248,8 +248,10 @@ async function cmdLogin([name], flags = {}) {
   }
   // The CLIs sign in through the browser: claude auth login / codex login (local callback).
   // agy login opens Google's sign-in in the browser and keeps the token in the OS keyring.
+  // ZCode's CLI opens Z.ai's sign-in (--bigmodel: BigModel, mainland China) and shares it with the app.
   const args = p.provider === 'codex' ? ['login', ...(flags['device-auth'] ? ['--device-auth'] : [])]
-    : p.provider === 'agy' ? ['login'] : ['auth', 'login'];
+    : p.provider === 'agy' ? ['login']
+      : p.provider === 'zcli' ? ['login', flags.bigmodel ? 'bigmodel' : 'zai'] : ['auth', 'login'];
   const code = await runInteractive(bin, args, { env: profileEnv(p) });
   forgetAgyStatus();
   const st = loadState();

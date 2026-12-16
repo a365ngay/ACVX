@@ -92,13 +92,14 @@ export function backendModels() {
 export function listModels(cfg, env = process.env) {
   // agy is asked only when an Antigravity account exists (it spawns the CLI)
   const agy = Object.values(cfg.profiles ?? {}).some((p) => p.provider === 'agy') ? agyModels(cfg, { env, efforts: PROVIDERS.agy.efforts }) : [];
-  return { claude: claudeModels(cfg, env), codex: codexModels(cfg, env), gemini: geminiModels(), agy, ...backendModels() };
+  // ZCode runs the model its plan gives (no per-run choice): nothing to pick
+  return { claude: claudeModels(cfg, env), codex: codexModels(cfg, env), gemini: geminiModels(), agy, zcli: [], ...backendModels() };
 }
 
 /** Reasoning levels this model accepts, when the catalogue knows the model; else null. */
 export function modelEfforts(cfg, providerId, model, env = process.env) {
   if (!model) return null;
-  if (providerId === 'gemini' || providerId === 'agy') return null;
+  if (providerId === 'gemini' || providerId === 'agy' || providerId === 'zcli') return null;
   const list = providerId === 'codex' ? codexModels(cfg, env) : claudeModels(cfg, env);
   const hit = list.find((m) => m.id === model);
   return hit?.efforts?.length ? hit.efforts : null;

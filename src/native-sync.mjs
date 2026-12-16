@@ -36,8 +36,8 @@ export function nativeActivity(chatId, now = Date.now()) {
 function links(chat) {
   const out = new Map();
   for (const [provider, v] of Object.entries(chat.vendors ?? {})) {
-    // agy keeps conversations in its own SQLite files that acm does not read: nothing to pull in
-    if (v?.id && provider !== 'agy') out.set(v.id, { provider, id: v.id });
+    // agy and ZCode keep conversations in their own SQLite files, not transcripts: nothing to pull in
+    if (v?.id && provider !== 'agy' && provider !== 'zcli') out.set(v.id, { provider, id: v.id });
   }
   if (chat.imported?.id) out.set(chat.imported.id, { provider: chat.imported.provider, id: chat.imported.id, file: chat.imported.file });
   return [...out.values()];
