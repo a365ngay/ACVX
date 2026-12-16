@@ -47,9 +47,14 @@ failover idea was inspired by *happier*, no code is shared.</sub>
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.14 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.15 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and installs only when idle. If ACVX is busy, retry after active turns finish. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.15
+
+- **Gemini runs on an API key only**: Google no longer serves personal Google sign-ins in Gemini CLI, so a Gemini account now takes a [Google AI Studio](https://aistudio.google.com/apikey) key and has no Google sign-in button. A chat on a Gemini account without a key moves straight to the next account. Use **Antigravity** for a personal Google account.
+- **Antigravity install fix**: adding an Antigravity account no longer fails with “code 2316632107” when Antigravity CLI is already installed but its winget shortcut is missing.
 
 ## New in 1.4.14
 
@@ -83,7 +88,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Features in ACVX 1.4.14
+## Features in ACVX 1.4.15
 
 **One chat for many agents**
 
