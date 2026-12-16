@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    menu::MenuBuilder, tray::TrayIconBuilder, webview::NewWindowResponse, Manager, WebviewUrl,
+    menu::MenuBuilder, tray::TrayIconBuilder, webview::{NewWindowResponse, PageLoadEvent}, Manager, WebviewUrl,
     WebviewWindowBuilder,
 };
 
@@ -77,6 +77,7 @@ fn main() {
             start_server(app)?;
             let url = "http://127.0.0.1:4317/".parse::<tauri::Url>()?;
             let origin = url.origin();
+            let handle = app.handle().clone();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title(updates::TITLE)
                 .initialization_script(updates::intro_script())
@@ -87,6 +88,11 @@ fn main() {
                 .disable_drag_drop_handler()
                 // Other sites open in the system browser; the window stays on ACVX.
                 .on_navigation(move |target| {
+                    // the in-window "update now" button: start the update, stay on the page
+                    if target.origin() == origin && target.path() == updates::NOW_PATH {
+                        updates::check(handle.clone(), true);
+                        return false;
+                    }
                     let inside = target.origin() == origin;
                     if !inside {
                         links::open_external(target);
@@ -97,6 +103,11 @@ fn main() {
                 .on_new_window(|target, _| {
                     links::open_external(&target);
                     NewWindowResponse::Deny
+                })
+                .on_page_load(|window, payload| {
+                    if matches!(payload.event(), PageLoadEvent::Finished) {
+                        updates::restore(&window);
+                    }
                 })
                 .build()?;
             let menu = MenuBuilder::new(app)
