@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ["Có gì mới?", "D?ng t?i kho?n ?? ??ng nh?p trong ZCode ?? chat v?i ZCode ngay trong ACVX.", "Khi b?n ??ng ? c?p nh?t, ACVX ng?t chat ?ang ch?y v? t? ti?p t?c c?c l??t ?? ?i?u ki?n sau khi kh?i ??ng l?i.", "Đã hiểu"],
+    vi: ["Có gì mới?", "Chat với ZCode bằng tài khoản Z.ai đã đăng nhập trong ứng dụng ZCode.", "Khi bạn đồng ý cập nhật, ACVX ngắt chat đang chạy và tự tiếp tục các lượt đủ điều kiện sau khi khởi động lại nếu đã bật tự khôi phục.", "Đã hiểu"],
     en: ["What’s new?", "Chat with ZCode using your existing ZCode sign-in.", "Confirmed updates interrupt running chats. Eligible turns resume automatically after restart.", "Got it"],
-    zh: ["新功能", "?????? ZCode ??? ZCode ???", "????????????????????????????????", "知道了"],
-    ja: ["新機能", "??????? ZCode ???????????????", "??????????????????????????????????????", "閉じる"],
-    ko: ["새로운 기능", "?? ZCode ????? ?????.", "????? ???? ?? ?? ??? ???? ??? ? ??? ??? ???? ?????.", "확인"],
-    fr: ["Nouveautés", "Discutez avec ZCode via votre session existante.", "La mise ? jour confirm?e interrompt les discussions. Les ?changes admissibles reprennent au red?marrage.", "Compris"],
-    de: ["Was ist neu?", "Nutzen Sie Ihre bestehende ZCode-Anmeldung zum Chatten.", "Best?tigte Updates unterbrechen aktive Chats. Geeignete Anfragen werden nach dem Neustart automatisch fortgesetzt.", "Verstanden"],
-    es: ["Novedades", "Chatea con ZCode usando tu sesi?n actual.", "Al confirmar la actualizaci?n se interrumpen los chats. Las conversaciones compatibles se reanudan al reiniciar.", "Entendido"],
-    pt: ["Novidades", "Converse com o ZCode usando sua sess?o atual.", "Ao confirmar a atualiza??o, os chats s?o interrompidos. As conversas eleg?veis s?o retomadas ao reiniciar.", "Entendi"],
-    th: ["มีอะไรใหม่", "?????? ZCode ???????????????????????????", "???????????????????? ???????????????????????????????????????????????????????????????????", "เข้าใจแล้ว"],
+    zh: ["新功能", "使用已登录的 ZCode 账号与 ZCode 聊天。", "确认更新后，正在进行的聊天将中断。重启后自动恢复符合条件的对话。", "知道了"],
+    ja: ["新機能", "ログイン済みの ZCode アカウントでチャットできます。", "更新を承認するとチャットは中断され、再起動後に対象の会話が自動で再開します。", "閉じる"],
+    ko: ["새로운 기능", "기존 ZCode 로그인으로 채팅하세요.", "업데이트를 승인하면 실행 중인 채팅이 중단되고 재시작 후 가능한 대화가 자동으로 재개됩니다.", "확인"],
+    fr: ["Nouveautés", "Discutez avec ZCode via votre session existante.", "La mise à jour confirmée interrompt les discussions. Les échanges admissibles reprennent au redémarrage.", "Compris"],
+    de: ["Was ist neu?", "Nutzen Sie Ihre bestehende ZCode-Anmeldung zum Chatten.", "Bestätigte Updates unterbrechen aktive Chats. Geeignete Anfragen werden nach dem Neustart automatisch fortgesetzt.", "Verstanden"],
+    es: ["Novedades", "Chatea con ZCode usando tu sesión actual.", "Al confirmar la actualización se interrumpen los chats. Las conversaciones compatibles se reanudan al reiniciar.", "Entendido"],
+    pt: ["Novidades", "Converse com o ZCode usando sua sessão atual.", "Ao confirmar a atualização, os chats são interrompidos. As conversas elegíveis são retomadas ao reiniciar.", "Entendi"],
+    th: ["มีอะไรใหม่", "แชตกับ ZCode ด้วยบัญชีที่เข้าสู่ระบบแล้ว", "เมื่อยืนยันการอัปเดต แชตจะหยุดชั่วคราวและกลับมาทำงานอัตโนมัติหลังรีสตาร์ตหากเข้าเงื่อนไข", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;

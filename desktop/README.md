@@ -36,7 +36,7 @@ Run `node --test test/i18n.test.mjs test/chat-navigation.test.mjs` for the focus
 
 Install the first updater-enabled build manually. The native tray shows the version and release name. **What's new** reopens the localized introduction that appears on first launch of each version. **Check for updates…** runs the same check as startup and the six-hour timer.
 
-The updater reads `latest.json` from the latest GitHub release. It asks before downloading, then shows a card in the window with the percentage, downloaded size and time left, followed by the verify and install steps. It verifies the Tauri signature and requests an idle shutdown from its own backend before installing. A separately started service stays running and can continue serving an older UI. Restart that service separately once its tasks finish.
+The updater reads `latest.json` from the latest GitHub release. It asks before downloading, then shows a card in the window with the percentage, downloaded size and time left, followed by the verify and install steps. It verifies the Tauri signature and asks the connected backend to stop active chats before installing. Active logins still block installation. Interrupted requests follow the normal recovery settings on restart.
 
 For each release, keep the versions in package.json, Cargo.toml and tauri.conf.json aligned. Update the release name in `src-tauri/src/updates.rs` and the ten sets of introductory notes in `src-tauri/src/intro.js`.
 

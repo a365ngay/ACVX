@@ -47,9 +47,9 @@ failover idea was inspired by *happier*, no code is shared.</sub>
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.15 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.16 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
-ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and installs only when idle. If ACVX is busy, retry after active turns finish. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and stops active chats before installing. Finish any active login first. Eligible chats resume after restart when automatic recovery is enabled. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
 
 ## New in 1.4.16
 
@@ -138,7 +138,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 
 - 10 languages, 7 light/dark themes, accent colour, text size, density and reduced motion.
 - **Tauri 2** desktop app for Windows, macOS and Linux with a bundled Node.js runtime and a tray icon.
-- Signed self-updates with progress shown in the window, installed only when ACVX is idle. The Windows installer offers to close an ACVX still running in the background first.
+- Signed self-updates with progress shown in the window. The Windows installer offers to close an ACVX still running in the background first.
 - The server listens on `127.0.0.1` only and every API call needs a per-run token, so other web pages cannot drive your agents.
 
 ## Screenshots

@@ -46,14 +46,14 @@ nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js �
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
-**Mã nguồn 1.4.15 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
+**Mã nguồn 1.4.16 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
 
-ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và chỉ cài khi ACVX rảnh. Nếu đang bận, hãy thử lại khi các lượt chạy đã xong. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
+ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và ngắt chat đang chạy để cài đặt. Nếu đang đăng nhập, hãy hoàn tất đăng nhập trước. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
 
 ## Điểm mới trong 1.4.16
 
-- D?ng t?i kho?n ?? ??ng nh?p trong ZCode ?? chat v?i ZCode ngay trong ACVX.
-- Khi b?n ??ng ? c?p nh?t, ACVX ng?t chat ?ang ch?y v? t? ti?p t?c c?c l??t ?? ?i?u ki?n sau khi kh?i ??ng l?i.
+- Chat với ZCode bằng tài khoản Z.ai đã đăng nhập trong ứng dụng ZCode.
+- Khi bạn đồng ý cập nhật, ACVX ngắt chat đang chạy và tự tiếp tục các lượt đủ điều kiện sau khi khởi động lại nếu đã bật tự khôi phục.
 
 ## Điểm mới trong 1.4.15
 
@@ -137,7 +137,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 
 - 10 ngôn ngữ, 7 chủ đề sáng/tối, màu nhấn, cỡ chữ, mật độ và giảm chuyển động.
 - App desktop **Tauri 2** cho Windows, macOS và Linux, mang sẵn Node.js, có icon khay hệ thống.
-- Tự cập nhật có chữ ký, hiện tiến trình ngay trong cửa sổ và chỉ cài khi ACVX rảnh. Bộ cài Windows tự đề nghị đóng ACVX đang chạy nền trước khi cài.
+- Tự cập nhật có chữ ký, hiện tiến trình ngay trong cửa sổ. Bộ cài Windows tự đề nghị đóng ACVX đang chạy nền trước khi cài.
 - Server chỉ nghe `127.0.0.1` và mọi API cần token sinh ra mỗi lần chạy, nên trang web khác không điều khiển được agent.
 
 ## Ảnh giao diện
