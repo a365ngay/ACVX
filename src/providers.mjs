@@ -44,6 +44,8 @@ export const PROVIDERS = Object.freeze({
     id: 'gemini',
     label: 'Gemini CLI',
     bin: 'gemini',
+    // installed by acm when missing (an account's login window runs npm first)
+    npmPackage: '@google/gemini-cli',
     // Gemini CLI keeps its data in <GEMINI_CLI_HOME>/.gemini: an account home is that .gemini folder
     // and the variable points at its parent (homeEnvValue).
     homeEnv: 'GEMINI_CLI_HOME',
@@ -59,6 +61,29 @@ export const PROVIDERS = Object.freeze({
     efforts: [],
     loginHint: 'Một cửa sổ Gemini CLI sẽ mở: chọn "Login with Google" rồi đăng nhập đúng tài khoản Google trên trình duyệt. Xong thì gõ /quit để đóng.',
   },
+  /*
+   * Antigravity CLI (agy), Google's successor to Gemini CLI for personal Google accounts. Its sign-in
+   * lives in the OS keyring (Windows Credential Manager) and it has no home-folder variable, so a
+   * computer user has exactly one Antigravity account: no per-account folders, nothing shared or
+   * copied. Its data dir (conversations, settings) is ~/.gemini/antigravity-cli.
+   */
+  agy: {
+    id: 'agy',
+    label: 'Antigravity CLI',
+    bin: 'agy',
+    // installed by acm when missing (winget on Windows, Google's install script elsewhere)
+    wingetId: 'Google.AntigravityCLI',
+    installScript: 'https://antigravity.google/cli/install.sh',
+    homeEnv: null,
+    singleAccount: true,
+    sharedDirs: [],
+    sharedFiles: [],
+    copiedFiles: [],
+    secrets: [],
+    loginFiles: [],
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    loginHint: 'Trình duyệt sẽ mở trang đăng nhập Google của Antigravity: chọn đúng tài khoản (tài khoản Google cá nhân dùng được). Máy này chỉ giữ một tài khoản Antigravity.',
+  },
 });
 
 export const PROVIDER_IDS = Object.keys(PROVIDERS);
@@ -68,10 +93,16 @@ export function homeEnvValue(providerId, home) {
   return provider(providerId).homeSub ? dirname(home) : home;
 }
 
-/** Files whose presence means the account can sign in (a login token or an API key). */
+/** Files whose presence means the account can sign in (a login token or an API key). Empty: not file-based (agy). */
 export function loginFiles(providerId) {
   const p = provider(providerId);
   return p.loginFiles ?? [p.secrets[0], API_KEY_FILE];
+}
+
+/** Platforms whose CLI can be installed by acm when missing. */
+export function canAutoInstallProvider(providerId) {
+  const p = provider(providerId);
+  return Boolean(p.npmPackage || (process.platform === 'win32' ? p.wingetId : p.installScript));
 }
 
 /*

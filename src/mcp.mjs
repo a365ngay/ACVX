@@ -246,6 +246,8 @@ export function prepareProfile(cfg, profile, { forTurn = false } = {}) {
 function syncProfileServers(cfg, profile, base) {
   if (profile.provider === 'claude') return syncClaudeProfile(cfg, profile, base);
   if (profile.provider === 'gemini') return syncGeminiProfile(cfg, profile);
+  // agy reads ~/.gemini/config/mcp_config.json, which the Antigravity app shares: acm leaves it alone
+  if (profile.provider === 'agy') return { changed: [] };
   return syncCodexProfile(cfg, profile);
 }
 

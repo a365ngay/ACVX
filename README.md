@@ -81,7 +81,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 
 **One chat for many agents**
 
-- Chat with **Claude Code, Codex, Gemini, GLM, DeepSeek** and a custom Anthropic-compatible API in one window; switch agent, model and effort right in the chat.
+- Chat with **Claude Code, Codex, Antigravity, Gemini, GLM, DeepSeek** and a custom Anthropic-compatible API in one window; switch agent, model and effort right in the chat.
 - **Many accounts** per platform, signed in through the web. Each account has a 5-hour/weekly quota card with reset times and pauses itself when used up.
 - **Automatic failover when a quota runs out or a login expires**: another account on the same platform, then the other platform, re-sending the message with its context. Pick *By priority*, *Least used* or *Resets soonest*, and assign accounts per project.
 - Sessions stay warm between turns (Claude, GLM, DeepSeek; Codex through `codex app-server`) for faster replies.
@@ -192,7 +192,8 @@ Open **Settings → Accounts** (Cài đặt → Tài khoản), select an agent a
 
 | Agent | Setup |
 | --- | --- |
-| Gemini | Install `npm install -g @google/gemini-cli`. Enter a Google AI Studio API key or leave it blank to sign in with Google through Gemini CLI. |
+| Antigravity | Google's successor to Gemini CLI, and the way to use a **personal Google account**. ACVX installs Antigravity CLI (`winget install Google.AntigravityCLI`) on first sign-in and opens Google's login. One Antigravity account per computer user (the sign-in lives in the OS keyring). Weekly quota shows like the other accounts. |
+| Gemini | ACVX installs `@google/gemini-cli` on first sign-in. Use a Google AI Studio API key: Google no longer serves personal Google sign-ins in Gemini CLI. |
 | GLM | Install Claude Code and enter a Z.ai API key. |
 | DeepSeek | Install Claude Code and enter a DeepSeek API key. |
 | Custom | Install Claude Code and enter an Anthropic-compatible API base URL, model name and API key. |

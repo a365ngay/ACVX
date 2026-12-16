@@ -1,0 +1,133 @@
+// Install a platform's CLI with npm when it is missing, so adding an account can sign in at once.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { canAutoInstallProvider, provider } from './providers.mjs';
+import { resolveBin } from './spawnx.mjs';
+
+const isWin = process.platform === 'win32';
+
+function pathDirs(env) {
+  return String(env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
+}
+
+/** npm as {command, prefix}: npm-cli.js run by node (npm.cmd cannot be spawned without a shell). */
+export function findNpm(env = process.env) {
+  // The desktop app runs its own node without npm, so also look next to every node on PATH.
+  for (const dir of [dirname(process.execPath), ...pathDirs(env)]) {
+    const cli = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (!existsSync(cli)) continue;
+    const node = join(dir, isWin ? 'node.exe' : 'node');
+    return { command: existsSync(node) ? node : process.execPath, prefix: [cli] };
+  }
+  if (!isWin) {
+    try { return resolveBin('npm', env); } catch { /* none */ }
+  }
+  return null;
+}
+
+/** winget as {command, prefix}, or null (not Windows, or App Installer missing). */
+export function findWinget(env = process.env) {
+  if (!isWin) return null;
+  try { return resolveBin('winget', env); } catch { return null; }
+}
+
+/** True when the platform names an installer acm can run on this machine right now. */
+export function canAutoInstall(providerId, env = process.env) {
+  if (!canAutoInstallProvider(providerId)) return false;
+  const desc = provider(providerId);
+  if (desc.npmPackage) return Boolean(findNpm(env));
+  if (isWin) return Boolean(findWinget(env));
+  try { resolveBin('bash', env); resolveBin('curl', env); return true; } catch { return false; }
+}
+
+/** Run an installer in this terminal (its output shows); resolves with the exit code. */
+function runVisible({ command, prefix }, args, env) {
+  return new Promise((ok, fail) => {
+    const child = spawn(command, [...prefix, ...args], { env, stdio: 'inherit', windowsHide: false });
+    child.on('error', fail);
+    child.on('exit', (c) => ok(c ?? 1));
+  });
+}
+
+/** The command to run an installed CLI: its name when found (PATH or user install dirs), else null. */
+function installedBin(desc, env) {
+  try { resolveBin(desc.bin, env); return desc.bin; } catch { return null; }
+}
+
+/** Antigravity CLI and the like: winget on Windows, the vendor's install script elsewhere. */
+async function installNative(desc, env, log) {
+  let code;
+  if (isWin) {
+    const winget = findWinget(env);
+    if (!winget) throw new Error(`Không có winget để cài ${desc.label}. Cài "App Installer" từ Microsoft Store, hoặc cài ${desc.label} theo hướng dẫn của hãng.`);
+    const args = ['install', '--id', desc.wingetId, '-e', '--scope', 'user', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity'];
+    log(`Đang cài ${desc.label}: winget ${args.join(' ')}`);
+    code = await runVisible(winget, args, env);
+    // winget answers "already installed" with a non-zero code; the CLI being there is what counts
+    if (code !== 0 && installedBin(desc, env)) code = 0;
+  } else {
+    log(`Đang cài ${desc.label}: curl -fsSL ${desc.installScript} | bash`);
+    code = await runVisible(resolveBin('bash', env), ['-c', 'curl -fsSL "$1" | bash', 'acm-install', desc.installScript], env);
+  }
+  if (code !== 0) throw new Error(`Cài ${desc.label} không thành công (mã ${code})`);
+  const bin = installedBin(desc, env);
+  if (!bin) throw new Error(`Đã cài ${desc.label} nhưng chưa thấy lệnh ${desc.bin}. Mở lại ACVX rồi thử lại.`);
+  return bin;
+}
+
+/** Where a global prefix puts its command shims. */
+const binDir = (prefix) => (isWin ? prefix : join(prefix, 'bin'));
+
+function writable(dir) {
+  const probe = join(dir, `.acm-write-${process.pid}`);
+  try {
+    writeFileSync(probe, '');
+    rmSync(probe, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** npm's global prefix, or a per-user one when that needs admin rights (e.g. C:\Program Files\nodejs). */
+function installPrefix(npm, env) {
+  const r = spawnSync(npm.command, [...npm.prefix, 'prefix', '-g'], { env, encoding: 'utf8', windowsHide: true });
+  const global = r.status === 0 ? r.stdout.trim() : '';
+  const globalModules = global && (isWin ? join(global, 'node_modules') : join(global, 'lib', 'node_modules'));
+  if (global && existsSync(globalModules) && writable(globalModules)) return { prefix: global, custom: false };
+  const user = isWin ? join(env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'npm') : join(homedir(), '.npm-global');
+  return { prefix: user, custom: true };
+}
+
+/**
+ * Install the platform's CLI in this terminal (npm's output shows), then return the command to run
+ * it: its name when PATH finds it, else the full path of the installed shim. Throws on failure.
+ */
+export async function installCli(providerId, { env = process.env, log = console.log } = {}) {
+  const desc = provider(providerId);
+  if (!desc.npmPackage) {
+    if (!canAutoInstallProvider(providerId)) throw new Error(`${desc.label} không cài tự động được`);
+    return installNative(desc, env, log);
+  }
+  const npm = findNpm(env);
+  if (!npm) throw new Error(`Không tìm thấy npm để cài ${desc.label}. Cài Node.js (https://nodejs.org) rồi thử lại.`);
+  const { prefix, custom } = installPrefix(npm, env);
+  const args = ['install', '-g', desc.npmPackage, ...(custom ? ['--prefix', prefix] : [])];
+  log(`Đang cài ${desc.label}: npm ${args.join(' ')}`);
+  const code = await new Promise((ok, fail) => {
+    const child = spawn(npm.command, [...npm.prefix, ...args], { env, stdio: 'inherit', windowsHide: false });
+    child.on('error', fail);
+    child.on('exit', (c) => ok(c ?? 1));
+  });
+  if (code !== 0) throw new Error(`Cài ${desc.label} không thành công (npm mã ${code})`);
+  try {
+    resolveBin(desc.bin, env);
+    return desc.bin;
+  } catch { /* not on this PATH: use the installed shim directly */ }
+  const shim = join(binDir(prefix), isWin ? `${desc.bin}.cmd` : desc.bin);
+  if (!existsSync(shim)) throw new Error(`Đã cài ${desc.npmPackage} nhưng không thấy lệnh ${desc.bin} trong ${binDir(prefix)}`);
+  resolveBin(shim, env); // a shim acm cannot run is a failure now, not at the first chat
+  return shim;
+}

@@ -340,7 +340,7 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
     if (readOnly) {
       // headless "default" mode: reading is allowed, edits are refused (nobody to approve them)
       if (profile.provider === 'claude') settings.permissionMode = 'default';
-      else if (profile.provider === 'gemini') settings.permissionMode = 'plan';
+      else if (profile.provider === 'gemini' || profile.provider === 'agy') settings.permissionMode = 'plan';
       else settings.sandbox = 'read-only';
     } else if (profile.provider === 'claude' && commands.length) {
       // the role's own commands run without asking; anything else still goes through the Allow/Deny card

@@ -16,7 +16,9 @@ import { accountIdentity, addProfile, doctor, initAcm, linkProfile, profileEnv, 
 import { BACKENDS, agentKind, kindLabel, normalizeEffort, provider } from '../src/providers.mjs';
 import { prepareProfile } from '../src/mcp.mjs';
 import { indexPath, locateTranscript, openHubIndex } from '../src/sessions.mjs';
-import { runInteractive } from '../src/spawnx.mjs';
+import { resolveBin, runInteractive } from '../src/spawnx.mjs';
+import { canAutoInstall, installCli } from '../src/cli-install.mjs';
+import { forgetAgyStatus } from '../src/agy.mjs';
 import { installApp, runApp } from '../src/app.mjs';
 import { applyLibrary, autoLibrary, formatWarnings, scanLibrary, setLibraryAuto, undoLibrary } from '../src/library.mjs';
 import { startWebUi } from '../src/web/server.mjs';
@@ -131,7 +133,7 @@ async function cmdProfile(pos, flags) {
       return 0;
     }
     case 'add': {
-      if (!name || !flags.provider) throw new Error('Dùng: acm profile add <tên> --provider claude|codex|gemini|glm|deepseek|custom');
+      if (!name || !flags.provider) throw new Error('Dùng: acm profile add <tên> --provider claude|codex|gemini|agy|glm|deepseek|custom');
       const kind = agentKind(flags.provider);
       const effort = flags.effort ? normalizeEffort(kind.provider, flags.effort) : undefined;
       const p = addProfile(cfg, { name, kind: flags.provider, model: flags.model, effort, priority: flags.priority ? Number(flags.priority) : undefined, apiKey: flags.key, baseUrl: flags['base-url'] }, { log });
@@ -211,11 +213,30 @@ async function cmdLogin([name], flags = {}) {
   if (p.backend) throw new Error(`${name} (${kindLabel(p)}) đăng nhập bằng API key: acm profile key ${name} <api key>`);
   log(c.bold(`Đăng nhập ${desc.label} cho tài khoản "${name}"`));
   log(c.dim(desc.loginHint));
-  const bin = cfg.providers[p.provider]?.bin || desc.bin;
+  let bin = cfg.providers[p.provider]?.bin || desc.bin;
+  if (!cliFound(bin) && canAutoInstall(p.provider)) {
+    // Missing CLI that acm can install (npm / winget): do it here (output shows in this window), then sign in.
+    try {
+      bin = await installCli(p.provider, { log: (m) => log(c.dim(m)) });
+      if (bin !== desc.bin) {
+        // installed outside PATH: remember where, so chats find it too
+        cfg.providers[p.provider] = { ...(cfg.providers[p.provider] ?? {}), bin };
+        saveConfig(cfg);
+      }
+      log(c.green(`✓ Đã cài ${desc.label}`));
+    } catch (error) {
+      log(c.red(`✗ ${error.message}`));
+      if (flags.pause) await waitEnter();
+      return 1;
+    }
+  }
   // The CLIs sign in through the browser: claude auth login / codex login (local callback); Gemini CLI
   // has no login command: it starts interactive and asks how to sign in (Login with Google).
-  const args = p.provider === 'codex' ? ['login', ...(flags['device-auth'] ? ['--device-auth'] : [])] : p.provider === 'gemini' ? [] : ['auth', 'login'];
+  // agy login opens Google's sign-in in the browser and keeps the token in the OS keyring.
+  const args = p.provider === 'codex' ? ['login', ...(flags['device-auth'] ? ['--device-auth'] : [])]
+    : p.provider === 'gemini' ? [] : p.provider === 'agy' ? ['login'] : ['auth', 'login'];
   const code = await runInteractive(bin, args, { env: profileEnv(p) });
+  forgetAgyStatus();
   const st = loadState();
   resetProfiles(st, [name]);
   saveState(st);
@@ -223,12 +244,18 @@ async function cmdLogin([name], flags = {}) {
   const who = accountIdentity(p);
   if (code === 0) log(c.green(`✓ ${name} đã đăng nhập${who.email ? `: ${who.email}` : ''}`));
   else log(c.red(`✗ Đăng nhập chưa xong (mã ${code}).`));
-  if (flags.pause) {
-    log(c.dim('Nhấn Enter để đóng cửa sổ này.'));
-    await new Promise((ok) => { process.stdin.resume(); process.stdin.once('data', ok); setTimeout(ok, 120_000).unref(); });
-    process.stdin.pause();
-  }
+  if (flags.pause) await waitEnter();
   return code;
+}
+
+function cliFound(bin) {
+  try { resolveBin(bin); return true; } catch { return false; }
+}
+
+async function waitEnter() {
+  log(c.dim('Nhấn Enter để đóng cửa sổ này.'));
+  await new Promise((ok) => { process.stdin.resume(); process.stdin.once('data', ok); setTimeout(ok, 120_000).unref(); });
+  process.stdin.pause();
 }
 
 async function cmdQuota(flags) {

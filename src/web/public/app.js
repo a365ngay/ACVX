@@ -133,7 +133,7 @@ function ago(v) {
   return tf`${Math.floor(s / 86400)} ngày trước`;
 }
 
-const appName = (prov) => ({ codex: 'Codex', gemini: 'Gemini', zcode: 'ZCode', antigravity: 'Antigravity', vscode: 'VS Code', cursor: 'Cursor' }[prov] ?? 'Claude');
+const appName = (prov) => ({ codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', zcode: 'ZCode', antigravity: 'Antigravity', vscode: 'VS Code', cursor: 'Cursor' }[prov] ?? 'Claude');
 /** Dot classes of an account or message: its platform, plus its API service (glm, deepseek…) when it has one. */
 const dotOf = (x) => `dot ${x?.provider ?? ''}${x?.kind && x.kind !== x.provider ? ` ${x.kind}` : ''}`;
 /** The run state of a chat in the lists: running in acm, or its linked session running outside acm. */
@@ -2657,7 +2657,7 @@ function renderAccounts() {
       h('div', { class: 'acct-detail' }, `${q?.plan ? tf`gói ${q.plan} · ` : ''}${p.effective.model ?? tr('model mặc định')} · ${p.effective.effort ?? tr('effort mặc định')}${q?.fetchedAt ? ` · ${q.stale ? tr('số liệu cũ từ') : tr('cập nhật')} ${fmtTime(q.fetchedAt)}` : ''}`),
       h('div', { class: 'acct-actions' },
         (p.unavailable || p.needsLogin) ? h('button', { class: 'btn small', 'data-fk': `reset:${p.name}`, onclick: () => resetAccount(p.name) }, 'Reset') : null,
-        p.apiKey ? null : h('button', { class: `btn small${!p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `login:${p.name}`, disabled: p.loggingIn, onclick: () => loginAccount(p.name) }, p.loggedIn && !p.hasKey ? tr('Đăng nhập lại') : p.provider === 'gemini' ? tr('Đăng nhập Google') : tr('Đăng nhập')),
+        p.apiKey ? null : h('button', { class: `btn small${!p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `login:${p.name}`, disabled: p.loggingIn, onclick: () => loginAccount(p.name) }, p.loggedIn && !p.hasKey ? tr('Đăng nhập lại') : p.provider === 'gemini' || p.provider === 'agy' ? tr('Đăng nhập Google') : tr('Đăng nhập')),
         p.apiKey || p.provider === 'gemini' ? h('button', { class: `btn small${p.apiKey && (!p.loggedIn || p.needsLogin) ? '' : ' ghost'}`, 'data-fk': `key:${p.name}`, onclick: () => setAccountKey(p) }, p.hasKey ? tr('Đổi API key') : tr('Nhập API key')) : null,
         h('button', { class: 'btn small ghost', 'data-fk': `toggle:${p.name}`, 'aria-label': tf`${p.enabled ? tr('Tắt') : tr('Bật')} tài khoản ${p.name}`, onclick: () => toggleAccount(p) }, p.enabled ? tr('Tắt') : tr('Bật')))));
   }
@@ -2699,7 +2699,8 @@ function openAddAccountDialog() {
     model.required = !!k.needsModel;
     submit.textContent = k.auth === 'key' ? tr('Thêm') : tr('Thêm & đăng nhập');
     const parts = [];
-    if (k.installed === false) parts.push(h('span', { class: 'warn-ink' }, tf`Máy này chưa có ${k.provider === 'claude' ? 'Claude Code' : k.label} CLI${k.install ? tf`: chạy ${k.install}` : ''}. `));
+    if (k.installed === false && k.autoInstall) parts.push(h('span', { class: 'warn-ink' }, tf`Máy này chưa có ${k.label} CLI. ACVX sẽ tự cài khi bấm thêm, rồi mở đăng nhập. `));
+    else if (k.installed === false) parts.push(h('span', { class: 'warn-ink' }, tf`Máy này chưa có ${k.provider === 'claude' ? 'Claude Code' : k.label} CLI${k.install ? tf`: chạy ${k.install}` : ''}. `));
     if (k.auth !== 'key') parts.push(tr('Một cửa sổ đăng nhập sẽ mở và tự bật trình duyệt; chọn đúng tài khoản muốn thêm. '));
     if (k.keyHint) parts.push(k.keyHint, ' ');
     if (k.keyUrl) parts.push(h('a', { href: k.keyUrl, target: '_blank', rel: 'noopener noreferrer' }, tr('Lấy API key')));
@@ -2741,7 +2742,9 @@ async function addAccount(body, k) {
   await guard(async () => {
     S.ov = await api('profiles', { method: 'POST', body: { ...body, login: true } });
     ok = true;
-    toast(body.apiKey ? tf`Đã thêm ${body.name} (${k?.title ?? k?.label ?? body.kind})` : tf`Đã thêm ${body.name}, đang mở cửa sổ đăng nhập`);
+    toast(body.apiKey ? tf`Đã thêm ${body.name} (${k?.title ?? k?.label ?? body.kind})`
+      : k?.installed === false ? tf`Đã thêm ${body.name}, đang cài ${k.label} rồi mở đăng nhập`
+      : tf`Đã thêm ${body.name}, đang mở cửa sổ đăng nhập`);
     renderAccounts();
   });
   return ok;
@@ -2759,8 +2762,10 @@ async function setAccountKey(p) {
 
 async function loginAccount(name) {
   await guard(async () => {
+    const p = S.ov?.profiles?.find((x) => x.name === name);
+    const k = S.ov?.kinds?.find((x) => !x.backend && x.provider === p?.provider);
     S.ov = await api(`profiles/${encodeURIComponent(name)}/login`, { method: 'POST' });
-    toast(tf`Đang mở cửa sổ đăng nhập cho ${name}`);
+    toast(k?.installed === false ? tf`Đang cài ${k.label} rồi mở đăng nhập cho ${name}` : tf`Đang mở cửa sổ đăng nhập cho ${name}`);
     renderAccounts();
   });
 }
@@ -3080,7 +3085,7 @@ function teamSettings(chat) {
   return wrap;
 }
 
-const getAgentName = () => ({ auto: tr('tự chọn'), claude: 'Claude', codex: 'Codex', gemini: 'Gemini', glm: 'GLM', deepseek: 'DeepSeek', custom: tr('API tuỳ chỉnh') });
+const getAgentName = () => ({ auto: tr('tự chọn'), claude: 'Claude', codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', glm: 'GLM', deepseek: 'DeepSeek', custom: tr('API tuỳ chỉnh') });
 const agentName = (a) => getAgentName()[a] ?? tf`tài khoản ${a}`;
 
 /** How a team works, step by step, in plain words. */
@@ -3425,6 +3430,7 @@ const SETTINGS_TABS = [
   { id: 'appearance', label: 'Giao diện', icon: 'eye' },
   { id: 'saver', label: 'Tiết kiệm token', icon: 'gauge' },
   { id: 'stats', label: 'Báo cáo', icon: 'gauge' },
+  { id: 'updates', label: 'Cập nhật ứng dụng', icon: 'arrowDown' },
 ];
 
 /** Tabs that were folded into another one: old links still land on the right page. */
@@ -3446,7 +3452,8 @@ function renderSettings() {
   $('#settings-nav').replaceChildren(...SETTINGS_TABS.map((t) => h('button', {
     type: 'button', role: 'tab', class: `fs-tab${t.id === tab.id ? ' on' : ''}`, 'aria-selected': String(t.id === tab.id),
     onclick: () => { if (S.setTab !== t.id) { S.setTab = t.id; renderSettings(); $('#settings-body').scrollTop = 0; } },
-  }, icon(t.icon, { size: 15 }), h('span', {}, tr(t.label)))));
+  }, icon(t.icon, { size: 15 }), h('span', {}, tr(t.label)),
+    t.id === 'updates' && window.acvxUpdates?.available ? h('span', { class: 'update-dot', 'aria-label': tr('Đã có bản mới') }) : null)));
   const nav = $('#settings-nav');
   if (!nav.dataset.keys) {
     nav.dataset.keys = '1';
@@ -3490,8 +3497,35 @@ function renderSettings() {
   body.replaceChildren();
   const inner = h('div', { class: `fs-inner fs-${tab.id}` });
   body.append(inner);
-  ({ accounts: settingsAccounts, pool: settingsPool, library: settingsLibrary, browsers: settingsBrowsers, transfer: settingsTransfer, appearance: settingsAppearance, saver: settingsSaver })[tab.id](inner, tools);
+  ({ accounts: settingsAccounts, pool: settingsPool, library: settingsLibrary, browsers: settingsBrowsers, transfer: settingsTransfer, appearance: settingsAppearance, saver: settingsSaver, updates: settingsUpdates })[tab.id](inner, tools);
 }
+
+/** App updates. Only the desktop app can update itself: its window script provides window.acvxUpdates. */
+function settingsUpdates(body) {
+  const U = window.acvxUpdates;
+  if (!U) {
+    body.append(h('section', {}, h('h3', {}, tr('Phiên bản đang dùng')),
+      h('p', { class: 'hint' }, tr('Bạn đang mở ACVX trong trình duyệt. Chỉ ứng dụng desktop tự cập nhật được; tải bản mới tại trang phát hành.')),
+      h('a', { class: 'btn', href: 'https://github.com/a365ngay/ACVX/releases/latest', target: '_blank', rel: 'noopener noreferrer' }, tr('Mở trang phát hành'))));
+    return;
+  }
+  const card = h('div', { class: `update-card${U.available ? ' ready' : ''}` },
+    h('div', {}, h('small', {}, tr('Phiên bản đang dùng')), h('strong', {}, U.current)),
+    U.available ? h('div', {}, h('small', {}, tr('Đã có bản mới')), h('strong', {}, U.available)) : null);
+  const action = U.busy
+    ? h('p', { class: 'hint' }, tr('Đang tải bản cập nhật, xem tiến trình ở góc dưới bên phải.'))
+    : U.available
+      ? h('button', { type: 'button', class: 'btn primary update-go', onclick: U.check }, icon('arrowDown', { size: 15 }), h('span', {}, tr('Cập nhật ngay')))
+      : h('button', { type: 'button', class: 'btn update-go', onclick: U.check }, icon('refresh', { size: 15 }), h('span', {}, tr('Kiểm tra cập nhật')));
+  body.append(h('section', {}, card, action,
+    h('p', { class: 'hint' }, tr('ACVX tự kiểm tra bản mới khi mở và mỗi 6 giờ. Bản cập nhật được kiểm tra chữ ký trước khi cài. Hãy lưu công việc trước khi cập nhật vì ACVX sẽ khởi động lại.'))));
+}
+
+// The desktop window reports a new version: badge Settings and redraw its update section.
+window.addEventListener('acvx:update-state', () => {
+  $('#btn-settings')?.classList.toggle('has-update', Boolean(window.acvxUpdates?.available));
+  if ($('#settings')?.open) renderSettings();
+});
 
 const SUPPORT_ACCOUNT = { bank: 'TPBank', number: '0233 5658 901', name: 'HOANG VAN HONG', paypal: 'https://paypal.me/hoanghong26' };
 

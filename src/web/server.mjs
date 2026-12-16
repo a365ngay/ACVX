@@ -41,6 +41,8 @@ import { act as browserAct, activateTab, closeTab, disconnect as disconnectCdp, 
 import { describe, resolveInside, saveText, sendFile } from './files.mjs';
 import { projectFiles, suggest } from './complete.mjs';
 import { BACKENDS, PROVIDERS, agentKind, kindLabel, kindOf, normalizeEffort } from '../providers.mjs';
+import { canAutoInstall } from '../cli-install.mjs';
+import { agyModels, forgetAgyStatus } from '../agy.mjs';
 import { resolveBin } from '../spawnx.mjs';
 import { importSession, indexPath, locateTranscript, openHubIndex } from '../sessions.mjs';
 import { fixClaudeCosts } from '../cost-fix.mjs';
@@ -788,11 +790,15 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const apiKey = body.apiKey == null ? '' : String(body.apiKey).trim();
       if (kind.backend && !apiKey) throw new HttpError(400, `${BACKENDS[kind.backend].label} cần API key`);
       if (kind.backend === 'custom' && !str(body.model, 100)) throw new HttpError(400, 'Dịch vụ tuỳ chỉnh cần tên model');
+      const wantsLogin = Boolean(body.login && !kind.backend && !apiKey);
+      // Refuse before creating the account: failing after it would leave a half-made account and a
+      // retry would then hit "already exists".
+      if (wantsLogin) checkLoginCli(kind.provider, c);
       try {
         addProfile(c, { name, kind: kindId, apiKey: apiKey || undefined, baseUrl: str(body.baseUrl, 300) || undefined, model: kind.backend ? str(body.model, 100) || undefined : undefined }, { env, log: () => {} });
       } catch (error) { throw new HttpError(400, error.message); }
       autoLibrary(cfg(), { env }); // skills + MCP already installed work for the new account at once
-      if (body.login && !kind.backend && !apiKey) startLogin(name);
+      if (wantsLogin) startLogin(name);
       return sendJson(res, 200, overview());
     }
 
@@ -1867,7 +1873,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return [
       { id: 'claude', label: 'Claude', provider: 'claude', auth: 'login', installed: cli('claude') },
       { id: 'codex', label: 'Codex', provider: 'codex', auth: 'login', installed: cli('codex') },
-      { id: 'gemini', label: 'Gemini', provider: 'gemini', auth: 'login-or-key', installed: cli('gemini'), install: 'npm install -g @google/gemini-cli', keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'Đăng nhập Google (miễn phí, có hạn mức theo ngày) hoặc dán API key từ Google AI Studio.' },
+      { id: 'gemini', label: 'Gemini', provider: 'gemini', auth: 'login-or-key', installed: cli('gemini'), install: 'npm install -g @google/gemini-cli', autoInstall: canAutoInstall('gemini', env), keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'Google đã ngừng cho tài khoản Google cá nhân dùng Gemini CLI (chuyển sang Antigravity): dùng API key từ Google AI Studio, hoặc thêm loại Antigravity.' },
+      { id: 'agy', label: 'Antigravity', provider: 'agy', auth: 'login', single: true, installed: cli('agy'), install: 'winget install Google.AntigravityCLI', autoInstall: canAutoInstall('agy', env), keyHint: 'Antigravity CLI của Google, thay cho Gemini CLI: dùng được tài khoản Google cá nhân. Máy này chỉ giữ một tài khoản Antigravity.' },
       ...Object.values(BACKENDS).map((b) => ({
         id: b.id, label: b.short, title: b.label, provider: 'claude', backend: b.id, auth: 'key', installed: cli('claude'),
         keyUrl: b.keyUrl, keyHint: b.keyHint, baseUrl: b.baseUrl, altBaseUrls: b.altBaseUrls, needsBaseUrl: !b.baseUrl, needsModel: !b.models.length,
@@ -1883,16 +1890,23 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     try { resolveBin(bin, env); missingBins.delete(bin); return true; } catch { missingBins.set(bin, Date.now()); return false; }
   }
 
+  /** Throws 409 when the platform's CLI is missing, so a login window cannot open. */
+  function checkLoginCli(providerId, c) {
+    // (a login window given by the caller, as in tests, needs no CLI on this machine)
+    if (spawnLogin !== defaultSpawnLogin || !PROVIDERS[providerId]) return;
+    if (installed(c?.providers?.[providerId]?.bin || PROVIDERS[providerId].bin)) return;
+    // the login window installs it first (npm / winget), then signs in
+    if (canAutoInstall(providerId, env)) return;
+    throw new HttpError(409, `Chưa cài ${PROVIDERS[providerId].label} trên máy này${providerId === 'gemini' ? ': chạy npm install -g @google/gemini-cli rồi thử lại' : ''}`);
+  }
+
   function startLogin(name) {
     const p = loadConfig(env)?.profiles?.[name];
     if (p?.backend) throw new HttpError(400, `${name} đăng nhập bằng API key: nhập key thay vì mở cửa sổ đăng nhập`);
-    // (a login window given by the caller, as in tests, needs no CLI on this machine)
-    if (p && spawnLogin === defaultSpawnLogin && !installed(loadConfig(env).providers[p.provider]?.bin || PROVIDERS[p.provider].bin)) {
-      throw new HttpError(409, `Chưa cài ${PROVIDERS[p.provider].label} trên máy này${p.provider === 'gemini' ? ': chạy npm install -g @google/gemini-cli rồi thử lại' : ''}`);
-    }
+    if (p) checkLoginCli(p.provider, loadConfig(env));
     if (logins.has(name)) return;
     logins.set(name, Date.now());
-    spawnLogin(name, env, () => logins.delete(name));
+    spawnLogin(name, env, () => { logins.delete(name); forgetAgyStatus(); });
   }
 
   function serveStatic(res, pathname) {

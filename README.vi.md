@@ -80,7 +80,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 
 **Một cửa chat cho nhiều agent**
 
-- Chat với **Claude Code, Codex, Gemini, GLM, DeepSeek** và API tương thích Anthropic tuỳ chỉnh trong cùng một cửa sổ; đổi agent, model và mức effort ngay trong chat.
+- Chat với **Claude Code, Codex, Antigravity, Gemini, GLM, DeepSeek** và API tương thích Anthropic tuỳ chỉnh trong cùng một cửa sổ; đổi agent, model và mức effort ngay trong chat.
 - **Nhiều tài khoản** cho mỗi nền tảng, đăng nhập qua web. Mỗi tài khoản có thẻ quota 5 giờ/tuần, giờ reset, và tự tạm nghỉ khi hết quota.
 - **Tự chuyển khi hết quota hoặc mất đăng nhập**: sang tài khoản khác cùng nền tảng, rồi sang nền tảng kia, gửi lại tin nhắn và mang theo ngữ cảnh. Chọn chiến lược *Theo ưu tiên*, *Ít dùng nhất* hoặc *Sắp reset trước*, và gán tài khoản riêng cho từng dự án.
 - Giữ phiên giữa các lượt (Claude, GLM, DeepSeek; Codex qua `codex app-server`) để trả lời nhanh hơn.
@@ -190,7 +190,8 @@ Mở **Cài đặt → Tài khoản**, chọn loại agent và đặt tên riên
 
 | Agent | Cách kết nối |
 | --- | --- |
-| Gemini | Cài `npm install -g @google/gemini-cli`. Nhập API key từ Google AI Studio hoặc để trống để đăng nhập Google qua Gemini CLI. |
+| Antigravity | Bản thay thế Gemini CLI của Google, là cách dùng **tài khoản Google cá nhân**. Lần đăng nhập đầu, ACVX tự cài Antigravity CLI (`winget install Google.AntigravityCLI`) rồi mở trang đăng nhập Google. Mỗi người dùng máy tính có một tài khoản Antigravity (đăng nhập lưu trong kho khoá của hệ điều hành). Hạn mức tuần hiện như các tài khoản khác. |
+| Gemini | Lần đăng nhập đầu, ACVX tự cài `@google/gemini-cli`. Dùng API key từ Google AI Studio: Google đã ngừng cho tài khoản Google cá nhân đăng nhập Gemini CLI. |
 | GLM | Cài Claude Code và nhập API key của Z.ai. |
 | DeepSeek | Cài Claude Code và nhập API key của DeepSeek. |
 | Tuỳ chỉnh | Cài Claude Code, nhập URL gốc của API tương thích Anthropic, tên model và API key. |

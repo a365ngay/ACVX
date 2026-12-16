@@ -1,12 +1,24 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { delimiter, dirname, extname, join } from 'node:path';
 
 const cache = new Map();
 
 function pathDirs(env) {
   const raw = env.PATH ?? env.Path ?? '';
-  return raw.split(delimiter).filter(Boolean);
+  const dirs = raw.split(delimiter).filter(Boolean);
+  // Where per-user installers put commands. A CLI acm (or the user) installed after this process
+  // started is on the new PATH only, so look there too, after the real PATH.
+  if (process.platform === 'win32') {
+    const local = env.LOCALAPPDATA ?? process.env.LOCALAPPDATA;
+    const roaming = env.APPDATA ?? process.env.APPDATA;
+    if (local) dirs.push(join(local, 'Microsoft', 'WinGet', 'Links'), join(local, 'agy', 'bin'));
+    if (roaming) dirs.push(join(roaming, 'npm'));
+  } else {
+    const home = env.HOME ?? process.env.HOME;
+    if (home) dirs.push(join(home, '.local', 'bin'), join(home, '.npm-global', 'bin'));
+  }
+  return dirs;
 }
 
 /**
@@ -25,6 +37,14 @@ export function parseCmdShim(shimPath) {
   return { command: existsSync(localNode) ? localNode : process.execPath, prefix: [target] };
 }
 
+/**
+ * Windows app execution aliases (WindowsApps/winget.exe, WinGet/Links/agy.exe) are reparse points
+ * that stat cannot follow, so existsSync calls them missing; they still start like any .exe.
+ */
+function isExecAlias(file) {
+  try { return lstatSync(file).isSymbolicLink(); } catch { return false; }
+}
+
 /** Resolve a CLI name (or explicit path) to {command, prefix} runnable with shell:false. */
 export function resolveBin(nameOrPath, env = process.env) {
   const key = `${nameOrPath}|${env.PATH ?? env.Path ?? ''}`;
@@ -35,7 +55,7 @@ export function resolveBin(nameOrPath, env = process.env) {
   } else if (process.platform === 'win32') {
     for (const dir of pathDirs(env)) {
       const exe = join(dir, `${nameOrPath}.exe`);
-      if (existsSync(exe)) { found = { command: exe, prefix: [] }; break; }
+      if (existsSync(exe) || isExecAlias(exe)) { found = { command: exe, prefix: [] }; break; }
       const cmd = join(dir, `${nameOrPath}.cmd`);
       if (existsSync(cmd)) { found = parseCmdShim(cmd); if (found) break; }
     }

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 
 import { readJson } from './fsx.mjs';
 import { claudeGlobalConfigFile, defaultProviderHome } from './paths.mjs';
-import { BACKENDS, provider } from './providers.mjs';
+import { BACKENDS, PROVIDERS, provider } from './providers.mjs';
+import { agyModels } from './agy.mjs';
 
 /*
  * Model lists for the pickers.
@@ -89,13 +90,15 @@ export function backendModels() {
 }
 
 export function listModels(cfg, env = process.env) {
-  return { claude: claudeModels(cfg, env), codex: codexModels(cfg, env), gemini: geminiModels(), ...backendModels() };
+  // agy is asked only when an Antigravity account exists (it spawns the CLI)
+  const agy = Object.values(cfg.profiles ?? {}).some((p) => p.provider === 'agy') ? agyModels(cfg, { env, efforts: PROVIDERS.agy.efforts }) : [];
+  return { claude: claudeModels(cfg, env), codex: codexModels(cfg, env), gemini: geminiModels(), agy, ...backendModels() };
 }
 
 /** Reasoning levels this model accepts, when the catalogue knows the model; else null. */
 export function modelEfforts(cfg, providerId, model, env = process.env) {
   if (!model) return null;
-  if (providerId === 'gemini') return null;
+  if (providerId === 'gemini' || providerId === 'agy') return null;
   const list = providerId === 'codex' ? codexModels(cfg, env) : claudeModels(cfg, env);
   const hit = list.find((m) => m.id === model);
   return hit?.efforts?.length ? hit.efforts : null;
