@@ -1,3 +1,4 @@
+import { startLearning } from './learning/client.mjs';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -131,6 +132,7 @@ export async function runChat({ chatId, profileName, cwd, resumeId, once, env = 
   header();
 
   const isTTY = Boolean(process.stdin.isTTY);
+  const stopLearning = startLearning(() => cfg, () => !!controller);
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: isTTY, historySize: 500 });
   rl.on('SIGINT', () => {
     if (controller) {
@@ -323,6 +325,7 @@ export async function runChat({ chatId, profileName, cwd, resumeId, once, env = 
     }
     await send(text);
   }
+  stopLearning();
   if (!closed) rl.close();
   closeWarmClaude();
   return 0;

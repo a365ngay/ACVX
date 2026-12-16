@@ -227,6 +227,8 @@ function profileStamp(cfg, profile, base) {
 }
 
 export function prepareProfile(cfg, profile, { forTurn = false } = {}) {
+  // Local learning pilot borrows an installed CLI home. Its settings belong to the main instance.
+  if (profile.pilotReference && profile.base) return { changed: [] };
   const base = listProfiles(cfg).find((p) => p.provider === profile.provider && p.base);
   syncCopiedFiles(cfg, profile, base);
   if (forTurn) {

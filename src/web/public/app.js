@@ -1,3 +1,4 @@
+import { learningSettings } from './learning.js';
 /* acm web UI: vanilla JS, no build step. All text from agents/history is inserted as text or
  * through the escaping markdown renderer below, never as raw HTML. */
 
@@ -153,6 +154,12 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 async function loadOverview({ poll = false } = {}) {
   S.ov = await api('overview');
+  const week = S.ov.learningWeek;
+  if (week && localStorage.getItem('acm-learning-week') !== week) {
+    localStorage.setItem('acm-learning-week', week);
+    toast(locale() === 'vi' ? 'Có tổng kết tuần ' + week + ' trong Cài đặt → Tự học' :
+      'Weekly review for ' + week + ' in Settings → Learning');
+  }
   renderAccounts();
   renderChatHead();
   renderIndexStatus();
@@ -3430,6 +3437,7 @@ const SETTINGS_TABS = [
   { id: 'transfer', label: 'Dữ liệu & chuyển máy', icon: 'copy' },
   { id: 'appearance', label: 'Giao diện', icon: 'eye' },
   { id: 'saver', label: 'Tiết kiệm token', icon: 'gauge' },
+  { id: 'learning', label: 'Tự học', icon: 'listChecks' },
   { id: 'stats', label: 'Báo cáo', icon: 'gauge' },
   { id: 'updates', label: 'Cập nhật ứng dụng', icon: 'arrowDown' },
 ];
@@ -3484,6 +3492,14 @@ function renderSettings() {
   // stats keep their own range and only reload when asked: polls must not wipe them
   if (tab.id === 'stats') {
     if (body.dataset.tab !== 'stats') { body.dataset.tab = 'stats'; body.replaceChildren(h('p', { class: 'hint' }, tr('Đang tải…'))); renderStats(body, S.statsDays ?? 30); }
+    return;
+  }
+  if (tab.id === 'learning') {
+    if (body.dataset.tab === 'learning' && body.firstElementChild?.childElementCount && $('#settings').open) return;
+    body.dataset.tab = 'learning';
+    const panel = h('div', { class: 'fs-inner fs-learning' });
+    body.replaceChildren(panel);
+    guard(() => learningSettings(panel, { h, api, guard, chat: S.chat, vi: locale() === 'vi' }));
     return;
   }
   if (tab.id === 'remote') {

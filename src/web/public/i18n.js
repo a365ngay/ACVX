@@ -6,6 +6,7 @@ export const languages = {
 };
 const codes = Object.keys(languages);
 export const messages = new Map(`
+Tự học|Learning|学习|学習|학습|Apprentissage|Lernen|Aprendizaje|Aprendizado|การเรียนรู้
 xong:|done:|完成：|完了:|완료:|terminé :|fertig:|completado:|concluído:|เสร็จแล้ว:
 Đang chạy|Running|运行中|実行中|실행 중|En cours|Läuft|En ejecución|Em execução|กำลังทำงาน
 Bị ngắt|Interrupted|已中断|中断|중단됨|Interrompu|Unterbrochen|Interrumpido|Interrompido|ถูกขัดจังหวะ

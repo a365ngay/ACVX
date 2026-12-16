@@ -927,6 +927,19 @@ dialog.fullscreen::backdrop { background: var(--desk); }
 .fs-head h2 { margin: 0 auto 0 0; font-size: 17px; font-weight: 650; }
 .fs-tools { display: inline-flex; gap: 8px; align-items: center; }
 .fs-body { flex: 1; overflow-y: auto; padding: 18px 24px 32px; }
+.fs-learning { grid-template-columns: minmax(0, 1fr); }
+.fs-learning section { display: grid; gap: 10px; min-width: 0; }
+.fs-learning h3, .fs-learning p { margin: 0; }
+.fs-learning .learn-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.fs-learning label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.fs-learning article { border-top: 1px solid var(--line); padding: 12px 0 2px; display: grid; gap: 7px; overflow-wrap: anywhere; }
+.fs-learning summary { cursor: pointer; }
+.fs-learning input { accent-color: var(--ink); }
+.fs-learning .history-preview, .fs-learning .history-choices { display: grid; gap: 10px; min-width: 0; }
+.fs-learning .history-preview:empty { display: none; }
+.fs-learning .history-choices { max-height: 240px; overflow: auto; padding: 6px; }
+.fs-learning .history-choices input { flex-shrink: 0; }
+.fs-learning select { max-width: 100%; }
 .fs-inner { max-width: 1480px; display: grid; gap: 22px; }
 .fs-body h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--mute); }
 .fs-body .stats-sec { margin-top: 0; }

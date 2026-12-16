@@ -1,3 +1,4 @@
+import { learningRequest, startLearning, snapshot as learningSnapshot } from '../learning/client.mjs';
 import { spawn } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -176,7 +177,7 @@ async function readBody(req) {
 const str = (v, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : null);
 const nullable = (v) => (v === '' || v === null || v === undefined ? null : v);
 
-export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin } = {}) {
+export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, historyHub } = {}) {
   const updateAbort = new Error("ACVX update");
   const running = new Map(); // chat id -> AbortController
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
@@ -427,6 +428,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return {
       hub: c.hub,
       tokenSaver: c.tokenSaver ?? { mode: 'balanced' },
+      learningWeek: learningSnapshot(c)?.weekly,
       providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, {
         label: p.label, efforts: p.efforts, model: c.providers[id]?.model ?? null, effort: c.providers[id]?.effort ?? null,
       }])),
@@ -718,7 +720,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!running.has(chat.id) && readQueue(c, chat.id).length) throw Error();
       const saved = image && saveAttachment(c, chat.id, 'mobile.jpg', image);
       try {
-        enqueue(c, chat, { text: request.text, attachments: [...ids, ...(saved ? [saved.id] : [])] }, '127.0.0.1:' + port, port);
+        enqueue(c, chat, { text: request.text, attachments: [...ids, ...(saved ? [saved.id] : [])] }, '127.0.0.1:' + port, port, true);
       } catch (error) {
         if (saved && !readQueue(c, chat.id).some(q => q.attachments?.includes(saved.id))) {
           const file = attachmentPath(c, chat.id, saved.id);
@@ -734,7 +736,22 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       .map((x) => { try { return decodeURIComponent(x); } catch { throw new HttpError(400, 'Đường dẫn không hợp lệ'); } });
     const method = req.method;
     const [a, b, c2] = parts;
+    if (env.ACM_LEARNING_PILOT === '1' && method !== 'GET' &&
+        ['profiles','library','mcp','transfer','remote'].includes(a)) {
+      throw new HttpError(403, 'Manage shared profiles in the main ACM instance.');
+    }
 
+    if (a === 'learning') {
+      if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
+          req.headers['x-forwarded-for'] || req.headers.forwarded) throw new HttpError(403, 'Local only');
+      const routes = { status:'GET', settings:'PATCH', decisions:'POST', forget:'POST', restore:'POST',
+        previewHistory:'POST', importHistory:'POST', controlHistory:'POST' };
+      if (parts.length !== 2 || routes[b] !== method) throw new HttpError(404, 'Unknown learning action');
+      const c = cfg();
+      const result = await learningRequest({...c,historyHub}, b, method === 'GET' ? {} : await readBody(req));
+      if (result.error) throw new HttpError(result.error, result.error === 409 ? 'Refresh and retry' : 'Learning request failed');
+      return sendJson(res, 200, { ...result, hasMainHistory:!!historyHub, profiles:Object.keys(c.profiles) });
+    }
     if (a === 'remote') {
       if (!b && method === 'GET') return sendJson(res, 200, remote.state());
       if (b && method === 'POST') {
@@ -1603,7 +1620,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   }
 
   /** Desktop and paired phones go through the same queue and active-turn injection path. */
-  function enqueue(c, chat, body, host, localPort) {
+  function enqueue(c, chat, body, host, localPort, remoteInput = false) {
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     const ids = Array.isArray(body.attachments) ? body.attachments.filter((x) => typeof x === 'string').slice(0, 20) : [];
     let files;
@@ -1612,11 +1629,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const q = readQueue(c, chat.id);
     if (q.length >= QUEUE_MAX) throw new HttpError(429, `Hàng chờ đã đủ ${QUEUE_MAX} tin, đợi lượt này xong`);
     if (q.reduce((n, x) => n + x.text.length, 0) + text.length > 190_000) throw new HttpError(413, 'Hàng chờ quá dài');
-    const item = { id: randomBytes(4).toString('hex'), text: text || 'Xem các tệp đính kèm.', at: new Date().toISOString(), ...(ids.length ? { attachments: ids } : {}) };
+    const item = { ...(remoteInput ? { remoteInput } : {}), id: randomBytes(4).toString('hex'), text: text || 'Xem các tệp đính kèm.', at: new Date().toISOString(), ...(ids.length ? { attachments: ids } : {}) };
     writeQueue(c, chat.id, [...q, item]);
     // Hand text to the active runner. It stays in
     // the queue, marked, until the runner takes it in; if it never does, it goes out next turn.
     const t = turns.get(chat.id);
+    if (remoteInput && t) t.inject.skipLearning = true;
     if (t?.inject?.fn && t.runKey !== runKey(chat) && running.has(chat.id)) {
       // account / model / browser changed since this run started: stop it (like Enter would cut
       // its step) and send the queue as a new turn, which starts with the new settings
@@ -1661,7 +1679,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     try { resolveAttachments(c, chatId, files); } catch { files = []; } // attachments gone: send the text
     writeQueue(c, chatId, []);
     const text = items.map((x) => x.text).join('\n\n');
-    const req = { acmBody: { text, attachments: files }, headers: { host }, socket: { localPort } };
+    const req = { localLearning: items.every(x => !x.remoteInput), acmBody: { text, attachments: files }, headers: { host }, socket: { localPort } };
     streamTurn(req, null, c, chat).catch(() => { writeQueue(c, chatId, items); }); // not started: keep them
     return true;
   }
@@ -1832,7 +1850,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         ...(typeof a.other === 'string' && a.other.trim() ? { other: a.other.trim().slice(0, 2000) } : {}),
       } : null)) : null;
       turn.pre = pre;
-      const opts = { ui, signal: controller.signal, env, approval, browser, browserIssue, answers, attachments, inject, ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
+      const opts = { learning: Boolean(res || req.localLearning), ui, signal: controller.signal, env, approval, browser, browserIssue, answers, attachments, inject, ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
       // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
       const how = turnTeamMode(c, chat, text);
       ui.preview = (text) => {
@@ -2036,6 +2054,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return started;
   }
   server.on('close', remote.close);
+  server.on('close', startLearning(() => ({...cfg(),historyHub}), () => running.size > 0));
   const status = () => {
     // Paired devices and future schedules keep the server alive, but can survive a restart.
     // Scheduled and remote turns use the same running map as local turns.

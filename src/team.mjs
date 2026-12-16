@@ -1,3 +1,4 @@
+import { learningTurn } from './learning/client.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat } from './chats.mjs';
 import { loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
 import { saverNote } from './token-saver.mjs';
@@ -336,7 +337,12 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
       return { ok: false, error: { kind: 'exhausted', message: `Không còn tài khoản rảnh cho ${label}.${rec ? ` Sớm nhất: ${rec.profile} lúc ${fmtTime(rec.at)}.` : ''}` } };
     }
     const settings = resolveRunSettings(cfg, profile, chat.overrides);
-    const task = prompt + saverNote(cfg, chat);
+    const experience = learningTurn(cfg, chat, ctx.request, profile.name, ctx.learning && !ctx.attachments.length);
+    ctx.experience ??= experience;
+    const note = experience?.note ?? '';
+    const fits = (ctx.noteSize ?? 0) + note.length <= 450;
+    if (fits) ctx.noteSize = (ctx.noteSize ?? 0) + note.length;
+    const task = prompt + saverNote(cfg, chat) + (fits ? note : '');
     if (readOnly) {
       // headless "default" mode: reading is allowed, edits are refused (nobody to approve them)
       if (profile.provider === 'claude') settings.permissionMode = 'default';
@@ -536,10 +542,10 @@ function runTasks(tasks, parallel, runOne) {
  * auto: the planner may answer {"simple":true}; then nothing runs and { simple: true } comes back,
  * for the caller to send the message to one agent instead.
  */
-export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false } = {}) {
+export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false, learning = true } = {}) {
   const team = normalizeTeam(chat.team, cfg);
   const state = loadState(env);
-  const ctx = { cfg, chat, state, busy: new Map(), runTurn, signal, ui, env, attachments, approval };
+  const ctx = { cfg, chat, state, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval };
   const emit = (ev) => ui.event?.({ type: 'team', ...ev });
   const tagged = (task) => (ev) => ui.event?.({ ...ev, task });
   const roleOf = (id) => team.roles.find((r) => r.id === id);
@@ -707,7 +713,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   appendChatTranscript(cfg, chat.id, [
     { ts: now, role: 'user', text: request, team: true },
     { ts: now, role: 'assistant', text: `${summary}\n\n---\n**Chi tiết từng agent**\n\n${details}`, profile: 'nhóm agent', provider: 'team', cost, tokens, ms: Date.now() - startedAt, usage: [...usage.values()], team: { plan, review, results: [...results.values()].map(({ text, ...r }) => r) } },
-  ]);
+  ], ctx.experience);
   chat.title ??= titleFrom(request);
   saveChat(cfg, chat);
   const allOk = [...results.values()].every((r) => r.ok);
