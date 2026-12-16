@@ -52,7 +52,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 
 ## Điểm mới trong 1.4.14
 
-- **Tài khoản Antigravity**: Google không còn cho tài khoản Google cá nhân đăng nhập Gemini CLI, nên ACVX thêm **Antigravity CLI**, công cụ thay thế của Google, thành một loại agent riêng. Chat, nối tiếp phiên, chọn model và hạn mức tuần hoạt động như các nền tảng khác. Mỗi người dùng máy tính có một tài khoản Antigravity, vì đăng nhập được lưu trong kho khoá của hệ điều hành.
+- **Tài khoản Antigravity**: Google không còn cho tài khoản Google cá nhân đăng nhập Gemini CLI, nên ACVX thêm **Antigravity CLI**, công cụ thay thế của Google, thành một loại agent riêng: tài khoản Google cá nhân dùng Antigravity, còn Gemini chỉ dùng API key. Chat, nối tiếp phiên, chọn model và hạn mức tuần hoạt động như các nền tảng khác. Mỗi người dùng máy tính có một tài khoản Antigravity, vì đăng nhập được lưu trong kho khoá của hệ điều hành.
 - **Tự cài CLI**: thêm tài khoản cho nền tảng chưa cài sẽ tự cài CLI ngay trong cửa sổ đăng nhập (npm cho Gemini CLI, winget cho Antigravity) rồi mở trang đăng nhập. Lệnh vừa cài khi ACVX đang chạy được nhận ngay, không cần mở lại.
 - **Cập nhật ứng dụng trong Cài đặt**: xem phiên bản đang dùng, có dấu báo khi có bản mới và cập nhật bằng một nút.
 
@@ -197,7 +197,7 @@ Mở **Cài đặt → Tài khoản**, chọn loại agent và đặt tên riên
 | Agent | Cách kết nối |
 | --- | --- |
 | Antigravity | Bản thay thế Gemini CLI của Google, là cách dùng **tài khoản Google cá nhân**. Lần đăng nhập đầu, ACVX tự cài Antigravity CLI (`winget install Google.AntigravityCLI`) rồi mở trang đăng nhập Google. Mỗi người dùng máy tính có một tài khoản Antigravity (đăng nhập lưu trong kho khoá của hệ điều hành). Hạn mức tuần hiện như các tài khoản khác. |
-| Gemini | Lần đăng nhập đầu, ACVX tự cài `@google/gemini-cli`. Dùng API key từ Google AI Studio: Google đã ngừng cho tài khoản Google cá nhân đăng nhập Gemini CLI. |
+| Gemini | **Chỉ dùng API key.** Lấy key ở [Google AI Studio](https://aistudio.google.com/apikey) rồi dán khi thêm tài khoản; ACVX tự cài `@google/gemini-cli` nếu máy chưa có. Google đã ngừng cho tài khoản Google cá nhân đăng nhập Gemini CLI: tài khoản Google cá nhân hãy thêm loại **Antigravity**. |
 | GLM | Cài Claude Code và nhập API key của Z.ai. |
 | DeepSeek | Cài Claude Code và nhập API key của DeepSeek. |
 | Tuỳ chỉnh | Cài Claude Code, nhập URL gốc của API tương thích Anthropic, tên model và API key. |

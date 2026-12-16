@@ -437,3 +437,21 @@ test('team mode in settings: auto lets the planner hand a small message to one a
     await call('PATCH', '/api/team', { body: { mode: 'off', preset: 'default' } });
   }
 });
+
+test('gemini accounts are API-key only: no key is refused, a key turns Google sign-in off', async () => {
+  const { readFileSync } = await import('node:fs');
+  const noKey = await call('POST', '/api/profiles', { body: { name: 'gem-nokey', kind: 'gemini', login: true } });
+  assert.equal(noKey.status, 400);
+  assert.match(noKey.text, /API key/);
+  assert.match(noKey.text, /Antigravity/);
+  const ok = await call('POST', '/api/profiles', { body: { name: 'gem-key', kind: 'gemini', apiKey: 'AIza-test', login: true } });
+  assert.equal(ok.status, 200);
+  const p = ok.json().profiles.find((x) => x.name === 'gem-key');
+  assert.equal(p.hasKey, true);
+  assert.equal(p.loggedIn, true);
+  assert.ok(!logins.some((l) => l.name === 'gem-key'), 'no sign-in window for a key account');
+  const home = loadConfig().profiles['gem-key'].home;
+  assert.equal(JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).security.auth.selectedType, 'gemini-api-key');
+  const kind = ok.json().kinds.find((k) => k.id === 'gemini');
+  assert.equal(kind.auth, 'key');
+});

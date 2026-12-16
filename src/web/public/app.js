@@ -2657,8 +2657,9 @@ function renderAccounts() {
       h('div', { class: 'acct-detail' }, `${q?.plan ? tf`gói ${q.plan} · ` : ''}${p.effective.model ?? tr('model mặc định')} · ${p.effective.effort ?? tr('effort mặc định')}${q?.fetchedAt ? ` · ${q.stale ? tr('số liệu cũ từ') : tr('cập nhật')} ${fmtTime(q.fetchedAt)}` : ''}`),
       h('div', { class: 'acct-actions' },
         (p.unavailable || p.needsLogin) ? h('button', { class: 'btn small', 'data-fk': `reset:${p.name}`, onclick: () => resetAccount(p.name) }, 'Reset') : null,
-        p.apiKey ? null : h('button', { class: `btn small${!p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `login:${p.name}`, disabled: p.loggingIn, onclick: () => loginAccount(p.name) }, p.loggedIn && !p.hasKey ? tr('Đăng nhập lại') : p.provider === 'gemini' || p.provider === 'agy' ? tr('Đăng nhập Google') : tr('Đăng nhập')),
-        p.apiKey || p.provider === 'gemini' ? h('button', { class: `btn small${p.apiKey && (!p.loggedIn || p.needsLogin) ? '' : ' ghost'}`, 'data-fk': `key:${p.name}`, onclick: () => setAccountKey(p) }, p.hasKey ? tr('Đổi API key') : tr('Nhập API key')) : null,
+        // Gemini CLI runs on an API key only (Google stopped personal sign-ins): no login button
+        p.apiKey || p.provider === 'gemini' ? null : h('button', { class: `btn small${!p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `login:${p.name}`, disabled: p.loggingIn, onclick: () => loginAccount(p.name) }, p.loggedIn ? tr('Đăng nhập lại') : p.provider === 'agy' ? tr('Đăng nhập Google') : tr('Đăng nhập')),
+        p.apiKey || p.provider === 'gemini' ? h('button', { class: `btn small${!p.hasKey || !p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `key:${p.name}`, onclick: () => setAccountKey(p) }, p.hasKey ? tr('Đổi API key') : tr('Nhập API key')) : null,
         h('button', { class: 'btn small ghost', 'data-fk': `toggle:${p.name}`, 'aria-label': tf`${p.enabled ? tr('Tắt') : tr('Bật')} tài khoản ${p.name}`, onclick: () => toggleAccount(p) }, p.enabled ? tr('Tắt') : tr('Bật')))));
   }
   if (had) [...box.querySelectorAll('[data-fk]')].find((b) => b.dataset.fk === had && !b.disabled)?.focus();
@@ -2699,7 +2700,7 @@ function openAddAccountDialog() {
     model.required = !!k.needsModel;
     submit.textContent = k.auth === 'key' ? tr('Thêm') : tr('Thêm & đăng nhập');
     const parts = [];
-    if (k.installed === false && k.autoInstall) parts.push(h('span', { class: 'warn-ink' }, tf`Máy này chưa có ${k.label} CLI. ACVX sẽ tự cài khi bấm thêm, rồi mở đăng nhập. `));
+    if (k.installed === false && k.autoInstall) parts.push(h('span', { class: 'warn-ink' }, k.auth === 'key' ? tf`Máy này chưa có ${k.label} CLI. ACVX sẽ tự cài khi bấm thêm. ` : tf`Máy này chưa có ${k.label} CLI. ACVX sẽ tự cài khi bấm thêm, rồi mở đăng nhập. `));
     else if (k.installed === false) parts.push(h('span', { class: 'warn-ink' }, tf`Máy này chưa có ${k.provider === 'claude' ? 'Claude Code' : k.label} CLI${k.install ? tf`: chạy ${k.install}` : ''}. `));
     if (k.auth !== 'key') parts.push(tr('Một cửa sổ đăng nhập sẽ mở và tự bật trình duyệt; chọn đúng tài khoản muốn thêm. '));
     if (k.keyHint) parts.push(k.keyHint, ' ');

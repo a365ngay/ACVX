@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, dirname, extname, join } from 'node:path';
 
 const cache = new Map();
@@ -14,6 +14,8 @@ function pathDirs(env) {
     const roaming = env.APPDATA ?? process.env.APPDATA;
     if (local) dirs.push(join(local, 'Microsoft', 'WinGet', 'Links'), join(local, 'agy', 'bin'));
     if (roaming) dirs.push(join(roaming, 'npm'));
+    const programFiles = env.ProgramFiles ?? env.PROGRAMFILES ?? process.env.ProgramFiles;
+    if (programFiles) dirs.push(join(programFiles, 'WinGet', 'Links')); // winget --scope machine
   } else {
     const home = env.HOME ?? process.env.HOME;
     if (home) dirs.push(join(home, '.local', 'bin'), join(home, '.npm-global', 'bin'));
@@ -45,6 +47,27 @@ function isExecAlias(file) {
   try { return lstatSync(file).isSymbolicLink(); } catch { return false; }
 }
 
+/**
+ * winget keeps each portable package under WinGetPackages<id>_<source> and only links it from
+ * WinGetLinks. That link can be missing (machine-scope install, an elevated install for another
+ * user, or a CLI's self-update that renamed the link and failed), while winget still reports the
+ * package as installed: find the exe in the package folder itself.
+ */
+function wingetPackageExe(name, env) {
+  const roots = [env.LOCALAPPDATA ?? process.env.LOCALAPPDATA, env.ProgramFiles ?? env.PROGRAMFILES ?? process.env.ProgramFiles]
+    .filter(Boolean).map((base, i) => (i === 0 ? join(base, 'Microsoft', 'WinGet', 'Packages') : join(base, 'WinGet', 'Packages')));
+  for (const root of roots) {
+    let entries;
+    try { entries = readdirSync(root, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const exe = join(root, e.name, `${name}.exe`);
+      if (existsSync(exe)) return exe;
+    }
+  }
+  return null;
+}
+
 /** Resolve a CLI name (or explicit path) to {command, prefix} runnable with shell:false. */
 export function resolveBin(nameOrPath, env = process.env) {
   const key = `${nameOrPath}|${env.PATH ?? env.Path ?? ''}`;
@@ -58,6 +81,10 @@ export function resolveBin(nameOrPath, env = process.env) {
       if (existsSync(exe) || isExecAlias(exe)) { found = { command: exe, prefix: [] }; break; }
       const cmd = join(dir, `${nameOrPath}.cmd`);
       if (existsSync(cmd)) { found = parseCmdShim(cmd); if (found) break; }
+    }
+    if (!found) {
+      const exe = wingetPackageExe(nameOrPath, env);
+      if (exe) found = { command: exe, prefix: [] };
     }
   } else {
     for (const dir of pathDirs(env)) {

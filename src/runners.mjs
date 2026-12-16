@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { readJson, writeJsonAtomic } from './fsx.mjs';
 import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
-import { profileEnv } from './profiles.mjs';
+import { profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
 import { killTree, runJsonLines } from './spawnx.mjs';
 
@@ -662,6 +662,16 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
 // Keep the chat-specific browser relay out of persistent Gemini account settings.
 // Preserve system defaults and leave the higher-priority admin settings untouched.
 export async function runGeminiTurn(opts) {
+  // an account saved with Google sign-in before acm made Gemini key-only still names it in settings.json
+  if (readApiKey(opts.profile)) useGeminiKeyAuth(opts.profile);
+  else {
+    // Google turned away personal sign-ins ("no longer supported for Gemini Code Assist for
+    // individuals"): fail as auth at once, so the turn moves on and the account asks for a key.
+    return {
+      ok: false, text: '', vendorSessionId: opts.vendorSessionId ?? null,
+      error: { kind: 'auth', message: `${opts.profile.name}: Gemini CLI chỉ chạy bằng API key từ Google AI Studio (Google đã ngừng cho tài khoản cá nhân). Nhập API key, hoặc dùng tài khoản Antigravity.` },
+    };
+  }
   const env = profileEnv(opts.profile);
   if (!opts.browser) return runGeminiProcess(opts, env);
   const systemDir = env.GEMINI_CLI_SYSTEM_SETTINGS_PATH ? dirname(env.GEMINI_CLI_SYSTEM_SETTINGS_PATH)

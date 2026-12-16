@@ -53,7 +53,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 
 ## New in 1.4.14
 
-- **Antigravity accounts**: Google no longer serves personal Google sign-ins in Gemini CLI, so ACVX adds **Antigravity CLI**, Google's successor, as its own agent. Chat, resume, models and the weekly quota work like the other platforms. One Antigravity account per computer user, because its sign-in lives in the OS keyring.
+- **Antigravity accounts**: Google no longer serves personal Google sign-ins in Gemini CLI, so ACVX adds **Antigravity CLI**, Google's successor, as its own agent: use it for a personal Google account, and Gemini only with an API key. Chat, resume, models and the weekly quota work like the other platforms. One Antigravity account per computer user, because its sign-in lives in the OS keyring.
 - **CLIs install themselves**: adding an account for a platform that is not installed yet installs its CLI in the sign-in window (npm for Gemini CLI, winget for Antigravity), then opens the login. A command installed while ACVX is running is found without a restart.
 - **App updates in Settings**: see the current version, get a badge when a new build is out and update with one button.
 
@@ -199,7 +199,7 @@ Open **Settings → Accounts** (Cài đặt → Tài khoản), select an agent a
 | Agent | Setup |
 | --- | --- |
 | Antigravity | Google's successor to Gemini CLI, and the way to use a **personal Google account**. ACVX installs Antigravity CLI (`winget install Google.AntigravityCLI`) on first sign-in and opens Google's login. One Antigravity account per computer user (the sign-in lives in the OS keyring). Weekly quota shows like the other accounts. |
-| Gemini | ACVX installs `@google/gemini-cli` on first sign-in. Use a Google AI Studio API key: Google no longer serves personal Google sign-ins in Gemini CLI. |
+| Gemini | **API key only.** Get a key at [Google AI Studio](https://aistudio.google.com/apikey) and paste it when you add the account; ACVX installs `@google/gemini-cli` if it is missing. Google no longer serves personal Google sign-ins in Gemini CLI: for a personal Google account, add an **Antigravity** account instead. |
 | GLM | Install Claude Code and enter a Z.ai API key. |
 | DeepSeek | Install Claude Code and enter a DeepSeek API key. |
 | Custom | Install Claude Code and enter an Anthropic-compatible API base URL, model name and API key. |

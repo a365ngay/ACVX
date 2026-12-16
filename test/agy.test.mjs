@@ -85,3 +85,25 @@ emit({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', respon
   assert.equal(gone.ok, false);
   assert.equal(gone.error.kind, 'resume-missing');
 });
+
+test('agy: found in the winget package folder when the WinGet\Links shortcut is missing', { skip: process.platform !== 'win32' }, async () => {
+  const { mkdirSync } = await import('node:fs');
+  const { resolveBin } = await import('../src/spawnx.mjs');
+  const local = join(root, 'winget-local');
+  const pkg = join(local, 'Microsoft', 'WinGet', 'Packages', 'Google.AntigravityCLI_Microsoft.Winget.Source_8wekyb3d8bbwe');
+  mkdirSync(pkg, { recursive: true });
+  mkdirSync(join(local, 'Microsoft', 'WinGet', 'Links'), { recursive: true }); // link gone
+  writeFileSync(join(pkg, 'agy-test-cli.exe'), '');
+  const env = { PATH: join(root, 'empty-path'), LOCALAPPDATA: local, ProgramFiles: join(root, 'no-pf') };
+  assert.equal(resolveBin('agy-test-cli', env).command, join(pkg, 'agy-test-cli.exe'));
+  assert.throws(() => resolveBin('not-installed-cli', env), /Không tìm thấy/);
+});
+
+test('gemini: an account with no API key fails as auth at once (personal sign-in is gone)', async () => {
+  const { runGeminiTurn } = await import('../src/runners.mjs');
+  const g = addProfile(cfg, { name: 'gem-old', kind: 'gemini' }, { log: silent });
+  const res = await runGeminiTurn({ cfg, profile: g, settings: {}, prompt: 'hi', cwd: root });
+  assert.equal(res.ok, false);
+  assert.equal(res.error.kind, 'auth');
+  assert.match(res.error.message, /API key/);
+});
