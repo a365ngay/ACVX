@@ -47,9 +47,15 @@ failover idea was inspired by *happier*, no code is shared.</sub>
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.13 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.14 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and installs only when idle. If ACVX is busy, retry after active turns finish. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.14
+
+- **Antigravity accounts**: Google no longer serves personal Google sign-ins in Gemini CLI, so ACVX adds **Antigravity CLI**, Google's successor, as its own agent. Chat, resume, models and the weekly quota work like the other platforms. One Antigravity account per computer user, because its sign-in lives in the OS keyring.
+- **CLIs install themselves**: adding an account for a platform that is not installed yet installs its CLI in the sign-in window (npm for Gemini CLI, winget for Antigravity), then opens the login. A command installed while ACVX is running is found without a restart.
+- **App updates in Settings**: see the current version, get a badge when a new build is out and update with one button.
 
 ## New in 1.4.13
 
@@ -77,7 +83,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Features in ACVX 1.4.13
+## Features in ACVX 1.4.14
 
 **One chat for many agents**
 

@@ -46,9 +46,15 @@ nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js �
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
-**Mã nguồn 1.4.13 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
+**Mã nguồn 1.4.14 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và chỉ cài khi ACVX rảnh. Nếu đang bận, hãy thử lại khi các lượt chạy đã xong. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
+
+## Điểm mới trong 1.4.14
+
+- **Tài khoản Antigravity**: Google không còn cho tài khoản Google cá nhân đăng nhập Gemini CLI, nên ACVX thêm **Antigravity CLI**, công cụ thay thế của Google, thành một loại agent riêng. Chat, nối tiếp phiên, chọn model và hạn mức tuần hoạt động như các nền tảng khác. Mỗi người dùng máy tính có một tài khoản Antigravity, vì đăng nhập được lưu trong kho khoá của hệ điều hành.
+- **Tự cài CLI**: thêm tài khoản cho nền tảng chưa cài sẽ tự cài CLI ngay trong cửa sổ đăng nhập (npm cho Gemini CLI, winget cho Antigravity) rồi mở trang đăng nhập. Lệnh vừa cài khi ACVX đang chạy được nhận ngay, không cần mở lại.
+- **Cập nhật ứng dụng trong Cài đặt**: xem phiên bản đang dùng, có dấu báo khi có bản mới và cập nhật bằng một nút.
 
 ## Điểm mới trong 1.4.13
 
@@ -76,7 +82,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
 - **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
 
-## Tính năng của ACVX 1.4.13
+## Tính năng của ACVX 1.4.14
 
 **Một cửa chat cho nhiều agent**
 
