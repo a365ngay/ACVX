@@ -46,9 +46,14 @@ nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js �
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
-**Mã nguồn 1.4.17 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
+**Mã nguồn 1.4.18 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và ngắt chat đang chạy để cài đặt. Nếu đang đăng nhập, hãy hoàn tất đăng nhập trước. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
+
+## Điểm mới trong 1.4.18
+
+- Tự học chạy nền một đợt mỗi ngày lúc 08:00 giờ máy hoặc khi mở ứng dụng sau giờ này. Chọn **Chạy ngay** để xử lý hàng đợi trong lúc chat.
+- Tiến độ tự cập nhật và nêu lý do chờ. Đề xuất AI phải nêu hành động cụ thể có căn cứ từ lời người dùng.
 
 ## Điểm mới trong 1.4.17
 
@@ -98,7 +103,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
 - **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
 
-## Tính năng của ACVX 1.4.17
+## Tính năng của ACVX 1.4.18
 
 **Một cửa chat cho nhiều agent**
 

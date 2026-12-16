@@ -132,7 +132,7 @@ export async function runChat({ chatId, profileName, cwd, resumeId, once, env = 
   header();
 
   const isTTY = Boolean(process.stdin.isTTY);
-  const stopLearning = startLearning(() => cfg, () => !!controller);
+  const stopLearning = startLearning(() => cfg);
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: isTTY, historySize: 500 });
   rl.on('SIGINT', () => {
     if (controller) {

@@ -60,6 +60,59 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
     const project = chat?.cwd && (/^[a-z]:/i.test(chat.cwd)?chat.cwd.toLowerCase():chat.cwd);
     const muted = s.muted.includes(project);
     const blockedChat = blocked.includes(chat?.id);
+    const live=h('div',{'aria-live':'polite'});
+    const usage=hint('');
+    const pendingTurns=hint('');
+    const newTurns=hint('');
+    const feedback=hint('');
+    const controls=row();
+    const showProgress=state=>{
+      const {history:stats,settings:config,budget,aiStats}=state;
+      if (budget) usage.textContent=t('Hôm nay · ','Today · ')+budget.calls+'/'+state.dailyLimit+
+        t(' lượt gọi · ',' calls · ')+budget.input+t(' token vào · ',' input tokens · ')+budget.output+t(' token ra',' output tokens');
+      pendingTurns.textContent=t('Lượt mới chờ xét · ','Queued turns · ')+(state.pending??0)+'   /   '+t('Lỗi đọc · ','Read failures · ')+(config.failed??0);
+      newTurns.textContent=t('7 ngày qua · ','Last 7 days · ')+(aiStats?.done??0)+t(' đã phân tích · ',' analyzed · ')+
+        (aiStats?.pending??0)+t(' đang chờ · ',' pending · ')+(aiStats?.failed??0)+t(' lỗi',' failed');
+      const capped=budget?.calls>=state.dailyLimit;
+      const reasons={quota:t('Hết hạn mức tài khoản','Account quota exhausted'),login:t('Cần đăng nhập','Sign-in required'),
+        timeout:t('Quá thời gian','Timed out'),'invalid-json':t('Phản hồi sai định dạng','Invalid response'),
+        unavailable:t('Agent không khả dụng','Agent unavailable')};
+      const messages=(stats?.issues??[]).filter(x=>x.reason!=='paused').map(x=>
+        x.profile+' · '+(reasons[x.reason]??reasons.unavailable)+' · '+x.n+
+        (x.state==='pending'?t(' chờ thử lại',' awaiting retry'):t(' lỗi',' failed')));
+      const label=config.mode==='off'||!config.ai?t('AI đang tắt','AI disabled'):
+        stats?.pending && config.historyPaused?t('Lịch sử đang tạm dừng','History paused'):
+        stats?.running?t('AI đang phân tích','AI analyzing'):
+        capped?t('Đã đạt giới hạn hôm nay. Tiếp tục vào ngày mai.','Daily limit reached. Resumes tomorrow.'):
+        stats?.nextReady>Date.now()?t('Đang chờ thử lại','Waiting to retry'):
+        config.batchAt?t('Đang xử lý nền','Running in background'):
+        stats?.pending?t('Chờ đợt tự động lúc 08:00','Waiting for the 08:00 run'):
+        stats?.failed?t('Đã xét hết, còn lượt lỗi','Finished with errors'):
+        stats?.total?t('Đã xét hết lịch sử đã nhập','Imported history processed'):t('Chưa nhập lịch sử','No history imported');
+      const summary=stats?.total?[
+        h('strong',{},(stats.total-stats.pending)+' / '+stats.total+t(' lượt đã xét',' processed')),
+        hint([stats.done+t(' AI phân tích',' analyzed by AI'),stats.skipped+t(' đã lọc',' filtered'),
+          stats.pending+t(' chờ',' pending'),stats.failed+t(' lỗi',' failed'),stats.lessons+t(' bài học',' lessons')].join(' · '))
+      ]:[];
+      const last=config.lastBatch?new Date(config.lastBatch).toLocaleString(vi?'vi-VN':'en-US'):'';
+      live.replaceChildren(...summary,hint(label),...messages.map(hint));
+      if (last && !config.batchAt) live.append(hint(t('Đợt gần nhất · ','Last run · ')+last));
+      const enabled=config.ai && config.mode!=='off' && config.profiles.length>0;
+      const flags=[!!stats?.pending,!!stats?.failed,!!stats?.total,enabled,config.historyPaused,config.epoch,!!config.batchAt].join();
+      if (controls.dataset.flags===flags) return;
+      controls.dataset.flags=flags;
+      const control=action=>load('controlHistory',{action,epoch:config.epoch});
+      const buttons=[];
+      if (config.mode!=='off' && !config.batchAt) buttons.push(button(t('Chạy ngay','Run now'),()=>control('run'),true));
+      if (stats?.pending && enabled) buttons.push(button(config.historyPaused?t('Tiếp tục','Resume'):t('Tạm dừng','Pause'),
+        ()=>control(config.historyPaused?'resume':'pause')));
+      if (stats?.failed && enabled) buttons.push(button(t('Thử lại lượt lỗi','Retry failed'),()=>control('retry')));
+      if (stats?.total) buttons.push(button(t('Quên phần đã nhập','Forget imported history'),()=>window.confirm(t(
+        'Xóa hàng đợi và bài học chỉ dựa trên lịch sử đã nhập? Chat gốc vẫn được giữ.',
+        'Remove the queue and lessons relying only on imported history? Original chats will be kept.'))&&control('clear')));
+      controls.replaceChildren(...buttons);
+    };
+    showProgress(data);
     const history = () => {
       const stats=data.history;
       const enabled=s.ai && s.mode!=='off' && s.profiles.length>0;
@@ -69,7 +122,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
       const days=h('select',{'aria-label':t('Thời gian','Range')},...[7,30,90,0].map(n=>
         h('option',{value:n,selected:n===30},n?n+t(' ngày qua',' days'):t('Tất cả thời gian','All time'))));
       const preview=h('div',{class:'history-preview','aria-live':'polite'});
-      const control=action=>load('controlHistory',{action,epoch:s.epoch});
+
       const inspect=async()=>{
         const query={source:source.value,days:Number(days.value),epoch:s.epoch};
         preview.replaceChildren(hint(t('Đang kiểm tra lịch sử…','Checking chat history…')));
@@ -115,38 +168,28 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
             'Save an active mode, profiles and agent analysis above to preview history.')),
         enabled?row(source,days,button(t('Xem trước lịch sử','Preview history'),inspect)):null,preview,
         path==='importHistory'?hint(t('Đã thêm vào hàng đợi · ','Newly queued · ')+stats.added):null,
-        stats?.total?row(h('strong',{},stats.done+' / '+stats.total+t(' lượt đã phân tích',' analyzed')),
-          hint(stats.pending+t(' chờ · ',' pending · ')+stats.skipped+t(' bỏ qua · ',' skipped · ')+stats.failed+t(' lỗi · ',' failed · ')+stats.lessons+t(' bài học',' lessons'))):null,
-        stats?.total?row(stats.pending&&enabled?button(s.historyPaused?t('Tiếp tục','Resume'):t('Tạm dừng','Pause'),
-          ()=>control(s.historyPaused?'resume':'pause')):null,
-          stats.failed&&enabled?button(t('Thử lại lượt lỗi','Retry failed'),()=>control('retry')):null,
-          button(t('Cập nhật tiến độ','Refresh progress'),()=>load()),
-          button(t('Quên phần đã nhập','Forget imported history'),()=>window.confirm(t('Xóa hàng đợi và bài học chỉ dựa trên lịch sử đã nhập? Chat gốc vẫn được giữ.',
-            'Remove the queue and lessons relying only on imported history? Original chats will be kept.'))&&control('clear'))):null);
+        hint(t('Tự chạy nền mỗi ngày lúc 08:00 theo giờ máy, hoặc khi mở ACM sau giờ này. Chạy ngay chỉ xét hàng đợi hiện có.',
+          'Runs daily at 08:00 local time or when ACM opens afterward. Run now processes the current queue.')),
+        live,controls,feedback);
     };
     const confirmForget = () => window.confirm(t('Xóa dữ liệu học liên quan? Lịch sử chat vẫn được giữ.','Forget related learning data? Chat history is kept.'));
     panel.replaceChildren(
       section(t('Học từ những lượt chat mới','Learn from new turns'),
         row(mode,button(t('Lưu cài đặt','Save settings'),save,true),button(t('Làm mới','Refresh'),()=>load())),
-        hint(t('Xử lý trên máy khi rảnh. ACM nhận diện lời dặn ngắn về ngôn ngữ, độ dài, định dạng và một số bước kiểm tra.',
-          'Processed locally when idle. ACM detects short instructions about language, length, format and selected checks.')),
+        hint(t('Xử lý nền trên máy. ACM nhận diện lời dặn ngắn về ngôn ngữ, độ dài, định dạng và một số bước kiểm tra.',
+          'Processed locally in the background. ACM detects short instructions about language, length, format and selected checks.')),
         hint(t('Ví dụ “Từ nay trả lời ngắn gọn”. Mặc định chỉ áp dụng trong thư mục hiện tại.',
           'Try “Always keep it short”. Preferences default to the current directory.')),
         h('strong',{},t('Tài khoản dùng chung kinh nghiệm','Profiles sharing lessons')),
         boxes.length?row(...boxes.map(b=>check(b.value,b))):hint(t('Chưa có tài khoản.','No profiles yet.')),
         check(t('Tổng kết lúc 08:00 thứ Hai theo giờ máy','Monday summary at 08:00 local time'),weekly),
         check(t('Thử sở thích an toàn lặp lại ở hai chat, tối đa 7 ngày','Try safe preferences repeated across two chats for up to 7 days'),trial),
-        hint(t('Đang chờ xử lý · ','Pending · ')+data.pending+'   /   '+t('Lỗi đọc · ','Read failures · ')+(s.failed??0))),
+        pendingTurns),
       section(t('Phân tích hội thoại bằng AI','AI conversation analysis'),
-        check(t('Dùng agent của chat gốc khi rảnh','Use the original chat agent when idle'),ai),
+        check(t('Phân tích nền bằng agent của chat gốc','Analyze in the background with the original agent'),ai),
         hint(t(`Gửi câu có dấu hiệu cần ghi nhớ tới Codex hoặc Claude bằng tài khoản gốc. Dùng quota của bạn, tối đa ${data.dailyLimit} lần gọi mỗi ngày. Bạn duyệt từng đề xuất trước khi áp dụng.`,
           `Send likely preferences to Codex or Claude using the original account. Uses your quota, up to ${data.dailyLimit} calls daily. Each suggestion needs approval.`)),
-        data.budget?hint(t('Hôm nay · ','Today · ')+data.budget.calls+'/'+data.dailyLimit+' '+t('lượt gọi · ','calls · ')+
-          data.budget.input+' '+t('token vào · ','input tokens · ')+data.budget.output+' '+t('token ra đã ghi nhận','output tokens recorded')):null,
-        s.historyPaused && data.history?.pending?hint(t('Lịch sử đang tạm dừng. Bật agent và lưu, sau đó chọn Tiếp tục để phân tích các lượt cũ qua tài khoản gốc.',
-          'History is paused. Enable the agent, save and resume to process old messages using the original account.')):null,
-        s.ai?hint(t('7 ngày qua · ','Last 7 days · ')+(data.aiStats?.done??0)+t(' đã phân tích · ',' analyzed · ')+
-          (data.aiStats?.pending??0)+t(' đang chờ · ',' pending · ')+(data.aiStats?.failed??0)+t(' lỗi',' failed')):null,
+        usage,s.ai?newTurns:null,
         data.aiStats?.failed?hint(t('Kiểm tra đăng nhập và hạn mức agent. Các quy tắc cục bộ vẫn hoạt động.',
           'Check agent sign-in and quota. Local rules still work.')):null),
       history(),
@@ -168,6 +211,22 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
           ()=>load('settings',{mode:s.mode,profiles:s.profiles,epoch:s.epoch,trial:s.trial,reports:s.reports,
             muted:muted?s.muted.filter(p=>p!==project):[...s.muted,project]})):null,
         button(t('Quên tất cả và tắt','Forget all and disable'),()=>confirmForget()&&load('forget',{all:true,epoch:s.epoch})))));
+    const poll=async()=>{
+      if (!live.isConnected || panel.closest('dialog')?.open===false) return;
+      if (!document.hidden) {
+        try {
+          const state=await api('learning/status?progress=1');
+          if (!live.isConnected) return;
+          showProgress(state);
+          feedback.textContent=state.history?.lessons!==data.history?.lessons?
+            t('Danh sách bài học đã thay đổi. Bấm Làm mới để xem.','Lessons changed. Refresh to review.'):'';
+        } catch {
+          feedback.textContent=t('Chưa cập nhật được tiến độ. Đang thử lại…','Could not update progress. Retrying…');
+        }
+      }
+      if (live.isConnected) setTimeout(poll,5000);
+    };
+    if (s.mode!=='off') setTimeout(poll,5000);
   };
   await load();
 }
