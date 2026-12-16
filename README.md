@@ -55,6 +55,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 
 - **Gemini runs on an API key only**: Google no longer serves personal Google sign-ins in Gemini CLI, so a Gemini account now takes a [Google AI Studio](https://aistudio.google.com/apikey) key and has no Google sign-in button. A chat on a Gemini account without a key moves straight to the next account. Use **Antigravity** for a personal Google account.
 - **Antigravity install fix**: adding an Antigravity account no longer fails with “code 2316632107” when Antigravity CLI is already installed but its winget shortcut is missing.
+- **Update button on the home screen**: when a new version is ready, an **Update to x.y.z** button shows at the top of the sidebar, so you see it without opening Settings.
 
 ## New in 1.4.14
 

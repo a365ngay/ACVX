@@ -3522,9 +3522,24 @@ function settingsUpdates(body) {
     h('p', { class: 'hint' }, tr('ACVX tự kiểm tra bản mới khi mở và mỗi 6 giờ. Bản cập nhật được kiểm tra chữ ký trước khi cài. Hãy lưu công việc trước khi cập nhật vì ACVX sẽ khởi động lại.'))));
 }
 
-// The desktop window reports a new version: badge Settings and redraw its update section.
+/** The home screen's update button: shown only when the desktop app has a new version ready. */
+function syncUpdateButton() {
+  const btn = $('#btn-update');
+  if (!btn) return;
+  const U = window.acvxUpdates;
+  btn.hidden = !U?.available;
+  if (btn.hidden) return;
+  const label = U.busy ? tr('Đang cập nhật…') : tf`Cập nhật lên ${U.available}`;
+  btn.querySelector('span').textContent = label;
+  btn.title = U.busy ? tr('Đang tải bản cập nhật, xem tiến trình ở góc dưới bên phải.') : tf`Đang dùng ${U.current}. Bấm để tải và cài ${U.available}; ACVX sẽ khởi động lại.`;
+  btn.disabled = Boolean(U.busy);
+  btn.onclick = () => U.check();
+}
+
+// The desktop window reports a new version: badge Settings, show the home button and redraw the update section.
 window.addEventListener('acvx:update-state', () => {
   $('#btn-settings')?.classList.toggle('has-update', Boolean(window.acvxUpdates?.available));
+  syncUpdateButton();
   if ($('#settings')?.open) renderSettings();
 });
 
@@ -4197,6 +4212,7 @@ function changeLanguage() {
   applyLanguage();
   INPUT_PLACEHOLDER = $('#input').placeholder;
   updateLanguageControl();
+  syncUpdateButton();
   renderChatList();
   renderProjects();
   renderChatHead();
@@ -4212,6 +4228,7 @@ function changeLanguage() {
 updateLanguageControl();
 
 for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(el.dataset.icon, { size: Number(el.dataset.size ?? 16) }));
+syncUpdateButton();
 initLayout({ icon });
 // browser pane steps land in the chat a few seconds after you stop: then show them
 let blogTimer = null;
