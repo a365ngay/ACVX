@@ -57,7 +57,7 @@ emit({type:'result', status:'success', stats:{input_tokens:10,cached:3,output_to
 });
 
 test('profile API requires a GLM key, hides it and supports rotation', async (t) => {
-  const { server, token } = createAcmServer({ token: 'demo-token' });
+  const { server, token } = createAcmServer({ token: 'demo-token', ensure: async (_, bin) => bin });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const post = (path, body) => fetch('http://127.0.0.1:' + server.address().port + '/api/profiles' + path, {

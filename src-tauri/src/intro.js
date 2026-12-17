@@ -3,16 +3,16 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ["Có gì mới?", "Chat với ZCode bằng tài khoản Z.ai đã đăng nhập trong ứng dụng ZCode.", "Khi bạn đồng ý cập nhật, ACVX ngắt chat đang chạy và tự tiếp tục các lượt đủ điều kiện sau khi khởi động lại nếu đã bật tự khôi phục.", "Đã hiểu"],
-    en: ["What’s new?", "Chat with ZCode using your existing ZCode sign-in.", "Confirmed updates interrupt running chats. Eligible turns resume automatically after restart.", "Got it"],
-    zh: ["新功能", "使用已登录的 ZCode 账号与 ZCode 聊天。", "确认更新后，正在进行的聊天将中断。重启后自动恢复符合条件的对话。", "知道了"],
-    ja: ["新機能", "ログイン済みの ZCode アカウントでチャットできます。", "更新を承認するとチャットは中断され、再起動後に対象の会話が自動で再開します。", "閉じる"],
-    ko: ["새로운 기능", "기존 ZCode 로그인으로 채팅하세요.", "업데이트를 승인하면 실행 중인 채팅이 중단되고 재시작 후 가능한 대화가 자동으로 재개됩니다.", "확인"],
-    fr: ["Nouveautés", "Discutez avec ZCode via votre session existante.", "La mise à jour confirmée interrompt les discussions. Les échanges admissibles reprennent au redémarrage.", "Compris"],
-    de: ["Was ist neu?", "Nutzen Sie Ihre bestehende ZCode-Anmeldung zum Chatten.", "Bestätigte Updates unterbrechen aktive Chats. Geeignete Anfragen werden nach dem Neustart automatisch fortgesetzt.", "Verstanden"],
-    es: ["Novedades", "Chatea con ZCode usando tu sesión actual.", "Al confirmar la actualización se interrumpen los chats. Las conversaciones compatibles se reanudan al reiniciar.", "Entendido"],
-    pt: ["Novidades", "Converse com o ZCode usando sua sessão atual.", "Ao confirmar a atualização, os chats são interrompidos. As conversas elegíveis são retomadas ao reiniciar.", "Entendi"],
-    th: ["มีอะไรใหม่", "แชตกับ ZCode ด้วยบัญชีที่เข้าสู่ระบบแล้ว", "เมื่อยืนยันการอัปเดต แชตจะหยุดชั่วคราวและกลับมาทำงานอัตโนมัติหลังรีสตาร์ตหากเข้าเงื่อนไข", "เข้าใจแล้ว"],
+    vi: ["Có gì mới?", "ACVX tự cài CLI còn thiếu khi bạn thêm tài khoản nếu máy có công cụ cài đặt phù hợp. Nếu cài lỗi, bạn có thể thử lại mà không tạo tài khoản trùng.", "Khi bạn đồng ý cập nhật, ACVX ngắt chat đang chạy và tự tiếp tục các lượt đủ điều kiện sau khi khởi động lại nếu đã bật tự khôi phục.", "Đã hiểu"],
+    en: ["What’s new?", "ACVX installs a missing CLI when you add an account if a supported installer is available. If installation fails, you can retry without creating a duplicate account.", "Confirmed updates interrupt running chats. Eligible turns resume automatically after restart.", "Got it"],
+    zh: ["新功能", "添加账号时，ACVX 会使用可用的安装工具自动安装缺少的 CLI。", "确认更新后，正在进行的聊天将中断。重启后自动恢复符合条件的对话。", "知道了"],
+    ja: ["新機能", "アカウント追加時に対応するインストーラーがあれば、不足している CLI を自動でインストールします。", "更新を承認するとチャットは中断され、再起動後に対象の会話が自動で再開します。", "閉じる"],
+    ko: ["새로운 기능", "계정을 추가할 때 지원되는 설치 도구가 있으면 누락된 CLI를 자동으로 설치합니다.", "업데이트를 승인하면 실행 중인 채팅이 중단되고 재시작 후 가능한 대화가 자동으로 재개됩니다.", "확인"],
+    fr: ["Nouveautés", "Lors de l’ajout d’un compte, ACVX installe la CLI manquante si un outil compatible est disponible.", "La mise à jour confirmée interrompt les discussions. Les échanges admissibles reprennent au redémarrage.", "Compris"],
+    de: ["Was ist neu?", "Beim Hinzufügen eines Kontos installiert ACVX die fehlende CLI, sofern ein passendes Installationsprogramm verfügbar ist.", "Bestätigte Updates unterbrechen aktive Chats. Geeignete Anfragen werden nach dem Neustart automatisch fortgesetzt.", "Verstanden"],
+    es: ["Novedades", "Al añadir una cuenta, ACVX instala la CLI que falta si hay un instalador compatible.", "Al confirmar la actualización se interrumpen los chats. Las conversaciones compatibles se reanudan al reiniciar.", "Entendido"],
+    pt: ["Novidades", "Ao adicionar uma conta, o ACVX instala a CLI ausente se houver um instalador compatível.", "Ao confirmar a atualização, os chats são interrompidos. As conversas elegíveis são retomadas ao reiniciar.", "Entendi"],
+    th: ["มีอะไรใหม่", "เมื่อเพิ่มบัญชี ACVX จะติดตั้ง CLI ที่ขาดให้โดยอัตโนมัติหากมีเครื่องมือติดตั้งที่รองรับ", "เมื่อยืนยันการอัปเดต แชตจะหยุดชั่วคราวและกลับมาทำงานอัตโนมัติหลังรีสตาร์ตหากเข้าเงื่อนไข", "เข้าใจแล้ว"],
   };
   function show() {
     if (document.getElementById('desktop-release')) return;

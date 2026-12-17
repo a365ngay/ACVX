@@ -12,7 +12,7 @@ import { externalConfig } from '../src/history/sources.mjs';
 import { addServer, presetServer, removeServer, syncAll } from '../src/mcp.mjs';
 import { fmtTime, poolProfiles, refreshQuotas, resetProfiles, unavailableReason } from '../src/orchestrator.mjs';
 import { configFile } from '../src/paths.mjs';
-import { accountIdentity, addProfile, doctor, initAcm, linkProfile, profileEnv, removeProfile, readApiKey, renameProfile, setApiKey, useGeminiKeyAuth } from '../src/profiles.mjs';
+import { accountIdentity, addProfileWithCli, doctor, initAcm, linkProfile, profileEnv, removeProfile, readApiKey, renameProfile, setApiKey, useGeminiKeyAuth } from '../src/profiles.mjs';
 import { BACKENDS, agentKind, kindLabel, normalizeEffort, provider } from '../src/providers.mjs';
 import { prepareProfile } from '../src/mcp.mjs';
 import { indexPath, locateTranscript, openHubIndex } from '../src/sessions.mjs';
@@ -136,7 +136,7 @@ async function cmdProfile(pos, flags) {
       if (!name || !flags.provider) throw new Error('Dùng: acm profile add <tên> --provider claude|codex|gemini|agy|zcli|glm|deepseek|custom');
       const kind = agentKind(flags.provider);
       const effort = flags.effort ? normalizeEffort(kind.provider, flags.effort) : undefined;
-      const p = addProfile(cfg, { name, kind: flags.provider, model: flags.model, effort, priority: flags.priority ? Number(flags.priority) : undefined, apiKey: flags.key, baseUrl: flags['base-url'] }, { log });
+      const p = await addProfileWithCli(cfg, { name, kind: flags.provider, model: flags.model, effort, priority: flags.priority ? Number(flags.priority) : undefined, apiKey: flags.key, baseUrl: flags['base-url'] }, { log });
       log(`Đã tạo ${p.name} (${p.home}), lịch sử dùng chung đã được link.`);
       const lib = autoLibrary(requireConfig(), { log: () => {} });
       if (lib) log(`Skill và MCP sẵn có đã dùng được cho ${p.name}.${lib.warnings.length ? ` ${lib.warnings.length} mục cần xem: acm library` : ''}`);

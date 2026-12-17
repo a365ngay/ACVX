@@ -2707,7 +2707,7 @@ function openAddAccountDialog() {
     model.required = !!k.needsModel;
     submit.textContent = k.auth === 'key' ? tr('Thêm') : tr('Thêm & đăng nhập');
     const parts = [];
-    if (k.installed === false && k.autoInstall) parts.push(h('span', { class: 'warn-ink' }, k.auth === 'key' ? tf`Máy này chưa có ${k.label} CLI. ACVX sẽ tự cài khi bấm thêm. ` : tf`Máy này chưa có ${k.label} CLI. ACVX sẽ tự cài khi bấm thêm, rồi mở đăng nhập. `));
+    if (k.installed === false && k.autoInstall) parts.push(h('span', { class: 'warn-ink' }, k.auth === 'key' ? tf`Máy này chưa có ${k.provider === 'claude' ? 'Claude Code' : k.label} CLI. ACVX sẽ tự cài khi bấm thêm. ` : tf`Máy này chưa có ${k.label} CLI. ACVX sẽ tự cài khi bấm thêm, rồi mở đăng nhập. `));
     else if (k.installed === false) parts.push(h('span', { class: 'warn-ink' }, tf`Máy này chưa có ${k.provider === 'claude' ? 'Claude Code' : k.label} CLI${k.install ? tf`: chạy ${k.install}` : ''}. `));
     if (k.auth !== 'key') parts.push(tr('Một cửa sổ đăng nhập sẽ mở và tự bật trình duyệt; chọn đúng tài khoản muốn thêm. '));
     if (k.keyHint) parts.push(k.keyHint, ' ');
@@ -2725,8 +2725,13 @@ function openAddAccountDialog() {
       e.preventDefault();
       const k = cur();
       submit.disabled = true;
+      const label = submit.textContent;
+      kind.disabled = true;
+      if (k.installed === false && k.autoInstall) submit.textContent = tr('Đang cài CLI…');
       const ok = await addAccount({ kind: k.id, name: name.value.trim(), apiKey: keyField.hidden ? '' : key.value.trim(), baseUrl: urlField.hidden ? '' : url.value.trim(), model: modelField.hidden ? '' : model.value.trim() }, k);
       submit.disabled = false;
+      kind.disabled = false;
+      submit.textContent = label;
       if (ok) close();
     },
   },
@@ -2751,7 +2756,6 @@ async function addAccount(body, k) {
     S.ov = await api('profiles', { method: 'POST', body: { ...body, login: true } });
     ok = true;
     toast(body.apiKey ? tf`Đã thêm ${body.name} (${k?.title ?? k?.label ?? body.kind})`
-      : k?.installed === false ? tf`Đã thêm ${body.name}, đang cài ${k.label} rồi mở đăng nhập`
       : tf`Đã thêm ${body.name}, đang mở cửa sổ đăng nhập`);
     renderAccounts();
   });
