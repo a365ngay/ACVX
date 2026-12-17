@@ -9,7 +9,7 @@ const out = join(root, 'src-tauri', 'runtime');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 for (const file of ['src', 'bin', 'package.json', 'LICENSE', 'desktop/server.mjs',
-  'remote/desktop.mjs', 'remote/capabilities.mjs', 'remote/public', 'remote/package.json', 'remote/package-lock.json']) {
+  'remote/desktop.mjs', 'remote/capabilities.mjs', 'remote/tunnel.mjs', 'remote/relay.mjs', 'remote/public', 'remote/package.json', 'remote/package-lock.json']) {
   cpSync(join(root, file), join(out, file), { recursive: true, filter: p => !basename(p).startsWith('.') });
 }
 cpSync(process.execPath, join(out, process.platform === 'win32' ? 'node.exe' : 'node'));

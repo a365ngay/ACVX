@@ -76,9 +76,13 @@ failover idea was inspired by *happier*, no code is shared.</sub>
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.19 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.20 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and stops active chats before installing. Finish any active login first. Eligible chats resume after restart when automatic recovery is enabled. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.20
+
+- **Settings → Phone → Turn on phone access** runs the relay on this PC behind a Cloudflare quick tunnel, with no server of your own. ACVX downloads `cloudflared` when needed and turns access back on after a restart if you left it on. The address changes each time it starts, so pair the phone again then.
 
 ## New in 1.4.19
 
@@ -137,7 +141,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Features in ACVX 1.4.19
+## Features in ACVX 1.4.20
 
 ### 🤖 Many agents, many accounts
 
@@ -249,7 +253,7 @@ npm test            # optional: runs the test suite against throw-away folders
 
 ## Phone access
 
-[ACVX Remote (experimental)](remote/README.md) pairs a phone with up to 20 selected chats using a self-hosted relay and a PWA. Run `npm ci --prefix remote` and configure a dedicated HTTPS relay. Open **Settings → Phone** (Cài đặt → Điện thoại), scan the QR code and compare both codes before approving on the PC. Access is read-only by default. Optional control allows sending images and follow-ups and stopping the current turn with the chat's existing privileges. Tool approval is a separate grant for one-off decisions. Push notifications are opt-in. Use a trusted relay, as it also serves the phone's JavaScript.
+[ACVX Remote (experimental)](remote/README.md) pairs a phone with up to 20 selected chats using a relay and a PWA. Choose **Turn on phone access** to run the built-in relay through a Cloudflare quick tunnel, or run `npm ci --prefix remote` and configure a dedicated HTTPS relay for a fixed address. Open **Settings → Phone** (Cài đặt → Điện thoại), scan the QR code and compare both codes before approving on the PC. Access is read-only by default. Optional control allows sending images and follow-ups and stopping the current turn with the chat's existing privileges. Tool approval is a separate grant for one-off decisions. Push notifications are opt-in. Use a trusted relay, as it also serves the phone's JavaScript.
 
 ## Connect more agents
 

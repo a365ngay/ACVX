@@ -6,6 +6,7 @@ import { readJson, writeJsonAtomic } from '../src/fsx.mjs';
 import { acmHome } from '../src/paths.mjs';
 import { dispatchPush, remoteImage, subscriptionOf, webPush } from './capabilities.mjs';
 import { agree, endpoint, identity, importKey, inviteRoom, nonce, open, seal } from './public/wire.js';
+import { localTunnel, relayDir } from './tunnel.mjs';
 
 const require = createRequire(import.meta.url);
 function connect(url, token, handler) {
@@ -41,8 +42,7 @@ function connect(url, token, handler) {
 }
 
 function localRelay(env) {
-  if (!env.LOCALAPPDATA) return;
-  const dir = join(env.LOCALAPPDATA, 'ACVX', 'relay');
+  const dir = relayDir(env);
   try {
     const config = JSON.parse(readFileSync(join(dir, 'relay.json'), 'utf8').replace(/^\uFEFF/, ''));
     if (typeof config.url !== 'string' || !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(config.url)) return;
@@ -55,7 +55,7 @@ function localRelay(env) {
   } catch { /* Manual setup remains available without a running local tunnel. */ }
 }
 
-export function desktopRemote({ env, describe, act, media, create, activity, ttl = 120000, push = dispatchPush }) {
+export function desktopRemote({ env, describe, act, media, create, activity, ttl = 120000, push = dispatchPush, tunnel = localTunnel({ env }) }) {
   const file = join(acmHome(env), 'remote-devices.json');
   const devices = new Map();
   let invite, closed = false;
@@ -143,6 +143,7 @@ export function desktopRemote({ env, describe, act, media, create, activity, ttl
     if (invite && invite.until <= Date.now()) cancel();
     return {
       localOrigin: localRelay(env)?.origin,
+      tunnel: tunnel.status(),
       invite: invite && { qr: invite.qr, url: invite.url, until: invite.until, code: invite.candidate?.code,
         connected: invite.link.online(), title: invite.title, control: invite.control, id: invite.id,
         titles: invite.scopes.map(s => s.title), approval: invite.approval },
@@ -156,7 +157,9 @@ export function desktopRemote({ env, describe, act, media, create, activity, ttl
   async function command(action, body = {}) {
     if (closed) throw Error('ACVX đã đóng');
     state();
-    if (action === 'pair') {
+    if (action === 'tunnel-start') tunnel.start();
+    else if (action === 'tunnel-stop') tunnel.stop();
+    else if (action === 'pair') {
       if (devices.size >= 8) throw Error('Tối đa 8 thiết bị. Hãy thu hồi thiết bị cũ.');
       const origin = String(body.origin ?? '').trim().replace(/\/$/, '');
       endpoint(origin, 'test', 'pc');
@@ -226,5 +229,5 @@ export function desktopRemote({ env, describe, act, media, create, activity, ttl
     try { for (const record of readJson(file, [])) attach(record); }
     catch { close(); console.warn('ACVX Remote: không thể đọc cấu hình thiết bị.'); }
   }
-  return { state, command, close, notify, active: () => Boolean(invite || devices.size) };
+  return { state, command, close, notify, autostart: () => tunnel.autostart(), active: () => Boolean(invite || devices.size) };
 }

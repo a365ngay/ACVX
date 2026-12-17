@@ -1441,6 +1441,8 @@ html[data-scheme="dark"] .brand-mark rect { fill: color-mix(in srgb, var(--desk)
 .remote-chats label:has(:disabled) { opacity: .6; cursor: default; }
 .remote-chats input { flex-shrink: 0; }
 .remote-control { cursor: pointer; }
+.remote-access { display: grid; gap: 8px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.remote-error { margin: 0; color: var(--bad-ink); }
 @container (min-width: 800px) {
   form.remote-form { grid-template-columns: minmax(0, 1fr) minmax(360px, 40%); column-gap: 28px; }
   form.remote-form > h3 { grid-column: 1 / -1; }

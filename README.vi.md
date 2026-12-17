@@ -76,9 +76,13 @@ nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js �
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
-**Mã nguồn 1.4.19 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
+**Mã nguồn 1.4.20 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và ngắt chat đang chạy để cài đặt. Nếu đang đăng nhập, hãy hoàn tất đăng nhập trước. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
+
+## Điểm mới trong 1.4.20
+
+- **Cài đặt → Điện thoại → Bật truy cập điện thoại** chạy Relay ngay trên PC qua Cloudflare quick tunnel, không cần máy chủ riêng. ACVX tự tải `cloudflared` khi cần và tự bật lại sau khi khởi động lại máy nếu bạn để bật. Địa chỉ đổi mỗi lần bật, khi đó cần ghép lại điện thoại.
 
 ## Điểm mới trong 1.4.19
 
@@ -137,7 +141,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
 - **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
 
-## Tính năng của ACVX 1.4.19
+## Tính năng của ACVX 1.4.20
 
 ### 🤖 Nhiều agent, nhiều tài khoản
 
@@ -248,7 +252,7 @@ acm index           # nạp toàn bộ lịch sử Claude + Codex + Gemini vào 
 
 ## Điều khiển từ điện thoại
 
-[ACVX Remote (thử nghiệm)](remote/README.md) dùng Relay riêng và PWA. Trên PC, mở chat rồi vào **Cài đặt → Điện thoại** để tạo QR và duyệt thiết bị. Mặc định chỉ xem. Chọn tối đa 20 chat. Có thể cấp riêng quyền điều khiển (gửi tin, ảnh, dừng lượt) và quyền duyệt công cụ từng lần. Điện thoại có thể bật thông báo đẩy. Cần cài riêng bằng `npm ci --prefix remote` và có máy chủ HTTPS để dùng từ điện thoại.
+[ACVX Remote (thử nghiệm)](remote/README.md) dùng Relay riêng và PWA. Trên PC, mở chat rồi vào **Cài đặt → Điện thoại** để tạo QR và duyệt thiết bị. Mặc định chỉ xem. Chọn tối đa 20 chat. Có thể cấp riêng quyền điều khiển (gửi tin, ảnh, dừng lượt) và quyền duyệt công cụ từng lần. Điện thoại có thể bật thông báo đẩy. Chọn **Bật truy cập điện thoại** để ACVX tự chạy Relay qua Cloudflare quick tunnel, hoặc cài `npm ci --prefix remote` và dựng máy chủ HTTPS riêng nếu cần địa chỉ cố định.
 
 ## Kết nối thêm agent
 

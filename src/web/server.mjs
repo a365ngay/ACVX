@@ -2130,7 +2130,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!['127.0.0.1', 'localhost'].includes(host) || !m || req.headers.origin) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     relay.handle(req, socket, m[1]).catch(() => socket.destroy());
   });
-  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules };
+  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules, remoteAutostart: () => remote.autostart() };
 }
 
 /**
@@ -2218,7 +2218,7 @@ async function keepCutTurn(c, chat, p) {
 }
 
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
-  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules } = createAcmServer({ env });
+  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules, remoteAutostart } = createAcmServer({ env });
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
   // such a turn becomes chat.interrupted; recent ones are resumed once the server listens.
@@ -2254,6 +2254,8 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   // scheduled messages: check every 30 s (a run missed while acm was closed goes now, once)
   setTimeout(() => tickSchedules(), 5000).unref();
   setInterval(() => tickSchedules(), 30_000).unref();
+  // phone access left on before a reboot: bring the relay and its tunnel back (the address changes)
+  if (env.ACM_LEARNING_PILOT !== '1') setTimeout(() => { try { remoteAutostart(); } catch { /* shown in Settings */ } }, 3000).unref();
   if (toResume.length) setTimeout(() => { for (const id of toResume) resumeInterrupted(id, `127.0.0.1:${actual}`, actual); }, 2000).unref();
   // keep an installed extension pointing at this acm (same folder: the browser reloads it)
   try { const c = loadConfig(env); if (c?.extension?.key && existsSync(extensionDir(env))) writeExtension(c, actual, env); } catch { /* shown in Settings */ }
