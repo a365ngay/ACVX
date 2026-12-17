@@ -42,6 +42,7 @@ test('a limit notice sent back as a normal reply counts as out of quota, a real 
   assert.equal(limitReply('xong', { rejected: true }), true, 'the CLI said the request was refused');
   assert.equal(limitReply('Mình đã sửa xong. Lưu ý: rate limit của API là 60/phút.'), false);
   assert.equal(limitReply(`You've hit your limit on retries, so I changed the loop.${' x'.repeat(250)}`), false, 'a long real answer');
+  assert.equal(limitReply('Your workspace is out of credits. Add credits to continue.'), true);
   assert.equal(limitReply(''), false);
 });
 
@@ -49,6 +50,7 @@ test('limit messages are classified, normal errors are not', () => {
   assert.equal(classifyFailure('Claude AI usage limit reached|1765400000'), 'quota');
   assert.equal(classifyFailure("You've hit your usage limit. Upgrade to Pro"), 'quota');
   assert.equal(classifyFailure('5-hour limit reached ∙ resets 3pm'), 'quota');
+  assert.equal(classifyFailure('Your workspace is out of credits. Add credits to continue.'), 'quota');
   assert.equal(classifyFailure('Invalid API key · Please run /login'), 'auth');
   assert.equal(classifyFailure('OAuth token has expired'), 'auth');
   assert.equal(classifyFailure('ENOENT: no such file'), null);
