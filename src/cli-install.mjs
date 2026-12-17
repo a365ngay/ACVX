@@ -37,8 +37,9 @@ export function findWinget(env = process.env) {
 export function canAutoInstall(providerId, env = process.env) {
   if (!canAutoInstallProvider(providerId)) return false;
   const desc = provider(providerId);
-  if (desc.npmPackage) return Boolean(findNpm(env));
-  if (isWin) return Boolean(findWinget(env));
+  if (desc.npmPackage && findNpm(env)) return true;
+  if (isWin) return Boolean(desc.wingetId && findWinget(env));
+  if (!desc.installScript) return false;
   try { resolveBin('bash', env); resolveBin('curl', env); return true; } catch { return false; }
 }
 
@@ -62,7 +63,7 @@ async function installNative(desc, env, log) {
   if (isWin) {
     const winget = findWinget(env);
     if (!winget) throw new Error(`Không có winget để cài ${desc.label}. Cài "App Installer" từ Microsoft Store, hoặc cài ${desc.label} theo hướng dẫn của hãng.`);
-    const args = ['install', '--id', desc.wingetId, '-e', '--scope', 'user', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity'];
+    const args = ['install', '--id', desc.wingetId, '-e', '--source', 'winget', '--scope', 'user', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity'];
     log(`Đang cài ${desc.label}: winget ${args.join(' ')}`);
     code = await runVisible(winget, args, env);
     // winget answers "already installed" with a non-zero code; the CLI being there is what counts
@@ -114,6 +115,7 @@ export async function installCli(providerId, { env = process.env, log = console.
     return installNative(desc, env, log);
   }
   const npm = findNpm(env);
+  if (!npm && isWin && desc.wingetId) return installNative(desc, env, log);
   if (!npm) throw new Error(`Không tìm thấy npm để cài ${desc.label}. Cài Node.js (https://nodejs.org) rồi thử lại.`);
   const { prefix, custom } = installPrefix(npm, env);
   const args = ['install', '-g', desc.npmPackage, ...(custom ? ['--prefix', prefix] : [])];
@@ -132,4 +134,26 @@ export async function installCli(providerId, { env = process.env, log = console.
   if (!existsSync(shim)) throw new Error(`Đã cài ${desc.npmPackage} nhưng không thấy lệnh ${desc.bin} trong ${binDir(prefix)}`);
   resolveBin(shim, env); // a shim acm cannot run is a failure now, not at the first chat
   return shim;
+}
+
+const pendingInstalls = new WeakMap();
+
+// Accounts sharing a runtime (including Claude API backends) share one installation.
+export async function ensureCli(id, bin, { env = process.env, log, install = installCli } = {}) {
+  const desc = provider(id);
+  try {
+    resolveBin(bin, env);
+    return bin;
+  } catch {
+    if (bin !== desc.bin) throw new Error(`Không tìm thấy lệnh đã cấu hình cho ${desc.label}: ${bin}`);
+  }
+  let pending = pendingInstalls.get(env);
+  if (!pending) {
+    pending = new Map();
+    pendingInstalls.set(env, pending);
+  }
+  if (!pending.has(id)) {
+    pending.set(id, install(id, { env, log }).finally(() => pending.delete(id)));
+  }
+  return pending.get(id);
 }

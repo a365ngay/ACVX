@@ -31,7 +31,7 @@ const runTurn = async (opts) => {
 
 const logins = [];
 const spawnLogin = (name, env, onExit) => { logins.push({ name, onExit }); };
-const { server, token, status, stopAll } = createAcmServer({ runTurn, token: 'test-token', spawnLogin });
+const { server, token, status, stopAll } = createAcmServer({ runTurn, token: 'test-token', spawnLogin, ensure: async (_, bin) => bin });
 let port;
 
 before(async () => {

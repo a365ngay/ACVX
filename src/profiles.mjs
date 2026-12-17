@@ -7,6 +7,7 @@ import {
 } from './fsx.mjs';
 import { acmHome, claudeGlobalConfigFile, defaultProviderHome } from './paths.mjs';
 import { API_KEY_FILE, BACKENDS, PROVIDER_IDS, agentKind, homeEnvValue, kindLabel, loginFiles, provider } from './providers.mjs';
+import { ensureCli } from './cli-install.mjs';
 import { agyStatus } from './agy.mjs';
 import { zcliEnv, zcliStatus } from './zcli.mjs';
 
@@ -80,7 +81,7 @@ export function initAcm({ hub, adopt = true, env = process.env, log = console.lo
  * Claude Code (glm, deepseek, custom); `providerId` is the older way to name the platform.
  * An API key (and, for custom, the service address) can be given at once.
  */
-export function addProfile(cfg, { name, providerId, kind, model, effort, priority, apiKey, baseUrl }, { env = process.env, log = console.log } = {}) {
+function validateNewProfile(cfg, { name, providerId, kind, apiKey, baseUrl }) {
   if (!NAME_RE.test(name)) throw new Error('Tên profile chỉ gồm chữ, số, . _ - (tối đa 41 ký tự)');
   if (cfg.profiles[name]) throw new Error(`Profile "${name}" đã tồn tại`);
   const { provider: platform, backend } = agentKind(kind ?? providerId);
@@ -92,6 +93,25 @@ export function addProfile(cfg, { name, providerId, kind, model, effort, priorit
   const url = backend ? cleanBaseUrl(baseUrl || BACKENDS[backend].baseUrl) : null;
   if (backend && !url) throw new Error('Cần địa chỉ API dạng https://… (ví dụ https://api.example.com/anthropic)');
   if (apiKey != null && apiKey !== '') checkApiKey(apiKey);
+  return { platform, backend, desc, url };
+}
+
+// Validate before running an installer, then re-read config after the wait to preserve concurrent edits.
+export async function addProfileWithCli(cfg, input, { env = process.env, log, ensure = ensureCli } = {}) {
+  const { platform, desc } = validateNewProfile(cfg, input);
+  const bin = cfg.providers[platform]?.bin || desc.bin;
+  const ready = await ensure(platform, bin, { env, log });
+  const current = loadConfig(env);
+  if (!current) throw new Error('Không tìm thấy cấu hình ACM');
+  if (ready !== bin && (current.providers[platform]?.bin || desc.bin) === bin) {
+    current.providers[platform] = { ...current.providers[platform], bin: ready };
+  }
+  return addProfile(current, input, { env, log });
+}
+
+export function addProfile(cfg, input, { env = process.env, log = console.log } = {}) {
+  const { name, model, effort, priority, apiKey } = input;
+  const { platform, backend, desc, url } = validateNewProfile(cfg, input);
   // a CLI with no home variable runs with its own data dir: the account just points there
   const home = desc.homeEnv ? join(acmHome(env), 'profiles', name, ...(desc.homeSub ? [desc.homeSub] : [])) : defaultProviderHome(platform, env);
   if (desc.homeEnv) ensureDir(home);

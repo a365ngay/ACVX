@@ -29,7 +29,7 @@ import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
 import {
   earliestRecovery, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, titleFrom, unavailableReason,
 } from '../orchestrator.mjs';
-import { accountIdentity, addProfile, cleanBaseUrl, homeHasLogin, readApiKey, removeProfile, renameProfile, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
+import { accountIdentity, addProfileWithCli, cleanBaseUrl, homeHasLogin, readApiKey, removeProfile, renameProfile, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
 import { MAX_ATTACHMENT, attachmentNote, attachmentPath, resolveAttachments, saveAttachment, saveAttachmentStream, startAttachment } from '../attachments.mjs';
@@ -177,7 +177,7 @@ async function readBody(req) {
 const str = (v, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : null);
 const nullable = (v) => (v === '' || v === null || v === undefined ? null : v);
 
-export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, historyHub } = {}) {
+export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub } = {}) {
   const updateAbort = new Error("ACVX update");
   const running = new Map(); // chat id -> AbortController
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
@@ -813,16 +813,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (kind.provider === 'gemini' && !apiKey) throw new HttpError(400, GEMINI_KEY_ONLY);
       if (kind.backend === 'custom' && !str(body.model, 100)) throw new HttpError(400, 'Dịch vụ tuỳ chỉnh cần tên model');
       const wantsLogin = Boolean(body.login && !kind.backend && !apiKey);
-      // Refuse before creating the account: failing after it would leave a half-made account and a
-      // retry would then hit "already exists".
-      if (wantsLogin) checkLoginCli(kind.provider, c);
       try {
-        addProfile(c, { name, kind: kindId, apiKey: apiKey || undefined, baseUrl: str(body.baseUrl, 300) || undefined, model: kind.backend ? str(body.model, 100) || undefined : undefined }, { env, log: () => {} });
+        await addProfileWithCli(c, { name, kind: kindId, apiKey: apiKey || undefined, baseUrl: str(body.baseUrl, 300) || undefined, model: kind.backend ? str(body.model, 100) || undefined : undefined }, { env, ensure, log: () => {} });
+        missingBins.delete(c.providers[kind.provider]?.bin || PROVIDERS[kind.provider].bin);
       } catch (error) { throw new HttpError(400, error.message); }
       autoLibrary(cfg(), { env }); // skills + MCP already installed work for the new account at once
       if (wantsLogin) startLogin(name);
-      // a Gemini account runs on its key; the window only installs a missing CLI
-      else if (kind.provider === 'gemini' && !installed(c.providers.gemini?.bin || PROVIDERS.gemini.bin) && canAutoInstall('gemini', env)) startLogin(name);
       return sendJson(res, 200, overview());
     }
 
@@ -1903,13 +1899,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   function agentKinds(c) {
     const cli = (id) => installed(c.providers[id]?.bin || PROVIDERS[id].bin);
     return [
-      { id: 'claude', label: 'Claude', provider: 'claude', auth: 'login', installed: cli('claude') },
-      { id: 'codex', label: 'Codex', provider: 'codex', auth: 'login', installed: cli('codex') },
+      { id: 'claude', label: 'Claude', provider: 'claude', auth: 'login', installed: cli('claude'), autoInstall: canAutoInstall('claude', env) },
+      { id: 'codex', label: 'Codex', provider: 'codex', auth: 'login', installed: cli('codex'), autoInstall: canAutoInstall('codex', env) },
       { id: 'gemini', label: 'Gemini', provider: 'gemini', auth: 'key', installed: cli('gemini'), install: 'npm install -g @google/gemini-cli', autoInstall: canAutoInstall('gemini', env), keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'Gemini CLI chỉ chạy bằng API key từ Google AI Studio (Google đã ngừng cho tài khoản Google cá nhân). Tài khoản Google cá nhân: chọn loại Antigravity.' },
-      { id: 'zcli', label: 'ZCode', provider: 'zcli', auth: 'login', single: true, installed: cli('zcli'), autoInstall: false, keyHint: 'Chạy agent của ứng dụng ZCode bằng đăng nhập Z.ai (gói GLM Coding Plan), không cần API key. Dùng chung đăng nhập với ứng dụng ZCode; máy này chỉ giữ một tài khoản ZCode.' },
+      { id: 'zcli', label: 'ZCode', provider: 'zcli', auth: 'login', single: true, installed: cli('zcli'), autoInstall: canAutoInstall('zcli', env), keyHint: 'Chạy agent của ứng dụng ZCode bằng đăng nhập Z.ai (gói GLM Coding Plan), không cần API key. Dùng chung đăng nhập với ứng dụng ZCode; máy này chỉ giữ một tài khoản ZCode.' },
       { id: 'agy', label: 'Antigravity', provider: 'agy', auth: 'login', single: true, installed: cli('agy'), install: 'winget install Google.AntigravityCLI', autoInstall: canAutoInstall('agy', env), keyHint: 'Antigravity CLI của Google, thay cho Gemini CLI: dùng được tài khoản Google cá nhân. Máy này chỉ giữ một tài khoản Antigravity.' },
       ...Object.values(BACKENDS).map((b) => ({
-        id: b.id, label: b.short, title: b.label, provider: 'claude', backend: b.id, auth: 'key', installed: cli('claude'),
+        id: b.id, label: b.short, title: b.label, provider: 'claude', backend: b.id, auth: 'key', installed: cli('claude'), autoInstall: canAutoInstall('claude', env),
         keyUrl: b.keyUrl, keyHint: b.keyHint, baseUrl: b.baseUrl, altBaseUrls: b.altBaseUrls, needsBaseUrl: !b.baseUrl, needsModel: !b.models.length,
       })),
     ];
