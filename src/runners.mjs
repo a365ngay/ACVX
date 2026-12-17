@@ -567,6 +567,18 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
   let usage = null;
   const errors = [];
   const bin = cfg.providers.codex?.bin || 'codex';
+  let cleanupTimer;
+  let forcedCleanup = false;
+  // A one-shot exec may hang during teardown after its final protocol event.
+  function markCompleted() {
+    if (completed) return;
+    completed = true;
+    cleanupTimer = setTimeout(() => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      forcedCleanup = true;
+      killTree(child);
+    }, 5000);
+  }
   let preview = '';
   const { child, done } = runJsonLines(bin, args, {
     env: profileEnv(profile), cwd, stdin: prompt,
@@ -608,7 +620,7 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
           }
           break;
         case 'turn.completed':
-          completed = true;
+          markCompleted();
           if (ev.usage) usage = ev.usage;
           break;
         case 'turn.failed':
@@ -628,7 +640,7 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
             text += (text ? '\n' : '') + ev.msg.message;
             onEvent?.({ type: 'text', text: ev.msg.message });
           } else if (ev.msg?.type === 'task_complete') {
-            completed = true;
+            markCompleted();
           } else if (ev.msg?.type === 'error') {
             errors.push(ev.msg.message);
           }
@@ -639,7 +651,8 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
   signal?.addEventListener('abort', abort, { once: true });
   return done.then(({ code, stderr }) => {
     signal?.removeEventListener('abort', abort);
-    const failed = code !== 0 || (!completed && errors.length > 0) || (!completed && !text);
+    clearTimeout(cleanupTimer);
+    const failed = (code !== 0 && !forcedCleanup) || (!completed && errors.length > 0) || (!completed && !text);
     const errText = [...errors, stderr].filter(Boolean).join('\n');
     return finish({
       ok: !failed,

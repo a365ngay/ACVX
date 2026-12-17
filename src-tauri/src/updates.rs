@@ -201,6 +201,36 @@ fn message(app: &AppHandle, text: &str) {
     dialog(app, text).blocking_show();
 }
 
+// Serialize tray actions with installation. The webview must stay responsive
+// while an already running backend receives the authenticated shutdown request.
+pub fn shutdown(app: AppHandle, restart: bool) {
+    if CHECKING.swap(true, Ordering::AcqRel) {
+        dialog(&app, "An update or shutdown is in progress. Please wait.").show(|_| {});
+        return;
+    }
+    thread::spawn(move || {
+        if !stop_for_tray(|| app.state::<Backend>().prepare(&app), backend_listening) {
+            CHECKING.store(false, Ordering::Release);
+            message(&app, "ACVX could not stop the backend. Finish any active login and retry.");
+            return;
+        }
+        if restart {
+            app.restart();
+        } else {
+            app.exit(0);
+        }
+    });
+}
+
+fn stop_for_tray(prepare: impl FnOnce() -> bool, listening: impl Fn() -> bool) -> bool {
+    // A lingering MCP process may lock node.exe after the service has stopped.
+    // Only installation needs that lock. Never relaunch into a live listener.
+    if !prepare() {
+        return !listening();
+    }
+    wait_until(Duration::from_secs(2), || !listening())
+}
+
 pub fn check(app: AppHandle, manual: bool) {
     if CHECKING.swap(true, Ordering::AcqRel) {
         if manual {
@@ -351,6 +381,14 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tray_shutdown_blocks_on_busy_backend_but_allows_released_port() {
+        assert!(!stop_for_tray(|| false, || true));
+        assert!(stop_for_tray(|| false, || false));
+        assert!(stop_for_tray(|| true, || false));
+        assert!(!stop_for_tray(|| true, || true));
+    }
+
     #[test]
     fn only_versioned_acvx_downloads() {
         let url = "https://github.com/a365ngay/ACVX/releases/download/v2.0.0/ACVX.exe";
