@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +7,7 @@ import { findChrome } from './chrome.mjs';
 import { loadConfig } from './config.mjs';
 import { ensureDir } from './fsx.mjs';
 import { makeIco } from './icon.mjs';
+import { ownBuildId } from './build-id.mjs';
 import { acmHome } from './paths.mjs';
 import { initAcm } from './profiles.mjs';
 import { startTray } from './tray.mjs';
@@ -25,13 +26,71 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'acm.mjs');
 
 export async function isAcmRunning(port = APP_PORT) {
+  return Boolean(await acmHealth(port));
+}
+
+/** What the ACVX on this port reports ({ app, build, pid }), or null when none answers. */
+export async function acmHealth(port = APP_PORT) {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(800) });
     const data = await res.json();
-    return data?.app === 'acm';
+    return data?.app === 'acm' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * The running backend leaves its API token in ~/.acm/app-control.json (same folder as the accounts'
+ * credentials, so nothing new is exposed) so a newer ACVX started later can ask it to quit.
+ */
+const controlFile = (env) => join(acmHome(env), 'app-control.json');
+
+function writeControl(env, info) {
+  try { writeFileSync(join(ensureDir(acmHome(env)), 'app-control.json'), JSON.stringify(info), { mode: 0o600 }); } catch { /* no take-over, reuse still works */ }
+}
+
+function dropControl(env, pid = process.pid) {
+  try {
+    const info = JSON.parse(readFileSync(controlFile(env), 'utf8'));
+    if (info?.pid === pid) rmSync(controlFile(env), { force: true });
+  } catch { /* already gone */ }
+}
+
+/**
+ * Replace a backend that runs older code: ask it to quit the way an update does (running turns are
+ * saved and resumed by the new one), then wait for the port to free. false = keep using it (it runs
+ * this code, refused because a login is in progress, or predates this mechanism).
+ */
+export async function replaceStale(port = APP_PORT, { env = process.env, log = () => {}, build = ownBuildId(), health, waitMs = 25_000, fetchImpl = fetch } = {}) {
+  health ??= await acmHealth(port);
+  if (!health || health.build === build) return false;
+  let info = null;
+  try { info = JSON.parse(readFileSync(controlFile(env), 'utf8')); } catch { /* an older backend: it wrote none */ }
+  if (!info?.token || info.port !== port || (health.pid && info.pid !== health.pid)) {
+    log(`acm app: backend on port ${port} runs older code but cannot be asked to quit; reusing it`);
+    return false;
+  }
+  try {
+    const res = await fetchImpl(`http://127.0.0.1:${port}/api/app/prepare-update`, {
+      method: 'POST', headers: { 'x-acm-token': info.token }, signal: AbortSignal.timeout(5000),
+    });
+    if (!(await res.json())?.ok) {
+      log('acm app: older backend is busy with a login; reusing it');
+      return false;
+    }
   } catch {
     return false;
   }
+  const end = Date.now() + waitMs;
+  while (Date.now() < end) {
+    if (!(await acmHealth(port))) {
+      log(`acm app: replaced backend ${health.build ?? '?'} with ${build}`);
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
 }
 
 function appBrowser(env = process.env) {
@@ -96,7 +155,9 @@ export function openAppWindow(url, env = process.env) {
 export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = process.env, log = console.log, window = true, desktopHost = false } = {}) {
   const url = `http://127.0.0.1:${port}/`;
   const show = () => { if (window) openAppWindow(url, env); };
-  if (await isAcmRunning(port)) {
+  const running = await acmHealth(port);
+  // a backend left from before an update or a patch keeps running old code: replace it
+  if (running && !(await replaceStale(port, { env, log, health: running }))) {
     show();
     return { reused: true, url };
   }
@@ -121,7 +182,8 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     alertBox(`ACVX không khởi động được.\n\n${why}\n\nChi tiết: ${join(acmHome(env), 'app.log')}`);
     throw error;
   }
-  const { server, status, stopAll, onPrepareUpdate } = started;
+  const { server, status, stopAll, onPrepareUpdate, token } = started;
+  if (port === APP_PORT) writeControl(env, { pid: process.pid, port, token, build: ownBuildId() });
   log(`acm app: ${url}`);
   show();
   let tray = null;
@@ -132,6 +194,7 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     clearInterval(timer);
     clearInterval(trayTimer);
     tray?.close();
+    dropControl(env);
     server.close();
     await stopAll(undefined, { forUpdate }).catch(() => {});
     process.exit(0);

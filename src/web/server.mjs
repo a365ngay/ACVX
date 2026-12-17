@@ -52,6 +52,7 @@ import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs
 import { localPackageBin } from '../npx-local.mjs';
 import { BRAND } from '../brand.mjs';
 import { makePng } from '../icon.mjs';
+import { ownBuildId } from '../build-id.mjs';
 
 /*
  * Local web UI for acm. Same core as the terminal chat; this file only maps HTTP to it.
@@ -1968,7 +1969,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const host = String(req.headers.host ?? '').replace(/:\d+$/, '');
       if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) throw new HttpError(403, 'Host không được phép');
       const url = new URL(req.url, 'http://127.0.0.1');
-      if (url.pathname === '/healthz') return sendJson(res, 200, { app: 'acm' });
+      if (url.pathname === '/healthz') return sendJson(res, 200, { app: 'acm', build: ownBuildId(), pid: process.pid });
       if (url.pathname === '/manifest.webmanifest') {
         res.writeHead(200, { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-store' });
         res.end(JSON.stringify(APP_MANIFEST));
@@ -2214,6 +2215,7 @@ async function keepCutTurn(c, chat, p) {
 }
 
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
+  ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
   const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules, remoteAutostart } = createAcmServer({ env });
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of

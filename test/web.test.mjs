@@ -349,7 +349,10 @@ test('history search works through the API', async () => {
 
 test('healthz is public; status tracks activity', async () => {
   const r = await call('GET', '/healthz', { auth: false });
-  assert.deepEqual(r.json(), { app: 'acm' });
+  const h = r.json();
+  assert.equal(h.app, 'acm');
+  assert.match(h.build, /^[0-9a-f]{16}$/, 'which code this backend runs (a newer ACVX replaces it)');
+  assert.equal(h.pid, process.pid);
   await call('GET', '/api/overview');
   assert.ok(Date.now() - status().lastSeen < 5000);
 });

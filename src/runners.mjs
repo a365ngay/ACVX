@@ -35,7 +35,7 @@ function summarizeToolInput(name, input) {
  * error: the CLI ended "fine", but the account is out. Only a short reply that is nothing but such
  * a notice counts, so a real answer that talks about limits is never taken for one.
  */
-const LIMIT_REPLY = /^\s*(claude ai usage limit reached|you['’]ve (hit|reached) your (usage |session |weekly |5-hour |daily )?limit|you['’]re out of (extra )?usage|(5-hour|session|weekly|daily|usage) limit reached)/i;
+const LIMIT_REPLY = /^\s*(claude ai usage limit reached|you['’]ve (hit|reached) your (usage |session |weekly |5-hour |daily )?limit|you['’]re out of (extra )?usage|(5-hour|session|weekly|daily|usage) limit reached|your (workspace|organization|account) is out of credits|credit balance is too low)/i;
 export function limitReply(text, rateLimit = null) {
   if (rateLimit?.rejected) return true;
   const t = String(text ?? '').trim();

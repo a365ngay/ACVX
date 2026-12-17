@@ -16,6 +16,8 @@ const QUOTA_PATTERNS = [
   /too many requests/i,
   /\b429\b/,
   /credit balance is too low/i,
+  /out of credits/i, // "Your workspace is out of credits. Add credits to continue."
+  /add credits to continue/i,
   /insufficient_quota/i,
   /resource_exhausted/i,
   /insufficient (balance|account balance)/i,
