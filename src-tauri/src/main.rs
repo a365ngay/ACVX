@@ -58,7 +58,7 @@ fn start_server(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         drop(tx);
-        // The backend exits on its own when idle, including after the last window closes.
+        // Acknowledge shutdown only after the backend process exits.
         let _ = result.send(child.wait().is_ok_and(|s| s.success()));
     });
     let reused = rx
@@ -114,6 +114,7 @@ fn main() {
                 .text("open", updates::TITLE)
                 .text("notes", "What's new")
                 .text("update", "Check for updates…")
+                .text("restart", "Restart ACVX")
                 .text("quit", "Quit ACVX")
                 .build()?;
             let tray = TrayIconBuilder::new()
@@ -132,7 +133,8 @@ fn main() {
                         }
                     }
                     "update" => updates::check(app.clone(), true),
-                    "quit" => app.exit(0),
+                    "restart" => updates::shutdown(app.clone(), true),
+                    "quit" => updates::shutdown(app.clone(), false),
                     _ => {}
                 })
                 .build(app);

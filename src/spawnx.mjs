@@ -172,12 +172,25 @@ export function runJsonLines(bin, args, { env, cwd, stdin, keepStdin = false, on
   });
   const done = new Promise((resolvePromise) => {
     child.on('error', (error) => resolvePromise({ code: -1, stderr: `${stderr}\n${error.message}` }));
-    child.on('close', (code) => {
+    // Descendants can keep inherited pipes open after the CLI has exited.
+    // Allow buffered output to drain, but never wait for those descendants.
+    let drainTimer;
+    const finish = (code) => {
+      clearTimeout(drainTimer);
+      child.off('close', finish);
       const rest = buffer.trim();
       if (rest) {
         try { onLine?.(JSON.parse(rest)); } catch { onLine?.({ type: '_text', text: rest }); }
       }
       resolvePromise({ code: code ?? 1, stderr });
+    };
+    child.once('close', finish);
+    child.once('exit', (code) => {
+      drainTimer = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(code);
+      }, 1000);
     });
   });
   if (stdin !== undefined) {
