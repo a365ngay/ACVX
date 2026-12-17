@@ -36,12 +36,12 @@ jobs:
 
           # Check the complete set before uploading anything. Never replace an existing asset.
           pending=()
-          for suffix in x64-setup.exe aarch64.dmg amd64.deb amd64.AppImage; do
+          for suffix in x64-setup.exe aarch64.zip amd64.deb amd64.AppImage; do
             source="ACVX_${version}_$suffix"
             target="ACVX_$suffix"
             digest=$(asset_digest "$source")
             [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "Missing installer or digest: $source"; exit 1; }
-            printf '%s  %s\n' "${digest#sha256:}" "$target" >> SHA256SUMS-latest.txt
+            printf '%s  %s\n' "${digest#sha256:}" "$target" >> SHA256SUMS-desktop.txt
             current=$(asset_digest "$target")
             if [[ -z $current ]]; then
               pending+=("$suffix")
@@ -49,7 +49,7 @@ jobs:
               echo "Conflicting asset: $target"; exit 1
             fi
           done
-          sums=SHA256SUMS-latest.txt
+          sums=SHA256SUMS-desktop.txt
           expected="sha256:$(sha256sum "$sums" | cut -d' ' -f1)"
           current=$(asset_digest "$sums")
           [[ -z $current || $current == "$expected" ]] || { echo "Conflicting checksum file"; exit 1; }

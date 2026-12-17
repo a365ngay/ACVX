@@ -11,7 +11,7 @@ jobs:
           - os: windows-latest
             bundles: nsis
           - os: macos-latest
-            bundles: app,dmg
+            bundles: app
           - os: ubuntu-24.04
             bundles: deb,appimage
     runs-on: ${{ matrix.os }}
@@ -36,7 +36,6 @@ jobs:
           if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/macos/ACVX.app.tar.gz
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
