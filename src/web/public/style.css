@@ -1443,6 +1443,10 @@ html[data-scheme="dark"] .brand-mark rect { fill: color-mix(in srgb, var(--desk)
 .remote-control { cursor: pointer; }
 .remote-access { display: grid; gap: 8px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .remote-error { margin: 0; color: var(--bad-ink); }
+.remote-warning { margin: 0; color: var(--warn-ink); }
+.remote-domain { display: grid; gap: 10px; }
+.remote-domain[open] { padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.remote-domain-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @container (min-width: 800px) {
   form.remote-form { grid-template-columns: minmax(0, 1fr) minmax(360px, 40%); column-gap: 28px; }
   form.remote-form > h3 { grid-column: 1 / -1; }

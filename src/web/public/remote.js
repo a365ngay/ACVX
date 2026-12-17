@@ -59,26 +59,53 @@ export function remoteSettings(body, { h, api, guard, chat }) {
     updateHint();
   });
   const button = h('button', { class: 'btn primary', type: 'submit', disabled: true }, tr('Tạo mã QR'));
-  // Built-in relay: ACVX runs it on this PC behind a Cloudflare quick tunnel, no server of your own needed.
+  // Built-in relay: ACVX runs it on this PC behind a Cloudflare tunnel, no server of your own needed.
+  // By default a temporary *.trycloudflare.com address; optionally the user's own domain (named tunnel).
   const access = h('section', { class: 'remote-access' });
+  const noEnter = event => { if (event.key === 'Enter') event.preventDefault(); };
+  const domainOrigin = h('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false',
+    placeholder: 'https://acvx.example.com', 'aria-label': tr('Địa chỉ tên miền riêng'), onkeydown: noEnter });
+  const domainToken = h('input', { type: 'password', autocomplete: 'off', maxlength: 4096,
+    placeholder: tr('Tunnel token từ Cloudflare'), 'aria-label': 'Tunnel token', onkeydown: noEnter });
+  const domainHint = h('p', { class: 'hint' });
+  const domainRemove = h('button', { type: 'button', class: 'btn small', onclick: () => {
+    if (confirm(tr('Bỏ tên miền riêng và quay về địa chỉ trycloudflare.com tạm thời?'))) command('tunnel-domain', { origin: '' });
+  } }, tr('Bỏ tên miền riêng'));
+  const domainBox = h('details', { class: 'remote-domain' },
+    h('summary', {}, tr('Tên miền riêng (tuỳ chọn)')),
+    domainHint,
+    h('label', {}, tr('Địa chỉ tên miền riêng'), domainOrigin),
+    h('label', {}, 'Tunnel token', domainToken),
+    h('div', { class: 'remote-domain-actions' },
+      h('button', { type: 'button', class: 'btn small primary', onclick: () => command('tunnel-domain', { origin: domainOrigin.value, token: domainToken.value }) }, tr('Lưu tên miền')),
+      domainRemove));
   let accessStamp = '', starting = false;
   function drawAccess(t = {}) {
     starting = Boolean(t.starting);
-    const stamp = JSON.stringify([t.running, t.starting, t.phase, t.error, t.origin]);
+    const domain = t.domain;
+    const stamp = JSON.stringify([t.running, t.starting, t.phase, t.error, t.warning, t.origin, domain]);
     if (stamp === accessStamp) return;
     accessStamp = stamp;
     const steps = { deps: tr('Đang cài thư viện…'), download: tr('Đang tải cloudflared…'), tunnel: tr('Đang mở đường hầm Cloudflare…'), relay: tr('Đang chạy Relay…') };
     const text = t.running ? tr('Đang bật · điện thoại truy cập qua') + ' ' + t.origin
       : t.starting ? (steps[t.phase] || tr('Đang bật…'))
+      : domain ? tr('ACVX chạy Relay trên máy này qua tunnel Cloudflare với tên miền riêng. Địa chỉ cố định, không cần ghép lại khi bật lại.')
       : tr('ACVX tự chạy Relay trên máy này qua Cloudflare, không cần máy chủ riêng. Địa chỉ đổi mỗi lần bật lại, khi đó cần quét mã QR mới.');
     const toggle = h('button', { type: 'button', class: t.running ? 'btn small' : 'btn primary small', disabled: starting, onclick: () => {
       if (t.running && !confirm(tr('Tắt truy cập điện thoại? Các điện thoại đã ghép qua địa chỉ này sẽ mất kết nối.'))) return;
       command(t.running ? 'tunnel-stop' : 'tunnel-start');
     } }, t.running ? tr('Tắt truy cập') : t.starting ? tr('Đang bật…') : t.error ? tr('Thử lại') : tr('Bật truy cập điện thoại'));
+    domainHint.textContent = domain
+      ? tr('Đang dùng') + ' ' + domain.origin + '. ' + tr('Để trống token khi chỉ đổi địa chỉ.')
+      : tr('Trong Cloudflare Zero Trust → Networks → Tunnels, tạo tunnel loại Cloudflared, sao chép token và thêm Public Hostname trỏ tới') + ' http://127.0.0.1:8787.';
+    if (document.activeElement !== domainOrigin) domainOrigin.value = domain?.origin ?? domainOrigin.value;
+    domainRemove.hidden = !domain;
+    domainBox.querySelectorAll('button').forEach(b => { b.disabled = starting; });
     access.replaceChildren(h('strong', {}, tr('Truy cập điện thoại')),
       h('p', { class: 'hint', role: 'status' }, text),
       ...(t.error ? [h('p', { class: 'remote-error', role: 'alert' }, t.error)] : []),
-      h('div', {}, toggle));
+      ...(t.warning ? [h('p', { class: 'remote-warning', role: 'status' }, t.warning)] : []),
+      h('div', {}, toggle), domainBox);
   }
   const pair = h('section', { class: 'remote-pair' });
   const devices = h('section', { class: 'remote-list' });
@@ -164,7 +191,7 @@ export function remoteSettings(body, { h, api, guard, chat }) {
     generation++;
     button.disabled = true;
     const result = await guard(() => api('remote/' + action, { method: 'POST', body: data }));
-    if (result) { token.value = ''; draw(result); }
+    if (result) { token.value = ''; domainToken.value = ''; draw(result); }
     busy = false;
     count();
   }
