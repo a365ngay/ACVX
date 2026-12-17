@@ -59,6 +59,27 @@ export function remoteSettings(body, { h, api, guard, chat }) {
     updateHint();
   });
   const button = h('button', { class: 'btn primary', type: 'submit', disabled: true }, tr('Tạo mã QR'));
+  // Built-in relay: ACVX runs it on this PC behind a Cloudflare quick tunnel, no server of your own needed.
+  const access = h('section', { class: 'remote-access' });
+  let accessStamp = '', starting = false;
+  function drawAccess(t = {}) {
+    starting = Boolean(t.starting);
+    const stamp = JSON.stringify([t.running, t.starting, t.phase, t.error, t.origin]);
+    if (stamp === accessStamp) return;
+    accessStamp = stamp;
+    const steps = { deps: tr('Đang cài thư viện…'), download: tr('Đang tải cloudflared…'), tunnel: tr('Đang mở đường hầm Cloudflare…'), relay: tr('Đang chạy Relay…') };
+    const text = t.running ? tr('Đang bật · điện thoại truy cập qua') + ' ' + t.origin
+      : t.starting ? (steps[t.phase] || tr('Đang bật…'))
+      : tr('ACVX tự chạy Relay trên máy này qua Cloudflare, không cần máy chủ riêng. Địa chỉ đổi mỗi lần bật lại, khi đó cần quét mã QR mới.');
+    const toggle = h('button', { type: 'button', class: t.running ? 'btn small' : 'btn primary small', disabled: starting, onclick: () => {
+      if (t.running && !confirm(tr('Tắt truy cập điện thoại? Các điện thoại đã ghép qua địa chỉ này sẽ mất kết nối.'))) return;
+      command(t.running ? 'tunnel-stop' : 'tunnel-start');
+    } }, t.running ? tr('Tắt truy cập') : t.starting ? tr('Đang bật…') : t.error ? tr('Thử lại') : tr('Bật truy cập điện thoại'));
+    access.replaceChildren(h('strong', {}, tr('Truy cập điện thoại')),
+      h('p', { class: 'hint', role: 'status' }, text),
+      ...(t.error ? [h('p', { class: 'remote-error', role: 'alert' }, t.error)] : []),
+      h('div', {}, toggle));
+  }
   const pair = h('section', { class: 'remote-pair' });
   const devices = h('section', { class: 'remote-list' });
   const form = h('form', { class: 'remote-form', onsubmit: event => {
@@ -71,6 +92,7 @@ export function remoteSettings(body, { h, api, guard, chat }) {
   h('h3', {}, tr('Ghép nối điện thoại')),
   more,
   h('section', { class: 'remote-options' },
+  access,
   h('label', {}, tr('Địa chỉ Relay của bạn'), origin),
   h('label', {}, tr('Khoá Relay'), token),
   h('p', { class: 'hint' }, tr('Chỉ dùng máy chủ do bạn tin cậy vận hành. Trang web từ máy chủ này sẽ đọc được chat trên điện thoại.')),
@@ -94,6 +116,7 @@ export function remoteSettings(body, { h, api, guard, chat }) {
     localOrigin = state.localOrigin;
     if (!edited && localOrigin) origin.value = localOrigin;
     updateHint();
+    drawAccess(state.tunnel);
     if (!body.isConnected) return;
     const { invite, devices: rows } = state;
     form.hidden = Boolean(invite);
@@ -152,7 +175,7 @@ export function remoteSettings(body, { h, api, guard, chat }) {
       const state = await api('remote').catch(() => null);
       if (state && before === generation) draw(state);
     }
-    timer = setTimeout(refresh, pair.hidden ? 5000 : 1000);
+    timer = setTimeout(refresh, pair.hidden && !starting ? 5000 : 1000);
   }
   timer = setTimeout(refresh, 0);
   body.closest('dialog')?.addEventListener('close', () => { clearTimeout(timer); body.remove(); }, { once: true });

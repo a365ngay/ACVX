@@ -12,6 +12,7 @@ import { runInNewContext } from 'node:vm';
 import { createAcmServer } from '../src/web/server.mjs';
 import { desktopRemote } from './desktop.mjs';
 import { createRelay } from './relay.mjs';
+import { localTunnel } from './tunnel.mjs';
 import { remoteImage, subscriptionOf, webPush } from './capabilities.mjs';
 import { saveAttachment } from '../src/attachments.mjs';
 import { agree, endpoint, identity, importKey, inviteRoom, nonce, open, seal } from './public/wire.js';
@@ -33,6 +34,29 @@ test('local tunnel only supplies its key to the matching origin on explicit requ
   await assert.rejects(remote.command('pair', { origin: url, useLocal: true }), /validated/);
   writeFileSync(join(dir, 'relay.json'), '{');
   assert.equal(remote.state().localOrigin, undefined);
+});
+
+test('built-in phone access reports, stops and remembers its switch without exposing the key', async t => {
+  const { root, env } = makeSandbox();
+  const dir = join(root, 'ACVX', 'relay');
+  mkdirSync(dir, { recursive: true });
+  const url = 'https://demo.trycloudflare.com';
+  writeFileSync(join(dir, 'relay-token.txt'), randomBytes(32).toString('base64url'));
+  // a relay.json written by the older start.ps1 (no "enabled") whose processes are running
+  writeFileSync(join(dir, 'relay.json'), JSON.stringify({ url, relayPid: process.pid, tunnelPid: process.pid }));
+  const tunnel = localTunnel({ env: { ...env, LOCALAPPDATA: root } });
+  assert.deepEqual([tunnel.status().running, tunnel.status().enabled, tunnel.status().origin], [true, true, url]);
+  // processes gone (reboot): off, and autostart does nothing because the user never switched it on here
+  writeFileSync(join(dir, 'relay.json'), JSON.stringify({ url, relayPid: 2 ** 31 - 2, tunnelPid: 2 ** 31 - 2 }));
+  assert.deepEqual([tunnel.status().running, tunnel.status().enabled], [false, false]);
+  tunnel.autostart();
+  assert.equal(tunnel.status().starting, false);
+  const remote = desktopRemote({ env: { ...env, LOCALAPPDATA: root }, describe() { throw Error('unused'); } });
+  t.after(() => remote.close());
+  const state = await remote.command('tunnel-stop');
+  assert.deepEqual(state.tunnel, { running: false, starting: false, phase: '', error: null, origin: undefined, enabled: false });
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'relay.json'), 'utf8')), { enabled: false });
+  assert.ok(!JSON.stringify(state).includes(readFileSync(join(dir, 'relay-token.txt'), 'utf8')));
 });
 
 async function serve(t, server) {

@@ -2,7 +2,13 @@
 
 Bản thử nghiệm cho tối đa 20 chat do bạn chọn trên PC. Điện thoại xem tối đa 60 tin gần nhất (khoảng 32.000 ký tự), theo dõi phản hồi và trạng thái lượt. PC có thể cấp thêm quyền gửi văn bản và ảnh, gửi giữa lượt và dừng đúng lượt đang xem. Không có quyền quản lý tài khoản, API tệp hay API trình duyệt trên Relay.
 
-## Cài đặt
+## Cách nhanh: Relay tích hợp
+
+Trong **Cài đặt → Điện thoại**, chọn **Bật truy cập điện thoại**. Khi cần, ACVX tự cài thư viện của `remote/`, tải `cloudflared` từ GitHub của Cloudflare, tạo khoá Relay và chạy Relay trên PC sau một Cloudflare quick tunnel (`*.trycloudflare.com`). Chỉ cổng Relay được mở ra ngoài, giao diện ACVX thì không. Relay và tunnel chạy nền, vẫn sống khi ACVX khởi động lại. Nếu đã bật, ACVX tự bật lại sau khi khởi động lại máy. Dữ liệu nằm trong `%LOCALAPPDATA%\ACVX\relay` (Windows) hoặc `~/.acm/relay`.
+
+Địa chỉ quick tunnel đổi mỗi lần bật lại, khi đó cần tạo mã QR mới và ghép lại điện thoại. Quick tunnel của Cloudflare không có cam kết hoạt động liên tục, đôi khi Cloudflare cấp địa chỉ nhưng chưa phân giải được tên miền. Để dùng ổn định hoặc cho nhiều người, dựng Relay riêng như dưới đây.
+
+## Cài đặt Relay riêng
 
 Cần Node.js 22.13 trở lên. Trong thư mục gốc repo trên **PC**, chạy `npm ci --prefix remote` rồi mở lại ACVX sau khi các lượt đang chạy kết thúc. ACVX chỉ kết nối ra ngoài khi có yêu cầu ghép nối hoặc có thiết bị được cấp quyền.
 
