@@ -6,9 +6,9 @@
 
 **[ACVX · Bản mới nhất](https://github.com/a365ngay/ACVX/releases/latest)** · [Cài đặt](#cài-đặt) · [Desktop](desktop/README.md) · [Đóng gói](.github/workflows/desktop.yml) · [☕ Mời mình ly cà phê](#mời-mình-ly-cà-phê)
 
-[![Tải Windows x64 (.exe)](docs/downloads/exe.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_x64-setup.exe) [![Tải macOS Apple Silicon (.dmg)](docs/downloads/dmg.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_aarch64.dmg) [![Tải Debian / Ubuntu x64 (.deb)](docs/downloads/deb.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.deb) [![Tải Linux x64 (.AppImage)](docs/downloads/AppImage.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.AppImage)
+[![Tải Windows x64 (.exe)](docs/downloads/exe.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_x64-setup.exe) [![Tải macOS Apple Silicon (.zip)](docs/downloads/zip.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_aarch64.zip) [![Tải Debian / Ubuntu x64 (.deb)](docs/downloads/deb.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.deb) [![Tải Linux x64 (.AppImage)](docs/downloads/AppImage.svg)](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.AppImage)
 
-Bộ cài chưa ký số · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-latest.txt)
+Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-desktop.txt)
 
 ### Mọi agent lập trình AI, mọi tài khoản, một cửa sổ. Agent biết tự học cách bạn làm việc, và hết quota không còn làm bạn dừng việc.
 
@@ -236,10 +236,10 @@ Xem [hướng dẫn build](desktop/README.md) và [quy trình đóng gói](.gith
 | Hệ điều hành | Tệp | Ghi chú |
 | --- | --- | --- |
 | Windows 10/11 x64 | [.exe](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_x64-setup.exe) | Cài cho người dùng hiện tại, không cần quyền admin |
-| macOS | [.dmg](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_aarch64.dmg) | Apple Silicon (ARM64) |
+| macOS | [.zip](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_aarch64.zip) | Apple Silicon (ARM64) |
 | Linux | [.deb](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.deb) · [.AppImage](https://github.com/a365ngay/ACVX/releases/latest/download/ACVX_amd64.AppImage) | x64 (AMD64) |
 
-Ứng dụng viết bằng **Tauri 2**: cửa sổ riêng dùng WebView của hệ điều hành, có icon khay hệ thống và mang sẵn Node.js, nên máy đích không cần cài Node. Nếu ACVX đã chạy trên cổng 4317, app dùng lại dịch vụ đó và không ngắt lượt chat đang chạy. Bộ cài chưa ký số nên Windows SmartScreen có thể hỏi lại ở lần đầu. Chi tiết build: [desktop/README.md](desktop/README.md).
+Ứng dụng viết bằng **Tauri 2**: cửa sổ riêng dùng WebView của hệ điều hành, có icon khay hệ thống và mang sẵn Node.js, nên máy đích không cần cài Node. Nếu ACVX đã chạy trên cổng 4317, app dùng lại dịch vụ đó và không ngắt lượt chat đang chạy. Trên macOS, giải nén rồi kéo ACVX vào Applications. Bộ cài Windows chưa ký số nên Windows SmartScreen có thể hỏi lại ở lần đầu. Chi tiết build: [desktop/README.md](desktop/README.md).
 
 Giao diện có **10 ngôn ngữ**: Tiếng Việt, English, 简体中文, 日本語, 한국어, Français, Deutsch, Español, Português, ไทย. Mặc định theo ngôn ngữ hệ thống. Đổi ở biểu tượng quả địa cầu trên thanh bên hoặc **Cài đặt → Giao diện**. Nội dung chat, tên dự án và tên tài khoản giữ nguyên.
 

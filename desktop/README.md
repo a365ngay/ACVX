@@ -11,7 +11,7 @@ Use the official Node.js 24 distribution with npm and its LICENSE, Rust stable a
 | Platform | Build |
 | --- | --- |
 | Windows | `npm run desktop:build -- --bundles nsis` |
-| macOS | `npm run desktop:build -- --bundles dmg` |
+| macOS | `npm run desktop:build -- --bundles app` |
 | Linux | `npm run desktop:build -- --bundles deb,appimage` |
 
 Installers appear under `src-tauri/target/release/bundle/`. The executable alone requires its adjacent runtime directory. The build regenerates `src-tauri/runtime` and installs locked remote dependencies into that staging directory. It does not package user accounts, chat history or agent CLIs. Install and authenticate the desired agent tools on the destination machine.
@@ -20,9 +20,9 @@ The manual GitHub Actions workflow builds unsigned artifacts for the runner arch
 
 ## Publishing desktop downloads
 
-Prepare the release as a draft with a tag such as `v1.3.0`. Upload all four versioned installers before publishing it as Latest. The [download workflow](../.github/workflows/downloads.yml) expects `ACVX_<version>_` followed by `x64-setup.exe`, `aarch64.dmg`, `amd64.deb` and `amd64.AppImage`.
+Prepare the release as a draft with a tag such as `v1.3.0`. Upload all four versioned installers before publishing it as Latest. The [download workflow](../.github/workflows/downloads.yml) expects `ACVX_<version>_` followed by `x64-setup.exe`, `aarch64.zip`, `amd64.deb` and `amd64.AppImage`.
 
-The workflow checks GitHub's SHA-256 digests, adds copies without the version number and generates `SHA256SUMS-latest.txt` for the README buttons. It leaves versioned files intact and fails on conflicting copies. Until the sync completes, use the versioned files on the [release page](https://github.com/a365ngay/ACVX/releases/latest).
+The workflow checks GitHub's SHA-256 digests, adds copies without the version number and generates `SHA256SUMS-desktop.txt` for the README buttons. It leaves versioned files intact and fails on conflicting copies. Until the sync completes, use the versioned files on the [release page](https://github.com/a365ngay/ACVX/releases/latest).
 
 If publishing with `GITHUB_TOKEN`, dispatch **Sync desktop download links** after publication. A scheduled run also checks Latest every six hours. Keep the release editable until the sync finishes.
 
@@ -40,7 +40,9 @@ The updater reads `latest.json` from the latest GitHub release. It asks before d
 
 For each release, keep the versions in package.json, Cargo.toml and tauri.conf.json aligned. Update the release name in `src-tauri/src/updates.rs` and the ten sets of introductory notes in `src-tauri/src/intro.js`.
 
-1. Collect the versioned NSIS installer, Debian package, AppImage and `ACVX.app.tar.gz` from the desktop workflow into a clean directory. Keep the DMG for manual installations.
-2. On the trusted signing machine, sign each of those four update files with `npx --yes --package=@tauri-apps/cli@2.13.1 tauri signer sign -f <private-key-path> <file>`. Keep the key outside the repository and back it up securely. These signatures are independent of OS code signing.
-3. Put plain-text release highlights in `notes.txt` in that directory. Run `node desktop/update-feed.mjs <directory>` to verify the files and write the platform manifest. Stop on errors.
-4. Attach the four manual installers, the macOS app archive and the resulting `latest.json` to the same draft before publishing. Signatures are embedded in the manifest. The stable download aliases alone do not enable in-app updates.
+1. Build the trusted version tag with the desktop workflow and extract its three artifacts under one clean directory. Add UTF-8 release notes in `notes.txt`. Check out the same tag locally.
+2. On the configured Windows signing machine run `npm run desktop:release -- C:\path\to\artifacts --draft`. Omit `--draft` to prepare files only. Use Python 3.12+, Windows PowerShell 5.1, Git Credential Manager, Node and npm. The updater key defaults to `~/.tauri/acvx/updater.key` and can be overridden with `--key`.
+3. The command signs the bundled Node runtime and app, submits the app to Apple, staples the ticket and packages a ZIP and updater archive. It signs all four updater files with Tauri and verifies their signatures before uploading the draft. Inspect the draft, test installation on a Mac and publish it as Latest. GitHub then syncs the stable download links.
+4. Outputs stay under `outputs/release-<version>/distribution`. Use a fresh output directory for each run. If interrupted, check Apple submission status and draft assets before rerunning. Keep the working directory and private keys off GitHub.
+
+Apple signing uses the current Windows user's DPAPI-protected configuration in `%LOCALAPPDATA%/ACVX-Signing` and the pinned rcodesign 0.29.0 Windows x64 executable. The signing script writes temporary credentials in a user-only directory and removes them on normal exit. The certificate helper is for initial provisioning only. Keep a secure backup of the original signing credentials. Run only trusted release code on this machine.
