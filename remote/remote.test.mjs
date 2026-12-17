@@ -54,9 +54,45 @@ test('built-in phone access reports, stops and remembers its switch without expo
   const remote = desktopRemote({ env: { ...env, LOCALAPPDATA: root }, describe() { throw Error('unused'); } });
   t.after(() => remote.close());
   const state = await remote.command('tunnel-stop');
-  assert.deepEqual(state.tunnel, { running: false, starting: false, phase: '', error: null, origin: undefined, enabled: false });
+  assert.deepEqual(state.tunnel, { running: false, starting: false, phase: '', error: null, warning: null, domain: null, origin: undefined, enabled: false });
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'relay.json'), 'utf8')), { enabled: false });
   assert.ok(!JSON.stringify(state).includes(readFileSync(join(dir, 'relay-token.txt'), 'utf8')));
+});
+
+test('own domain is optional, validated, keeps its token private and becomes the local relay origin', async t => {
+  const { root, env } = makeSandbox();
+  const dir = join(root, 'ACVX', 'relay');
+  mkdirSync(dir, { recursive: true });
+  const tunnelToken = Buffer.from(JSON.stringify({ a: 'acct', t: 'tunnel-id', s: randomBytes(32).toString('base64') })).toString('base64');
+  const relayKey = randomBytes(32).toString('base64url');
+  writeFileSync(join(dir, 'relay-token.txt'), relayKey);
+  const remote = desktopRemote({ env: { ...env, LOCALAPPDATA: root }, describe() { throw Error('unused'); } });
+  t.after(() => remote.close());
+  assert.equal(remote.state().tunnel.domain, null);
+  await assert.rejects(remote.command('tunnel-domain', { origin: 'http://acvx.example.com', token: tunnelToken }), /https:/);
+  await assert.rejects(remote.command('tunnel-domain', { origin: 'https://acvx.example.com/path', token: tunnelToken }), /https:/);
+  await assert.rejects(remote.command('tunnel-domain', { origin: 'https://x.trycloudflare.com', token: tunnelToken }), /trycloudflare/);
+  await assert.rejects(remote.command('tunnel-domain', { origin: 'https://acvx.example.com', token: 'not-a-token' }), /token/);
+  const saved = await remote.command('tunnel-domain', { origin: 'https://ACVX.example.com/', token: tunnelToken });
+  assert.deepEqual(saved.tunnel.domain, { origin: 'https://acvx.example.com', port: 8787 });
+  assert.equal(saved.tunnel.running, false, 'saving while off does not start anything');
+  assert.ok(!JSON.stringify(saved).includes(tunnelToken) && !JSON.stringify(saved).includes(relayKey));
+  // a blank token keeps the saved one when only the address changes
+  const moved = await remote.command('tunnel-domain', { origin: 'https://phone.example.com', token: '' });
+  assert.equal(moved.tunnel.domain.origin, 'https://phone.example.com');
+  assert.equal(readFileSync(join(dir, 'tunnel-token.txt'), 'utf8'), tunnelToken);
+  // a running named tunnel is the relay the pairing form fills in
+  writeFileSync(join(dir, 'relay.json'), JSON.stringify({ enabled: true, url: 'https://phone.example.com', relayPid: process.pid, tunnelPid: process.pid }));
+  assert.equal(remote.state().localOrigin, 'https://phone.example.com');
+  assert.equal(remote.state().tunnel.running, true);
+  // an address that is neither the domain nor a quick tunnel is never trusted
+  writeFileSync(join(dir, 'relay.json'), JSON.stringify({ enabled: true, url: 'https://evil.example.com', relayPid: process.pid, tunnelPid: process.pid }));
+  assert.equal(remote.state().localOrigin, undefined);
+  // clearing goes back to the default quick tunnel (relay.json off so nothing restarts in the test)
+  writeFileSync(join(dir, 'relay.json'), JSON.stringify({ enabled: false }));
+  const cleared = await remote.command('tunnel-domain', { origin: '' });
+  assert.equal(cleared.tunnel.domain, null);
+  assert.ok(!existsSync(join(dir, 'tunnel-token.txt')));
 });
 
 async function serve(t, server) {

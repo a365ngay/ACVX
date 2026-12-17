@@ -6,7 +6,19 @@ Bản thử nghiệm cho tối đa 20 chat do bạn chọn trên PC. Điện tho
 
 Trong **Cài đặt → Điện thoại**, chọn **Bật truy cập điện thoại**. Khi cần, ACVX tự cài thư viện của `remote/`, tải `cloudflared` từ GitHub của Cloudflare, tạo khoá Relay và chạy Relay trên PC sau một Cloudflare quick tunnel (`*.trycloudflare.com`). Chỉ cổng Relay được mở ra ngoài, giao diện ACVX thì không. Relay và tunnel chạy nền, vẫn sống khi ACVX khởi động lại. Nếu đã bật, ACVX tự bật lại sau khi khởi động lại máy. Dữ liệu nằm trong `%LOCALAPPDATA%\ACVX\relay` (Windows) hoặc `~/.acm/relay`.
 
-Địa chỉ quick tunnel đổi mỗi lần bật lại, khi đó cần tạo mã QR mới và ghép lại điện thoại. Quick tunnel của Cloudflare không có cam kết hoạt động liên tục, đôi khi Cloudflare cấp địa chỉ nhưng chưa phân giải được tên miền. Để dùng ổn định hoặc cho nhiều người, dựng Relay riêng như dưới đây.
+Địa chỉ quick tunnel đổi mỗi lần bật lại, khi đó cần tạo mã QR mới và ghép lại điện thoại. Quick tunnel của Cloudflare không có cam kết hoạt động liên tục, đôi khi Cloudflare cấp địa chỉ nhưng chưa phân giải được tên miền. Sau khi bật, ACVX thử mở địa chỉ public và hiện cảnh báo nếu máy này chưa truy cập được.
+
+### Tên miền riêng (tuỳ chọn)
+
+Nếu có tên miền quản lý trên Cloudflare, có thể dùng địa chỉ cố định thay cho quick tunnel. Khi đó điện thoại không cần ghép lại sau mỗi lần khởi động lại. Không cấu hình thì ACVX vẫn dùng quick tunnel như trên.
+
+1. Trong Cloudflare Zero Trust, vào **Networks → Tunnels**, tạo tunnel loại **Cloudflared** và sao chép tunnel token (chuỗi sau `--token`). Không cần cài connector theo hướng dẫn của Cloudflare, ACVX tự chạy.
+2. Trong tunnel đó, thêm **Public Hostname**, ví dụ `acvx.ten-mien-cua-ban.com`, loại dịch vụ **HTTP**, URL `127.0.0.1:8787`.
+3. Trong ACVX, mở **Cài đặt → Điện thoại → Tên miền riêng (tuỳ chọn)**, nhập `https://acvx.ten-mien-cua-ban.com` và token, chọn **Lưu tên miền**. Nếu đang bật, Relay tự khởi động lại với địa chỉ mới.
+
+Token chỉ lưu trên máy này trong `tunnel-token.txt` cạnh `relay.json`, được truyền cho cloudflared qua biến môi trường và không được gửi tới giao diện. Cổng 8787 phải còn trống. Chọn **Bỏ tên miền riêng** để quay về quick tunnel.
+
+Để dùng cho nhiều người hoặc không dùng Cloudflare, dựng Relay riêng như dưới đây.
 
 ## Cài đặt Relay riêng
 

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { chmodSync, existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJson, writeJsonAtomic } from '../src/fsx.mjs';
 import { acmHome } from '../src/paths.mjs';
 import { dispatchPush, remoteImage, subscriptionOf, webPush } from './capabilities.mjs';
 import { agree, endpoint, identity, importKey, inviteRoom, nonce, open, seal } from './public/wire.js';
-import { localTunnel, relayDir } from './tunnel.mjs';
+import { localTunnel, runningRelay } from './tunnel.mjs';
 
 const require = createRequire(import.meta.url);
 function connect(url, token, handler) {
@@ -42,17 +42,7 @@ function connect(url, token, handler) {
 }
 
 function localRelay(env) {
-  const dir = relayDir(env);
-  try {
-    const config = JSON.parse(readFileSync(join(dir, 'relay.json'), 'utf8').replace(/^\uFEFF/, ''));
-    if (typeof config.url !== 'string' || !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(config.url)) return;
-    for (const pid of [config.relayPid, config.tunnelPid]) {
-      if (!Number.isSafeInteger(pid) || pid <= 0) return;
-      process.kill(pid, 0);
-    }
-    const token = readFileSync(join(dir, 'relay-token.txt'), 'utf8').trim();
-    if (/^[\w-]{32,128}$/.test(token)) return { origin: config.url, token };
-  } catch { /* Manual setup remains available without a running local tunnel. */ }
+  return runningRelay(env);
 }
 
 export function desktopRemote({ env, describe, act, media, create, activity, ttl = 120000, push = dispatchPush, tunnel = localTunnel({ env }) }) {
@@ -159,6 +149,7 @@ export function desktopRemote({ env, describe, act, media, create, activity, ttl
     state();
     if (action === 'tunnel-start') tunnel.start();
     else if (action === 'tunnel-stop') tunnel.stop();
+    else if (action === 'tunnel-domain') tunnel.setDomain(body);
     else if (action === 'pair') {
       if (devices.size >= 8) throw Error('Tối đa 8 thiết bị. Hãy thu hồi thiết bị cũ.');
       const origin = String(body.origin ?? '').trim().replace(/\/$/, '');

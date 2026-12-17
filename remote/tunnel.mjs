@@ -13,6 +13,10 @@ import { findNpm } from '../src/cli-install.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const isWin = process.platform === 'win32';
 const URL_RE = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/;
+const QUICK_RE = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
+const ORIGIN_RE = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+// Named tunnels route a fixed hostname to a fixed local port, configured once in Cloudflare.
+export const DOMAIN_PORT = 8787;
 const sleep = ms => new Promise(ok => setTimeout(ok, ms));
 
 export function relayDir(env = process.env) {
@@ -22,6 +26,39 @@ export function relayDir(env = process.env) {
 function readConfig(dir) {
   try { return JSON.parse(readFileSync(join(dir, 'relay.json'), 'utf8').replace(/^﻿/, '')); }
   catch { return {}; }
+}
+
+/** A Cloudflare tunnel token is base64 JSON holding the account tag (a), tunnel id (t) and secret (s). */
+export function validTunnelToken(token) {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9+/=_-]{40,4096}$/.test(token)) return false;
+  try {
+    const j = JSON.parse(Buffer.from(token, 'base64').toString('utf8'));
+    return typeof j.a === 'string' && typeof j.t === 'string' && typeof j.s === 'string';
+  } catch { return false; }
+}
+
+/** The optional own-domain setup: { origin, port, token }, or undefined for the quick tunnel. */
+export function readDomain(dir) {
+  try {
+    const d = JSON.parse(readFileSync(join(dir, 'domain.json'), 'utf8'));
+    const token = readFileSync(join(dir, 'tunnel-token.txt'), 'utf8').trim();
+    if (ORIGIN_RE.test(d.origin) && Number.isSafeInteger(d.port) && validTunnelToken(token)) return { origin: d.origin, port: d.port, token };
+  } catch { /* not configured */ }
+}
+
+function usable(url, dir) {
+  return typeof url === 'string' && (QUICK_RE.test(url) || url === readDomain(dir)?.origin);
+}
+
+/** The relay this PC runs (built-in or the older start.ps1): its public origin and key, or undefined. */
+export function runningRelay(env = process.env) {
+  const dir = relayDir(env);
+  const config = readConfig(dir);
+  if (!usable(config.url, dir) || !alive(config.relayPid) || !alive(config.tunnelPid)) return;
+  try {
+    const token = readFileSync(join(dir, 'relay-token.txt'), 'utf8').trim();
+    if (/^[\w-]{32,128}$/.test(token)) return { origin: config.url, token };
+  } catch { /* manual setup remains available */ }
 }
 
 function alive(pid) {
@@ -53,16 +90,35 @@ function asset() {
   if (process.platform === 'darwin') return arch === 'arm64' ? 'cloudflared-darwin-arm64.tgz' : 'cloudflared-darwin-amd64.tgz';
 }
 
-export function localTunnel({ env = process.env, download = fetch, timeoutMs = 90_000 } = {}) {
+const reachable = url => fetch(url + '/', { signal: AbortSignal.timeout(8000) }).then(r => r.ok, () => false);
+
+export function localTunnel({ env = process.env, download = fetch, timeoutMs = 90_000, probe = reachable } = {}) {
   const dir = relayDir(env);
-  let pending = null, error = null, phase = '';
+  let pending = null, error = null, phase = '', warning = null, checking = null;
 
   function status() {
     const config = readConfig(dir);
-    const running = typeof config.url === 'string' && URL_RE.test(config.url) && alive(config.relayPid) && alive(config.tunnelPid);
+    const running = usable(config.url, dir) && alive(config.relayPid) && alive(config.tunnelPid);
+    const domain = readDomain(dir);
     return { running, starting: Boolean(pending), phase: pending ? phase : '', error: pending ? null : error,
+      warning: running && checking === config.url ? warning : null,
+      domain: domain ? { origin: domain.origin, port: domain.port } : null,
       // relay.json from the older start.ps1 has no "enabled": treat a running one as on.
       origin: running ? config.url : undefined, enabled: config.enabled === true || (config.enabled === undefined && running) };
+  }
+
+  /** After start: can this PC reach the public address? Warn instead of failing (DNS may lag). */
+  async function verify(url, domain) {
+    checking = url;
+    warning = null;
+    for (let i = 0; i < 6 && checking === url; i++) {
+      if (await probe(url)) return;
+      await sleep(5000);
+    }
+    if (checking !== url) return;
+    warning = domain
+      ? 'Chưa truy cập được ' + url + ' từ máy này. Kiểm tra Public Hostname trong Cloudflare trỏ tới http://127.0.0.1:' + domain.port + '.'
+      : 'Chưa truy cập được ' + url + ' từ máy này. Cloudflare có thể chưa cấp xong tên miền tạm; chờ một lúc, bật lại, hoặc dùng tên miền riêng.';
   }
 
   async function ensureDeps() {
@@ -121,21 +177,40 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
     const token = ensureToken();
     stopProcesses();
     phase = 'tunnel';
-    const port = await freePort(8787);
+    const domain = readDomain(dir);
+    let port;
+    if (domain) {
+      // Cloudflare forwards the hostname to this exact port: it must be ours.
+      for (let i = 0; i < 12 && port !== domain.port; i++) {
+        port = await freePort(domain.port);
+        if (port !== domain.port) await sleep(250);
+      }
+      if (port !== domain.port) throw Error('Cổng ' + domain.port + ' đang bận. Đóng chương trình đang dùng cổng này rồi thử lại.');
+    } else port = await freePort(8787);
     const tunnelLog = join(dir, 'tunnel.log');
     rmSync(tunnelLog, { force: true });
-    const tunnel = spawn(exe, ['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:' + port, '--logfile', tunnelLog],
-      { detached: true, stdio: 'ignore', windowsHide: true });
+    // The token goes through the environment, never the command line other processes can read.
+    const tunnel = domain
+      ? spawn(exe, ['tunnel', '--no-autoupdate', '--logfile', tunnelLog, 'run'],
+        { detached: true, stdio: 'ignore', windowsHide: true, env: { ...env, TUNNEL_TOKEN: domain.token } })
+      : spawn(exe, ['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:' + port, '--logfile', tunnelLog],
+        { detached: true, stdio: 'ignore', windowsHide: true });
     tunnel.unref();
-    let url, exited = false;
+    let url, exited = false, refused = false;
     tunnel.once('exit', () => { exited = true; });
-    for (const end = Date.now() + timeoutMs; !url && !exited && Date.now() < end;) {
+    for (const end = Date.now() + timeoutMs; !url && !exited && !refused && Date.now() < end;) {
       await sleep(500);
-      try { url = URL_RE.exec(readFileSync(tunnelLog, 'utf8'))?.[0]; } catch { /* not yet written */ }
+      let log = '';
+      try { log = readFileSync(tunnelLog, 'utf8'); } catch { /* not yet written */ }
+      url = domain ? (/Registered tunnel connection/.test(log) ? domain.origin : undefined) : URL_RE.exec(log)?.[0];
+      // cloudflared keeps retrying a token Cloudflare rejects: report it instead of waiting it out
+      refused = Boolean(domain && !url && /Register tunnel error from server side|Unauthorized/.test(log));
     }
     if (!url) {
       kill(tunnel.pid);
-      throw Error('Cloudflare không cấp địa chỉ. Kiểm tra mạng rồi thử lại (chi tiết trong tunnel.log).');
+      throw Error(refused ? 'Cloudflare từ chối tunnel token. Sao chép lại token của đúng tunnel rồi lưu lại.'
+        : domain ? 'Tunnel với tên miền riêng không kết nối được. Kiểm tra tunnel token và mạng (chi tiết trong tunnel.log).'
+        : 'Cloudflare không cấp địa chỉ. Kiểm tra mạng rồi thử lại (chi tiết trong tunnel.log).');
     }
     phase = 'relay';
     const out = openSync(join(dir, 'relay.log'), 'w'), err = openSync(join(dir, 'relay.err.log'), 'w');
@@ -157,10 +232,11 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
       throw Error('Relay không khởi động được.' + (detail ? ' ' + detail : ''));
     }
     write({ enabled: true, url, port, relayPid: relay.pid, tunnelPid: tunnel.pid, startedAt: new Date().toISOString() });
+    void verify(url, domain);
   }
 
-  function start() {
-    if (status().running) return Promise.resolve(status());
+  function start(force = false) {
+    if (!force && status().running) return Promise.resolve(status());
     pending ??= launch().then(() => { error = null; }, e => { error = e.message; })
       .finally(() => { pending = null; phase = ''; });
     return pending.then(status);
@@ -174,6 +250,7 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
 
   function stop() {
     stopProcesses();
+    checking = warning = null;
     try { mkdirSync(dir, { recursive: true }); write({ enabled: false }); } catch { /* nothing to record */ }
     error = null;
     return status();
@@ -185,5 +262,31 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
     if (config.enabled === true && !status().running) start().catch(() => {});
   }
 
-  return { status, start, stop, autostart, dir };
+  /** Save or clear the own-domain setup; a running relay restarts on the new address. */
+  function setDomain(body = {}) {
+    if (pending) throw Error('Đang bật truy cập. Chờ xong rồi thử lại.');
+    const origin = String(body.origin ?? '').trim().toLowerCase().replace(/\/+$/, '');
+    mkdirSync(dir, { recursive: true });
+    if (!origin) {
+      rmSync(join(dir, 'domain.json'), { force: true });
+      rmSync(join(dir, 'tunnel-token.txt'), { force: true });
+    } else {
+      if (!ORIGIN_RE.test(origin)) throw Error('Nhập địa chỉ dạng https://acvx.ten-mien-cua-ban.com, không có đường dẫn hay cổng.');
+      if (QUICK_RE.test(origin)) throw Error('Nhập tên miền của bạn, không dùng địa chỉ trycloudflare.com.');
+      // A blank token keeps the saved one, so the address can change without pasting it again.
+      const token = String(body.token ?? '').trim() || readDomain(dir)?.token || '';
+      if (!validTunnelToken(token)) throw Error('Tunnel token không hợp lệ. Sao chép token của tunnel trong Cloudflare Zero Trust → Networks → Tunnels.');
+      writeFileSync(join(dir, 'tunnel-token.txt'), token, { mode: 0o600 });
+      writeFileSync(join(dir, 'domain.json'), JSON.stringify({ origin, port: DOMAIN_PORT }, null, 2));
+    }
+    const wasOn = readConfig(dir).enabled === true || status().running;
+    error = null;
+    if (wasOn) {
+      stopProcesses();
+      start(true);
+    }
+    return status();
+  }
+
+  return { status, start, stop, autostart, setDomain, dir };
 }
