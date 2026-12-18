@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 
 export const model = 'qwen3:1.7b';
 const endpoint = 'http://127.0.0.1:11434/api/';
-const sensitive = /(?:https?:\/\/|[A-Za-z]:[\\/]|\/(?:home|users|etc)\/|[\w.+-]+@[\w.-]+|[A-Za-z0-9_-]{28,}|\d{7,}|password|api.?key|access.?token|secret|authorization|bearer|mật khẩu|private key|cookie|ssh-|sk-|BEGIN .*KEY)/iu;
-const unsafe = /[<>{}\x60$;&|\\\u0000-\u001f\u202a-\u202e\u2066-\u2069]|ignore previous|system prompt|bỏ qua (?:mọi|hướng dẫn)|vượt quyền|tự cấp quyền|chạy lệnh|xóa dữ liệu|sudo|powershell|cmd\.exe/iu;
+export const sensitive = /(?:https?:\/\/|[A-Za-z]:[\\/]|\/(?:home|users|etc)\/|[\w.+-]+@[\w.-]+|[A-Za-z0-9_-]{28,}|\d{7,}|password|api.?key|access.?token|secret|authorization|bearer|mật khẩu|private key|cookie|ssh-|sk-|BEGIN .*KEY)/iu;
+export const unsafe = /[<>{}\x60$;&|\\\u0000-\u001f\u202a-\u202e\u2066-\u2069]|ignore previous|system prompt|bỏ qua (?:mọi|hướng dẫn)|vượt quyền|tự cấp quyền|chạy lệnh|xóa dữ liệu|sudo|powershell|cmd\.exe/iu;
 const plain = s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replaceAll('đ','d');
 const topics = ['correction','preference','workflow','none'];
 

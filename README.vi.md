@@ -76,9 +76,15 @@ nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js �
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
-**Mã nguồn 1.4.23 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
+**Mã nguồn 1.4.24 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và ngắt chat đang chạy để cài đặt. Nếu đang đăng nhập, hãy hoàn tất đăng nhập trước. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
+
+## Điểm mới trong 1.4.24
+
+- Đội agent tự rút kinh nghiệm từ vòng sửa của chính mình, theo ý tưởng Harness² của Google Research. Khi review lại sau vòng sửa, agent review so sánh trước và sau, đánh dấu từng thay đổi là giúp ích, gây hại, không tác dụng hay chưa tách được nguyên nhân, và giữ tối đa một bài học có bằng chứng. Không chạy thêm agent nào.
+- Bài học lưu riêng từng dự án và mặc định chỉ ghi nhận. Chọn **Kinh nghiệm thực thi** là *Ghi nhận và áp dụng* trong tuỳ chọn nâng cao của đội để agent lập kế hoạch thấy tối đa ba bài học khớp yêu cầu, dưới dạng dữ liệu tham khảo chứ không phải chỉ thị.
+- Cài đặt → Tự học liệt kê kinh nghiệm đội agent của từng dự án kèm bằng chứng. Có thể xoá từng mục hoặc cả dự án.
 
 ## Điểm mới trong 1.4.23
 
@@ -156,7 +162,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
 - **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
 
-## Tính năng của ACVX 1.4.23
+## Tính năng của ACVX 1.4.24
 
 ### 🤖 Nhiều agent, nhiều tài khoản
 
@@ -185,6 +191,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - Một tin nhắn chạy theo đội: **lập kế hoạch → làm song song → review & kiểm thử → sửa**, mỗi vai một agent hoặc tài khoản.
 - Mẫu có sẵn: Mặc định, *Jira: BA → Dev → Test*, *Sửa lỗi*, *UI*, *Website*, *Slide*, *Video*; lưu mẫu của riêng bạn.
 - *Luôn một agent*, *Quyết định theo tin nhắn* hoặc *Luôn dùng đội*; ép chế độ bằng `/team` hoặc `/solo`. Việc bắt đầu ngay khi kế hoạch nêu tên, có thể chạy trong git worktree riêng.
+- Đội giữ **kinh nghiệm thực thi** theo dự án: thay đổi nào giúp ích sau mỗi vòng sửa, xem và xoá được trong Cài đặt → Tự học.
 
 ### ⚡ Tự động hóa và tiết kiệm
 
@@ -394,6 +401,13 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
   mới; `node_modules`, `.venv`… được nối sang). Xong task, thay đổi được gộp vào thư mục dự án dưới dạng bản vá, chỉ
   khi áp được trọn vẹn; nếu xung đột thì giữ worktree và lưu bản vá `.patch`, nhóm được báo lại. acm không commit,
   không đổi nhánh hay index của dự án. Review chạy trên thư mục dự án sau khi đã gộp.
+- **Kinh nghiệm thực thi** (Tắt, *Chỉ ghi nhận* là mặc định, *Ghi nhận và áp dụng*): chỉ lượt review sau vòng sửa mới
+  có đối chiếu trước/sau, nên chỉ lượt đó được yêu cầu ghi. Mỗi thay đổi cách làm được đánh dấu giúp ích, gây hại,
+  không tác dụng hoặc chưa tách được nguyên nhân, kèm tối đa một bài học dùng lại được, và không có bài học nếu không
+  thấy khác biệt rõ. Bài học chứa đường dẫn, URL, khoá bí mật, lệnh hay quyền bị loại. Dữ liệu lưu theo dự án ở
+  `~/.acm/shared/experience-v1/` (tối đa 60 mục). Ở chế độ áp dụng, agent lập kế hoạch thấy tối đa ba bài học có tình
+  huống khớp yêu cầu, ghi rõ là dữ liệu cần kiểm chứng chứ không phải chỉ thị. Xem hoặc xoá trong Cài đặt → Tự học →
+  Kinh nghiệm nhóm agent.
 
 ### Đính kèm, diff và hoàn tác từng lượt
 

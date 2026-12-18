@@ -3149,7 +3149,7 @@ function teamEditor(team, onChange) {
   // numbers and git/stream switches are rarely touched: keep them folded, remembering the fold across saves
   const adv = h('details', { class: 'team-adv', open: Boolean(S.teamAdvOpen), ontoggle: (e) => { S.teamAdvOpen = e.target.open; } },
     h('summary', {}, h('b', {}, tr('Tuỳ chọn nâng cao')),
-      h('span', { class: 'hint' }, tf` · song song ${team.parallel}, tối đa ${team.maxTasks} task, ${team.reviewRounds} vòng sửa${team.isolate ? tr(', worktree riêng') : ''}${team.stream ? tr(', chạy ngay khi có task') : ''}`)),
+      h('span', { class: 'hint' }, tf` · song song ${team.parallel}, tối đa ${team.maxTasks} task, ${team.reviewRounds} vòng sửa${team.isolate ? tr(', worktree riêng') : ''}${team.stream ? tr(', chạy ngay khi có task') : ''}${team.experience === 'apply' ? tr(', áp dụng kinh nghiệm') : team.experience === 'off' ? tr(', không ghi kinh nghiệm') : ''}`)),
     h('div', { class: 'grid3' },
       h('label', { class: 'field' }, tr('Chạy song song'), num('parallel', 1, 4)),
       h('label', { class: 'field' }, tr('Tối đa task'), num('maxTasks', 1, 8)),
@@ -3159,7 +3159,12 @@ function teamEditor(team, onChange) {
       tr('Mỗi task một worktree riêng (git), gộp lại khi xong')),
     h('label', { class: 'check', title: tr('Agent lập kế hoạch gửi từng task ngay khi chốt xong; task đó bắt đầu chạy trong lúc kế hoạch còn đang viết. Nhanh hơn với việc nhiều phần độc lập (ảnh, section, cảnh).') },
       h('input', { type: 'checkbox', checked: Boolean(team.stream), onchange: (e) => commit({ stream: e.target.checked }) }),
-      tr('Bắt đầu task ngay khi kế hoạch vừa có (không chờ lập xong)')));
+      tr('Bắt đầu task ngay khi kế hoạch vừa có (không chờ lập xong)')),
+    h('label', { class: 'field', title: tr('Sau mỗi vòng sửa, agent review so sánh trước và sau để ghi lại thay đổi nào giúp ích và rút tối đa một bài học cho dự án. Khi áp dụng, agent lập kế hoạch thấy tối đa 3 bài học khớp yêu cầu, chỉ để tham khảo.') },
+      tr('Kinh nghiệm thực thi'),
+      h('select', { onchange: (e) => commit({ experience: e.target.value }) },
+        ...[['off', tr('Tắt')], ['shadow', tr('Chỉ ghi nhận')], ['apply', tr('Ghi nhận và áp dụng')]]
+          .map(([v, label]) => h('option', { value: v, selected: (team.experience ?? 'shadow') === v }, label)))));
   wrap.append(
     h('button', { class: 'btn small ghost', style: 'justify-self:start', onclick: addWorker }, tr('+ Thêm vai làm việc')),
     adv,
