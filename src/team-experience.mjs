@@ -48,7 +48,67 @@ export function experienceFile(cfg, cwd) {
   return join(storeDir(cfg), `${experienceKey(cwd)}.json`);
 }
 
-const writeStore = (cfg, cwd, entries) => writeJsonAtomic(experienceFile(cfg, cwd), { version: 1, project: project(cwd), entries });
+/** One project's store: lessons (entries) and the outcome of each team run (outcomes). */
+const readStore = (file) => {
+  const d = readJson(file, null);
+  return {
+    project: typeof d?.project === 'string' ? d.project : null,
+    entries: Array.isArray(d?.entries) ? d.entries : [],
+    outcomes: Array.isArray(d?.outcomes) ? d.outcomes : [],
+  };
+};
+const saveStore = (file, store) => {
+  if (store.entries.length || store.outcomes.length) writeJsonAtomic(file, { version: 1, ...store });
+  else rmSync(file, { force: true });
+};
+const writeStore = (cfg, cwd, entries) => {
+  const file = experienceFile(cfg, cwd);
+  saveStore(file, { ...readStore(file), project: project(cwd), entries });
+};
+
+/*
+ * Is a lesson worth its prompt space? Runs that showed it are compared with runs of the same
+ * project that showed none. With at least MIN_RUNS of each, a lesson whose runs pass review the
+ * first time clearly less often, or need a whole extra fix round on average, is muted.
+ * Small numbers and other differences between requests make this a guard, not a measurement.
+ */
+const MIN_RUNS = 3;
+const WORSE_PASS = 0.25;
+const WORSE_ROUNDS = 1;
+const MAX_OUTCOMES = 200;
+
+export function lessonStats(outcomes, id) {
+  const used = outcomes.filter((o) => o.applied?.includes(id));
+  const base = outcomes.filter((o) => !o.applied?.length);
+  const pass = (l) => (l.length ? l.filter((o) => o.firstPass).length / l.length : null);
+  const rounds = (l) => (l.length ? l.reduce((s, o) => s + (o.fixRounds ?? 0), 0) / l.length : null);
+  return { used: used.length, firstPass: pass(used), rounds: rounds(used), baseRuns: base.length, baseFirstPass: pass(base), baseRounds: rounds(base) };
+}
+
+const worse = (s) => s.used >= MIN_RUNS && s.baseRuns >= MIN_RUNS &&
+  (s.firstPass + WORSE_PASS < s.baseFirstPass || s.rounds - s.baseRounds >= WORSE_ROUNDS);
+
+/** Store one team run's outcome; returns the ids of lessons muted because of it. */
+export function recordOutcome(cfg, cwd, outcome) {
+  if (!cwd) return [];
+  const file = experienceFile(cfg, cwd);
+  const store = readStore(file);
+  const applied = [...new Set((outcome.applied ?? []).filter((id) => typeof id === 'string'))].slice(0, 5);
+  store.project = project(cwd);
+  store.outcomes = [...store.outcomes, {
+    at: Date.now(), applied, firstPass: Boolean(outcome.firstPass), fixRounds: Math.max(0, Number(outcome.fixRounds) || 0),
+    ok: Boolean(outcome.ok), kinds: (outcome.kinds ?? []).filter((k) => typeof k === 'string').slice(0, 6),
+  }].slice(-MAX_OUTCOMES);
+  const muted = [];
+  for (const id of applied) {
+    const e = store.entries.find((x) => x.id === id);
+    if (!e || e.muted) continue;
+    const s = lessonStats(store.outcomes, id);
+    if (worse(s)) { e.muted = { at: Date.now(), reason: 'worse', stats: s }; muted.push(id); }
+  }
+  saveStore(file, store);
+  return muted;
+}
 
 /**
  * The reviewer's "experience" field, validated. Returns { edits, lesson } (lesson may be null),
@@ -92,6 +152,9 @@ export function recordExperience(cfg, cwd, experience, meta = {}) {
     chat: meta.chat ?? null,
     preset: meta.preset ?? null,
     request: clean(meta.request ?? '', 400) ?? undefined,
+    kinds: Array.isArray(meta.kinds) ? meta.kinds.filter((k) => typeof k === 'string').slice(0, 6) : undefined,
+    // 'fix': before/after a fix round; 'probe': two ways of doing the same task
+    source: meta.source === 'probe' ? 'probe' : 'fix',
     ...experience,
   };
   const entries = [...listExperiences(cfg, cwd), entry].slice(-MAX_ENTRIES);
@@ -100,35 +163,42 @@ export function recordExperience(cfg, cwd, experience, meta = {}) {
 }
 
 export function forgetExperience(cfg, cwd, id) {
-  const entries = listExperiences(cfg, cwd);
-  const kept = id === '*' ? [] : entries.filter((e) => e.id !== id);
-  if (kept.length !== entries.length) writeStore(cfg, cwd, kept);
-  return entries.length - kept.length;
+  return forgetExperienceByKey(cfg, experienceKey(cwd), id);
 }
 
-/** Every project's store, newest activity first: [{ key, project, entries }]. */
+/** Every project's store, newest activity first: [{ key, project, runs, entries (with stats) }]. */
 export function allExperiences(cfg) {
   let names = [];
   try { names = readdirSync(storeDir(cfg)); } catch { return []; }
   return names.map((n) => n.slice(0, -5)).filter((key) => KEY.test(key)).map((key) => {
-    const data = readJson(join(storeDir(cfg), `${key}.json`), null);
-    const entries = Array.isArray(data?.entries) ? data.entries : [];
-    return { key, project: typeof data?.project === 'string' ? data.project : null, entries };
+    const { project: name, entries, outcomes } = readStore(join(storeDir(cfg), `${key}.json`));
+    return { key, project: name, runs: outcomes.length, entries: entries.map((e) => ({ ...e, stats: lessonStats(outcomes, e.id) })) };
   }).filter((p) => p.entries.length)
     .sort((a, b) => (b.entries.at(-1)?.at ?? 0) - (a.entries.at(-1)?.at ?? 0));
 }
 
-/** Delete one entry ('*': all) from the store named by its key. Returns how many were removed. */
+/** Delete one entry, or ('*') the project's whole store. Returns how many lessons were removed. */
 export function forgetExperienceByKey(cfg, key, id) {
   if (!KEY.test(String(key)) || typeof id !== 'string' || !id) return 0;
   const file = join(storeDir(cfg), `${key}.json`);
-  const data = readJson(file, null);
-  const entries = Array.isArray(data?.entries) ? data.entries : [];
-  const kept = id === '*' ? [] : entries.filter((e) => e.id !== id);
-  if (kept.length === entries.length) return 0;
-  if (kept.length) writeJsonAtomic(file, { ...data, entries: kept });
-  else rmSync(file, { force: true });
-  return entries.length - kept.length;
+  const store = readStore(file);
+  const kept = id === '*' ? [] : store.entries.filter((e) => e.id !== id);
+  if (kept.length === store.entries.length) return 0;
+  saveStore(file, { ...store, entries: kept, outcomes: id === '*' ? [] : store.outcomes });
+  return store.entries.length - kept.length;
+}
+
+/** Mute or unmute one lesson (muted lessons are kept but never shown to a planner). */
+export function setExperienceMuted(cfg, key, id, muted) {
+  if (!KEY.test(String(key)) || typeof id !== 'string') return false;
+  const file = join(storeDir(cfg), `${key}.json`);
+  const store = readStore(file);
+  const e = store.entries.find((x) => x.id === id);
+  if (!e) return false;
+  if (muted) e.muted = { at: Date.now(), reason: 'user' };
+  else delete e.muted;
+  saveStore(file, store);
+  return true;
 }
 
 /** Lessons whose situation shares enough words with the request; confident and recent first. */
@@ -137,7 +207,7 @@ export function relevantExperiences(cfg, cwd, text, limit = 3) {
   const rank = { high: 3, medium: 2, low: 1 };
   const seen = new Set();
   return listExperiences(cfg, cwd)
-    .filter((e) => e.lesson && e.lesson.confidence !== 'low')
+    .filter((e) => e.lesson && e.lesson.confidence !== 'low' && !e.muted)
     .map((e) => {
       const cue = words(e.lesson.cue);
       const hits = [...cue].filter((w) => want.has(w)).length;

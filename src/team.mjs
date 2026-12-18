@@ -6,8 +6,9 @@ import { prepareProfile } from './mcp.mjs';
 import { earliestRecovery, fmtTime, handoffEntries, markLimited, projectPool, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
 import { BACKENDS, PROVIDERS, kindOf } from './providers.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
-import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, parseExperience, recordExperience, relevantExperiences } from './team-experience.mjs';
-import { applyWorktree, createWorktree, folderLock, removeWorktree, worktreeBlocker } from './worktree.mjs';
+import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, parseExperience, recordExperience, recordOutcome, relevantExperiences } from './team-experience.mjs';
+import { KIND_CHECKS, PROBE_PLAN_NOTE, PROBE_VARIANTS, STRATEGY_SWITCH, TASK_KINDS, needsPreview, normalizeKind, parseSelection, selectorPrompt } from './team-probe.mjs';
+import { applyWorktree, createWorktree, folderLock, removeWorktree, worktreeBlocker, worktreePatch } from './worktree.mjs';
 
 /*
  * Agent team mode for one chat. One user message becomes:
@@ -272,6 +273,8 @@ export function normalizeTeam(input, cfg) {
     reviewRounds: clampInt(t.reviewRounds, 0, 3, base.reviewRounds),
     // execution experience recorded after fix rounds (team-experience.mjs): off | shadow | apply
     experience: EXPERIENCE_MODES.includes(t.experience) ? t.experience : 'shadow',
+    // one planner-marked task runs two ways in parallel worktrees, the reviewer keeps one (team-probe.mjs)
+    probe: Boolean(t.probe),
   };
 }
 
@@ -423,7 +426,7 @@ export const TASK_LINE = /^@@task\s+(\{.*\})\s*$/gm;
 function plannerPrompt(cfg, chat, team, request, { auto = false, experience = '' } = {}) {
   const workers = team.roles.filter((r) => r.kind === 'worker');
   const planner = team.roles.find((r) => r.kind === 'planner');
-  const example = `{"id":"t1","title":"...","role":"${workers[0].id}","detail":"...","files":["..."],"after":[]}`;
+  const example = `{"id":"t1","title":"...","role":"${workers[0].id}","kind":"bugfix","detail":"...","files":["..."],"after":[]}`;
   return [
     `[acm · nhóm agent] Bạn là agent LẬP KẾ HOẠCH (${planner.label}) của một nhóm agent làm việc trong thư mục ${chat.cwd}.`,
     planner.instructions ? `Chỉ dẫn riêng cho bạn: ${planner.instructions}` : '',
@@ -433,7 +436,8 @@ function plannerPrompt(cfg, chat, team, request, { auto = false, experience = ''
     contextBlock(cfg, chat),
     experience,
     `Yêu cầu của người dùng:\n${request}`,
-    `Chia thành tối đa ${team.maxTasks} task. Các task chạy song song phải sửa các file KHÁC NHAU; task nào cần kết quả task khác thì ghi "after". Việc nhỏ thì chỉ cần 1 task. Mỗi "detail" phải đủ để một agent khác làm mà không cần hỏi lại (file, hàm, tiêu chí xong).`,
+    `Chia thành tối đa ${team.maxTasks} task. Các task chạy song song phải sửa các file KHÁC NHAU; task nào cần kết quả task khác thì ghi "after". Việc nhỏ thì chỉ cần 1 task. Mỗi "detail" phải đủ để một agent khác làm mà không cần hỏi lại (file, hàm, tiêu chí xong). Mỗi task ghi "kind" là một trong: ${TASK_KINDS.join(' | ')}.`,
+    team.probe ? PROBE_PLAN_NOTE : '',
     team.stream ? `Để nhóm bắt đầu sớm: ngay khi chốt xong MỘT task, viết ngay một tin nhắn ngắn riêng chỉ gồm một dòng\n@@task ${example}\nrồi mới phân tích tiếp các task sau. Agent khác bắt đầu làm task đó ngay lập tức, nên không sửa lại task đã gửi; "after" chỉ được nhắc task đã gửi trước nó hoặc sẽ gửi sau.` : '',
     `Kết thúc câu trả lời bằng đúng một khối \`\`\`json theo mẫu${team.stream ? ' (liệt kê đủ mọi task, kể cả task đã gửi bằng @@task)' : ''}:`,
     '```json\n{"summary":"tóm tắt cách làm","tasks":[' + example + ']}\n```',
@@ -452,6 +456,7 @@ function workerPrompt(chat, team, request, plan, task, role, workdir = null) {
     others.length ? `Agent khác đang làm song song (KHÔNG sửa file của họ):\n${others.join('\n')}` : '',
     task.deps?.length ? `Kết quả các task bạn phụ thuộc:\n${task.deps.join('\n\n')}` : '',
     `TASK CỦA BẠN: ${task.id} · ${task.title}\n${task.detail}${task.files?.length ? `\nFile dự kiến: ${task.files.join(', ')}` : ''}`,
+    KIND_CHECKS[normalizeKind(task.kind)],
     'Làm xong thì kiểm tra nhanh (build/test liên quan nếu có). Cuối câu trả lời tóm tắt ngắn: đã sửa file nào, đã kiểm tra gì, còn gì chưa xong.',
   ].filter(Boolean).join('\n\n');
 }
@@ -465,8 +470,9 @@ function reviewerPrompt(chat, team, request, plan, results, round, askExperience
     plan.summary ? `Kế hoạch: ${plan.summary}` : '',
     `Kết quả các agent báo lại:\n${results.map((r) => `### ${r.id} · ${r.title} (${r.profile ?? '?'}) — ${r.ok ? 'xong' : 'LỖI'}\n${String(r.text ?? r.error ?? '').slice(-4000)}`).join('\n\n')}`,
     'Kiểm tra KẾT QUẢ THẬT trong thư mục (đọc file đã sửa, git diff nếu có, chạy build/test liên quan). Không tự sửa code: lỗi nào cũng ghi thành việc cần sửa, gắn vào task gây ra nó.',
-    UI_PREVIEW_NOTE,
-    'Nếu có bản xem trước phù hợp, đưa các dòng Markdown vào trường "summary" của JSON, sau phần đánh giá, cách nhau bằng dòng trống. Có thể dùng lại tệp agent khác đã tạo nếu kiểm tra thấy tệp còn tồn tại trong dự án.',
+    // only when a task can produce something visual: a fix or an API change has nothing to preview
+    ...(needsPreview(plan.tasks) ? [UI_PREVIEW_NOTE,
+      'Nếu có bản xem trước phù hợp, đưa các dòng Markdown vào trường "summary" của JSON, sau phần đánh giá, cách nhau bằng dòng trống. Có thể dùng lại tệp agent khác đã tạo nếu kiểm tra thấy tệp còn tồn tại trong dự án.'] : []),
     '"fixes" CHỈ gồm việc BẮT BUỘC sửa để đạt yêu cầu (sai, thiếu, lỗi). Góp ý không bắt buộc ghi vào "suggestions", không giao lại cho agent. Đạt thì "ok":true và "fixes":[].',
     askExperience ? EXPERIENCE_ASK : '',
     'Kết thúc bằng đúng một khối ```json:',
@@ -485,6 +491,8 @@ function normalizeTask(t, i, workers, request) {
     detail: String(t.detail ?? t.title ?? request).slice(0, 8000),
     files: Array.isArray(t.files) ? t.files.map(String).slice(0, 30) : [],
     after: Array.isArray(t.after) ? t.after.map(String) : [],
+    kind: normalizeKind(t.kind),
+    probe: t.probe === true,
   };
 }
 
@@ -589,24 +597,96 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     if (why) { ui.warn?.(`Không tách worktree cho từng task: ${why}. Các task chạy chung thư mục.`); return null; }
     return { lock: folderLock() };
   })());
+  // probe (team-probe.mjs): at most one marked task per run is done two ways, the reviewer keeps one
+  let probeUsed = false;
+  let probeLock = null;
+  let probeXp = null;
+  const probeInfo = [];
+  const probeTask = async (task, depText, role) => {
+    const blocked = await worktreeBlocker(chat.cwd).catch((e) => e.message);
+    if (blocked) { ui.warn?.(`${task.id}: không thử hai cách làm được (${blocked}), làm một cách như thường.`); return null; }
+    const lock = (await isolation())?.lock ?? (probeLock ??= folderLock());
+    // B on another platform when the team has one: two different agents give a real contrast
+    const other = workers.find((w) => w.id !== role.id && w.agent !== role.agent);
+    const lanes = [{ label: 'A', agent: role.agent }, { label: 'B', agent: other?.agent ?? role.agent }];
+    for (const l of lanes) {
+      try { l.wt = await lock(() => createWorktree(cfg, chat.cwd, `${task.id}-${l.label.toLowerCase()}`, { env })); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), làm một cách như thường.`); break; }
+    }
+    if (lanes.some((l) => !l.wt)) {
+      for (const l of lanes) if (l.wt) await removeWorktree(chat.cwd, l.wt.path, { env }).catch(() => {});
+      return null;
+    }
+    // its sessions lived in worktrees: a later fix goes to a fresh agent with the whole task
+    task.probed = true;
+    emit({ phase: 'probe', id: task.id, status: 'running' });
+    await Promise.all(lanes.map(async (l) => {
+      const prompt = `${workerPrompt(chat, team, request, plan, { ...task, deps: depText }, role, l.wt.path)}\n\n${PROBE_VARIANTS[l.label]}`;
+      l.r = track(await runAgent(ctx, { agent: l.agent, prompt, label: `${role.label} ${task.id}${l.label}`, onEvent: tagged(task.id), cwd: l.wt.path, commands: role.commands }));
+      if (l.r.ok) {
+        cost += l.r.cost;
+        l.diff = (await worktreePatch(l.wt.path, l.wt.base, { env }).catch(() => Buffer.alloc(0))).toString('utf8');
+      }
+    }));
+    const cleanup = async (keep = null) => { for (const l of lanes) if (l !== keep) await removeWorktree(chat.cwd, l.wt.path, { env }).catch(() => {}); };
+    if (signal?.aborted || lanes.some((l) => l.r.aborted)) { await cleanup(); return { id: task.id, title: task.title, role: task.role, ok: false, aborted: true }; }
+    const done = lanes.filter((l) => l.r.ok);
+    let pick = done[0] ?? null;
+    let selection = null;
+    if (done.length === 2) {
+      const sv = track(await runAgent(ctx, { agent: reviewer.agent, readOnly: true, label: `${reviewer.label} · chọn ${task.id}`, onEvent: tagged(task.id),
+        prompt: selectorPrompt({ request, task, runs: done.map((l) => ({ label: l.label, path: l.wt.path, text: l.r.text, diff: l.diff })), experience: xpMode !== 'off' }) }));
+      if (sv.ok) {
+        cost += sv.cost;
+        const raw = extractJson(sv.text);
+        selection = parseSelection(raw, ['A', 'B']);
+        // two executions of the same task are exactly the contrast an experience entry needs
+        if (xpMode !== 'off') probeXp = parseExperience(raw?.experience) ?? probeXp;
+      } else if (sv.aborted) { await cleanup(); return { id: task.id, title: task.title, role: task.role, ok: false, aborted: true }; }
+      pick = done.find((l) => l.label === selection?.pick) ?? done[0];
+    }
+    let merge = null;
+    if (pick) merge = await lock(() => applyWorktree(chat.cwd, pick.wt.path, pick.wt.base, { env })).catch((e) => ({ applied: false, error: e.message }));
+    await cleanup(merge && !merge.applied ? pick : null);
+    if (merge && !merge.applied) ui.warn?.(`${task.id}: bản ${pick.label} không gộp được vào dự án (${merge.error}). Giữ worktree ${pick.wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}.`);
+    const loser = done.find((l) => l !== pick);
+    const borrow = selection?.borrow ?? [];
+    const note = [
+      pick ? `[acm] Task này được làm theo hai cách (A: quy trình, B: kiến thức chuyên môn). ${selection ? `Agent review chọn bản ${pick.label}: ${selection.why}` : `Giữ bản ${pick.label}${done.length < 2 ? ' vì bản kia không hoàn tất' : ''}.`}` : '',
+      borrow.length && loser ? `Điểm nên lấy thêm từ bản ${loser.label} (review quyết định có giao sửa không):\n- ${borrow.join('\n- ')}` : '',
+      merge && !merge.applied ? `Thay đổi CHƯA được gộp vào dự án vì xung đột: ${merge.error}. Worktree: ${pick.wt.path}${merge.patchFile ? `; bản vá: ${merge.patchFile}` : ''}.` : '',
+    ].filter(Boolean).join('\n');
+    const info = { task: task.id, pick: pick?.label ?? null, why: selection?.why ?? '', borrow, agents: lanes.map((l) => l.r.profile ?? null) };
+    probeInfo.push(info);
+    emit({ phase: 'probe', id: task.id, status: 'done', pick: info.pick, why: info.why, borrow });
+    const ok = Boolean(pick && merge?.applied);
+    const error = ok ? undefined : pick ? `không gộp được: ${merge.error}` : (lanes.find((l) => l.r.error)?.r.error?.message ?? 'cả hai cách đều lỗi');
+    emit({ phase: 'task', id: task.id, status: ok ? 'done' : 'failed', profile: pick?.r.profile, error, worktree: true });
+    return { id: task.id, title: task.title, role: task.role, ok, profile: pick?.r.profile, text: [pick?.r.text ?? '', note].filter(Boolean).join('\n\n'), error, probe: info, ...(merge?.files ? { files: merge.files.slice(0, 50) } : {}) };
+  };
   const work = async (task, deps, fixText) => {
     const role = roleOf(task.role);
     const iso = await isolation();
     emit({ phase: 'task', id: task.id, status: 'running', fix: !!fixText });
     const depText = deps.filter(Boolean).map((d) => `${d.id}: ${String(d.text ?? '').slice(-2000)}`);
+    if (!fixText && task.probe && team.probe && !probeUsed) {
+      probeUsed = true;
+      const out = await probeTask(task, depText, role);
+      if (out) return out;
+    }
+    const fresh = iso || task.probed;
     let wt = null;
     if (iso && !fixText) {
       try { wt = await iso.lock(() => createWorktree(cfg, chat.cwd, task.id, { env })); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), chạy chung thư mục.`); }
     }
     // a fix after isolated work: the task's own session lived in a worktree that is gone now,
     // so a fresh agent gets the task again with what review asked for
-    const prompt = fixText && !iso
-      ? `[acm · nhóm agent] Agent review yêu cầu sửa task ${task.id} (${task.title}):\n${fixText}\n\nSửa xong thì kiểm tra lại và tóm tắt ngắn đã sửa gì.`
+    const prompt = fixText && !fresh
+      ?`[acm · nhóm agent] Agent review yêu cầu sửa task ${task.id} (${task.title}):\n${fixText}\n\nSửa xong thì kiểm tra lại và tóm tắt ngắn đã sửa gì.`
       : fixText
         ? `${workerPrompt(chat, team, request, plan, { ...task, deps: depText }, role)}\n\nTask này đã được làm một lần. Agent review yêu cầu sửa:\n${fixText}`
         : workerPrompt(chat, team, request, plan, { ...task, deps: depText }, role, wt?.path ?? null);
-    const r = track(await runAgent(ctx, { agent: role.agent, prompt, session: iso ? undefined : sessions.get(task.id), label: `${role.label} ${task.id}`, onEvent: tagged(task.id), cwd: wt?.path ?? null, commands: role.commands }));
-    if (r.ok) { cost += r.cost; if (!iso) sessions.set(task.id, r.session); }
+    const r = track(await runAgent(ctx, { agent: role.agent, prompt, session: fresh ? undefined : sessions.get(task.id), label: `${role.label} ${task.id}`, onEvent: tagged(task.id), cwd: wt?.path ?? null, commands: role.commands }));
+    if (r.ok) { cost += r.cost; if (!fresh) sessions.set(task.id, r.session); }
     let merge = null;
     if (wt) {
       if (r.ok) {
@@ -679,6 +759,10 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   // 3. review (+ fix rounds)
   let review = null;
   let xpFound = null;
+  let firstPass = null;
+  let fixRounds = 0;
+  // how often review sent each task back: the second time it is told to change approach
+  const returned = new Map();
   for (let round = 0; ; round++) {
     emit({ phase: 'review', status: 'running', round, label: reviewer.label });
     ui.status?.(`Nhóm agent · ${reviewer.label} đang kiểm tra${round ? ` (vòng ${round + 1})` : ''}`);
@@ -700,11 +784,21 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     ].slice(0, 10);
     review = { ok: parsed.ok !== false && fixes.length === 0, summary: String(parsed.summary ?? rv.text.slice(-1500)), fixes, suggestions, profile: rv.profile };
     emit({ phase: 'review', status: 'done', round, ok: review.ok, summary: review.summary, fixes, suggestions, profile: rv.profile });
+    if (round === 0) firstPass = review.ok;
     if (review.ok || round >= team.reviewRounds) break;
+    fixRounds++;
     const byTask = new Map();
     for (const f of fixes) byTask.set(f.task, [...(byTask.get(f.task) ?? []), f.detail]);
     const fixTasks = plan.tasks.filter((t) => byTask.has(t.id)).map((t) => ({ ...t, after: [] }));
-    for (const [id, r] of await runTasks(fixTasks, team.parallel, (t) => work(t, [], byTask.get(t.id).map((d, i) => `${i + 1}. ${d}`).join('\n')))) {
+    const fixText = (t) => {
+      const n = (returned.get(t.id) ?? 0) + 1;
+      returned.set(t.id, n);
+      const text = byTask.get(t.id).map((d, i) => `${i + 1}. ${d}`).join('\n');
+      if (n < 2) return text;
+      emit({ phase: 'strategy', id: t.id, count: n });
+      return `${text}\n\n${STRATEGY_SWITCH}`;
+    };
+    for (const [id, r] of await runTasks(fixTasks, team.parallel, (t) => work(t, [], fixText(t)))) {
       results.set(id, { ...r, text: `${results.get(id)?.text ?? ''}\n\n[Sau khi sửa]\n${r.text ?? r.error ?? ''}` });
     }
     if (signal?.aborted) return finish({ ok: false, aborted: true });
@@ -712,10 +806,20 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
 
   // 4. report into the chat
   let xpSaved = null;
-  if (xpFound && chat.cwd) {
-    try { xpSaved = recordExperience(cfg, chat.cwd, xpFound, { chat: chat.id, preset: team.preset, request }); } catch (e) { ui.warn?.(`Không lưu được kinh nghiệm của nhóm: ${e.message}`); }
+  // a re-review after a fix wins; otherwise the probe's A/B comparison is the contrast
+  const xpBest = xpFound ?? probeXp;
+  const kinds = [...new Set(plan.tasks.map((t) => t.kind))];
+  if (xpBest && chat.cwd) {
+    try { xpSaved = recordExperience(cfg, chat.cwd, xpBest, { chat: chat.id, preset: team.preset, request, kinds, source: xpFound ? 'fix' : 'probe' }); } catch (e) { ui.warn?.(`Không lưu được kinh nghiệm của nhóm: ${e.message}`); }
+  }
+  // outcome of this run, so lessons can be judged against runs without them (team-experience.mjs)
+  let muted = [];
+  if (xpMode !== 'off' && chat.cwd && firstPass !== null) {
+    try { muted = recordOutcome(cfg, chat.cwd, { applied: xpUsed.map((e) => e.id), firstPass, fixRounds, ok: review?.ok === true, kinds, chat: chat.id }); } catch { /* outcome stats are best effort */ }
   }
   const xpLines = [
+    probeInfo.length ? probeInfo.map((p) => `**Thử hai cách làm (${p.task}):** ${p.pick ? `giữ bản ${p.pick}${p.why ? ` — ${p.why}` : ''}` : 'không bản nào hoàn tất'}`).join('\n') : '',
+    muted.length ? `**Tự tắt ${muted.length} kinh nghiệm cũ** vì các lần dùng nó kết quả kém hơn các lần không dùng. Bật lại trong Cài đặt → Tự học nếu muốn.` : '',
     xpUsed.length ? `**Đã dùng kinh nghiệm cũ của dự án:**\n${xpUsed.map((e) => `- Khi ${e.lesson.cue}: ${e.lesson.lesson}`).join('\n')}` : '',
     xpSaved?.lesson ? `**Kinh nghiệm rút ra${xpMode === 'apply' ? '' : ' (chỉ ghi nhận, chưa áp dụng)'}:** Khi ${xpSaved.lesson.cue}: ${xpSaved.lesson.lesson} (tin cậy: ${xpSaved.lesson.confidence})` : '',
   ];

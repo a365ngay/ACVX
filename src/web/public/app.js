@@ -3149,7 +3149,7 @@ function teamEditor(team, onChange) {
   // numbers and git/stream switches are rarely touched: keep them folded, remembering the fold across saves
   const adv = h('details', { class: 'team-adv', open: Boolean(S.teamAdvOpen), ontoggle: (e) => { S.teamAdvOpen = e.target.open; } },
     h('summary', {}, h('b', {}, tr('Tuỳ chọn nâng cao')),
-      h('span', { class: 'hint' }, tf` · song song ${team.parallel}, tối đa ${team.maxTasks} task, ${team.reviewRounds} vòng sửa${team.isolate ? tr(', worktree riêng') : ''}${team.stream ? tr(', chạy ngay khi có task') : ''}${team.experience === 'apply' ? tr(', áp dụng kinh nghiệm') : team.experience === 'off' ? tr(', không ghi kinh nghiệm') : ''}`)),
+      h('span', { class: 'hint' }, tf` · song song ${team.parallel}, tối đa ${team.maxTasks} task, ${team.reviewRounds} vòng sửa${team.isolate ? tr(', worktree riêng') : ''}${team.stream ? tr(', chạy ngay khi có task') : ''}${team.experience === 'apply' ? tr(', áp dụng kinh nghiệm') : team.experience === 'off' ? tr(', không ghi kinh nghiệm') : ''}${team.probe ? tr(', thử hai cách') : ''}`)),
     h('div', { class: 'grid3' },
       h('label', { class: 'field' }, tr('Chạy song song'), num('parallel', 1, 4)),
       h('label', { class: 'field' }, tr('Tối đa task'), num('maxTasks', 1, 8)),
@@ -3164,7 +3164,10 @@ function teamEditor(team, onChange) {
       tr('Kinh nghiệm thực thi'),
       h('select', { onchange: (e) => commit({ experience: e.target.value }) },
         ...[['off', tr('Tắt')], ['shadow', tr('Chỉ ghi nhận')], ['apply', tr('Ghi nhận và áp dụng')]]
-          .map(([v, label]) => h('option', { value: v, selected: (team.experience ?? 'shadow') === v }, label)))));
+          .map(([v, label]) => h('option', { value: v, selected: (team.experience ?? 'shadow') === v }, label)))),
+    h('label', { class: 'check', title: tr('Agent lập kế hoạch được đánh dấu tối đa một task khó. Hai agent làm task đó song song theo hai cách (quy trình và kiến thức chuyên môn), mỗi bản trong một git worktree, rồi agent review chọn bản tốt hơn. Tốn gần gấp đôi cho task đó; cần thư mục là repo git có ít nhất một commit.') },
+      h('input', { type: 'checkbox', checked: Boolean(team.probe), onchange: (e) => commit({ probe: e.target.checked }) }),
+      tr('Thử hai cách làm cho task khó nhất rồi chọn bản tốt hơn')));
   wrap.append(
     h('button', { class: 'btn small ghost', style: 'justify-self:start', onclick: addWorker }, tr('+ Thêm vai làm việc')),
     adv,
@@ -3268,6 +3271,14 @@ function teamBoard(box) {
           tasks.set(ev.id, ev.status);
           if (ev.error) { L.fail(ev.error); }
           refresh();
+        } else if (ev.phase === 'probe') {
+          const L = lanes.get(ev.id) ?? taskLane({ id: ev.id });
+          if (ev.status === 'running') addLog(L, tr('Thử hai cách làm song song: A (quy trình) và B (kiến thức chuyên môn)'));
+          else if (ev.pick) addLog(L, ev.why ? tf`Agent review chọn bản ${ev.pick}: ${ev.why}` : tf`Giữ bản ${ev.pick}`);
+          else addLog(L, tr('Không bản nào hoàn tất'), 'warn');
+          for (const b of ev.borrow ?? []) addLog(L, `+ ${b}`);
+        } else if (ev.phase === 'strategy') {
+          addLog(lanes.get(ev.id) ?? taskLane({ id: ev.id }), tr('Bị trả lại lần hai: yêu cầu đổi cách làm, tìm nguyên nhân gốc và tái hiện lỗi trước khi sửa'), 'warn');
         } else if (ev.phase === 'review') {
           const L = lane(`review${ev.round ?? 0}`, ev.round ? tf`Review lại (vòng ${ev.round + 1})` : 'Review', ownerMeta(ev.label));
           if (ev.profile) L.who.textContent = ` · ${ev.profile}`;

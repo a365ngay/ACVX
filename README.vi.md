@@ -76,9 +76,16 @@ nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js �
                                        index.sqlite     (chỉ mục toàn bộ lịch sử để tìm kiếm)
 ```
 
-**Mã nguồn 1.4.24 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
+**Mã nguồn 1.4.25 · Focus** · [Bộ cài đã phát hành](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có thể chọn **Check for updates…** trong menu khay hệ thống. Khi bạn đồng ý, ứng dụng tải bản cập nhật, xác minh chữ ký và ngắt chat đang chạy để cài đặt. Nếu đang đăng nhập, hãy hoàn tất đăng nhập trước. Bản cập nhật cần bộ cài và `latest.json` trên GitHub Releases. Đẩy mã lên `main` chưa phát hành bản cập nhật.
+
+## Điểm mới trong 1.4.25
+
+- Đội agent có thể thử hai cách cho task khó nhất, theo bước probe của Harness². Bật **Thử hai cách làm** trong tuỳ chọn nâng cao của đội: agent lập kế hoạch đánh dấu tối đa một task khó, hai agent làm độc lập trong hai git worktree (một bên theo quy trình, một bên theo kiến thức chuyên môn) và agent review giữ bản tốt hơn.
+- Task bị trả lại lần thứ hai được yêu cầu rõ phải đổi cách làm thay vì lặp lại cách cũ.
+- Mỗi bài học giờ được đo hiệu quả: tỉ lệ đạt review ngay lần đầu khi dùng so với khi không dùng. Bài học kém rõ rệt sau ba lần dùng tự bị tắt. Có thể tắt hoặc bật lại từng bài học trong Cài đặt → Tự học.
+- Agent lập kế hoạch ghi loại cho từng task (sửa lỗi, UI, backend, tài liệu, media). Agent làm việc nhận bước kiểm tra hợp với loại task, và đội chỉ có task sửa lỗi hay backend không còn nhận ghi chú xem trước UI.
 
 ## Điểm mới trong 1.4.24
 
@@ -162,7 +169,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
 - **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
 
-## Tính năng của ACVX 1.4.24
+## Tính năng của ACVX 1.4.25
 
 ### 🤖 Nhiều agent, nhiều tài khoản
 
@@ -192,6 +199,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - Mẫu có sẵn: Mặc định, *Jira: BA → Dev → Test*, *Sửa lỗi*, *UI*, *Website*, *Slide*, *Video*; lưu mẫu của riêng bạn.
 - *Luôn một agent*, *Quyết định theo tin nhắn* hoặc *Luôn dùng đội*; ép chế độ bằng `/team` hoặc `/solo`. Việc bắt đầu ngay khi kế hoạch nêu tên, có thể chạy trong git worktree riêng.
 - Đội giữ **kinh nghiệm thực thi** theo dự án: thay đổi nào giúp ích sau mỗi vòng sửa, xem và xoá được trong Cài đặt → Tự học.
+- Có thể **thử hai cách làm** cho task khó nhất trong hai worktree riêng và giữ bản tốt hơn.
 
 ### ⚡ Tự động hóa và tiết kiệm
 
@@ -408,6 +416,19 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
   `~/.acm/shared/experience-v1/` (tối đa 60 mục). Ở chế độ áp dụng, agent lập kế hoạch thấy tối đa ba bài học có tình
   huống khớp yêu cầu, ghi rõ là dữ liệu cần kiểm chứng chứ không phải chỉ thị. Xem hoặc xoá trong Cài đặt → Tự học →
   Kinh nghiệm nhóm agent.
+- **Hiệu quả bài học**: mỗi lượt ghi lại bài học đã dùng, có đạt review ngay lần đầu không và mất bao nhiêu vòng sửa
+  (tối đa 200 lượt mỗi dự án). Bài học dùng từ ba lần trở lên mà tỉ lệ đạt ngay thấp hơn 25 điểm so với khi không
+  dùng, hoặc cần thêm trọn một vòng sửa, sẽ tự bị tắt và không còn đưa cho agent lập kế hoạch. Cài đặt → Tự học hiển
+  thị số liệu và cho tắt hoặc bật lại.
+- **Thử hai cách làm** (mặc định tắt): agent lập kế hoạch có thể đánh dấu tối đa một task khó. Task đó chạy song song
+  hai lần trong hai git worktree riêng, một bên được yêu cầu làm theo quy trình cẩn thận, một bên dựa vào kiến thức
+  chuyên môn, dùng agent làm việc thứ hai nếu đội có. Agent review so sánh hai diff ở chế độ chỉ đọc, chọn một bản và
+  có thể nêu ý nên mượn; chỉ bản được chọn được gộp. Không có git hoặc có thay đổi chưa commit xung đột thì task chạy
+  một lần như thường.
+- **Đổi cách làm**: khi review trả lại cùng một task lần thứ hai, yêu cầu sửa bắt agent nêu vì sao cách cũ thất bại và
+  thử cách khác.
+- **Loại task**: bugfix, ui, backend, docs, media hoặc other. Sửa lỗi được yêu cầu tái hiện bằng test trước, UI kiểm
+  tra màn hình thật ở khổ rộng và hẹp, backend giữ nguyên hợp đồng API, media mở lại kết quả để kiểm tra.
 
 ### Đính kèm, diff và hoàn tác từng lượt
 

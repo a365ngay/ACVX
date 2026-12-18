@@ -76,9 +76,16 @@ failover idea was inspired by *happier*, no code is shared.</sub>
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.24 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.25 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and stops active chats before installing. Finish any active login first. Eligible chats resume after restart when automatic recovery is enabled. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.25
+
+- Agent teams can try two ways on the hardest task, after Harness²'s probe step. Turn on **Try two approaches** in a team's advanced options: the planner marks at most one hard task, two agents solve it in separate git worktrees (one process-first, one domain-first), and the reviewer keeps the better patch.
+- A task sent back a second time gets an explicit instruction to change strategy instead of repeating the same approach.
+- Each lesson now tracks whether it helps: how often runs that used it pass review first time, compared with runs that did not. A lesson that does clearly worse after three uses is muted automatically. Mute or unmute any lesson in Settings → Learning.
+- The planner labels each task (bug fix, UI, backend, docs, media). Workers get a check that fits the kind, and teams with only bug-fix or backend tasks skip the UI preview note.
 
 ## New in 1.4.24
 
@@ -162,7 +169,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Features in ACVX 1.4.24
+## Features in ACVX 1.4.25
 
 ### 🤖 Many agents, many accounts
 
@@ -192,6 +199,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - Built-in presets: Default, *Jira: BA → Dev → Test*, *Bug fix*, *UI*, *Website*, *Slides*, *Video*; save your own.
 - *Always one agent*, *Decide per message* or *Always use a team*; force it with `/team` or `/solo`. Tasks start as soon as the plan names them, each optionally in its own git worktree.
 - Teams keep **execution experience** per project: which changes helped after each fix round, reviewable and deletable in Settings → Learning.
+- Optionally **try two approaches** on the hardest task in separate worktrees and keep the better one.
 
 ### ⚡ Automation and savings
 
@@ -402,6 +410,18 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   `~/.acm/shared/experience-v1/` (60 entries at most). With *Record and apply* the planner sees up to three lessons whose
   situation matches the request, marked as data to verify rather than instructions. Review or delete them in
   Settings → Learning → Agent-team experience.
+- **Lesson effectiveness**: every run records which lessons it used, whether review passed first time and how many fix
+  rounds it took (200 runs per project). A lesson used at least three times whose first-time pass rate is 25 points
+  below runs without it, or that needs a full extra fix round, is muted and no longer shown to the planner. Settings →
+  Learning shows the numbers and lets you mute or unmute.
+- **Try two approaches** (off by default): the planner may mark at most one hard task. It runs twice in parallel in its
+  own git worktrees, one lane told to follow a careful process and one to lean on domain knowledge, on a second worker
+  agent when the team has one. The reviewer compares both diffs read-only, picks one and may list ideas to borrow;
+  only the picked patch is merged. Without git, or with uncommitted conflicts, the task runs once as usual.
+- **Strategy switch**: when review returns the same task a second time, the fix prompt asks the worker to state why
+  the previous approach failed and try a different one.
+- **Task kinds**: bugfix, ui, backend, docs, media or other. Bug fixes are asked to reproduce with a test first, UI to
+  check real screens wide and narrow, backend to keep the API contract, media to reopen the output.
 
 ### Attachments, diffs and per-turn undo
 
