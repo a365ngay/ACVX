@@ -186,16 +186,27 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
         xpData = Promise.resolve(projects);
         drawXp(projects);
       });
+      const mute = (key,id,on) => guard(async () => {
+        const projects = (await api('team-experience/'+encodeURIComponent(key)+'/'+encodeURIComponent(id)+'/'+(on?'mute':'unmute'),{method:'POST'})).projects ?? [];
+        xpData = Promise.resolve(projects);
+        drawXp(projects);
+      });
+      const pct = x => x==null?'—':Math.round(x*100)+'%';
       const entry = (p,e) => h('article',{},
         e.lesson?h('strong',{},t('Khi ','When ')+e.lesson.cue+': '+e.lesson.lesson):
           h('strong',{},t('Chỉ có ghi nhận thay đổi, không rút ra bài học','Changes recorded, no lesson')),
         hint([new Date(e.at).toLocaleString(vi?'vi-VN':'en-US'),e.lesson?t('Tin cậy ','Confidence ')+(confidence[e.lesson.confidence]??e.lesson.confidence):null,
-          e.edits.length+t(' thay đổi',' changes')].filter(Boolean).join(' · ')),
+          e.edits.length+t(' thay đổi',' changes'),e.source==='probe'?t('từ so sánh hai cách làm','from comparing two approaches'):t('từ vòng sửa','from a fix round')].filter(Boolean).join(' · ')),
+        e.muted?h('p',{class:'hint warn'},e.muted.reason==='worse'?t('Đã tự tắt: các lần dùng bài học này đạt kém hơn các lần không dùng.','Muted automatically: runs using this lesson did worse than runs without it.'):
+          t('Đã tắt, agent lập kế hoạch không thấy bài học này.','Muted. Planners do not see this lesson.')):null,
+        e.lesson&&e.stats?.used?hint(t('Đã dùng ','Used ')+e.stats.used+t(' lần · đạt ngay lần đầu ',' times · first-pass ')+pct(e.stats.firstPass)+
+          (e.stats.baseRuns?t(' (không dùng: ',' (without: ')+pct(e.stats.baseFirstPass)+t(' trên ',' over ')+e.stats.baseRuns+t(' lần)',' runs)'):'')):null,
         h('details',{},h('summary',{},t('Bằng chứng','Evidence')),
           e.request?hint(t('Yêu cầu · ','Request · ')+e.request):null,
           ...e.edits.map(x=>hint((verdicts[x.verdict]??x.verdict)+' · '+x.change+' → '+x.observed)),
           e.lesson?hint(t('Căn cứ · ','Basis · ')+e.lesson.evidence):null),
-        row(button(t('Xoá','Delete'),()=>remove(p.key,e.id,t('Xoá kinh nghiệm này? Agent lập kế hoạch sẽ không thấy nó nữa.',
+        row(e.lesson?button(e.muted?t('Bật lại','Unmute'):t('Tắt','Mute'),()=>mute(p.key,e.id,!e.muted)):null,
+          button(t('Xoá','Delete'),()=>remove(p.key,e.id,t('Xoá kinh nghiệm này? Agent lập kế hoạch sẽ không thấy nó nữa.',
           'Delete this experience? Planners will no longer see it.')))));
       const mine = project ? projects.find(p=>p.project===project) : null;
       const group = p => {
