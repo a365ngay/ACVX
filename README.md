@@ -76,9 +76,15 @@ failover idea was inspired by *happier*, no code is shared.</sub>
                                        index.sqlite     (full-text index of all history)
 ```
 
-**Source version 1.4.23 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
+**Source version 1.4.24 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
 
 ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and stops active chats before installing. Finish any active login first. Eligible chats resume after restart when automatic recovery is enabled. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
+
+## New in 1.4.24
+
+- Agent teams learn from their own fix rounds, after Google Research's Harness². When a review follows a fix, the reviewer compares before and after, marks each change as helped, hurt, no effect or confounded, and keeps at most one lesson backed by that evidence. Nothing extra runs.
+- Lessons stay per project and are only recorded by default. Set **Execution experience** to *Record and apply* in a team's advanced options to show the planner up to three matching lessons, as reference data rather than instructions.
+- Settings → Learning lists each project's agent-team experience with its evidence. Delete one entry or a whole project there.
 
 ## New in 1.4.23
 
@@ -156,7 +162,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
-## Features in ACVX 1.4.23
+## Features in ACVX 1.4.24
 
 ### 🤖 Many agents, many accounts
 
@@ -185,6 +191,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - One message runs as a team: **plan → work in parallel → review & test → fix**, each role on its own agent or account.
 - Built-in presets: Default, *Jira: BA → Dev → Test*, *Bug fix*, *UI*, *Website*, *Slides*, *Video*; save your own.
 - *Always one agent*, *Decide per message* or *Always use a team*; force it with `/team` or `/solo`. Tasks start as soon as the plan names them, each optionally in its own git worktree.
+- Teams keep **execution experience** per project: which changes helped after each fix round, reviewable and deletable in Settings → Learning.
 
 ### ⚡ Automation and savings
 
@@ -388,6 +395,13 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   changes and new files; `node_modules`, `.venv`… are linked). When a task finishes its changes are merged back as a
   patch, only if it applies cleanly; on conflict the worktree and a `.patch` file are kept and the team is told. ACVX
   never commits, switches branches or touches the project's index. Review runs on the merged project folder.
+- **Execution experience** (Off, *Record only* by default, *Record and apply*): only a review that follows a fix
+  round has a before/after contrast, so only that review is asked to add it. Each changed approach is marked helped,
+  hurt, no effect or confounded, with at most one transferable lesson, and none when the record shows no clear
+  contrast. Lessons with paths, URLs, secrets, commands or permissions are dropped. They are kept per project in
+  `~/.acm/shared/experience-v1/` (60 entries at most). With *Record and apply* the planner sees up to three lessons whose
+  situation matches the request, marked as data to verify rather than instructions. Review or delete them in
+  Settings → Learning → Agent-team experience.
 
 ### Attachments, diffs and per-turn undo
 

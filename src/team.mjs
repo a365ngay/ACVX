@@ -6,6 +6,7 @@ import { prepareProfile } from './mcp.mjs';
 import { earliestRecovery, fmtTime, handoffEntries, markLimited, projectPool, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
 import { BACKENDS, PROVIDERS, kindOf } from './providers.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
+import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, parseExperience, recordExperience, relevantExperiences } from './team-experience.mjs';
 import { applyWorktree, createWorktree, folderLock, removeWorktree, worktreeBlocker } from './worktree.mjs';
 
 /*
@@ -269,6 +270,8 @@ export function normalizeTeam(input, cfg) {
     isolate: Boolean(t.isolate),
     maxTasks: clampInt(t.maxTasks, 1, 8, base.maxTasks),
     reviewRounds: clampInt(t.reviewRounds, 0, 3, base.reviewRounds),
+    // execution experience recorded after fix rounds (team-experience.mjs): off | shadow | apply
+    experience: EXPERIENCE_MODES.includes(t.experience) ? t.experience : 'shadow',
   };
 }
 
@@ -417,7 +420,7 @@ function contextBlock(cfg, chat) {
 /** A task line the planner writes as soon as it settles one task (stream mode). */
 export const TASK_LINE = /^@@task\s+(\{.*\})\s*$/gm;
 
-function plannerPrompt(cfg, chat, team, request, { auto = false } = {}) {
+function plannerPrompt(cfg, chat, team, request, { auto = false, experience = '' } = {}) {
   const workers = team.roles.filter((r) => r.kind === 'worker');
   const planner = team.roles.find((r) => r.kind === 'planner');
   const example = `{"id":"t1","title":"...","role":"${workers[0].id}","detail":"...","files":["..."],"after":[]}`;
@@ -428,6 +431,7 @@ function plannerPrompt(cfg, chat, team, request, { auto = false } = {}) {
     auto ? 'TRƯỚC HẾT quyết định có cần cả nhóm không. Nếu yêu cầu chỉ là câu hỏi, giải thích, trò chuyện, hoặc một thay đổi nhỏ mà một agent làm nhanh được, thì KHÔNG đọc dự án, KHÔNG lập kế hoạch: trả lời ngay đúng một khối ```json\n{"simple":true}\n``` và dừng. Một agent sẽ làm việc đó.' : '',
     `Vai làm việc có thể giao:\n${workers.map(roleLine).join('\n')}`,
     contextBlock(cfg, chat),
+    experience,
     `Yêu cầu của người dùng:\n${request}`,
     `Chia thành tối đa ${team.maxTasks} task. Các task chạy song song phải sửa các file KHÁC NHAU; task nào cần kết quả task khác thì ghi "after". Việc nhỏ thì chỉ cần 1 task. Mỗi "detail" phải đủ để một agent khác làm mà không cần hỏi lại (file, hàm, tiêu chí xong).`,
     team.stream ? `Để nhóm bắt đầu sớm: ngay khi chốt xong MỘT task, viết ngay một tin nhắn ngắn riêng chỉ gồm một dòng\n@@task ${example}\nrồi mới phân tích tiếp các task sau. Agent khác bắt đầu làm task đó ngay lập tức, nên không sửa lại task đã gửi; "after" chỉ được nhắc task đã gửi trước nó hoặc sẽ gửi sau.` : '',
@@ -452,7 +456,7 @@ function workerPrompt(chat, team, request, plan, task, role, workdir = null) {
   ].filter(Boolean).join('\n\n');
 }
 
-function reviewerPrompt(chat, team, request, plan, results, round) {
+function reviewerPrompt(chat, team, request, plan, results, round, askExperience = false) {
   const reviewer = team.roles.find((r) => r.kind === 'reviewer');
   return [
     `[acm · nhóm agent] Bạn là agent REVIEW (${reviewer.label}) của nhóm, thư mục ${chat.cwd}.${round ? ` Đây là lần review lại sau khi đã sửa (vòng ${round + 1}).` : ''}`,
@@ -464,8 +468,9 @@ function reviewerPrompt(chat, team, request, plan, results, round) {
     UI_PREVIEW_NOTE,
     'Nếu có bản xem trước phù hợp, đưa các dòng Markdown vào trường "summary" của JSON, sau phần đánh giá, cách nhau bằng dòng trống. Có thể dùng lại tệp agent khác đã tạo nếu kiểm tra thấy tệp còn tồn tại trong dự án.',
     '"fixes" CHỈ gồm việc BẮT BUỘC sửa để đạt yêu cầu (sai, thiếu, lỗi). Góp ý không bắt buộc ghi vào "suggestions", không giao lại cho agent. Đạt thì "ok":true và "fixes":[].',
+    askExperience ? EXPERIENCE_ASK : '',
     'Kết thúc bằng đúng một khối ```json:',
-    '```json\n{"ok":true,"summary":"đánh giá ngắn cho người dùng","fixes":[{"task":"t1","detail":"cần sửa gì, ở đâu"}],"suggestions":["góp ý không bắt buộc"]}\n```',
+    '```json\n{"ok":true,"summary":"đánh giá ngắn cho người dùng","fixes":[{"task":"t1","detail":"cần sửa gì, ở đâu"}],"suggestions":["góp ý không bắt buộc"]' + (askExperience ? `,${EXPERIENCE_JSON}` : '') + '}\n```',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -638,7 +643,12 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   // 1. plan (stream mode: and the first tasks)
   emit({ phase: 'plan', status: 'running', role: planner.id, label: planner.label, stream: team.stream });
   ui.status?.(`Nhóm agent · ${planner.label} đang chia việc`);
-  const p = track(await runAgent(ctx, { agent: planner.agent, prompt: plannerPrompt(cfg, chat, team, request, { auto }), readOnly: true, label: planner.label, onEvent: onPlanEvent }));
+  const xpMode = experienceMode(team, learning);
+  let xpUsed = [];
+  if (xpMode === 'apply' && chat.cwd) {
+    try { xpUsed = relevantExperiences(cfg, chat.cwd, request); } catch { /* unreadable store: plan without it */ }
+  }
+  const p = track(await runAgent(ctx, { agent: planner.agent, prompt: plannerPrompt(cfg, chat, team, request, { auto, experience: experienceNote(xpUsed) }), readOnly: true, label: planner.label, onEvent: onPlanEvent }));
   if (p.aborted || signal?.aborted) { planClosed = true; sched.close(); return finish({ ok: false, aborted: true }); }
   if (!p.ok && !plan.tasks.length) { emit({ phase: 'plan', status: 'failed', error: p.error?.message }); return finish({ ok: false, error: p.error }); }
   if (p.ok) cost += p.cost;
@@ -668,15 +678,18 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
 
   // 3. review (+ fix rounds)
   let review = null;
+  let xpFound = null;
   for (let round = 0; ; round++) {
     emit({ phase: 'review', status: 'running', round, label: reviewer.label });
     ui.status?.(`Nhóm agent · ${reviewer.label} đang kiểm tra${round ? ` (vòng ${round + 1})` : ''}`);
-    const rv = track(await runAgent(ctx, { agent: reviewer.agent, prompt: reviewerPrompt(chat, team, request, plan, [...results.values()], round), session: sessions.get('review'), label: reviewer.label, onEvent: tagged('review'), commands: reviewer.commands }));
+    const rv = track(await runAgent(ctx, { agent: reviewer.agent, prompt: reviewerPrompt(chat, team, request, plan, [...results.values()], round, round > 0 && xpMode !== 'off'), session: sessions.get('review'), label: reviewer.label, onEvent: tagged('review'), commands: reviewer.commands }));
     if (rv.aborted) return finish({ ok: false, aborted: true });
     if (!rv.ok) { emit({ phase: 'review', status: 'failed', error: rv.error?.message }); review = { ok: null, summary: `Không review được: ${rv.error?.message}`, fixes: [] }; break; }
     cost += rv.cost;
     sessions.set('review', rv.session);
     const parsed = extractJson(rv.text) ?? {};
+    // only a review after a fix has a before/after contrast to learn from; the last one wins
+    if (round > 0 && xpMode !== 'off') xpFound = parseExperience(parsed.experience) ?? xpFound;
     const listed = (Array.isArray(parsed.fixes) ? parsed.fixes : []).filter((f) => f && f.detail).map((f) => ({ task: results.has(f.task) ? f.task : plan.tasks[0].id, detail: String(f.detail).slice(0, 4000) }));
     // a review that says it passes but still lists things: those are suggestions, not another round
     const passed = parsed.ok === true;
@@ -698,6 +711,14 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   }
 
   // 4. report into the chat
+  let xpSaved = null;
+  if (xpFound && chat.cwd) {
+    try { xpSaved = recordExperience(cfg, chat.cwd, xpFound, { chat: chat.id, preset: team.preset, request }); } catch (e) { ui.warn?.(`Không lưu được kinh nghiệm của nhóm: ${e.message}`); }
+  }
+  const xpLines = [
+    xpUsed.length ? `**Đã dùng kinh nghiệm cũ của dự án:**\n${xpUsed.map((e) => `- Khi ${e.lesson.cue}: ${e.lesson.lesson}`).join('\n')}` : '',
+    xpSaved?.lesson ? `**Kinh nghiệm rút ra${xpMode === 'apply' ? '' : ' (chỉ ghi nhận, chưa áp dụng)'}:** Khi ${xpSaved.lesson.cue}: ${xpSaved.lesson.lesson} (tin cậy: ${xpSaved.lesson.confidence})` : '',
+  ];
   const lines = [...results.values()].map((r) => `- ${r.ok ? '✓' : '✗'} ${r.id} · ${r.title} — ${r.profile ?? 'chưa chạy'}${r.ok ? '' : `: ${r.error ?? 'lỗi'}`}`);
   const verdict = review?.ok === true ? 'Review: đạt.' : review?.ok === false ? `Review: còn ${review.fixes.length} điểm cần sửa.` : 'Review: không hoàn tất.';
   const summary = [
@@ -707,6 +728,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     review?.summary ? `**Đánh giá của ${reviewer.label}:** ${review.summary}` : '',
     review?.suggestions?.length ? `**Góp ý không bắt buộc:**\n${review.suggestions.map((s) => `- ${s}`).join('\n')}` : '',
     review?.ok === false && review.fixes.length ? review.fixes.map((f) => `- [${f.task}] ${f.detail}`).join('\n') : '',
+    ...xpLines,
   ].filter(Boolean).join('\n\n');
   const now = new Date().toISOString();
   const details = [...results.values()].map((r) => `### ${r.id} · ${r.title} (${r.profile ?? '?'})\n${String(r.text ?? r.error ?? '').slice(-3000)}`).join('\n\n');

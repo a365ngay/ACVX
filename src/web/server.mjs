@@ -12,6 +12,7 @@ import { appendChatTranscript, chatPaths, chatsDir, createChat, deleteChat, list
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, listBrowsers, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
 import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState } from '../config.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
+import { allExperiences, forgetExperienceByKey } from '../team-experience.mjs';
 import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, teamPresets, turnTeamMode, globalTeamMode, updateTeamPreset } from '../team.mjs';
 import { closeWarmCodex, consumeCodexResetCredit } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
@@ -742,6 +743,19 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       throw new HttpError(403, 'Manage shared profiles in the main ACM instance.');
     }
 
+    if (a === 'team-experience') {
+      // agent-team lessons per project (team-experience.mjs); local only, like learning
+      if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
+          req.headers['x-forwarded-for'] || req.headers.forwarded) throw new HttpError(403, 'Local only');
+      const c = cfg();
+      if (parts.length === 1 && method === 'GET') return sendJson(res, 200, { projects: allExperiences(c) });
+      if (parts.length === 3 && method === 'DELETE') {
+        const removed = forgetExperienceByKey(c, b, c2);
+        if (!removed) throw new HttpError(404, 'Unknown experience');
+        return sendJson(res, 200, { removed, projects: allExperiences(c) });
+      }
+      throw new HttpError(404, 'Unknown team-experience action');
+    }
     if (a === 'learning') {
       if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
           req.headers['x-forwarded-for'] || req.headers.forwarded) throw new HttpError(403, 'Local only');
