@@ -75,13 +75,18 @@ function ask(step) {
 }
 
 const opened = new Map(); // what was opened already in this run: sealed -> secret
+const refused = new Map(); // and what was not: sealed -> { at, error }, so a locked store holds up the app once, not at every look
+const RETRY_MS = 30_000;
 const keyOf = (sealed) => `${sealed.by}:${sealed.data ?? sealed.id}`;
 
 /** Put a secret away and make sure it comes back the same. Returns what the key file keeps instead. */
 export async function sealSecret(secret) {
   const s = store();
   if (!s) throw failed('hệ điều hành này không có');
-  const sealed = await ask(s.seal(secret, randomUUID()));
+  const id = randomUUID();
+  let sealed;
+  // told it failed or took too long, it may still have kept it: nothing is left behind
+  try { sealed = await ask(s.seal(secret, id)); } catch (e) { await forgetSecret({ by: s.by, id }); throw e; }
   let back = null;
   try { back = await ask(s.open(sealed)); } catch { /* not kept: told below */ }
   if (back !== secret) { await forgetSecret(sealed); throw failed('không đọc lại được'); }
@@ -94,9 +99,14 @@ export function openSecret(sealed) {
   if (!usable(sealed)) throw failed('khoá thuộc máy khác');
   const key = keyOf(sealed);
   if (!opened.has(key)) {
+    const no = refused.get(key);
+    if (no && Date.now() - no.at < RETRY_MS) throw no.error;
     const step = store().open(sealed);
     const r = spawnSync(step.cmd, step.args, { input: step.input ?? '', windowsHide: true, encoding: 'utf8', timeout: SYNC_MS, stdio: ['pipe', 'pipe', 'ignore'] });
-    opened.set(key, result(step, { status: r.status, stdout: r.stdout, why: r.error ? (r.error.code ?? 'không chạy được') : null }));
+    try {
+      opened.set(key, result(step, { status: r.status, stdout: r.stdout, why: r.error ? (r.error.code ?? 'không chạy được') : null }));
+      refused.delete(key);
+    } catch (error) { refused.set(key, { at: Date.now(), error }); throw error; }
   }
   return opened.get(key);
 }
@@ -115,4 +125,4 @@ export async function forgetSecret(sealed) {
 }
 
 /** For tests: what this process remembers. */
-export const forgetOpened = () => opened.clear();
+export const forgetOpened = () => { opened.clear(); refused.clear(); };
