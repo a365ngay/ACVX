@@ -1988,10 +1988,10 @@ document.addEventListener('click', (e) => {
   zoomImage(img.currentSrc || img.src, img.alt);
 });
 
-const saverLabels = { normal: 'Bình thường', balanced: 'Cân bằng', maximum: 'Tiết kiệm tối đa' };
+const saverLabels = { normal: 'Bình thường', balanced: 'Cân bằng', maximum: 'Gọn nhất' };
 function modePicker(value, onChange, inherit = false) {
   const modes = inherit ? { '': 'Mặc định', ...saverLabels } : saverLabels;
-  const select = h('select', { 'aria-label': tr('Tiết kiệm token'), onchange: () => guard(async () => {
+  const select = h('select', { 'aria-label': tr('Cách dùng ngữ cảnh'), onchange: () => guard(async () => {
     select.disabled = true;
     try { await onChange(select.value); value = select.value; }
     finally { select.value = value; select.disabled = false; }
@@ -2023,7 +2023,8 @@ function settingsSaver(body) {
   ];
   body.append(h('section', { class: 'saver-modes' }, Object.values(saverLabels).map((name, i) =>
     h('div', {}, h('strong', {}, tr(name)), h('p', { class: 'hint' }, tr(descriptions[i]))))),
-    h('p', { class: 'hint' }, tr('Giới hạn chỉ áp dụng khi chuyển lịch sử giữa các phiên. CLI tự quản lý cache và ngữ cảnh riêng.')));
+    h('p', { class: 'hint' }, tr('Giới hạn chỉ áp dụng khi chuyển lịch sử giữa các phiên. CLI tự quản lý cache và ngữ cảnh riêng.')),
+    h('p', { class: 'hint' }, tr('Đo tháng 12/2026 trên 20 task nhỏ, Claude Haiku 5.5, mỗi chế độ 60 lượt: Gọn nhất dùng 12.521 token mới cho mỗi task đạt, Bình thường 13.478. Chênh lệch nằm trong sai số, nên đừng trông vào đây để giảm chi phí.')));
   const next = h('input', { type: 'checkbox', checked: S.ov.nextSuggest !== false, onchange: () => guard(async () => {
     await api('token-saver', { method: 'PUT', body: { nextSuggest: next.checked } });
     S.ov.nextSuggest = next.checked;
@@ -2033,7 +2034,7 @@ function settingsSaver(body) {
     h('p', { class: 'hint' }, tr('Tốn thêm vài chục token mỗi lượt. Trang Báo cáo cho biết bạn dùng bao nhiêu gợi ý.'))));
   body.append(h('details', { class: 'saver-routing' },
     h('summary', {}, tr('Model nhẹ theo tài khoản')),
-    h('p', { class: 'hint' }, tr('Chỉ dùng khi bật tiết kiệm và gửi yêu cầu ngắn dạng “Dịch: …”, “Viết lại: …”, “Rút gọn: …” hoặc “Tóm tắt: …”. Model chọn riêng trong chat luôn được ưu tiên.')),
+    h('p', { class: 'hint' }, tr('Không dùng ở chế độ Bình thường, chỉ khi gửi yêu cầu ngắn dạng “Dịch: …”, “Viết lại: …”, “Rút gọn: …” hoặc “Tóm tắt: …”. Model chọn riêng trong chat luôn được ưu tiên.')),
     S.ov.profiles.filter(p => p.enabled).map(p => {
       const current = S.ov.tokenSaver?.models?.[p.name];
       const picker = modelSelect(p.kind || p.provider, current, model => guard(async () => {

@@ -34,7 +34,7 @@ so your agents stop repeating the same mistakes.
 - **Use what you already pay for.** ACVX runs the official CLIs with your own sign-ins. No extra subscription, no ACVX
   fee.
 - **Undo anything the AI did.** Per-turn diffs and one-click undo of a file or a whole turn, Git history untouched.
-- **Fewer tokens, clear costs.** Token-saver modes, an 80% budget warning and cost reports by day, account and project.
+- **Clear costs.** A cap on the context handed to another agent, an 80% budget warning and cost reports by day, account and project.
 - **Local-first and open source.** MIT-licensed, data on your machine, a server that only listens on `127.0.0.1`.
 
 ## How ACVX compares
@@ -105,12 +105,12 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 
 ## New in 1.4.21
 
-- **Own domain for phone access (optional).** In **Settings → Phone → Own domain**, enter a hostname on Cloudflare and a tunnel token to get a fixed address, so phones stay paired after a restart. Without it, ACVX keeps using the temporary trycloudflare.com address.
+- **Own domain for phone access (optional).** In **Settings → Advanced → Phone → Own domain**, enter a hostname on Cloudflare and a tunnel token to get a fixed address, so phones stay paired after a restart. Without it, ACVX keeps using the temporary trycloudflare.com address.
 - After turning access on, ACVX checks the public address and warns when this PC cannot reach it. A rejected tunnel token is reported at once.
 
 ## New in 1.4.20
 
-- **Settings → Phone → Turn on phone access** runs the relay on this PC behind a Cloudflare quick tunnel, with no server of your own. ACVX downloads `cloudflared` when needed and turns access back on after a restart if you left it on. The address changes each time it starts, so pair the phone again then.
+- **Settings → Advanced → Phone → Turn on phone access** runs the relay on this PC behind a Cloudflare quick tunnel, with no server of your own. ACVX downloads `cloudflared` when needed and turns access back on after a restart if you left it on. The address changes each time it starts, so pair the phone again then.
 
 ## New in 1.4.19
 
@@ -165,7 +165,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 ## New in 1.4.9
 
 - **View changes** below the composer opens a per-turn review panel with unified and side-by-side diffs. Preview a running turn, open a file in VS Code on Windows or undo a file or a completed turn. ACVX preserves later edits and disables undo when it detects overlapping chats in the same folder.
-- **Settings → Token saver** offers three modes. Normal keeps existing settings. Balanced (default) and Maximum savings cap history transferred between sessions at 12,000 and 6,000 characters respectively. Override the mode per chat, get a warning at 80% of your token budget or opt into a lightweight model per account for short requests like `Translate: …`. Each CLI manages its own cache and context.
+- **Settings → Context & cost** offers three modes. Normal keeps existing settings. Balanced (default) and Most compact cap history transferred between sessions at 12,000 and 6,000 characters respectively. Override the mode per chat, get a warning at 80% of your token budget or opt into a lightweight model per account for short requests like `Translate: …`. Each CLI manages its own cache and context.
 - **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
 - **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
 
@@ -201,11 +201,23 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 - Teams keep **execution experience** per project: which changes helped after each fix round, reviewable and deletable in Settings → Learning.
 - Optionally **try two approaches** on the hardest task in separate worktrees and keep the better one.
 
-### ⚡ Automation and savings
+### ⚡ Automation and costs
 
 - **Schedules**: send a message every day, on chosen weekdays, or every N minutes.
 - **Skill & MCP library**: finds installed skills and MCP servers and shares them with every account.
-- **Token saver**: Normal, Balanced or Maximum savings, per-chat override, a warning at 80% of your budget and an optional lightweight model for short requests. The status bar shows context, tokens and cost.
+- **Context & cost**: Normal, Balanced or Most compact, per-chat override, a warning at 80% of your budget and an optional lightweight model for short requests. The status bar shows context, tokens and cost.
+
+**Measured, 20 December 2026.** The same 20 small tasks (bug fixes, backend, UI, docs) with Claude Haiku 5.5. The first three modes ran 3 times, the team once. New tokens are input not read from the cache plus output; failed runs are paid for too.
+
+| Mode | Passed | New tokens / success | USD equivalent / success | Seconds / task |
+|---|---|---|---|---|
+| Plain Claude Code | 57/60 | 13,246 | $0.0056 | 23 |
+| ACVX | 58/60 | 13,478 | $0.0059 | 25 |
+| ACVX, Most compact | 60/60 | 12,521 | $0.0055 | 25 |
+| ACVX + agent team | 20/20 | 42,927 | $0.0158 | 69 |
+
+Most compact does not clearly save against Normal (−4%, 95% interval −12% to +7%). On small tasks a team costs about three times as much. Measure it yourself: `node tools/acvx-eval.mjs --out result.json --model claude-haiku-5-5` (uses your quota).
+
 - **Personal learning** (off by default): learns from your feedback, suggests concrete, evidence-based improvements and runs daily or on demand; it can optionally fall back to another signed-in account.
 - **Reports**: turns, agent time and API-equivalent cost by day, account and project.
 
@@ -283,7 +295,7 @@ npm test            # optional: runs the test suite against throw-away folders
 
 ## Phone access
 
-[ACVX Remote (experimental)](remote/README.md) pairs a phone with up to 20 selected chats using a relay and a PWA. Choose **Turn on phone access** to run the built-in relay through a Cloudflare quick tunnel, or run `npm ci --prefix remote` and configure a dedicated HTTPS relay for a fixed address. Open **Settings → Phone** (Cài đặt → Điện thoại), scan the QR code and compare both codes before approving on the PC. Access is read-only by default. Optional control allows sending images and follow-ups and stopping the current turn with the chat's existing privileges. Tool approval is a separate grant for one-off decisions. Push notifications are opt-in. Use a trusted relay, as it also serves the phone's JavaScript.
+[ACVX Remote (experimental)](remote/README.md) pairs a phone with up to 20 selected chats using a relay and a PWA. Choose **Turn on phone access** to run the built-in relay through a Cloudflare quick tunnel, or run `npm ci --prefix remote` and configure a dedicated HTTPS relay for a fixed address. Open **Settings → Advanced → Phone** (Cài đặt → Điện thoại), scan the QR code and compare both codes before approving on the PC. Access is read-only by default. Optional control allows sending images and follow-ups and stopping the current turn with the chat's existing privileges. Tool approval is a separate grant for one-off decisions. Push notifications are opt-in. Use a trusted relay, as it also serves the phone's JavaScript.
 
 ## Connect more agents
 
@@ -296,6 +308,8 @@ Open **Settings → Accounts** (Cài đặt → Tài khoản), select an agent a
 | GLM | Install Claude Code and enter a Z.ai API key. |
 | DeepSeek | Install Claude Code and enter a DeepSeek API key. |
 | Custom | Install Claude Code and enter an Anthropic-compatible API base URL, model name and API key. |
+
+API keys are kept in a file only you can read. To keep them in the operating system's secret store (Windows DPAPI, macOS Keychain, the Linux keyring), turn on **Settings → Accounts & model → Where API keys are kept**. Turn it off and they go back to the file.
 
 GLM, DeepSeek and custom services use Claude Code to run tools. Switching agents can send chat context to another service. Enable only accounts approved for your project data.
 
@@ -361,7 +375,7 @@ Rename a group with ✎, drag groups (or Alt+↑/↓) to order them by hand; cha
 
 ### Agent teams (multi-agent for one chat)
 
-**When a team runs** (⚙ Settings → Orchestration → Agent team, applies to chats that haven't chosen):
+**When a team runs** (⚙ Settings → Advanced → Agent team, applies to chats that haven't chosen):
 
 - **Always one agent** (default): a normal chat.
 - **Decide per message**: a planner looks first. Questions and small jobs answer `{"simple":true}` and one agent
@@ -408,12 +422,15 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   hurt, no effect or confounded, with at most one transferable lesson, and none when the record shows no clear
   contrast. Lessons with paths, URLs, secrets, commands or permissions are dropped. They are kept per project in
   `~/.acm/shared/experience-v1/` (60 entries at most). With *Record and apply* the planner sees up to three lessons whose
-  situation matches the request, marked as data to verify rather than instructions. Review or delete them in
-  Settings → Learning → Agent-team experience.
-- **Lesson effectiveness**: every run records which lessons it used, whether review passed first time and how many fix
-  rounds it took (200 runs per project). A lesson used at least three times whose first-time pass rate is 25 points
-  below runs without it, or that needs a full extra fix round, is muted and no longer shown to the planner. Settings →
-  Learning shows the numbers and lets you mute or unmute.
+  situation matches the request, marked as data to verify rather than instructions. See the evidence, pause
+  or delete them in Settings → Advanced → Learning, next to what ACVX learned from your own instructions.
+- **Lesson effectiveness**: every run records which lessons it used, whether it passed first time and how many fix rounds
+  it took (200 runs per project). Tests and builds the agents ran decide first, the reviewer's opinion after that, and a
+  run you undo counts as failed. Runs are compared only with the same kind of task on the same platform, at least three
+  on each side; otherwise it says "not enough evidence". A lesson that does clearly worse than chance explains is muted.
+  Turn it on again and it stays on.
+- **Budget ceiling**: ACVX decides from the quota left, and the planner cannot raise it. With every account at 85% or
+  more, tasks run one at a time and nothing is tried twice. With one roomy account left at 70% or more, two at a time.
 - **Try two approaches** (off by default): the planner may mark at most one hard task. It runs twice in parallel in its
   own git worktrees, one lane told to follow a careful process and one to lean on domain knowledge, on a second worker
   agent when the team has one. The reviewer compares both diffs read-only, picks one and may list ideas to borrow;

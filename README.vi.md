@@ -34,7 +34,7 @@ lặp lại lỗi cũ.
 - **Dùng đúng thứ bạn đã trả tiền.** ACVX chạy CLI chính hãng với tài khoản của bạn. Không thêm gói thuê bao, ACVX miễn
   phí.
 - **Hoàn tác mọi thứ AI đã làm.** Diff theo lượt, hoàn tác một tệp hoặc cả lượt bằng một cú bấm, không đụng lịch sử Git.
-- **Ít token hơn, chi phí rõ ràng.** Chế độ tiết kiệm token, cảnh báo ở 80% ngân sách, báo cáo chi phí theo ngày, tài
+- **Chi phí rõ ràng.** Giới hạn ngữ cảnh khi chuyển agent, cảnh báo ở 80% ngân sách, báo cáo chi phí theo ngày, tài
   khoản và dự án.
 - **Chạy trên máy bạn, mã nguồn mở.** Giấy phép MIT, dữ liệu nằm trên máy bạn, server chỉ nghe `127.0.0.1`.
 
@@ -105,12 +105,12 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 
 ## Điểm mới trong 1.4.21
 
-- **Tên miền riêng cho truy cập điện thoại (tuỳ chọn).** Trong **Cài đặt → Điện thoại → Tên miền riêng**, nhập tên miền trên Cloudflare và tunnel token để có địa chỉ cố định, điện thoại không cần ghép lại sau khi khởi động lại. Không cấu hình thì ACVX vẫn dùng địa chỉ trycloudflare.com tạm thời.
+- **Tên miền riêng cho truy cập điện thoại (tuỳ chọn).** Trong **Cài đặt → Nâng cao → Điện thoại → Tên miền riêng**, nhập tên miền trên Cloudflare và tunnel token để có địa chỉ cố định, điện thoại không cần ghép lại sau khi khởi động lại. Không cấu hình thì ACVX vẫn dùng địa chỉ trycloudflare.com tạm thời.
 - Sau khi bật, ACVX thử mở địa chỉ public và cảnh báo nếu máy này chưa truy cập được. Tunnel token bị từ chối được báo ngay.
 
 ## Điểm mới trong 1.4.20
 
-- **Cài đặt → Điện thoại → Bật truy cập điện thoại** chạy Relay ngay trên PC qua Cloudflare quick tunnel, không cần máy chủ riêng. ACVX tự tải `cloudflared` khi cần và tự bật lại sau khi khởi động lại máy nếu bạn để bật. Địa chỉ đổi mỗi lần bật, khi đó cần ghép lại điện thoại.
+- **Cài đặt → Nâng cao → Điện thoại → Bật truy cập điện thoại** chạy Relay ngay trên PC qua Cloudflare quick tunnel, không cần máy chủ riêng. ACVX tự tải `cloudflared` khi cần và tự bật lại sau khi khởi động lại máy nếu bạn để bật. Địa chỉ đổi mỗi lần bật, khi đó cần ghép lại điện thoại.
 
 ## Điểm mới trong 1.4.19
 
@@ -165,7 +165,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 ## Điểm mới trong 1.4.9
 
 - **Xem thay đổi** dưới ô chat mở bảng so sánh theo lượt, từng dòng hoặc song song. Có thể xem trước khi agent đang chạy, mở tệp trong VS Code trên Windows và hoàn tác một tệp hoặc cả lượt sau khi hoàn tất. ACVX giữ tệp đã sửa tiếp và khóa hoàn tác khi phát hiện nhiều chat chạy đồng thời trong cùng thư mục.
-- **Cài đặt → Tiết kiệm token** có ba chế độ. Bình thường giữ cấu hình cũ. Cân bằng (mặc định) và Tiết kiệm tối đa giới hạn phần lịch sử chuyển phiên lần lượt ở 12.000 và 6.000 ký tự. Có thể đổi riêng cho từng chat, đặt cảnh báo khi dùng 80% ngân sách và chọn model nhẹ theo tài khoản cho yêu cầu ngắn như `Dịch: …`. Mỗi CLI quản lý cache và ngữ cảnh riêng.
+- **Cài đặt → Ngữ cảnh & chi phí** có ba chế độ. Bình thường giữ cấu hình cũ. Cân bằng (mặc định) và Gọn nhất giới hạn phần lịch sử chuyển phiên lần lượt ở 12.000 và 6.000 ký tự. Có thể đổi riêng cho từng chat, đặt cảnh báo khi dùng 80% ngân sách và chọn model nhẹ theo tài khoản cho yêu cầu ngắn như `Dịch: …`. Mỗi CLI quản lý cache và ngữ cảnh riêng.
 - **Thanh dưới ô chat** hiển thị chế độ, mức dùng ngữ cảnh, token, chi phí nếu có và thống kê thay đổi của lượt gần nhất. Chọn số token để xem chi tiết.
 - **Điện thoại** dùng hai cột khi đủ rộng, tự chọn chat đang chạy khi mở và cho chọn thêm tối đa 10 chat khác, tổng cộng tối đa 20 chat mỗi thiết bị.
 
@@ -201,11 +201,23 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 - Đội giữ **kinh nghiệm thực thi** theo dự án: thay đổi nào giúp ích sau mỗi vòng sửa, xem và xoá được trong Cài đặt → Tự học.
 - Có thể **thử hai cách làm** cho task khó nhất trong hai worktree riêng và giữ bản tốt hơn.
 
-### ⚡ Tự động hóa và tiết kiệm
+### ⚡ Tự động hóa và chi phí
 
 - **Lịch chạy**: tự gửi tin nhắn hằng ngày, theo thứ trong tuần hoặc mỗi N phút.
 - **Thư viện Skill & MCP**: tìm skill và MCP server đã cài và dùng chung cho mọi tài khoản.
-- **Tiết kiệm token**: Bình thường, Cân bằng hoặc Tiết kiệm tối đa, đổi riêng từng chat, cảnh báo ở 80% ngân sách và model nhẹ (tùy chọn) cho yêu cầu ngắn. Thanh trạng thái hiện ngữ cảnh, token và chi phí.
+- **Ngữ cảnh & chi phí**: Bình thường, Cân bằng hoặc Gọn nhất, đổi riêng từng chat, cảnh báo ở 80% ngân sách và model nhẹ (tùy chọn) cho yêu cầu ngắn. Thanh trạng thái hiện ngữ cảnh, token và chi phí.
+
+**Đo thật, 20/12/2026.** Cùng 20 task nhỏ (sửa lỗi, backend, UI, tài liệu), Claude Haiku 5.5. Ba chế độ đầu chạy 3 lần, Team 1 lần. Token mới là token vào không lấy từ cache cộng token ra; lượt trượt vẫn tính tiền.
+
+| Chế độ | Đạt | Token mới / task đạt | USD quy đổi / task đạt | Giây / task |
+|---|---|---|---|---|
+| Claude Code gốc | 57/60 | 13.246 | $0.0056 | 23 |
+| ACVX | 58/60 | 13.478 | $0.0059 | 25 |
+| ACVX, Gọn nhất | 60/60 | 12.521 | $0.0055 | 25 |
+| ACVX + nhóm agent | 20/20 | 42.927 | $0.0158 | 69 |
+
+Gọn nhất không tiết kiệm rõ so với Bình thường (−4%, khoảng tin cậy 95% từ −12% đến +7%). Với task nhỏ, nhóm agent tốn khoảng ba lần. Tự đo lại: `node tools/acvx-eval.mjs --out result.json --model claude-haiku-5-5` (dùng quota của bạn).
+
 - **Tự học cá nhân** (mặc định tắt): học từ phản hồi của bạn, gợi ý việc cụ thể có căn cứ, chạy hằng ngày hoặc khi bấm chạy ngay; có thể bật dùng tài khoản khác khi tài khoản gốc hết lượt.
 - **Báo cáo**: số lượt, thời gian agent và chi phí quy đổi theo API theo ngày, tài khoản và dự án.
 
@@ -282,7 +294,7 @@ acm index           # nạp toàn bộ lịch sử Claude + Codex + Gemini vào 
 
 ## Điều khiển từ điện thoại
 
-[ACVX Remote (thử nghiệm)](remote/README.md) dùng Relay riêng và PWA. Trên PC, mở chat rồi vào **Cài đặt → Điện thoại** để tạo QR và duyệt thiết bị. Mặc định chỉ xem. Chọn tối đa 20 chat. Có thể cấp riêng quyền điều khiển (gửi tin, ảnh, dừng lượt) và quyền duyệt công cụ từng lần. Điện thoại có thể bật thông báo đẩy. Chọn **Bật truy cập điện thoại** để ACVX tự chạy Relay qua Cloudflare quick tunnel, hoặc cài `npm ci --prefix remote` và dựng máy chủ HTTPS riêng nếu cần địa chỉ cố định.
+[ACVX Remote (thử nghiệm)](remote/README.md) dùng Relay riêng và PWA. Trên PC, mở chat rồi vào **Cài đặt → Nâng cao → Điện thoại** để tạo QR và duyệt thiết bị. Mặc định chỉ xem. Chọn tối đa 20 chat. Có thể cấp riêng quyền điều khiển (gửi tin, ảnh, dừng lượt) và quyền duyệt công cụ từng lần. Điện thoại có thể bật thông báo đẩy. Chọn **Bật truy cập điện thoại** để ACVX tự chạy Relay qua Cloudflare quick tunnel, hoặc cài `npm ci --prefix remote` và dựng máy chủ HTTPS riêng nếu cần địa chỉ cố định.
 
 ## Kết nối thêm agent
 
@@ -295,6 +307,8 @@ Mở **Cài đặt → Tài khoản**, chọn loại agent và đặt tên riên
 | GLM | Cài Claude Code và nhập API key của Z.ai. |
 | DeepSeek | Cài Claude Code và nhập API key của DeepSeek. |
 | Tuỳ chỉnh | Cài Claude Code, nhập URL gốc của API tương thích Anthropic, tên model và API key. |
+
+API key nằm trong file chỉ bạn đọc được. Muốn cất trong kho bí mật của hệ điều hành (Windows DPAPI, macOS Keychain, keyring của Linux), bật **Cài đặt → Tài khoản & model → Nơi cất API key**. Tắt đi thì key trở lại file.
 
 GLM, DeepSeek và dịch vụ tuỳ chỉnh dùng Claude Code để chạy công cụ. Khi chuyển agent, nội dung chat có thể được gửi đến dịch vụ mới. Chỉ bật các tài khoản được phép xử lý dữ liệu dự án.
 
@@ -365,7 +379,7 @@ chưa xếp đứng sau, theo hoạt động mới nhất. Trong mỗi nhóm, ch
 
 ### Nhóm agent (multi-agent cho một chat)
 
-**Khi nào chạy nhóm** (⚙ Cài đặt → Điều phối → Nhóm agent, áp cho mọi chat chưa tự chọn):
+**Khi nào chạy nhóm** (⚙ Cài đặt → Nâng cao → Nhóm agent, áp cho mọi chat chưa tự chọn):
 
 - **Luôn 1 agent** (mặc định): chat như thường.
 - **Tự quyết theo từng tin**: agent lập kế hoạch xem tin trước. Câu hỏi, giải thích hay việc nhỏ thì trả
@@ -414,12 +428,14 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
   không tác dụng hoặc chưa tách được nguyên nhân, kèm tối đa một bài học dùng lại được, và không có bài học nếu không
   thấy khác biệt rõ. Bài học chứa đường dẫn, URL, khoá bí mật, lệnh hay quyền bị loại. Dữ liệu lưu theo dự án ở
   `~/.acm/shared/experience-v1/` (tối đa 60 mục). Ở chế độ áp dụng, agent lập kế hoạch thấy tối đa ba bài học có tình
-  huống khớp yêu cầu, ghi rõ là dữ liệu cần kiểm chứng chứ không phải chỉ thị. Xem hoặc xoá trong Cài đặt → Tự học →
-  Kinh nghiệm nhóm agent.
-- **Hiệu quả bài học**: mỗi lượt ghi lại bài học đã dùng, có đạt review ngay lần đầu không và mất bao nhiêu vòng sửa
-  (tối đa 200 lượt mỗi dự án). Bài học dùng từ ba lần trở lên mà tỉ lệ đạt ngay thấp hơn 25 điểm so với khi không
-  dùng, hoặc cần thêm trọn một vòng sửa, sẽ tự bị tắt và không còn đưa cho agent lập kế hoạch. Cài đặt → Tự học hiển
-  thị số liệu và cho tắt hoặc bật lại.
+  huống khớp yêu cầu, ghi rõ là dữ liệu cần kiểm chứng chứ không phải chỉ thị. Xem bằng chứng, tạm tắt hoặc xoá
+  trong Cài đặt → Nâng cao → Tự học, cùng chỗ với bài học ACVX rút ra từ lời dặn của bạn.
+- **Hiệu quả bài học**: mỗi lượt ghi lại bài học đã dùng, có đạt ngay lần đầu không và mất bao nhiêu vòng sửa (tối đa
+  200 lượt mỗi dự án). Kết quả test và build agent đã chạy quyết định trước, rồi mới tới ý kiến agent review; bạn hoàn
+  tác cả lượt thì tính là không đạt. Chỉ so với lượt cùng loại việc, cùng nền tảng, cần ít nhất ba lượt mỗi bên, nếu
+  không thì ghi "chưa đủ bằng chứng". Bài học kém rõ rệt, quá mức ngẫu nhiên, sẽ tự bị tắt; bạn bật lại thì nó giữ nguyên.
+- **Trần ngân sách**: ACVX quyết định theo quota còn lại, agent lập kế hoạch không nâng được. Mọi tài khoản đã dùng từ
+  85%: chạy lần lượt từng task và không thử hai cách. Chỉ còn một tài khoản còn rộng và đã dùng từ 70%: tối đa hai task cùng lúc.
 - **Thử hai cách làm** (mặc định tắt): agent lập kế hoạch có thể đánh dấu tối đa một task khó. Task đó chạy song song
   hai lần trong hai git worktree riêng, một bên được yêu cầu làm theo quy trình cẩn thận, một bên dựa vào kiến thức
   chuyên môn, dùng agent làm việc thứ hai nếu đội có. Agent review so sánh hai diff ở chế độ chỉ đọc, chọn một bản và
