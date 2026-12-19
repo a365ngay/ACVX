@@ -68,6 +68,7 @@ export function followBottom(view, near) {
   return {
     sync,
     toEnd,
+    following: () => on,
     /** After content was added. */
     keep() {
       if (on) return toEnd();
