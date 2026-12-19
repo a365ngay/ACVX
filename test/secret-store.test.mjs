@@ -64,6 +64,25 @@ test('a key sealed on another computer is not a crash, and its file stays', asyn
   writeFileSync(file(gem), before);
 });
 
+test('a store that does not answer holds up the app once, not at every look', { skip: !has }, () => {
+  const before = raw(gem);
+  const bad = process.platform === 'win32' ? { by: 'dpapi', data: 'AAAA' } : { by: process.platform === 'darwin' ? 'keychain' : 'secret-service', id: '00000000-0000-4000-8000-000000000001' };
+  writeFileSync(file(gem), JSON.stringify({ sealed: bad }));
+  assert.equal(readApiKey(gem), null);
+  const t = performance.now();
+  for (let i = 0; i < 20; i++) assert.equal(readApiKey(gem), null);
+  assert.ok(performance.now() - t < 100);
+  writeFileSync(file(gem), before);
+});
+
+test('passes asked for at the same time run one after the other, each with the config of its moment', { skip: !has }, async () => {
+  const conf = { ...cfg, secretStore: 'os' };
+  const a = placeKeys(() => conf);
+  const b = placeKeys(() => { delete conf.secretStore; return conf; });
+  assert.deepEqual([await a, await b], [[], []]);
+  assert.ok(JSON.parse(raw(glm)).key && JSON.parse(raw(gem)).key);
+});
+
 test('when the store does not work, the setting goes back and every key still works', async () => {
   saveConfig(cfg);
   const { server } = createAcmServer({ spawnLogin() {}, ensure: async (_, b) => b });
@@ -88,5 +107,13 @@ test('when the store does not work, the setting goes back and every key still wo
     assert.ok(JSON.parse(raw(glm)).sealed);
     assert.equal((await (await put({ on: false })).json()).secretStore, false);
     assert.equal(raw(glm).includes(readApiKey(getProfile(loadConfig(), 'glm1'))), true);
+
+    // one key cannot be opened any more: the switch still goes off, the others come back, and it says which
+    assert.equal((await put({ on: true })).status, 200);
+    writeFileSync(file(gem), JSON.stringify({ sealed: { by: 'elsewhere', id: 'x' } }));
+    const off = await (await put({ on: false })).json();
+    assert.equal(off.secretStore, false);
+    assert.match(off.keyProblems, /^gem1: /);
+    assert.ok(JSON.parse(raw(glm)).key);
   } finally { Object.defineProperty(process, 'platform', real); server.closeAllConnections(); server.close(); }
 });

@@ -4031,7 +4031,7 @@ function settingsAccounts(body, tools) {
   settingsPlatforms(body);
   const seal = h('input', { type: 'checkbox', checked: Boolean(ov.secretStore), onchange: async () => {
     seal.disabled = true;
-    await guard(async () => { S.ov = await api('secret-store', { method: 'PUT', body: { on: seal.checked } }); toast(tr('Đã chuyển API key')); });
+    await guard(async () => { S.ov = await api('secret-store', { method: 'PUT', body: { on: seal.checked } }); if (S.ov.keyProblems) throw new Error(tf`Nhập lại API key cho tài khoản này: ${S.ov.keyProblems}`); toast(tr('Đã chuyển API key')); });
     renderSettings();
   } });
   body.append(h('section', {}, h('h3', {}, tr('Nơi cất API key')),

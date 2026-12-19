@@ -860,18 +860,22 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       return sendJson(res, 200, c.tokenSaver);
     }
 
-    // API keys in the system's secret store or in files: all of them move, or the setting stays as it was
+    // API keys in the system's secret store or in files; turning it on is all of them or none
     if (a === 'secret-store' && method === 'PUT') {
       const { on } = await readBody(req);
       if (typeof on !== 'boolean') throw new HttpError(400, 'on?');
       const was = cfg().secretStore;
-      const set = (value) => { const c = cfg(); if (value) c.secretStore = value; else delete c.secretStore; saveConfig(c, env); return c; };
-      const problems = await placeKeys(set(on ? 'os' : null));
-      if (problems.length) {
-        await placeKeys(set(was));
-        throw new HttpError(409, `${problems.map((p) => `${p.name}: ${p.message}`).join('; ')}. Giữ nguyên như cũ, không mất key nào.`);
+      const set = (value) => { const c = cfg(); if (value) c.secretStore = value; else delete c.secretStore; saveConfig(c, env); };
+      const told = (list) => list.map((p) => `${p.name}: ${p.message}`).join('; ');
+      set(on ? 'os' : null);
+      const problems = await placeKeys(cfg);
+      if (problems.length && on) {
+        set(was);
+        const stuck = await placeKeys(cfg);
+        throw new HttpError(409, stuck.length ? `${told(problems)}. Đã tắt lại, nhưng chưa lấy ra được: ${told(stuck)}` : `${told(problems)}. Giữ nguyên như cũ, không mất key nào.`);
       }
-      return sendJson(res, 200, overview());
+      // off is off: a key the store does not give back stays there, and is used again once it does
+      return sendJson(res, 200, { ...overview(), ...(problems.length ? { keyProblems: told(problems) } : {}) });
     }
 
     if (a === 'quota' && b === 'refresh' && method === 'POST') {
@@ -909,7 +913,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         await addProfileWithCli(c, { name, kind: kindId, apiKey: apiKey || undefined, baseUrl: str(body.baseUrl, 300) || undefined, model: kind.backend ? str(body.model, 100) || undefined : undefined }, { env, ensure, log: () => {} });
         missingBins.delete(c.providers[kind.provider]?.bin || PROVIDERS[kind.provider].bin);
       } catch (error) { throw new HttpError(400, error.message); }
-      if (apiKey && sealsKeys(cfg())) await placeKeys(cfg());
+      if (apiKey && sealsKeys(cfg())) await placeKeys(cfg);
       autoLibrary(cfg(), { env }); // skills + MCP already installed work for the new account at once
       if (wantsLogin) startLogin(name);
       return sendJson(res, 200, overview());
@@ -922,7 +926,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!p.backend && p.provider !== 'gemini') throw new HttpError(400, `${b} đăng nhập qua trình duyệt, không dùng API key`);
       const body = await readBody(req);
       try { setApiKey({ name: b, ...p }, body.apiKey); } catch (error) { throw new HttpError(400, error.message); }
-      if (sealsKeys(c)) await placeKeys(c);
+      if (sealsKeys(c)) await placeKeys(cfg);
       const st = loadState(env);
       resetProfiles(st, [b]); // a new key: the old "needs login" / cooldown no longer applies
       saveState(st, env);
@@ -2362,7 +2366,7 @@ async function keepCutTurn(c, chat, p) {
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
   const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules, remoteAutostart } = createAcmServer({ env });
-  try { const c = loadConfig(env); if (c) { securePrivateFiles(c, env); placeKeys(c).catch(() => {}); } } catch { /* best effort */ }
+  try { const c = loadConfig(env); if (c) { securePrivateFiles(c, env); placeKeys(() => loadConfig(env)).catch(() => {}); } } catch { /* best effort */ }
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
   // such a turn becomes chat.interrupted; recent ones are resumed once the server listens.

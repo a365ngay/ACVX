@@ -218,9 +218,17 @@ export const sealsKeys = (cfg) => cfg.secretStore === 'os';
 /**
  * Bring every saved API key to where the setting says: into the system's secret store, or back into
  * a file only you can read. A key is replaced only once its new place gave it back; one that does
- * not move stays where it was. Returns the accounts it did not work for: [{ name, message }].
+ * not move stays where it was and is still read from there. One pass at a time; `current` gives the
+ * config, read when the pass begins. Returns the accounts it did not work for: [{ name, message }].
  */
-export async function placeKeys(cfg) {
+export function placeKeys(current) {
+  const pass = placing.then(() => placeAll(typeof current === 'function' ? current() : current));
+  placing = pass.catch(() => {});
+  return pass;
+}
+let placing = Promise.resolve();
+
+async function placeAll(cfg) {
   const seal = sealsKeys(cfg);
   const problems = [];
   for (const profile of listProfiles(cfg)) {
