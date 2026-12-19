@@ -20,6 +20,7 @@ import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, t
 import { closeWarmCodex, consumeCodexResetCredit } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
 import { usageStats } from '../stats.mjs';
+import { createTiming, saveTiming, timingStats, withTiming } from '../turn-timing.mjs';
 import { saverModes } from '../token-saver.mjs';
 import { MAX_SCHEDULES, describeSchedule, isDue, nextRun, normalizeSchedule } from '../schedule.mjs';
 import { watchTranscripts } from '../history/watch.mjs';
@@ -1209,6 +1210,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
     }
 
+    if (a === 'timings' && method === 'GET') return sendJson(res, 200, timingStats({ env, days: Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30)) }));
     if (a === 'stats' && method === 'GET') {
       const days = Number(url.searchParams.get('days')) || 30;
       return sendJson(res, 200, usageStats(cfg(), { days: Math.min(365, Math.max(1, days)) }));
@@ -1458,6 +1460,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (running.has(chat.id)) throw new HttpError(409, 'Chat đang chạy, dừng nó trước');
         relay.forget(chat.id);
         return sendJson(res, 200, deleteChat(c, chat.id));
+      }
+      if (c2 === 'painted' && method === 'POST') {
+        const { ms } = await readBody(req);
+        if (!Number.isFinite(ms) || ms < 0 || ms > 86_400_000) throw new HttpError(400, 'ms?');
+        const turn = turns.get(chat.id);
+        if (unpainted.has(chat.id)) unpainted.get(chat.id)(ms); else if (turn) turn.painted ??= ms;
+        return sendJson(res, 200, { ok: true });
       }
       if (c2 === 'approval' && method === 'POST') {
         const body = await readBody(req);
@@ -1797,6 +1806,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     for (const other of turns.values()) {
       if (other.cwd === turn.cwd) other.concurrent = turn.concurrent = true;
     }
+    turn.timing = createTiming();
+    unpainted.get(chat.id)?.(null); // the turn before
     turns.set(chat.id, turn);
     const pump = () => { for (const page of turn.pages) page.pump(); };
     // Keep one draft for reconnects. Only completed blocks belong in the replay log.
@@ -1946,7 +1957,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         pump();
       };
       let result;
-      if (how.mode === 'solo') result = await sendMessage(c, chat, how.text, opts);
+      if (how.mode === 'solo') result = await withTiming(turn.timing, () => sendMessage(c, chat, how.text, opts));
       else {
         result = await runTeam(c, chat, attachments.length ? `${how.text}\n\n${attachmentNote(attachments)}` : how.text, { ...opts, auto: how.mode === 'auto' });
         // auto: the planner found it small, so one agent does it like a normal turn
@@ -1955,6 +1966,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           result = await sendMessage(c, chat, how.text, opts);
         }
       }
+      turn.timing.mark('over');
+      if (!controller.signal.aborted) keepTiming(chat.id, turn, result?.ok);
       finished = result?.ok || !controller.signal.aborted;
       await recordCheckpoint(result?.ok);
       emit({ type: 'done', result });
@@ -1983,6 +1996,20 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (sendAfterStop.delete(chat.id) || !controller.signal.aborted) flushQueue(chat.id, String(req.headers?.host), req.socket?.localPort);
       for (const page of turn.pages) page.end(); // a slow one still gets the rest
     }
+  }
+
+  // The page says when the first words were on screen; in a very short turn that comes after its end.
+  const unpainted = new Map(); // chat id -> save(ms since you sent the message)
+  function keepTiming(id, turn, ok) {
+    const save = (painted) => {
+      clearTimeout(timer);
+      if (unpainted.get(id) === save) unpainted.delete(id);
+      saveTiming(turn.timing.result({ ok, painted }), { env });
+    };
+    const timer = setTimeout(save, 3000, null);
+    timer.unref();
+    if (turn.painted !== undefined || !turn.pages.size) return save(turn.painted ?? null);
+    unpainted.set(id, save);
   }
 
   /** What can be added as an account, and how each signs in (overview.kinds). */

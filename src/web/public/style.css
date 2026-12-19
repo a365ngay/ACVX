@@ -933,6 +933,8 @@ kbd { font: 12px/1.4 var(--mono, ui-monospace, monospace); padding: 1px 6px; bor
 .stats-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .stats-table th { text-align: left; font-weight: 500; color: var(--mute); font-size: 12px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
 .stats-table td { padding: 5px 6px; border-bottom: 1px solid var(--line); color: var(--ink-soft); }
+.speed-scroll { overflow-x: auto; }
+.speed-slow { color: var(--mute); }
 .stats-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; width: 1%; }
 
 /* ---------------- scheduled messages ---------------- */

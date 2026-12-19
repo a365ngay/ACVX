@@ -7,6 +7,7 @@ import { readJson } from './fsx.mjs';
 import { endNow, processesBelow, START_SLACK_MS } from './proc-tree.mjs';
 import { profileEnv } from './profiles.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
+import { noteGone, turnTiming, whyGone } from './turn-timing.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
 
 // One private stdio server per conversation. Only idle servers are eligible for eviction.
@@ -29,9 +30,9 @@ function identity(opts, env) {
     opts.cfg.providers.codex?.bin, env.OPENAI_API_KEY, env.CODEX_API_KEY, files.map(stamp)])).digest('hex');
 }
 
-function dispose(proc) {
+function dispose(proc, why = 'ended') {
   clearTimeout(proc.timer);
-  if (idle.get(proc.threadId) === proc) idle.delete(proc.threadId);
+  if (idle.get(proc.threadId) === proc) { idle.delete(proc.threadId); noteGone(proc.threadId, why); }
   if (proc.closed) return;
   proc.closed = true;
   proc.child.stdin.end();
@@ -191,10 +192,12 @@ export async function consumeCodexResetCredit(cfg, profile, { idempotencyKey, cr
 export async function appServerTurn(opts) {
   const { cfg, profile, vendorSessionId, settings, signal, onEvent, onPreview, live } = opts;
   const config = cfg.providers.codex ?? {};
+  const timing = turnTiming();
   if (config.appServer === false || (config.bin && config.bin !== 'codex' && config.appServer !== true) ||
       opts.browser || settings.extraArgs?.length || !policies.has(settings.sandbox)) {
     const parked = idle.get(vendorSessionId);
     if (parked) dispose(parked);
+    timing.warm('off');
     return null;
   }
   const env = profileEnv(profile);
@@ -203,12 +206,15 @@ export async function appServerTurn(opts) {
   if (proc) {
     idle.delete(vendorSessionId);
     clearTimeout(proc.timer);
-    if (proc.key !== key || proc.closed || !proc.child.stdin.writable || stamp(proc.file) !== proc.stamp ||
-        config.keepWarm?.max === 0 || config.keepWarm?.idleMinutes === 0) {
+    const why = config.keepWarm?.max === 0 || config.keepWarm?.idleMinutes === 0 ? 'off'
+      : proc.closed || !proc.child.stdin.writable ? 'ended'
+        : proc.key !== key ? 'changed' : stamp(proc.file) !== proc.stamp ? 'session-changed' : 'hit';
+    timing.warm(why);
+    if (why !== 'hit') {
       dispose(proc);
       proc = null;
     } else hold(proc, true);
-  }
+  } else timing.warm(vendorSessionId ? whyGone(vendorSessionId) : 'new');
   let submitted = false;
   let parked = false;
   let good = false;
@@ -251,6 +257,7 @@ export async function appServerTurn(opts) {
         desk.notice(method, p);
         const id = p.turnId ?? p.turn?.id;
         if (turnId && id && id !== turnId) return;
+        timing.mark('ready');
         if (method === 'turn/started') { turnId = p.turn.id; began(); }
         if (method === 'item/started' && p.item) {
           doing.set(p.item.id, p.item.type);
@@ -315,11 +322,11 @@ export async function appServerTurn(opts) {
       if (old) dispose(old);
       proc.key = key;
       proc.stamp = mark;
-      proc.timer = setTimeout(() => dispose(proc), minutes * 60000);
+      proc.timer = setTimeout(() => dispose(proc, 'expired'), minutes * 60000);
       proc.timer.unref();
       hold(proc, false);
       idle.set(proc.threadId, proc);
-      while (idle.size > max) dispose(idle.values().next().value);
+      while (idle.size > max) dispose(idle.values().next().value, 'limit');
       parked = true;
     }
     return { ok, text, vendorSessionId: proc.threadId, usage, tokens, errText: turn.error?.message || turn.status, aborted: signal?.aborted };

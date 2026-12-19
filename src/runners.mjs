@@ -13,6 +13,7 @@ import { profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
+import { noteFirsts, noteGone, turnTiming, whyGone } from './turn-timing.mjs';
 import { explainZcliError } from './zcli.mjs';
 
 const RESUME_MISSING = /no conversation found|session not found|no (such )?session|could not find (session|rollout|thread)|no rollout found|thread not found|failed to find session|no sessions found|conversation "[^"]*" not found/i;
@@ -248,7 +249,8 @@ function holdLoop(proc, on) {
   }
 }
 
-function endWarm(proc) {
+function endWarm(proc, why = 'ended') {
+  if (warmPool.get(proc.sessionId) === proc) noteGone(proc.sessionId, why);
   clearTimeout(proc.timer);
   if (warmPool.get(proc.sessionId) === proc) warmPool.delete(proc.sessionId);
   proc.lease?.release(proc);
@@ -264,21 +266,25 @@ function parkWarm(proc, { max, idleMs }) {
   proc.stamp = transcriptStamp(proc);
   holdLoop(proc, false);
   clearTimeout(proc.timer);
-  proc.timer = setTimeout(() => endWarm(proc), idleMs);
+  proc.timer = setTimeout(() => endWarm(proc, 'expired'), idleMs);
   proc.timer.unref?.();
   warmPool.delete(proc.sessionId);
   warmPool.set(proc.sessionId, proc);
   proc.lease?.keep(proc); // it may reach the chat's browser again in the next turn
-  while (warmPool.size > max) endWarm(warmPool.values().next().value);
+  while (warmPool.size > max) endWarm(warmPool.values().next().value, 'limit');
 }
 
 /** The parked process of this session if it can take the next message as is, else null (and it ends). */
 function takeWarm(sessionId, sig) {
+  const timing = turnTiming();
   const proc = warmPool.get(sessionId);
-  if (!proc) return null;
+  if (!proc) { timing.warm(whyGone(sessionId)); return null; }
   warmPool.delete(sessionId);
   clearTimeout(proc.timer);
-  if (proc.dead || proc.child.exitCode !== null || !proc.child.stdin.writable || proc.sig !== sig || transcriptStamp(proc) !== proc.stamp) {
+  const why = proc.dead || proc.child.exitCode !== null || !proc.child.stdin.writable ? 'ended'
+    : proc.sig !== sig ? 'changed' : transcriptStamp(proc) !== proc.stamp ? 'session-changed' : 'hit';
+  timing.warm(why);
+  if (why !== 'hit') {
     endWarm(proc);
     return null;
   }
@@ -348,6 +354,8 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
     inputs: canWarm ? claudeInputs(baseEnv.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), cwd) : null,
     backend: profile.backend, auth: Object.entries(baseEnv).filter(([k]) => k.startsWith('ANTHROPIC_')),
   })).digest('hex');
+  const timing = turnTiming();
+  if (isNew || !canWarm) timing.warm(canWarm ? 'new' : 'off');
   let proc = !isNew && canWarm ? takeWarm(sessionId, sig) : null;
 
   let text = '';
@@ -485,11 +493,13 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
     // warm: the session is already open in this process, the message alone starts the turn
     proc.handler = onLine;
     proc.child.stdin.write(userLine(prompt));
+    timing.mark('ready');
   } else {
     const ask = approvalArgs(servers);
     const run = runJsonLines(bin, [...args, isNew ? '--session-id' : '--resume', sessionId, ...ask.args], {
       env: { ...baseEnv, ...ask.env }, cwd, stdin: userLine(prompt), keepStdin: true,
       onLine: (ev) => {
+        timing.mark('ready');
         if (fresh.handler) fresh.handler(ev);
         // a parked process that starts working on its own no longer matches what acm knows
         else if (ev.type === 'assistant' || ev.type === 'user') endWarm(fresh);
@@ -500,7 +510,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       fresh.dead = true;
       fresh.lease?.release(fresh);
       clearTimeout(fresh.timer);
-      if (warmPool.get(fresh.sessionId) === fresh) warmPool.delete(fresh.sessionId);
+      if (warmPool.get(fresh.sessionId) === fresh) { warmPool.delete(fresh.sessionId); noteGone(fresh.sessionId, 'ended'); }
       ask.cleanup(); // claude reads its MCP config once, at start
     });
     proc = fresh;
@@ -1160,8 +1170,11 @@ async function runCodexChat(opts) {
   });
 }
 
-export function runTurn(opts) {
-  const p = opts.profile.provider;
+export function runTurn(given) {
+  const p = given.profile.provider;
+  const timing = turnTiming();
+  timing.call(p);
+  const opts = { ...given, ...noteFirsts(timing, given) };
   if (p === 'claude') return runClaudeTurn(opts);
   const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : p === 'zcli' ? runZcliTurn : opts.inject || codexPolicy(opts) !== 'never' ? runCodexChat : runCodexTurn;
   return opts.inject ? runInterruptible(run, opts) : run(opts);
