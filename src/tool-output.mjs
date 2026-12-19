@@ -49,8 +49,8 @@ export function keepOutput(head, tail = '', missing = 0) {
 }
 
 /** The changes of a patch, from Codex: an update is a diff, a new or deleted file is its content. */
-export function keepChanges(changes) {
-  return (changes ?? []).slice(0, FILES_MAX).map((c) => {
+export function keepChanges(changes, { diff: max = DIFF_MAX, files = FILES_MAX } = {}) {
+  return (changes ?? []).slice(0, files).map((c) => {
     const kind = { add: 'add', delete: 'delete' }[c.kind?.type ?? c.kind] ?? 'update';
     const file = { path: String(c.path ?? '').slice(0, 1000), kind, ...(c.kind?.move_path ? { to: String(c.kind.move_path).slice(0, 1000) } : {}) };
     if (typeof c.diff !== 'string') return file;
@@ -64,8 +64,8 @@ export function keepChanges(changes) {
     const count = (sign) => lines.filter((l) => l[0] === sign).length;
     Object.assign(file, { add: count('+'), del: count('-') });
     const diff = lines.join('\n').trimEnd();
-    if (diff.length <= DIFF_MAX) return { ...file, diff };
-    const part = first(diff, DIFF_MAX);
+    if (diff.length <= max) return { ...file, diff };
+    const part = first(diff, max);
     const nl = part.lastIndexOf('\n');
     return { ...file, diff: nl > 0 ? part.slice(0, nl) : part, cut: true };
   });

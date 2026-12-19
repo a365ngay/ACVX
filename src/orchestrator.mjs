@@ -334,6 +334,7 @@ export function recordFlow() {
         flow.push({
           k: 'approval', tool: String(ev.tool).slice(0, 120), detail: String(ev.detail ?? '').slice(0, 600), allow: Boolean(ev.allow),
           ...(ev.auto ? { auto: true } : {}), ...(ev.always ? { always: true } : {}), ...(ev.note ? { note: String(ev.note).slice(0, 200) } : {}),
+          ...(ev.outside ? { outside: true } : {}),
         });
       } else if (ev.type === 'ask' && Array.isArray(ev.questions)) {
         hasSteps = true;

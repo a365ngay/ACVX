@@ -182,7 +182,7 @@ async function readBody(req) {
 const str = (v, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : null);
 const nullable = (v) => (v === '' || v === null || v === undefined ? null : v);
 
-export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub } = {}) {
+export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000 } = {}) {
   const updateAbort = new Error("ACVX update");
   const running = new Map(); // chat id -> AbortController
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
@@ -308,32 +308,43 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   };
   const approvalDetail = (tool, input) => {
     const v = input?.command ?? input?.file_path ?? input?.path ?? input?.url ?? input?.pattern ?? input?.query ?? null;
-    return String(v ?? JSON.stringify(input ?? {})).slice(0, 4000);
+    return String(v ?? JSON.stringify(input ?? {}));
   };
-  function requestApproval(turn, body) {
+  // characters that hide or reorder text are written out, and a cut says so: you allow what you see
+  const asShown = (text) => {
+    const s = text.replace(/[\x00-\x08\x0b-\x1f\x7f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (c) => (c === '\r' ? '' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
+    return s.length > 4000 ? `${s.slice(0, 4000)}\n… (còn ${s.length - 4000} ký tự không hiện)` : s;
+  };
+  /** `own`: set by a runner in this process (codex-approvals.mjs), never by a request from outside. */
+  function requestApproval(turn, body, own = null, signal = null) {
     const tool = str(body.tool_name, 200) || 'tool';
     const input = body.input && typeof body.input === 'object' ? body.input : {};
     const c = cfg();
     const chat = loadChat(c, turn.chatId);
-    const rule = ruleKey(tool, input);
-    const detail = approvalDetail(tool, input);
-    const record = (d) => turn.approval?.record?.({ type: 'approval', tool, detail, ...d }); // into the turn's saved steps
-    if (chat?.allowRules?.includes(rule)) { record({ allow: true, auto: true }); return Promise.resolve({ allow: true, auto: true }); }
+    const rule = own ? null : ruleKey(tool, input);
+    const detail = asShown(own ? own.detail : approvalDetail(tool, input));
+    const more = own ? { ...(own.outside ? { outside: true } : {}), ...(own.unsure ? { unsure: true } : {}), ...(own.reason ? { reason: asShown(own.reason) } : {}), ...(own.where ? { where: asShown(own.where) } : {}) } : {};
+    if (signal?.aborted) return Promise.resolve({ allow: false });
+    const record = (d) => turn.approval?.record?.({ type: 'approval', tool, detail, ...(more.outside ? { outside: true } : {}), ...d }); // into the turn's saved steps
+    if (rule && chat?.allowRules?.includes(rule)) { record({ allow: true, auto: true }); return Promise.resolve({ allow: true, auto: true }); }
     const id = randomBytes(6).toString('hex');
     return new Promise((done) => {
-      const timer = setTimeout(() => finish({ allow: false, message: 'Hết thời gian chờ duyệt (30 phút).' }), 30 * 60_000);
+      const timer = setTimeout(() => finish({ allow: false, message: 'Hết thời gian chờ duyệt (30 phút).' }), approvalMs);
+      const gone = () => finish({ allow: false, message: 'Lượt đã kết thúc.' });
+      signal?.addEventListener('abort', gone, { once: true });
       function finish(d) {
         if (!approvals.has(id)) return;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', gone);
         approvals.delete(id);
         record({ allow: !!d.allow, always: d.always || undefined, note: d.byUser ? undefined : d.message });
         turn.emit({ type: 'approval-done', id, allow: !!d.allow });
         done(d);
       }
-      const full = JSON.stringify(input);
+      const full = JSON.stringify({ ...input, ...(more.outside ? { outsideSandbox: true } : {}), ...(more.reason ? { reason: more.reason } : {}) });
       approvals.set(id, { chatId: turn.chatId, rule, finish, tool, input: full.slice(0, 6000), truncated: full.length > 6000 });
       remote.notify(chat, 'approval');
-      turn.emit({ type: 'approval', id, tool, detail, rule, input: JSON.stringify(input).slice(0, 6000) });
+      turn.emit({ type: 'approval', id, tool, detail, rule, ...more, ...(own?.files ? { files: own.files } : { input: JSON.stringify(input).slice(0, 6000) }) });
     });
   }
   const logins = new Map(); // profile name -> started at
@@ -471,6 +482,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       tokenSaver: c.tokenSaver ?? { mode: 'balanced' },
       learningWeek: learningSnapshot(c)?.weekly,
       providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, {
+        ...(id === 'codex' ? { askApproval: c.providers.codex?.askApproval === true } : {}),
         label: p.label, efforts: p.efforts, model: c.providers[id]?.model ?? null, effort: c.providers[id]?.effort ?? null,
       }])),
       profiles: all.sort((a, b) => {
@@ -968,6 +980,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const body = await readBody(req);
       if ('model' in body) c.providers[b].model = nullable(str(body.model, 100));
       if ('effort' in body) c.providers[b].effort = nullable(body.effort) && normalizeEffort(b, String(body.effort));
+      if (b === 'codex' && 'askApproval' in body) c.providers[b].askApproval = body.askApproval === true;
       saveConfig(c, env);
       return sendJson(res, 200, overview());
     }
@@ -1454,7 +1467,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           fresh.allowRules = [...new Set([...(fresh.allowRules ?? []), a.rule])].slice(0, 100);
           saveChat(c, fresh);
         }
-        a.finish(body.allow ? { allow: true, always: Boolean(body.always), byUser: true } : { allow: false, byUser: true, message: str(body.message ?? '', 500) || 'Người dùng đã từ chối thao tác này.' });
+        a.finish(body.allow ? { allow: true, always: Boolean(body.always && a.rule), byUser: true } : { allow: false, byUser: true, message: str(body.message ?? '', 500) || 'Người dùng đã từ chối thao tác này.' });
         return sendJson(res, 200, { ok: true });
       }
       if (c2 === 'fs' && method === 'GET') {
@@ -1818,6 +1831,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!approveToken) { approveToken = randomBytes(24).toString('hex'); approveTokens.set(chat.id, approveToken); }
     const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null };
     turnsByToken.set(approveToken, { chatId: chat.id, emit, approval });
+    approval.ask = (what, signal) => requestApproval({ chatId: chat.id, emit, approval }, { tool_name: what.tool, input: what.input }, what, signal);
     let relayToken = null;
     // Checkpoint: the folder before the turn, so its changes can be shown and undone afterwards.
     let pre = null;
@@ -1950,6 +1964,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       emit({ type: 'done', result: { ok: false, error: { kind: 'error', message: error.message } } });
       if (!controller.signal.aborted) remote.notify(chat, 'failed');
     } finally {
+      approval.ask = async () => ({ allow: false });
       turnsByToken.delete(approveToken);
       if (relayToken) {
         turnsByToken.delete(relayToken);
