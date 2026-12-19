@@ -9,6 +9,7 @@ import { initLayout } from './layout.js';
 import { initViewer } from './viewer.js';
 import { chatUsage, diffRows } from './changes.js';
 import { initBrowserPane } from './browserpane.js';
+import { draftText, framePainter } from './stream-paint.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 
 const applyLanguage = localizeTemplate(document);
@@ -2420,7 +2421,7 @@ async function send({ answers = null, attach = false } = {}) {
     }
     seg.text += `${seg.text ? '\n\n' : ''}${text}`;
     if (!seg.paint) { const s = seg; s.paint = () => { s.body.innerHTML = replyMarkdown(s.text); }; }
-    schedulePaint(seg);
+    painter.mark(seg);
   };
   let currentProfile = attach ? (S.chat.current ?? S.chat.next?.name ?? null) : (S.chat.next?.name ?? null);
   if (!attach) ensureLive(currentProfile);
@@ -2430,18 +2431,8 @@ async function send({ answers = null, attach = false } = {}) {
   let bgEl = null; // what the agent left running in the background, updated in place
   // Streamed text is re-rendered (markdown) at most once per frame and the scroll position is read
   // once per frame: a fast stream, or replaying a long running turn on attach, stays smooth.
-  const dirty = new Set();
-  let frame = 0;
-  let wantScroll = false;
-  const flushPaint = () => {
-    if (frame) { cancelAnimationFrame(frame); frame = 0; }
-    for (const s of dirty) s.paint();
-    dirty.clear();
-    if (wantScroll) { wantScroll = false; if (here() && nearBottom(view)) view.scrollTop = view.scrollHeight; }
-  };
-  const requestFrame = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; flushPaint(); }); };
-  function schedulePaint(s) { dirty.add(s); wantScroll = true; requestFrame(); }
-  const scroll = () => { wantScroll = true; requestFrame(); };
+  const painter = framePainter(() => { if (here() && nearBottom(view)) view.scrollTop = view.scrollHeight; });
+  const scroll = painter.later;
 
   S.streams.set(chatId, st);
   let draft = null;
@@ -2477,19 +2468,18 @@ async function send({ answers = null, attach = false } = {}) {
           if (!draft) {
             setActivity(tr('Đang viết'));
             const el = h('div', { class: 'msg-body' });
-            draft = { el, text: document.createTextNode(''), raw: '' };
-            el.append(draft.text);
+            const node = document.createTextNode('');
+            el.append(node);
+            draft = { el, text: draftText(painter, node, (raw) => extractAsk(raw).clean) };
             liveBody.append(el);
           }
           // acm-ask / acm-next / acm-plan fences can span chunks; extractAsk hides closed and open
           // ones, so text after a closed acm-plan block keeps streaming.
-          draft.raw += ev.text;
-          const shown = extractAsk(draft.raw).clean;
-          if (shown !== draft.text.data) draft.text.data = shown;
-          scroll();
+          draft.text.add(ev.text);
           continue;
         }
         if (ev.type === 'preview-end') {
+          draft?.text.drop();
           draft?.el.remove();
           draft = null;
           continue;
@@ -2548,7 +2538,7 @@ async function send({ answers = null, attach = false } = {}) {
           if (seg?.kind !== 'text') { seg = { kind: 'text', el: h('div', { class: 'msg-body' }), text: '' }; liveBody.append(seg.el); }
           seg.text += `${seg.text ? '\n\n' : ''}${ev.text}`;
           if (!seg.paint) { const s = seg; s.paint = () => { s.el.innerHTML = replyMarkdown(extractAsk(s.text).clean); enhanceCode(s.el); }; }
-          schedulePaint(seg);
+          painter.mark(seg);
           liveText += `${liveText ? '\n\n' : ''}${ev.text}`;
         } else if (ev.type === 'approval') {
           ensureLive(currentProfile);
@@ -2605,7 +2595,7 @@ async function send({ answers = null, attach = false } = {}) {
         } else if (ev.type === 'note') {
           box.append(h('div', { class: 'relay info' }, ev.text));
         } else if (ev.type === 'done') {
-          flushPaint();
+          painter.flush();
           const r = ev.result;
           if (!attach || !idle) {
             const name = S.chats?.find?.((x) => x.id === chatId)?.title ?? (here() ? S.chat?.title : null) ?? 'Chat';
@@ -2637,8 +2627,9 @@ async function send({ answers = null, attach = false } = {}) {
     if (live && !liveBody.children.length) box.drop(live);
     box.append(h('div', { class: 'relay bad' }, error.message));
   } finally {
+    draft?.text.drop();
     draft?.el.remove();
-    flushPaint();
+    painter.flush();
     if (act.el) stopActivity(liveBody?.children.length ? 'Xong' : null);
     if (live && !liveBody.children.length) box.drop(live);
     S.streams.delete(chatId);
