@@ -11,6 +11,7 @@ import { chatUsage, diffRows } from './changes.js';
 import { initBrowserPane } from './browserpane.js';
 import { draftText, followBottom, framePainter } from './stream-paint.js';
 import { followTurn } from './stream-read.js';
+import { approvalKeys } from './approval-focus.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 
 const applyLanguage = localizeTemplate(document);
@@ -1344,6 +1345,7 @@ function renderChatHead() {
 const LIMIT = 120;
 
 const follow = followBottom($('#messages'), nearBottom);
+const approvals = approvalKeys({ doc: document, input: $('#input'), box: $('#messages'), following: follow.following, jump: $('#to-bottom') });
 function renderMessages() {
   renderTranscript();
   // a turn running in this chat: show what it has streamed so far
@@ -1354,6 +1356,7 @@ function renderMessages() {
     box.append(...st.nodes);
     follow.toEnd();
   }
+  approvals.sync();
 }
 function renderTranscript() {
   syncComposer();
@@ -1535,7 +1538,7 @@ function approvalCard(ev, profile, chatId = S.chat?.id) {
   const ruleName = ev.rule?.startsWith('mcp:') ? tf`mọi công cụ ${ev.rule.slice(4).replace(/^acm_browser$/, tr('trình duyệt'))}` : ev.rule?.includes(':') ? ev.rule.split(':')[1] : t.label;
   const status = h('span', { class: 'appr-status' });
   const buttons = h('div', { class: 'appr-actions' });
-  const card = h('div', { class: 'appr-card', role: 'group', 'aria-label': tf`${profile ?? 'Agent'} xin quyền ${t.label}` },
+  const card = h('div', { class: 'appr-card waiting', role: 'group', tabindex: '-1', 'aria-keyshortcuts': 'Alt+A', 'aria-label': tf`${profile ?? 'Agent'} xin quyền ${t.label}`, onkeydown: approvals.onKey },
     h('div', { class: 'appr-head' }, icon('shield', { size: 14 }), h('span', {}, tf`${profile ?? 'Agent'} xin quyền `, h('strong', {}, t.label)), status),
     ev.outside ? h('div', { class: 'appr-outside' }, tr('Chạy ngoài sandbox: có thể đụng tới mọi thứ trên máy này mà bạn đụng tới được.')) : null,
     ev.unsure ? h('div', { class: 'hint' }, tr('Codex có thể chạy lệnh này ngoài sandbox mà không nói rõ.')) : null,
@@ -1543,25 +1546,34 @@ function approvalCard(ev, profile, chatId = S.chat?.id) {
     ev.where ? h('div', { class: 'hint' }, tf`Trong thư mục ${ev.where}`) : null,
     ev.reason ? h('div', { class: 'hint' }, tf`Agent nêu lý do: ${ev.reason}`) : null,
     buttons);
+  let mine = false;
   const answer = async (allow, always = false) => {
+    const pressed = document.activeElement;
+    mine = true;
     for (const b of buttons.querySelectorAll('button')) b.disabled = true;
     try {
       await api(`chats/${encodeURIComponent(chatId)}/approval`, { method: 'POST', body: { id: ev.id, allow, always } });
     } catch (e) {
       toast(e.message, true);
+      mine = false;
       for (const b of buttons.querySelectorAll('button')) b.disabled = false;
+      if (buttons.contains(pressed)) pressed.focus({ preventScroll: true });
     }
   };
   buttons.append(
     h('button', { class: 'btn primary small', type: 'button', onclick: () => answer(true) }, tr('Cho phép')),
     ev.rule === null ? '' : h('button', { class: 'btn small', type: 'button', onclick: () => answer(true, true), title: tf`Không hỏi lại ${ruleName} trong chat này` }, tf`Luôn cho phép ${ruleName}`),
-    h('button', { class: 'btn ghost small', type: 'button', onclick: () => answer(false) }, tr('Từ chối')));
+    h('button', { class: 'btn ghost small', type: 'button', onclick: () => answer(false) }, tr('Từ chối')),
+    h('span', { class: 'appr-keys hint' }, h('kbd', {}, 'Alt+A'), ' ', h('kbd', {}, 'Tab'), ' ', h('kbd', {}, 'Enter')));
   card.settle = (allow) => {
+    const focused = mine || buttons.contains(document.activeElement) || card === document.activeElement;
+    card.classList.remove('waiting');
     card.classList.add(allow ? 'allowed' : 'denied');
     status.textContent = allow ? tr('Đã cho phép') : tr('Đã từ chối');
     buttons.replaceWith();
+    if (card === document.activeElement) card.blur();
+    approvals.settled(focused);
   };
-  setTimeout(() => buttons.querySelector('button')?.focus(), 50);
   return card;
 }
 
@@ -2666,6 +2678,7 @@ async function send({ answers = null, attach = false } = {}) {
       approvalCards.set(ev.id, card);
       seg = null;
       liveBody.append(card);
+      approvals.shown(card);
       setActivity(tr('Chờ bạn duyệt'));
       if (document.hidden) document.title = tr('● ACVX: cần bạn duyệt');
       notify(tr('ACVX: cần bạn duyệt'), tf`${currentProfile ?? 'Agent'} muốn chạy ${ev.tool}${ev.detail ? `: ${ev.detail}` : ''}`, chatId);
@@ -4579,7 +4592,8 @@ viewer = initViewer({ h, icon, api, toast, getChat: () => S.chat, $, browserPane
   const box = $('#messages');
   const jump = $('#to-bottom');
   box.addEventListener('scroll', () => { jump.hidden = nearBottom(box); }, { passive: true });
-  jump.addEventListener('click', () => box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }));
+  jump.append(h('span', { class: 'needs-you-text' }, tr('Cần bạn duyệt'), ' ', h('kbd', {}, 'Alt+A')));
+  jump.addEventListener('click', () => (jump.classList.contains('needs-you') && approvals.next()) || box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }));
 }
 $('#btn-new').addEventListener('click', () => newChat());
 // Header "Chat mới" and sidebar "Phím tắt" buttons (layout.js keeps a fallback path until data-wired is set).
@@ -4867,6 +4881,7 @@ const shortcuts = () => [
   [tr('↑ / ↓ (ô nhắn trống)'), tr('Gọi lại tin bạn đã gửi trong chat')],
   ['Esc', tr('Dừng lượt đang chạy · đóng menu, khung bên')],
   ['Shift+Tab', tr('Đổi chế độ quyền')],
+  ['Alt+A', tr('Tới thẻ xin quyền đang chờ')],
   ['Ctrl+Shift+C', tr('Chép câu trả lời cuối')],
   ['Ctrl+Shift+U', tr('Đính kèm tệp')],
   ['Ctrl+.', tr('Mở menu agent / model')],
@@ -4933,6 +4948,7 @@ document.addEventListener('keydown', (e) => {
     if (next && next.id !== S.chat?.id) guard(() => openChat(next.id));
     return;
   }
+  if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyA' && approvals.next()) { e.preventDefault(); return; }
   if (e.key === '/' && !mod && !e.altKey && !typing(e.target)) { e.preventDefault(); $('#input').focus(); return; }
   if (e.key === 'Escape' && S.streaming && !typing(e.target) && !document.querySelector('.perm-menu:not([hidden])')) { $('#btn-stop').click(); }
 });
