@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 
 import { closeWarmCodex, warmCodexInfo } from '../src/codex-server.mjs';
+import { processTable } from '../src/proc-tree.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { runTurn } from '../src/runners.mjs';
 
@@ -72,7 +73,8 @@ if (bin !== fake) writeFileSync(bin, '@ECHO off\r\n"%dp0%\\fake.mjs" %*\r\n');
 
 const sent = (method) => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []).filter((c) => c.method === method);
 const started = () => { const l = existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []; for (const p of l) all.add(p); return l; };
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// one that ended but is not collected yet (posix) still takes signals: it is not alive
+const alive = (pid) => { try { process.kill(pid, 0); } catch { return false; } return process.platform === 'win32' || processTable().has(pid); };
 const until = async (f) => { for (let i = 0; i < 500; i += 1) { if (f()) return; await new Promise((ok) => setTimeout(ok, 20)); } assert.fail(`timeout: ${f}`); };
 
 function go(prompt, { onTool, reason, keepWarm, ...more } = {}) {
@@ -147,7 +149,8 @@ test('what was there before the commands, like an MCP server, stays with the pro
   try {
     await stopIt('wait');
     const [helper, command] = started();
-    assert.ok(alive(helper) && !alive(command));
+    assert.ok(!alive(command), 'the command is gone');
+    assert.ok(alive(helper), 'the helper is still there');
     assert.equal(warmCodexInfo().length, 1);
     closeWarmCodex();
     await until(() => !alive(helper));
