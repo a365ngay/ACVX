@@ -14,7 +14,7 @@ import { ZCODE, listZcodeSessions, readZcodeSession, splitZcodeRef, zcodeDbPath,
  *   stamp(ref)       -> { stamp, at }  cheap change marker (throws when the chat is gone)
  *   exists(ref)      -> boolean
  *   idOf(ref)        -> session id (null for a whole-source marker such as a database path)
- *   watch(cfg)       -> [{ root, recursive, ref(relativeName) -> ref | marker | null }]
+ *   watch(cfg)       -> [{ root, recursive, ref(relativeName) -> ref | marker | null, db? }]  db: the SQLite file, if one
  * `cfg` is plain data (worker threads get a copy): { zcode, antigravity, vscode, cursor }, each
  * the place to read or null to skip that source.
  */
@@ -31,7 +31,7 @@ export const EXTERNAL = {
     exists: (ref) => zcodeSessionExists(ref),
     idOf: (ref) => splitZcodeRef(ref).id,
     // one database; a write lands in it or its WAL. Reported as the database: "check ZCode".
-    watch: (db) => [{ root: dirname(db), recursive: false, ref: (rel) => (rel === basename(db) || rel === `${basename(db)}-wal` ? db : null) }],
+    watch: (db) => [{ root: dirname(db), db, recursive: false, ref: (rel) => (rel === basename(db) || rel === `${basename(db)}-wal` ? db : null) }],
   },
   [ANTIGRAVITY]: {
     list: (dirs) => listAntigravity(dirs),
@@ -62,7 +62,7 @@ export const EXTERNAL = {
     idOf: (ref) => splitCursorRef(ref).id,
     watch: (userDir) => {
       const db = cursorDbPath(userDir);
-      return [{ root: dirname(db), recursive: false, ref: (rel) => (rel === basename(db) || rel === `${basename(db)}-wal` ? db : null) }];
+      return [{ root: dirname(db), db, recursive: false, ref: (rel) => (rel === basename(db) || rel === `${basename(db)}-wal` ? db : null) }];
     },
   },
 };

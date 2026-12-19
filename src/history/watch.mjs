@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, watch } from 'node:fs';
+import { existsSync, realpathSync, unwatchFile, watch, watchFile } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { EXTERNAL } from './sources.mjs';
@@ -25,10 +25,12 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
   // Other apps' chats (sources.mjs): each source names its folders and turns a changed name into
   // the ref to report (a chat file, or the source's database meaning "check that source").
   const ext = external ?? (zcodeDb ? { zcode: zcodeDb } : {});
+  const databases = [];
   for (const [id, src] of Object.entries(EXTERNAL)) {
     if (!ext[id]) continue;
     for (const w of src.watch(ext[id])) {
       if (existsSync(w.root)) roots.push({ provider: id, root: realpathSync(w.root), recursive: w.recursive, ref: w.ref });
+      if (w.db && process.platform === 'darwin') databases.push({ provider: id, db: w.db });
     }
   }
   const pending = new Map();
@@ -54,9 +56,7 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
   for (const { provider, root, recursive = true, ref } of roots) {
     try {
       // the long form of the folder: on Windows, watching a short 8.3 path (C:\Users\RUNNER~1) aborts Node
-      // macOS reports a changed file only to a recursive watch (a plain one: files added or removed);
-      // each source's ref() accepts just the names it wants
-      const w = watch(realpathSync.native(root), { recursive: recursive || process.platform === 'darwin' }, (_event, name) => {
+      const w = watch(realpathSync.native(root), { recursive }, (_event, name) => {
         if (!name) return;
         const rel = String(name);
         if (ref) {
@@ -83,11 +83,18 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
       /* recursive watch unsupported here: the periodic full pass covers it */
     }
   }
+  // macOS does not report writes to a database another app keeps open (its WAL): look at it every second
+  const polled = databases.flatMap(({ provider, db }) => [db, `${db}-wal`].map((file) => {
+    const changed = (now, before) => { if (now.mtimeMs !== before.mtimeMs || now.size !== before.size) queue(provider, db); };
+    watchFile(file, { interval: 1000, persistent: false }, changed);
+    return () => unwatchFile(file, changed);
+  }));
   return {
     roots: roots.map((r) => r.root),
     close() {
       clearTimeout(timer);
       for (const w of watchers) w.close();
+      for (const stop of polled) stop();
     },
   };
 }
