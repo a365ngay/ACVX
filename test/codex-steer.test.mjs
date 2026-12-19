@@ -107,7 +107,7 @@ test('when Codex says no, the turn is cut and goes on with the messages, each se
   const turns = sent('turn/start').map((c) => c.text);
   assert.equal(turns[0], 'wait refuse');
   assert.equal(turns.slice(1).join('\n\n'), 'one\n\ntwo');
-  assert.ok(started().every((pid) => !alive(pid)), 'the command that was cut is gone');
+  await until(() => started().every((pid) => !alive(pid))); // Windows ends a tree on its own time (taskkill)
 });
 
 test('a message that comes as the turn ends becomes the next one', async () => {
