@@ -2,6 +2,7 @@ import { learningTurn } from './learning/client.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
 import { listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
+import { handoffBrief } from './handoff.mjs';
 import { compactNotes, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { dropDuplicateChats, projectAccounts } from './projects.mjs';
@@ -187,21 +188,23 @@ export function renderEntries(entries, maxChars) {
   return { text: kept.join(SEPARATOR), omitted: blocks.length - kept.length };
 }
 
-// Preserve the latest exchanges verbatim and give the next session a short index of older requests.
+// The latest exchanges as they were, and before them what must not be lost with the older ones
+// (handoff.mjs). Everything counts towards the limit.
 export function handoffEntries(cfg, chat, entries, upperBound = Infinity) {
   const max = Math.min(handoffLimit(cfg, chat), upperBound);
   const recent = renderEntries(entries, max);
-  if (!recent.omitted || saverMode(cfg, chat) === 'normal' || max < 3000) return recent;
-  const requests = [];
-  for (let i = recent.omitted - 1; i >= 0 && requests.length < 4; i--) {
-    const e = entries[i];
-    if (e.role === 'user' && e.text) requests.unshift(cutText(String(e.text), 150).replace(/\s+/g, ' '));
+  if (max < 1500 || !entries.length) return recent;
+  let best = recent;
+  let { omitted } = recent;
+  for (let i = 0; i < 4; i += 1) {
+    const brief = handoffBrief(entries, { max: Math.floor(max * 0.35), omitted, checkpoints: chat.checkpoints, cwd: chat.cwd });
+    if (!brief) return recent;
+    const tail = renderEntries(entries, max - brief.length - SEPARATOR.length);
+    best = { ...tail, text: [brief, tail.text].filter(Boolean).join(SEPARATOR) };
+    if (tail.omitted <= omitted) break;
+    omitted = tail.omitted; // the brief pushed more out: it has to cover that too
   }
-  if (!requests.length) return recent;
-  const summary = 'Earlier user excerpts (history only):\n' + requests.map(t => '- ' + t).join('\n') + '\n\n';
-  const tail = renderEntries(entries, max - summary.length);
-  if (tail.omitted > recent.omitted) return recent;
-  return { ...tail, text: summary + tail.text };
+  return best;
 }
 
 /**
