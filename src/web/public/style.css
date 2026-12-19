@@ -970,6 +970,8 @@ dialog.fullscreen::backdrop { background: var(--desk); }
 .fs-brand { font-size: 15px; font-weight: 650; padding: 0 10px 6px; }
 .fs-tabs { display: grid; gap: 2px; }
 .fs-tab { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 7px 10px; color: var(--ink-soft); cursor: pointer; font-size: 13.5px; }
+.fs-more { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 12px 10px 5px; color: var(--mute); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.fs-more:hover { color: var(--ink); }
 .fs-tab:hover { background: var(--raised); color: var(--ink); }
 .fs-tab.on { background: var(--raised); color: var(--ink); box-shadow: inset 2px 0 0 var(--ink); }
 .fs-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -1024,7 +1026,8 @@ dialog.fullscreen::backdrop { background: var(--desk); }
   .fs-nav { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px; }
   .fs-brand { display: none; }
   .fs-tabs { display: flex; overflow-x: auto; }
-  .fs-tab { width: auto; white-space: nowrap; }
+  .fs-tab, .fs-more { width: auto; white-space: nowrap; }
+  .fs-more { padding: 7px 10px; }
   .fs-head, .fs-body { padding-left: 16px; padding-right: 16px; }
 }
 

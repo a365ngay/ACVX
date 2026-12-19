@@ -76,6 +76,20 @@ test('usage stats: turns, time and cost by day, account and project; imported an
   assert.ok(st.byDay.at(-1).turns >= 2);
 });
 
+test('usage stats: a suggestion counts as used when the next message is it, or nearly', () => {
+  const before = usageStats(cfg, { days: 7 }).hints;
+  const chat = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-hints-')) });
+  const ts = new Date().toISOString();
+  const reply = (hint) => ({ ts, role: 'assistant', text: `xong\n\`\`\`acm-next\n${hint}\n\`\`\``, profile: 'claude-main', provider: 'claude' });
+  appendChatTranscript(cfg, chat.id, [
+    reply('Chạy lại toàn bộ test'), { ts, role: 'user', text: 'chạy lại toàn bộ test.' },
+    reply('Commit giúp tôi'), { ts, role: 'user', text: 'đổi màu nút sang xanh' },
+    reply('Không ai trả lời câu này'),
+  ]);
+  const after = usageStats(cfg, { days: 7 }).hints;
+  assert.deepEqual({ shown: after.shown - before.shown, used: after.used - before.used }, { shown: 2, used: 1 });
+});
+
 /* ---------------- worktrees ---------------- */
 
 const gitRun = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd }).toString();
