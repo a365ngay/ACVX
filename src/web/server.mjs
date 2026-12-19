@@ -2162,7 +2162,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   async function stopAll(waitMs = 10_000, { forUpdate = false } = {}) {
     closeWarmCodex();
     closeWarmClaude();
-    for (const ctl of running.values()) ctl.abort(forUpdate ? updateAbort : undefined);
+    for (const ctl of running.values()) ctl.abort(forUpdate ? updateAbort : new Error('ACVX quits')); // not a Stop by you: nothing is kept
     const until = Date.now() + waitMs;
     while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
     await treesStopped(); // a few seconds at most

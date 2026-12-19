@@ -7,8 +7,9 @@
  * When a parent goes, its children belong to nobody: they are remembered from before, with their
  * start time, so a number the system has given to another process since is never touched.
  */
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const GRACE_MS = 3000; // a CLI saves its session in this time
 const POLL_MS = 200;
@@ -50,6 +51,50 @@ function follow(root) {
     }
     return [...known.keys()];
   };
+}
+
+/** How much earlier than it really was `at` may say a process started (ps on macOS gives whole seconds). */
+export const START_SLACK_MS = process.platform === 'darwin' ? 1100 : 100;
+
+/** The same on every system, with `at`: when each process started (ms since 1970). */
+async function timedTable() {
+  if (process.platform === 'win32') {
+    const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const script = "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | Where-Object CreationDate | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }";
+    const text = await new Promise((ok, fail) => {
+      execFile(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 5000, maxBuffer: 8e6 }, (error, stdout) => (error ? fail(error) : ok(stdout)));
+    });
+    return new Map([...text.matchAll(/^(\d+) (\d+) (\d+)\r?$/gm)].map((m) => [Number(m[1]), { parent: Number(m[2]), start: m[3], at: Number(m[3]) }]));
+  }
+  const table = processTable();
+  const boot = process.platform === 'linux' ? Date.now() - Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0]) * 1000 : 0;
+  for (const p of table.values()) p.at = boot ? boot + Number(p.start) * 10 : Date.parse(p.start); // /proc counts in 1/100 s
+  return table;
+}
+
+/**
+ * The processes below `root` (not itself): pid -> { start, at }. `known`: from an earlier call; those
+ * still running count even when their parent is gone, as it is after a command was ended.
+ */
+export async function processesBelow(root, known = new Map()) {
+  const table = await timedTable();
+  if (!table.size) throw new Error('No process list');
+  const found = new Map();
+  for (const [pid, k] of known) if (table.get(pid)?.start === k.start) found.set(pid, table.get(pid));
+  for (let size = -1; size !== found.size;) {
+    size = found.size;
+    for (const [pid, p] of table) {
+      const parent = p.parent === root ? table.get(root) : found.get(p.parent);
+      // a parent younger than its child is another process that got the number later
+      if (pid !== root && pid !== process.pid && parent && parent.at <= p.at + 1000) found.set(pid, p);
+    }
+  }
+  return found;
+}
+
+/** End these at once (pids just seen by processesBelow). */
+export function endNow(pids) {
+  signal(pids, 'SIGKILL');
 }
 
 function signal(pids, name) {
