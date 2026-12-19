@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { initAcm } from '../src/profiles.mjs';
@@ -7,7 +9,7 @@ import { createTurnLog } from '../src/web/turn-log.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
-makeSandbox();
+const cwd = mkdtempSync(join(makeSandbox().root, 'project-')); // empty: each turn snapshots its folder
 initAcm({ log: silent });
 
 const seen = new Map(); // command -> approval id, from the page that stays open
@@ -57,7 +59,7 @@ async function until(f) {
 }
 
 test('after 20,000 events a reloaded page still shows the pending approval and can answer it', { timeout: 60_000 }, async () => {
-  const chat = await (await call('/api/chats', { cwd: process.cwd() })).json();
+  const chat = await (await call('/api/chats', { cwd })).json();
   const sent = follow(await call(`/api/chats/${chat.id}/send`, { text: 'làm việc rất dài' }));
   await until(() => seen.has('git push'));
   await call(`/api/chats/${chat.id}/approval`, { id: seen.get('npm test'), allow: true });

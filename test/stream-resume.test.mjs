@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { initAcm } from '../src/profiles.mjs';
@@ -8,7 +10,7 @@ import { createTurnLog } from '../src/web/turn-log.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
-makeSandbox();
+const cwd = mkdtempSync(join(makeSandbox().root, 'project-')); // empty: each turn snapshots its folder
 initAcm({ log: silent });
 
 const EVENTS = 50_000;
@@ -38,7 +40,7 @@ after(() => { go?.(); server.closeAllConnections(); server.close(); });
 const call = (path, { body, signal } = {}) => fetch(base + path, {
   method: body ? 'POST' : 'GET', signal, headers: { 'x-acm-token': token, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}),
 });
-const newChat = async () => (await call('/api/chats', { body: { cwd: process.cwd() } })).json();
+const newChat = async () => (await call('/api/chats', { body: { cwd } })).json();
 
 /** A connection that breaks after `bytes`, usually in the middle of a line. */
 async function breaking(path, options, bytes) {
