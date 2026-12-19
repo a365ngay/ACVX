@@ -234,7 +234,11 @@ export function serveExtAgent(ws, hub, inst, { workTab }) {
     let ov = overlays.get(tabId);
     if (!ov) { ov = createPageOverlay((m, params) => hub.call(inst, 'cdp', { tabId, method: m, params }, 5000)); overlays.set(tabId, ov); }
     let pending;
-    const go = () => { pending = hub.call(inst, 'cdp', { tabId, method, params: p }, 60_000); pending.catch(() => {}); };
+    const go = () => {
+      pending = ws.closed ? Promise.reject(new Error('closed')) // cut while this waited for its overlay step
+        : hub.call(inst, 'cdp', { tabId, method, params: p }, 60_000);
+      pending.catch(() => {});
+    };
     queue = queue.then(() => (ov.wants(method) ? ov.before(method, p) : null)).catch(() => {}).then(go);
     await queue;
     try {

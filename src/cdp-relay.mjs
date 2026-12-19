@@ -11,7 +11,10 @@
  * - when the agent leaves, what it switched on browser-wide (auto-attach that pauses new tabs
  *   until a debugger resumes them, target discovery) is switched off and its sessions detached,
  *   so your new tabs never hang
- * - the URL carries a random token that is valid for one turn only
+ * - the URL carries a random token that works during a turn of its chat only: between turns every
+ *   connection is cut and new ones are refused. An agent process kept for the chat's next message
+ *   (runners.mjs) started with that URL, so the next turn gets the same token; it is gone for good
+ *   when that process ends, or the chat changes browser or is deleted
  * - the pages the agent acts on show what it does (browser-overlay.mjs); taken off when it leaves
  */
 import { randomBytes } from 'node:crypto';
@@ -25,24 +28,64 @@ import { acceptWebSocket } from './ws-server.mjs';
 const REFUSED = /^(Browser\.(close|crash|crashGpuProcess)|Storage\.(getCookies|setCookies|clearCookies)|Target\.disposeBrowserContext)$/;
 
 export function createRelay({ hub = null } = {}) {
-  const tokens = new Map(); // token -> { pt, clients: Set }
+  const tokens = new Map(); // token -> { pt, workTab, key, active, turn, stale, clients: Set, holders: Set }
+  const tokenOf = new Map(); // key (chat id) -> its token
   const byUpstream = new Map(); // ws url -> number of agents connected
 
-  function open(pt, { workTab = null } = {}) {
+  /** A turn starts: the token for its agent. `key`: the chat, whose kept process may hold one already. */
+  function open(pt, { workTab = null, key = null } = {}) {
+    const had = key && tokenOf.get(key);
+    const old = had && tokens.get(had);
+    if (old && !old.active && !old.stale && old.pt.ws === pt.ws && old.pt.ext === pt.ext) {
+      old.active = true;
+      old.turn += 1;
+      old.workTab = workTab;
+      return had;
+    }
+    if (old) revoke(had);
     const token = randomBytes(24).toString('hex');
-    tokens.set(token, { pt, workTab, clients: new Set() });
+    tokens.set(token, { pt, workTab, key, active: true, turn: 1, stale: false, clients: new Set(), holders: new Set() });
+    if (key) tokenOf.set(key, token);
     return token;
+  }
+  function cut(t) {
+    t.active = false;
+    for (const cl of [...t.clients]) cl.close();
   }
   function revoke(token) {
     const t = tokens.get(token);
     if (!t) return;
     tokens.delete(token);
-    for (const cl of t.clients) cl.close();
+    if (tokenOf.get(t.key) === token) tokenOf.delete(t.key);
+    cut(t);
+  }
+  /** The turn is over: nothing gets through any more; the token stays only for a process kept with it. */
+  function endTurn(token) {
+    const t = tokens.get(token);
+    if (!t) return;
+    cut(t);
+    if (t.stale || !t.holders.size) revoke(token);
+  }
+  /** `holder` (an agent process) is kept for the next message. */
+  function keep(token, holder) { tokens.get(token)?.holders.add(holder); }
+  /** It is in use again or has ended. */
+  function release(token, holder) {
+    const t = tokens.get(token);
+    if (t?.holders.delete(holder) && !t.active && !t.holders.size) revoke(token);
+  }
+  /** The chat has another browser now, or is gone: a turn that runs keeps its browser to the end. */
+  function forget(key) {
+    const token = tokenOf.get(key);
+    const t = tokens.get(token);
+    if (!t) return;
+    t.stale = true;
+    if (!t.active) revoke(token);
   }
 
   async function handle(req, socket, token) {
+    socket.on('error', () => {}); // one refused here may be reset by the other side: not a reason to crash
     const t = tokens.get(token);
-    if (!t) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+    if (!t?.active) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     if (t.pt.ext) {
       // a profile with acm's extension: acm plays the browser, showing only the chat's tabs
       if (!hub?.connected(t.pt.ext)) { socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); return; }
@@ -53,8 +96,10 @@ export function createRelay({ hub = null } = {}) {
       serveExtAgent(ws, hub, t.pt.ext, { workTab: t.workTab });
       return;
     }
+    const { turn } = t;
     let up;
     try { up = await upstream(t.pt); } catch (e) { socket.end(`HTTP/1.1 502 Bad Gateway\r\n\r\n${e.message}`); return; }
+    if (!t.active || t.turn !== turn) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; } // the turn ended meanwhile
     const ws = acceptWebSocket(req, socket);
     if (!ws) return;
     t.clients.add(ws);
@@ -95,6 +140,7 @@ export function createRelay({ hub = null } = {}) {
         if (!ov.wants(m.method)) ov = null;
       }
       const go = () => {
+        if (ws.closed) return; // cut while this waited for its overlay step
         try {
           up.send(rest, (reply) => { const { id: _u, ...r } = reply; ws.send(JSON.stringify({ ...r, id })); ov?.after(m.method); });
         } catch { ws.close(); }
@@ -105,14 +151,13 @@ export function createRelay({ hub = null } = {}) {
     ws.onClose(async () => {
       stop();
       t.clients.delete(ws);
-      const left = (byUpstream.get(t.pt.ws) ?? 1) - 1;
-      byUpstream.set(t.pt.ws, left);
+      byUpstream.set(t.pt.ws, (byUpstream.get(t.pt.ws) ?? 1) - 1);
       if (!up.open) return;
       // the overlay off the agent's pages first, while its sessions are still attached
       await Promise.all([...pages.values()].filter(Boolean).map((o) => o.end()));
       if (!up.open) return;
       const noop = () => {};
-      if (left <= 0) {
+      if (byUpstream.get(t.pt.ws) <= 0) { // counted now: the chat's next turn may have connected meanwhile
         // what puppeteer switched on browser-wide: off again, or new tabs would wait for it
         up.send({ method: 'Target.setAutoAttach', params: { autoAttach: false, waitForDebuggerOnStart: false, flatten: true } }, noop);
         up.send({ method: 'Target.setDiscoverTargets', params: { discover: false } }, noop);
@@ -122,5 +167,5 @@ export function createRelay({ hub = null } = {}) {
     });
   }
 
-  return { open, revoke, handle };
+  return { open, endTurn, keep, release, forget, revoke, handle };
 }
