@@ -11,6 +11,7 @@ import { desktopRemote } from '../../remote/desktop.mjs';
 import { appendChatTranscript, chatPaths, chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTail, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, listBrowsers, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
 import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState } from '../config.mjs';
+import { createTurnLog } from './turn-log.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
 import { allExperiences, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
 import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, teamPresets, turnTeamMode, globalTeamMode, updateTeamPreset } from '../team.mjs';
@@ -185,7 +186,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
    * does not stop it, and any page can attach again (GET /api/chats/<id>/stream) to replay what it
    * has streamed so far and follow the rest. Only the Stop button (or the app quitting) aborts. */
-  const turns = new Map(); // chat id -> { events: [], subs: Set<res>, startedAt }
+  const turns = new Map(); // chat id -> { log (turn-log.mjs), subs: Set<res>, startedAt }
   const sendAfterStop = new Set(); // chat ids stopped by "send now": their queue goes out once the turn ends
   /* What a running agent was started with and cannot change mid-run: the chosen account, model /
    * effort / permission overrides and the chat's browser. A message sent after one of these changed
@@ -195,7 +196,6 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     overrides: chat.overrides ?? null,
     browser: chat.browser ?? null,
   });
-  const TURN_EVENTS_MAX = 20_000;
   const EXT_WAIT_MS = 35_000; // an idle extension reconnects within its 30 s alarm
   const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
   /** A linked Claude/Codex session is being written outside acm right now (app, terminal). */
@@ -209,7 +209,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const t = turns.get(chatId);
     res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
     if (!t) { res.end(`${JSON.stringify({ type: 'idle' })}\n`); return; }
-    for (const ev of t.events) res.write(`${JSON.stringify(ev)}\n`);
+    for (const ev of t.log.replay()) res.write(`${JSON.stringify(ev)}\n`);
     if (t.preview) res.write(`${JSON.stringify({ type: 'preview', text: t.preview })}\n`);
     t.subs.add(res);
     res.on('close', () => t.subs.delete(res));
@@ -259,7 +259,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   function agentReadImage(chat, abs) {
     const want = abs.toLowerCase();
     const hit = (d) => typeof d === 'string' && READ_IMAGE.test(d) && readImagePath(chat.cwd, d).toLowerCase() === want;
-    if ((turns.get(chat.id)?.events ?? []).some(e => e.type === 'tool' && hit(e.detail))) return true;
+    if ((turns.get(chat.id)?.log.events ?? []).some(e => e.type === 'tool' && hit(e.detail))) return true;
     let known = readImages.get(chat.id);
     if (!known || known.updatedAt !== chat.updatedAt) {
       const paths = new Set();
@@ -583,7 +583,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         abs = attachmentPath(c, chat.id, request.attachment);
       } else if (typeof request.path === 'string' && request.path.length <= 500 && REMOTE_MEDIA.test(request.path)) {
         const ref = [`](${request.path})`, `](<${request.path}>)`];
-        const texts = [...(turns.get(chat.id)?.events ?? []).slice(-100).map(e => e.text), ...remoteHistory(c, chat, record).entries.map(e => e.text)];
+        const texts = [...(turns.get(chat.id)?.log.recent(100) ?? []).map(e => e.text), ...remoteHistory(c, chat, record).entries.map(e => e.text)];
         if (texts.some(t => typeof t === 'string' && ref.some(r => t.includes(r)))) abs = resolveInside(chat.cwd, request.path).abs;
       }
       if (!abs || !REMOTE_MEDIA.test(abs)) throw Error();
@@ -615,7 +615,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const queue = readQueue(c, chat.id);
       const pending = canApprove && [...approvals.entries()].find(([, a]) => a.chatId === chat.id);
       const approval = pending ? { id: pending[0], tool: pending[1].tool, input: pending[1].input, truncated: pending[1].truncated } : null;
-      const version = [chat.id, chat.updatedAt, turn?.startedAt, turn?.events.length, approval?.id, queue.map(q => q.id + (q.inject ? '+' : '')).join(','), control ? 'c' : ''].join('/');
+      const version = [chat.id, chat.updatedAt, turn?.startedAt, turn?.log.count, approval?.id, queue.map(q => q.id + (q.inject ? '+' : '')).join(','), control ? 'c' : ''].join('/');
       if (known === version) return { version };
       const messages = [];
       let left = 32000, stepsLeft = 24000;
@@ -649,7 +649,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // The running turn, grouped like the desktop: each message you sent, then one reply with its steps.
       const live = [];
       let status = null, background = [];
-      for (const e of (turn?.events ?? []).slice(-300)) {
+      for (const e of turn?.log.recent(300) ?? []) {
         if (e.type === 'user' || e.type === 'inject') { live.push({ role: 'user', text: e.text, attachments: e.attachments }); continue; }
         if (e.type === 'status' || e.type === 'warn') status = String(e.text ?? '').slice(0, 160);
         if (e.type === 'background' && Array.isArray(e.tasks)) background = e.tasks.slice(0, 10).map(t => String(t?.label || t?.id || '').slice(0, 120));
@@ -1768,7 +1768,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const controller = new AbortController();
     running.set(chat.id, controller);
     const inject = { fn: null }; // set by the active runner while it takes messages mid-turn
-    const turn = { inject, runKey: runKey(chat), events: [{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], subs: new Set(), startedAt: Date.now() };
+    const turn = { inject, runKey: runKey(chat), log: createTurnLog([{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }]), subs: new Set(), startedAt: Date.now() };
     turn.cwd = normCwd(chat.cwd);
     for (const other of turns.values()) {
       if (other.cwd === turn.cwd) other.concurrent = turn.concurrent = true;
@@ -1784,7 +1784,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         turn.preview = '';
         broadcast({ type: 'preview-end' });
       }
-      if (turn.events.length < TURN_EVENTS_MAX || ev.type === 'done') turn.events.push(ev);
+      turn.log.add(ev);
       broadcast(ev);
     };
     turn.emit = emit;
