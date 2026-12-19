@@ -1,36 +1,71 @@
 /*
- * What a running turn has shown so far, replayed to a page that connects later (reload, another
- * window, the phone). The log itself has a limit. Past it, long output is no longer kept, but what
- * the chat needs in order to go on still is: the approval waiting for you, the current checklist,
- * background work, queue and account, and everything that happens only a few times in a turn.
+ * What a running turn has shown so far. Every event gets the next number (`seq`), so a page that lost
+ * its connection asks only for what came after the last one it got; a page that opens later gets all.
+ *
+ * The log has a limit. Past it the oldest part is condensed: single steps (tools, thinking) go, and
+ * the replay says so; the reply's text, your messages, approvals, team progress and the newest
+ * checklist, background work, queue and account all stay.
  */
 
 export const TURN_EVENTS_MAX = 20_000;
 
 /** Each of these replaces the one before it (per team task). */
 const LATEST = new Set(['todos', 'background', 'queue', 'status', 'rate', 'warn', 'note']);
-/** Few per turn, and nothing later stands in for them. */
-const ALWAYS = new Set(['user', 'inject', 'ask', 'team', 'checkpoint', 'done']);
+/** Nothing later stands in for these. Only few per turn, or (text) the reply itself. */
+const ALWAYS = new Set(['user', 'inject', 'ask', 'team', 'checkpoint', 'approval', 'approval-done', 'done']);
 
-export function createTurnLog(events = [], max = TURN_EVENTS_MAX) {
-  const late = new Map(); // past the limit: key -> event, in the order they last happened
-  let count = events.length;
-  const keep = (key, ev) => { late.delete(key); late.set(key, ev); };
-  return {
-    events,
-    /** Grows with every event, kept or not: tells a follower that something changed. */
-    get count() { return count; },
+export function createTurnLog(first = [], max = TURN_EVENTS_MAX) {
+  let events = []; // the newest, complete
+  let head = []; // kept from what came before them
+  let headSeq = 0; // everything up to this number was condensed
+  let dropped = 0; // steps left out of `head`
+  let droppedSeq = 0; // the newest of them
+  let seq = 0;
+  const latest = new Map(); // type (and task) -> its newest event
+  const keyOf = (ev) => `${ev.type}/${ev.task ?? ''}`;
+  const current = (ev) => !LATEST.has(ev.type) || latest.get(keyOf(ev)) === ev;
+
+  function condense() {
+    const old = events.slice(0, Math.ceil(max / 4));
+    events = events.slice(old.length);
+    headSeq = old.at(-1).seq;
+    for (const ev of old) {
+      if (LATEST.has(ev.type) || ALWAYS.has(ev.type) || (ev.type === 'text' && !ev.task)) head.push(ev);
+      else { dropped += 1; droppedSeq = ev.seq; }
+    }
+    head = head.filter(current);
+  }
+
+  const log = {
+    /** The newest events, complete. */
+    get events() { return events; },
+    /** How many there have been: tells a follower that something changed. */
+    get count() { return seq; },
+    /** Number an event and keep it; returns it as it goes out to the pages. */
     add(ev) {
-      count += 1;
-      if (events.length < max) { events.push(ev); return; }
-      if (LATEST.has(ev.type)) keep(`${ev.type}/${ev.task ?? ''}`, ev);
-      else if (ALWAYS.has(ev.type)) keep(`#${count}`, ev);
-      else if (ev.type === 'approval') keep(`approval/${ev.id}`, ev);
-      // answered: forget a card only kept here; one in the log needs the answer replayed after it
-      else if (ev.type === 'approval-done' && !late.delete(`approval/${ev.id}`)) keep(`approval-done/${ev.id}`, ev);
+      const sent = { ...ev, seq: seq += 1 };
+      if (LATEST.has(sent.type)) latest.set(keyOf(sent), sent);
+      events.push(sent);
+      if (events.length > max) condense();
+      return sent;
     },
-    replay: () => [...events, ...late.values()],
-    /** The end of the log, always with the state kept past its limit. */
-    recent: (n) => [...events.slice(-n), ...late.values()],
+    /** What a page that has everything up to `from` still needs, in order. */
+    replay(from = 0) {
+      if (from >= headSeq) return events.filter((ev) => ev.seq > from);
+      return [
+        ...head.filter((ev) => ev.seq > from && current(ev)),
+        // how many steps are missing is only known to a page that starts from nothing
+        ...(droppedSeq > from ? [{ type: 'trimmed', ...(from ? {} : { count: dropped }) }] : []),
+        ...events,
+      ];
+    },
+    /** The last `n` events, after the state that was set before them and still holds. */
+    recent(n) {
+      const last = events.slice(-n);
+      const start = last[0]?.seq ?? Infinity;
+      return [...[...latest.values()].filter((ev) => ev.seq < start).sort((a, b) => a.seq - b.seq), ...last];
+    },
   };
+  for (const ev of first) log.add(ev);
+  return log;
 }

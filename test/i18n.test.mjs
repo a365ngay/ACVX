@@ -33,6 +33,7 @@ test('template substitutions keep user content literal', async () => {
     assert.equal(locale(), code);
     assert.ok(tf`Đã lưu ${title}`.includes(title));
     if (code === 'en') assert.equal(tf`Đã lưu ${title}`, 'Saved ' + title);
+    if (code !== 'vi') assert.doesNotMatch(tf`Lượt này rất dài: đã lược ${5} bước cũ, phần trả lời vẫn đủ.`, /Lượt/);
   }
 });
 
