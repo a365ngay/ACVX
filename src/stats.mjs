@@ -22,6 +22,17 @@ const tokensOf = (t) => {
 };
 const addTokens = (a, b) => { for (const k of ['input', 'cached', 'output', 'total']) a[k] += b[k]; };
 
+const words = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Was the next message you sent the one the reply suggested (acm-next), as it was or nearly? */
+function hintUsed(reply, next) {
+  const hint = /```acm-next\s*([\s\S]*?)```/.exec(reply.text ?? '')?.[1];
+  if (!hint?.trim() || next?.role !== 'user' || next.injected) return null;
+  const a = new Set(words(hint).split(' '));
+  const b = new Set(words(next.text).split(' '));
+  const both = [...a].filter((w) => b.has(w)).length;
+  return both / (a.size + b.size - both) >= 0.6;
+}
+
 export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
   const since = now - Math.max(1, Math.min(365, days)) * 86_400_000;
   const byDay = new Map();
@@ -29,6 +40,7 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
   const byProject = new Map();
   const names = projectNames(cfg);
   const totals = { turns: 0, cost: 0, ms: 0, tokens: noTokens() };
+  const hints = { shown: 0, used: 0 };
   const bump = (map, key, init, add) => {
     const v = map.get(key) ?? { ...init, turns: 0, cost: 0, ms: 0, tokens: noTokens() };
     v.turns += add.turns; v.cost += add.cost; v.ms += add.ms; addTokens(v.tokens, add.tokens);
@@ -38,10 +50,12 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
     let entries;
     try { entries = readChatTranscript(cfg, chat.id); } catch { continue; }
     const key = normCwd(chat.cwd) || '(không rõ)';
-    for (const e of entries) {
+    for (const [i, e] of entries.entries()) {
       if (e.role !== 'assistant' || e.imported || e.external || e.injected) continue;
       const t = new Date(e.ts).getTime();
       if (!(t >= since && t <= now)) continue;
+      const hint = hintUsed(e, entries[i + 1]);
+      if (hint !== null) { hints.shown += 1; if (hint) hints.used += 1; }
       const cost = Number.isFinite(e.cost) ? e.cost : 0;
       const ms = Number.isFinite(e.ms) ? e.ms : 0;
       const add = { turns: 1, cost, ms, tokens: tokensOf(e.tokens) };
@@ -63,7 +77,7 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
   }
   const sortCost = (a, b) => b.cost - a.cost || b.turns - a.turns;
   return {
-    days, since: new Date(since).toISOString(), totals,
+    days, since: new Date(since).toISOString(), totals, hints,
     byDay: dayList,
     byProfile: [...byProfile.values()].sort(sortCost),
     byProject: [...byProject.values()].sort(sortCost).slice(0, 50),

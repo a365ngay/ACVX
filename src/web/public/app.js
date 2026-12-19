@@ -2024,6 +2024,13 @@ function settingsSaver(body) {
   body.append(h('section', { class: 'saver-modes' }, Object.values(saverLabels).map((name, i) =>
     h('div', {}, h('strong', {}, tr(name)), h('p', { class: 'hint' }, tr(descriptions[i]))))),
     h('p', { class: 'hint' }, tr('Giới hạn chỉ áp dụng khi chuyển lịch sử giữa các phiên. CLI tự quản lý cache và ngữ cảnh riêng.')));
+  const next = h('input', { type: 'checkbox', checked: S.ov.nextSuggest !== false, onchange: () => guard(async () => {
+    await api('token-saver', { method: 'PUT', body: { nextSuggest: next.checked } });
+    S.ov.nextSuggest = next.checked;
+  }) });
+  body.append(h('section', { class: 'saver-chat' }, h('h3', {}, tr('Gợi ý tin nhắn tiếp theo')),
+    h('label', { class: 'check' }, next, tr('Agent gợi ý một câu ở cuối câu trả lời, bấm Tab để dùng')),
+    h('p', { class: 'hint' }, tr('Tốn thêm vài chục token mỗi lượt. Trang Báo cáo cho biết bạn dùng bao nhiêu gợi ý.'))));
   body.append(h('details', { class: 'saver-routing' },
     h('summary', {}, tr('Model nhẹ theo tài khoản')),
     h('p', { class: 'hint' }, tr('Chỉ dùng khi bật tiết kiệm và gửi yêu cầu ngắn dạng “Dịch: …”, “Viết lại: …”, “Rút gọn: …” hoặc “Tóm tắt: …”. Model chọn riêng trong chat luôn được ưu tiên.')),
@@ -2311,6 +2318,7 @@ async function renderStats(box, days = 30) {
       table(tr('Theo tài khoản'), st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), tr('Tài khoản')),
       table(tr('Theo dự án'), st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), tr('Dự án'))),
     speed ? speedSection(speed) : null,
+    st.hints?.shown ? h('p', { class: 'hint' }, tf`Gợi ý tin nhắn tiếp theo: dùng ${st.hints.used}/${st.hints.shown} (${Math.round((100 * st.hints.used) / st.hints.shown)}%).`) : null,
     h('p', { class: 'hint' }, tr('Chỉ tính các lượt chạy qua acm. Token là số CLI báo mỗi lượt (vào, đọc từ cache, ra); lượt chạy trước khi acm ghi token tính là 0. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex và Gemini không báo chi phí nên hiện $0. Lượt của nhóm agent tính theo từng tài khoản đã chạy.'))));
 }
 
@@ -3361,7 +3369,7 @@ async function patchTeam(patch) {
 
 /**
  * Chat panel: only which team this chat uses, by name. What each team does and its setup
- * (roles, agents, instructions, numbers) live in Settings → Điều phối.
+ * (roles, agents, instructions, numbers) live in Settings → Nhóm agent.
  */
 const presetName = p => p?.builtin ? tr(p.name) : p?.name;
 
@@ -3405,7 +3413,7 @@ function teamSettings(chat) {
     h('div', { class: 'team-pick' }, sel,
       h('button', {
         type: 'button', class: 'btn ghost icon small', title: edit, 'aria-label': edit,
-        onclick: () => { S.teamFocus = focus; openSettings('pool'); },
+        onclick: () => { S.teamFocus = focus; openSettings('team'); },
       }, icon('settings', { size: 14 }))));
   return wrap;
 }
@@ -3768,15 +3776,17 @@ async function patchAndRefresh(path, body) {
 const SETTINGS_TABS = [
   { id: 'accounts', label: 'Tài khoản & model', icon: 'laptop' },
   { id: 'pool', label: 'Điều phối', icon: 'listChecks' },
-  { id: 'library', label: 'Skill & MCP', icon: 'plug' },
-  { id: 'browsers', label: 'Trình duyệt', icon: 'globe' },
-  { id: 'remote', label: 'Điện thoại', icon: 'phone' },
-  { id: 'transfer', label: 'Dữ liệu & chuyển máy', icon: 'copy' },
+  { id: 'saver', label: 'Ngữ cảnh & chi phí', icon: 'gauge' },
   { id: 'appearance', label: 'Giao diện', icon: 'eye' },
-  { id: 'saver', label: 'Tiết kiệm token', icon: 'gauge' },
-  { id: 'learning', label: 'Tự học', icon: 'listChecks' },
   { id: 'stats', label: 'Báo cáo', icon: 'gauge' },
+  { id: 'transfer', label: 'Dữ liệu & chuyển máy', icon: 'copy' },
   { id: 'updates', label: 'Cập nhật ứng dụng', icon: 'arrowDown' },
+  // not needed to chat: folded under "Nâng cao"
+  { id: 'team', label: 'Nhóm agent', icon: 'listChecks', adv: true },
+  { id: 'library', label: 'Skill & MCP', icon: 'plug', adv: true },
+  { id: 'browsers', label: 'Trình duyệt', icon: 'globe', adv: true },
+  { id: 'remote', label: 'Điện thoại', icon: 'phone', adv: true },
+  { id: 'learning', label: 'Tự học', icon: 'brain', adv: true },
 ];
 
 /** Tabs that were folded into another one: old links still land on the right page. */
@@ -3785,6 +3795,7 @@ const SETTINGS_ALIAS = { platforms: 'accounts', history: 'transfer' };
 /** Full-screen settings, like the Claude app: a section list on the left, one section at a time. */
 function openSettings(tab) {
   if (tab) S.setTab = SETTINGS_ALIAS[tab] ?? tab;
+  if (SETTINGS_TABS.find((t) => t.id === S.setTab)?.adv) S.setAdvOpen = true;
   renderSettings();
   const dlg = $('#settings');
   if (!dlg.open) dlg.showModal();
@@ -3795,26 +3806,40 @@ function renderSettings() {
   if (!S.ov) return;
   const tab = SETTINGS_TABS.find((t) => t.id === S.setTab) ?? SETTINGS_TABS[0];
   S.setTab = tab.id;
-  $('#settings-nav').replaceChildren(...SETTINGS_TABS.map((t) => h('button', {
+  const advOpen = S.setAdvOpen ??= localStorage.getItem('acm.setAdv') === '1';
+  const tabButton = (t) => h('button', {
     type: 'button', role: 'tab', class: `fs-tab${t.id === tab.id ? ' on' : ''}`, 'aria-selected': String(t.id === tab.id),
     onclick: () => { if (S.setTab !== t.id) { S.setTab = t.id; renderSettings(); $('#settings-body').scrollTop = 0; } },
   }, icon(t.icon, { size: 15 }), h('span', {}, tr(t.label)),
-    t.id === 'updates' && window.acvxUpdates?.available ? h('span', { class: 'update-dot', 'aria-label': tr('Đã có bản mới') }) : null)));
+    t.id === 'updates' && window.acvxUpdates?.available ? h('span', { class: 'update-dot', 'aria-label': tr('Đã có bản mới') }) : null);
+  const advHasFocus = document.activeElement?.classList.contains('fs-more');
+  const more = h('button', {
+    type: 'button', class: 'fs-more', 'aria-expanded': String(advOpen),
+    onclick: () => {
+      S.setAdvOpen = !advOpen;
+      localStorage.setItem('acm.setAdv', S.setAdvOpen ? '1' : '0');
+      if (!S.setAdvOpen && tab.adv) S.setTab = SETTINGS_TABS[0].id; // the open section would be out of sight
+      renderSettings();
+    },
+  }, icon(advOpen ? 'chevronDown' : 'chevronRight', { size: 14 }), h('span', {}, tr('Nâng cao')));
+  $('#settings-nav').replaceChildren(...SETTINGS_TABS.filter((t) => !t.adv).map(tabButton), more, ...(advOpen ? SETTINGS_TABS.filter((t) => t.adv).map(tabButton) : []));
+  if (advHasFocus) more.focus();
   const nav = $('#settings-nav');
   if (!nav.dataset.keys) {
     nav.dataset.keys = '1';
     nav.addEventListener('keydown', (e) => {
-      const i = SETTINGS_TABS.findIndex((t) => t.id === S.setTab);
-      const j = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: SETTINGS_TABS.length - 1 }[e.key];
-      if (j === undefined) return;
+      const shown = SETTINGS_TABS.filter((t) => !t.adv || S.setAdvOpen);
+      const i = shown.findIndex((t) => t.id === S.setTab);
+      const j = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: shown.length - 1 }[e.key];
+      if (j === undefined || e.target.classList.contains('fs-more')) return;
       e.preventDefault();
-      S.setTab = SETTINGS_TABS[(j + SETTINGS_TABS.length) % SETTINGS_TABS.length].id;
+      S.setTab = shown[(j + shown.length) % shown.length].id;
       renderSettings();
       $('#settings-body').scrollTop = 0;
       nav.querySelector('.fs-tab.on')?.focus();
     });
   }
-  for (const b of nav.children) b.tabIndex = b.classList.contains('on') ? 0 : -1;
+  for (const b of nav.querySelectorAll('.fs-tab')) b.tabIndex = b.classList.contains('on') ? 0 : -1;
   // a quiet line at the foot of the section list, outside the tabs
   let support = $('#settings .fs-support');
   if (!support) {
@@ -3851,7 +3876,7 @@ function renderSettings() {
   body.replaceChildren();
   const inner = h('div', { class: `fs-inner fs-${tab.id}` });
   body.append(inner);
-  ({ accounts: settingsAccounts, pool: settingsPool, library: settingsLibrary, browsers: settingsBrowsers, transfer: settingsTransfer, appearance: settingsAppearance, saver: settingsSaver, updates: settingsUpdates })[tab.id](inner, tools);
+  ({ accounts: settingsAccounts, pool: settingsPool, team: settingsTeam, library: settingsLibrary, browsers: settingsBrowsers, transfer: settingsTransfer, appearance: settingsAppearance, saver: settingsSaver, updates: settingsUpdates })[tab.id](inner, tools);
 }
 
 /** App updates. Only the desktop app can update itself: its window script provides window.acvxUpdates. */
@@ -4094,7 +4119,6 @@ function settingsPool(body) {
       h('label', { class: 'check' }, tr('Bỏ qua tài khoản khi đã dùng ≥'), switchAt, '%'),
       h('label', { class: 'check' }, tr('Nghỉ mặc định khi không rõ giờ reset'), cooldown, tr('phút')),
       h('div', {}, h('button', { class: 'btn small', onclick: () => guard(async () => { S.ov = await api('reset', { method: 'POST', body: {} }); toast(tr('Đã reset mọi tài khoản')); await refreshChat(); }) }, tr('Reset mọi tài khoản'))))))));
-  settingsTeam(body);
 }
 
 const teamModes = () => [
