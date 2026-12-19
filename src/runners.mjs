@@ -134,6 +134,7 @@ export function turnTokens(provider, u) {
 }
 
 const APPROVE_MCP = join(dirname(fileURLToPath(import.meta.url)), 'approve-mcp.mjs');
+const GEMINI_POLICY = join(dirname(fileURLToPath(import.meta.url)), 'gemini-policy.toml');
 export const APPROVE_TOOL = 'mcp__acm_approve__approve';
 
 /**
@@ -726,13 +727,18 @@ export async function runGeminiTurn(opts) {
   }
 }
 
-function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, attachments = [] }, env) {
+function runGeminiProcess({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, attachments = [] }, env) {
   const isNew = !vendorSessionId;
   const sessionId = vendorSessionId ?? randomUUID();
   // --skip-trust: an untrusted folder would quietly drop the approval mode back to "default"
   const args = ['--output-format', 'stream-json', '--skip-trust'];
   if (settings.model) args.push('--model', settings.model);
   if (settings.permissionMode) args.push('--approval-mode', settings.permissionMode);
+  // ACVX's rules, which keep it in that mode. The flag takes the place of the account's own
+  // adminPolicyPaths, so those go along (--policy would replace all of your rules). Gemini ignores it
+  // only where the machine's administrator has set policies.
+  const own = readJson(join(profile.home, 'settings.json'), {})?.adminPolicyPaths;
+  for (const p of [GEMINI_POLICY, ...(Array.isArray(own) ? own : [])]) args.push('--admin-policy', String(p));
   for (const d of new Set(attachments.map(attachmentDir))) args.push('--include-directories', d);
   args.push(...settings.extraArgs);
   args.push(isNew ? '--session-id' : '--resume', sessionId);
@@ -807,7 +813,8 @@ function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent
       ok: !failed,
       text,
       vendorSessionId: reported,
-      errText: failed && !errText ? `gemini thoát với mã ${code}` : errText,
+      errText: failed && /unknown argument.*admin-?policy/i.test(errText) ? 'Gemini CLI trên máy quá cũ nên ACVX không giữ được nó trong chế độ quyền bạn chọn. Cập nhật: npm install -g @google/gemini-cli'
+        : failed && !errText ? `gemini thoát với mã ${code}` : errText,
       tokens: turnTokens('gemini', stats),
       aborted: signal?.aborted,
       context: stats?.input_tokens ? { used: stats.input_tokens + (stats.output_tokens ?? 0), window: cfg.providers.gemini?.contextWindow ?? 1_000_000, approx: true } : null,

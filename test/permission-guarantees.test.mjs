@@ -36,9 +36,7 @@ test('only a sandbox is called a sandbox, and only an agent that can ask is said
     }
   }
   assert.match(permissionGuarantees('codex', { askApproval: true }).ask, /^ask/);
-  assert.equal(new Set(Object.values(all('plan'))).size, 5, 'planning is held back in five different ways');
-  // Gemini approves its own plan when nobody is there, from any mode
-  for (const mode of ['ask', 'edits', 'plan']) assert.match(all(mode).gemini, /-open$/);
+  assert.deepEqual(all('plan'), { claude: 'rules-ask', codex: 'sandbox-read', gemini: 'rules', agy: 'plan-open', zcli: 'rules' });
   assert.equal(permissionSettings('agy', 'ask').permissionMode, permissionSettings('agy', 'edits').permissionMode);
   assert.equal(all('ask').agy, 'as-edits');
   assert.doesNotMatch(app, /Chỉ đọc và lên kế hoạch/);
