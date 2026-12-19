@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appServerTurn, codexSummary } from './codex-server.mjs';
 import { codexPolicy } from './codex-approvals.mjs';
-import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PRIVATE, readJson, writeJsonAtomic } from './fsx.mjs';
+import { PRIVATE, readJson, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
 import { profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
@@ -698,8 +698,50 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
  * Gemini account can resume them. Events (packages/cli nonInteractiveCli): init, message (assistant
  * text comes in deltas), tool_use, tool_result, error, result (with token stats).
  */
-// Keep the chat-specific browser relay out of persistent Gemini account settings.
-// Preserve system defaults and leave the higher-priority admin settings untouched.
+const geminiBrowsers = new Map(); // settings.json -> { turns, before, text }
+
+/**
+ * Give Gemini CLI the chat's browser for one turn. It has no flag for that and takes system settings
+ * only from folders of the machine's administrator, so the account's settings.json names the server
+ * while turns with a browser run. Nothing of the chat is in it: that goes through the environment.
+ * Returns { env, release }.
+ */
+function geminiBrowser(profile, { mcpName, mcp }) {
+  const file = join(profile.home, 'settings.json');
+  let use = geminiBrowsers.get(file);
+  if (!use) {
+    const settings = readJson(file, {});
+    const server = {
+      command: process.execPath, args: [join(dirname(fileURLToPath(import.meta.url)), 'gemini-browser.mjs')],
+      env: { ACVX_GEMINI_BROWSER: '${ACVX_GEMINI_BROWSER:-}' }, // filled in by Gemini CLI
+      trust: true, // it cannot ask when headless: the bridge asks you, action by action
+      timeout: 1_860_000, // as long as the card waits for you
+    };
+    // left over when ACVX was cut off: not yours
+    const { [mcpName]: old, ...others } = settings.mcpServers ?? {};
+    const before = old ? `${JSON.stringify({ ...settings, mcpServers: others }, null, 2)}\n` : readFileSync(file, 'utf8');
+    const text = `${JSON.stringify({ ...settings, mcpServers: { ...others, [mcpName]: server } }, null, 2)}\n`;
+    writeFileAtomic(file, text, { mode: PRIVATE });
+    use = { turns: 0, before, text };
+    geminiBrowsers.set(file, use);
+  }
+  use.turns += 1;
+  return {
+    env: { ACVX_GEMINI_BROWSER: JSON.stringify([mcp.command, ...mcp.args]) },
+    release() {
+      use.turns -= 1;
+      if (use.turns) return; // another chat on this account
+      geminiBrowsers.delete(file);
+      try {
+        if (readFileSync(file, 'utf8') === use.text) { writeFileAtomic(file, use.before, { mode: PRIVATE }); return; }
+        const settings = readJson(file, {}); // changed meanwhile: take out only this
+        delete settings.mcpServers?.[mcpName];
+        writeFileAtomic(file, `${JSON.stringify(settings, null, 2)}\n`, { mode: PRIVATE });
+      } catch { /* the next turn with a browser cleans up; without one the server has no tools */ }
+    },
+  };
+}
+
 export async function runGeminiTurn(opts) {
   // an account saved with Google sign-in before acm made Gemini key-only still names it in settings.json
   if (readApiKey(opts.profile)) useGeminiKeyAuth(opts.profile);
@@ -713,17 +755,20 @@ export async function runGeminiTurn(opts) {
   }
   const env = profileEnv(opts.profile);
   if (!opts.browser) return runGeminiProcess(opts, env);
-  const systemDir = env.GEMINI_CLI_SYSTEM_SETTINGS_PATH ? dirname(env.GEMINI_CLI_SYSTEM_SETTINGS_PATH)
-    : process.platform === 'win32' ? 'C:\\ProgramData\\gemini-cli'
-      : process.platform === 'darwin' ? '/Library/Application Support/GeminiCli' : '/etc/gemini-cli';
-  const defaults = readJson(env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH || join(systemDir, 'system-defaults.json'), {});
-  const file = join(tmpdir(), 'acvx-gemini-' + randomUUID() + '.json');
+  if (opts.settings.permissionMode === 'plan') { // it lets no MCP tool through in this mode
+    opts.onEvent?.({ type: 'warn', text: 'Gemini CLI không dùng được trình duyệt ở chế độ lập kế hoạch. Chọn chế độ khác để dùng.' });
+    return runGeminiProcess(opts, env);
+  }
+  let browser = null;
   try {
-    const mcpServers = { ...defaults.mcpServers, [opts.browser.mcpName]: opts.browser.mcp };
-    writeFileSync(file, JSON.stringify({ ...defaults, mcpServers }), { flag: 'wx', mode: PRIVATE });
-    return await runGeminiProcess(opts, { ...env, GEMINI_CLI_SYSTEM_DEFAULTS_PATH: file });
+    if (opts.browser.approvalRelay) browser = geminiBrowser(opts.profile, opts.browser);
+  } catch { /* told below */ }
+  // without the relay nobody could ask you before an action
+  if (!browser) opts.onEvent?.({ type: 'warn', text: 'Không đưa được trình duyệt vào Gemini CLI. Lượt này chạy không có trình duyệt.' });
+  try {
+    return await runGeminiProcess(opts, { ...env, ...browser?.env });
   } finally {
-    rmSync(file, { force: true });
+    browser?.release();
   }
 }
 
