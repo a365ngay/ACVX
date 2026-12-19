@@ -38,7 +38,7 @@ test('many short messages stay within the limit of each saver mode', () => {
 test('excerpts of older requests do not cut an emoji in half', () => {
   const entries = [{ role: 'user', text: `${'a'.repeat(149)}😀 phần sau` }, { role: 'assistant', text: 'x'.repeat(9000) }, { role: 'user', text: 'tiếp' }];
   const { text } = handoffEntries({}, saver('maximum'), entries);
-  assert.ok(text.startsWith('Earlier user excerpts'));
+  assert.match(text, /Yêu cầu gốc/);
   assert.ok(text.isWellFormed() && text.length <= 6000);
 });
 
