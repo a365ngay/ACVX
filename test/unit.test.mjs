@@ -108,7 +108,7 @@ test('Codex MCP block: render, replace, and never shadow the user\'s own servers
   assert.deepEqual([...userCodexServers('[mcp_servers."my.server"]\n')], ['my.server']);
 });
 
-test('npm .cmd shims resolve to the real exe / js target', () => {
+test('npm .cmd shims resolve to the real exe / js target', { skip: process.platform !== 'win32' }, () => {
   const { root } = makeSandbox();
   const dir = join(root, 'npm');
   mkdirSync(join(dir, 'node_modules', 'pkg', 'bin'), { recursive: true });

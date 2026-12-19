@@ -57,7 +57,7 @@ riêng lẻ không làm.
 <sub>Gói trả phí hoặc API credit của từng nền tảng vẫn áp dụng. Bản thân ACVX miễn phí, giấy phép MIT.</sub>
 
 <sub>Trước đây là *acm* (AI Control Multi-agent). Lệnh `acm` (bí danh `acvx`), thư mục `~/.acm` và biến `ACM_*` giữ
-nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js ≥ 22.13.</sub>
+nguyên để không mất dữ liệu. Chạy từ mã nguồn cần Node.js ≥ 22.16.</sub>
 
 ```
                  acm chat  (bạn chỉ chat ở đây)

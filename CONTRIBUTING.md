@@ -12,7 +12,7 @@ Cảm ơn bạn muốn đóng góp! Nhánh `main` được bảo vệ: không ai
    cd ACVX
    git checkout -b fix/mo-ta-ngan
    ```
-3. Sửa code, chạy test (Node.js ≥ 22.13, không cần cài thư viện):
+3. Sửa code, chạy test (Node.js ≥ 22.16, không cần cài thư viện):
    ```bash
    npm test
    ```

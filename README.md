@@ -56,7 +56,7 @@ their own.
 <sub>Each platform's own subscription or API credits still apply. ACVX itself is free and MIT-licensed.</sub>
 
 <sub>Formerly *acm* (AI Control Multi-agent). The CLI is still `acm` (alias `acvx`), data lives in `~/.acm` and
-environment variables keep the `ACM_` prefix. Running from source needs Node.js ≥ 22.13. Written from scratch; the
+environment variables keep the `ACM_` prefix. Running from source needs Node.js ≥ 22.16. Written from scratch; the
 failover idea was inspired by *happier*, no code is shared.</sub>
 
 ```

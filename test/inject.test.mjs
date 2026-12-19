@@ -45,8 +45,7 @@ async function turn() {
     out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(first) }] } });
     out({ type: 'assistant', message: { content: [{ type: 'text', text: 'No response requested.' }] } });
     out({ type: 'result', subtype: 'success', is_error: false, result: 'No response requested.', session_id: 'sess-fake' });
-    busy = false;
-    if (inbox.length) setTimeout(turn, 20);
+    if (inbox.length) setTimeout(turn, 20); else busy = false; // still busy until then: one turn at a time
     return;
   }
   out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(first) }] } });
@@ -57,8 +56,7 @@ async function turn() {
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'The tool use was rejected.' }] } });
     out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } });
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: 'sess-fake' });
-    busy = false;
-    if (inbox.length) setTimeout(turn, 20);
+    if (inbox.length) setTimeout(turn, 20); else busy = false; // still busy until then: one turn at a time
     return;
   }
   out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });

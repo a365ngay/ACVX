@@ -43,7 +43,9 @@ test('overlay: pointer glides before a move, click shows a ripple, screenshots h
   assert.match(calls.find((c) => /remove\(\)/.test(c.params?.expression ?? '')).params.expression, /__acmOverlay/);
 });
 
-test('overlay: a stuck page does not hold the agent back; ACM_BROWSER_OVERLAY=off draws nothing', async () => {
+test('overlay: a stuck page does not hold the agent back; ACM_BROWSER_OVERLAY=off draws nothing', async (t) => {
+  const alive = setInterval(() => {}, 1000); // the overlay's own timers never keep a process running
+  t.after(() => clearInterval(alive));
   const ov = createPageOverlay(() => new Promise(() => {}), { env: {} });
   const t0 = Date.now();
   await ov.before('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
