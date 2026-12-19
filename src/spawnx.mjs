@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, dirname, extname, join } from 'node:path';
 
+import { signalTree, stopTree } from './proc-tree.mjs';
+
 const cache = new Map();
 
 function pathDirs(env) {
@@ -182,7 +184,10 @@ export function runJsonLines(bin, args, { env, cwd, stdin, keepStdin = false, on
       if (rest) {
         try { onLine?.(JSON.parse(rest)); } catch { onLine?.({ type: '_text', text: rest }); }
       }
-      resolvePromise({ code: code ?? 1, stderr });
+      // stopped: the turn is over when what the CLI had started is gone too, not while it still writes files
+      const stopped = stops.get(child);
+      if (stopped) stopped.then(() => resolvePromise({ code: code ?? 1, stderr }));
+      else resolvePromise({ code: code ?? 1, stderr });
     };
     child.once('close', finish);
     child.once('exit', (code) => {
@@ -201,11 +206,20 @@ export function runJsonLines(bin, args, { env, cwd, stdin, keepStdin = false, on
   return { child, done };
 }
 
+const stops = new WeakMap(); // child -> promise: its whole tree is gone
+
+/** Stop a CLI and everything it started. */
 export function killTree(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
     spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
   } else {
-    child.kill('SIGTERM');
+    stops.set(child, stopTree(child.pid));
   }
+}
+
+/** The same while this program is exiting: nothing can be waited for. */
+export function killTreeOnExit(child) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  try { if (process.platform === 'win32') child.kill(); else signalTree(child.pid); } catch { /* gone */ }
 }

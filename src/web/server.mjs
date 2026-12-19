@@ -13,6 +13,7 @@ import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrow
 import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState } from '../config.mjs';
 import { followPage } from './follower.mjs';
 import { createTurnLog } from './turn-log.mjs';
+import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
 import { allExperiences, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
 import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, teamPresets, turnTeamMode, globalTeamMode, updateTeamPreset } from '../team.mjs';
@@ -2143,6 +2144,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     for (const ctl of running.values()) ctl.abort(forUpdate ? updateAbort : undefined);
     const until = Date.now() + waitMs;
     while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+    await treesStopped(); // a few seconds at most
   }
   /** Ask the providers for quota (rate-limit aware, see refreshQuotas) and save it. One at a time. */
   let quotaRun = null;

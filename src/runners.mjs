@@ -10,7 +10,7 @@ import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
 import { profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
-import { killTree, runJsonLines } from './spawnx.mjs';
+import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
 import { explainZcliError } from './zcli.mjs';
 
 const RESUME_MISSING = /no conversation found|session not found|no (such )?session|could not find (session|rollout|thread)|no rollout found|thread not found|failed to find session|no sessions found|conversation "[^"]*" not found/i;
@@ -292,7 +292,7 @@ export function warmClaudeInfo() {
 }
 
 process.once('exit', () => {
-  for (const p of warmPool.values()) { try { p.child.kill(); } catch { /* gone */ } }
+  for (const p of warmPool.values()) killTreeOnExit(p.child);
 });
 
 /** One task from claude's background_tasks_changed, cut down to what the chat shows. */

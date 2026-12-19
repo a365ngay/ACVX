@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { profileEnv } from './profiles.mjs';
-import { killTree, runJsonLines } from './spawnx.mjs';
+import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
 
 // One private stdio server per conversation. Only idle servers are eligible for eviction.
 const idle = new Map();
@@ -42,7 +42,7 @@ export function warmCodexInfo() {
 }
 
 process.once('exit', () => {
-  for (const p of idle.values()) p.child.kill();
+  for (const p of idle.values()) killTreeOnExit(p.child);
 });
 
 function hold(proc, active) {
