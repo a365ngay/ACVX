@@ -225,7 +225,7 @@ test('the live watcher reports Antigravity and VS Code chats by file and Cursor 
   let w, stop;
   const seen = new Map();
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`missing: ${[...seen.keys()]}`)), 8000);
+    const timer = setTimeout(() => reject(new Error(`reported only: ${[...seen.keys()]}`)), 8000);
     w = watchTranscripts(cfg.hub, (files) => {
       for (const f of files) seen.set(f.provider, f.file);
       if (seen.has('antigravity') && seen.has('vscode') && seen.has('cursor')) { clearTimeout(timer); resolve(); }
