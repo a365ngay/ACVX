@@ -238,13 +238,18 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
           const row = one('SELECT * FROM lessons WHERE id=?',id);
           if (!row || row.version!==version) fail(409);
           if (items.length>1 && (!safe(row.key) || action!=='approve' || row.state!=='candidate')) fail();
-          if (!['approve','reject','suspend','later'].includes(action)) fail();
+          if (!['approve','reject','suspend','later','delete'].includes(action)) fail();
           if (action==='approve') {
             const slot = JSON.stringify([row.scope,group(row.key)]);
             if (groups.has(slot)) fail();
             groups.add(slot);
             for (const other of all("SELECT * FROM lessons WHERE scope=? AND state IN ('active','trial') AND id<>?",row.scope,id))
               if (group(other.key)===group(row.key)) change(other.id,'suspended');
+          }
+          if (action==='delete') {
+            run('DELETE FROM lessons WHERE id=?',id);
+            for (const table of ['evidence','audit','applications','corrections']) run(`DELETE FROM ${table} WHERE lesson=?`,id);
+            continue;
           }
           change(id,{approve:'active',reject:'rejected',suspend:'suspended',later:'later'}[action],action==='later'?now+7*day:null);
         }
