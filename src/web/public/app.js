@@ -3334,7 +3334,7 @@ function teamBoard(box) {
   box.append(el);
   const lanes = new Map();
   const tasks = new Map(); // task id -> last status
-  const st = { running: tr('đang chạy'), done: 'xong', failed: tr('lỗi'), aborted: tr('đã dừng'), waiting: tr('chờ') };
+  const st = { running: tr('đang chạy'), done: 'xong', failed: tr('lỗi'), aborted: tr('đã dừng'), waiting: tr('chờ'), blocked: tr('bị chặn'), unverified: tr('chưa kiểm chứng') };
   const refresh = () => {
     const all = [...tasks.values()];
     if (!all.length) return;
@@ -3342,7 +3342,7 @@ function teamBoard(box) {
     const done = n('done');
     progress.max = all.length;
     progress.value = done;
-    count.textContent = [`${done}/${all.length} task xong`, n('running') ? tf`${n('running')} đang chạy` : '', n('failed') ? tf`${n('failed')} lỗi` : '', n('aborted') ? tf`${n('aborted')} đã dừng` : '']
+    count.textContent = [`${done}/${all.length} task xong`, n('running') ? tf`${n('running')} đang chạy` : '', n('failed') ? tf`${n('failed')} lỗi` : '', n('blocked') ? `${n('blocked')} ${tr('bị chặn')}` : '', n('aborted') ? tf`${n('aborted')} đã dừng` : '']
       .filter(Boolean).join(' · ');
   };
   const lane = (key, title, meta = null) => {
@@ -3415,7 +3415,7 @@ function teamBoard(box) {
           const L = lanes.get(ev.id) ?? taskLane({ id: ev.id });
           if (ev.status === 'running') addLog(L, tr('Thử hai cách làm song song: A (quy trình) và B (kiến thức chuyên môn)'));
           else if (ev.pick) addLog(L, ev.why ? tf`Agent review chọn bản ${ev.pick}: ${ev.why}` : tf`Giữ bản ${ev.pick}`);
-          else addLog(L, tr('Không bản nào hoàn tất'), 'warn');
+          else addLog(L, ev.kept?.length ? tr('Review chưa chọn được: chưa gộp gì, giữ cả hai bản') : tr('Không bản nào hoàn tất'), 'warn');
           for (const b of ev.borrow ?? []) addLog(L, `+ ${b}`);
         } else if (ev.phase === 'strategy') {
           addLog(lanes.get(ev.id) ?? taskLane({ id: ev.id }), tr('Bị trả lại lần hai: yêu cầu đổi cách làm, tìm nguyên nhân gốc và tái hiện lỗi trước khi sửa'), 'warn');
