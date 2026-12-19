@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeSandbox, silent } from './helpers.mjs';
 import { initAcm, addProfile, readApiKey } from '../src/profiles.mjs';
@@ -27,7 +27,7 @@ test('Gemini history: legacy JSON, streaming edits, search, import and live sync
   const dir = join(project, 'chats');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(project, '.project_root'), root);
-  const file = join(dir, 'session-2026-abcd1234.json');
+  const file = join(realpathSync(dir), 'session-2026-abcd1234.json'); // the temp folder is a link on macOS
   const sessionId = 'abcd1234-1000-4000-8000-123456789012';
   const user = { id: 'u', type: 'user', content: [{ text: 'payment history' }] };
   const assistant = { id: 'a', type: 'gemini', content: 'draft', thoughts: ['private'] };
