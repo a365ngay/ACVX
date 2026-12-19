@@ -31,7 +31,7 @@ export function createTurnLog(first = [], max = TURN_EVENTS_MAX) {
     headSeq = old.at(-1).seq;
     for (const ev of old) {
       if (LATEST.has(ev.type) || ALWAYS.has(ev.type) || (ev.type === 'text' && !ev.task)) head.push(ev);
-      else { dropped += 1; droppedSeq = ev.seq; }
+      else { if (ev.type !== 'tool-end') dropped += 1; droppedSeq = ev.seq; }
     }
     head = head.filter(current);
   }

@@ -421,9 +421,34 @@ const FILE_TOOLS = /^(Read|Write|Edit|MultiEdit|NotebookEdit|NotebookRead)$/;
 function toolRow(ev) {
   const t = toolIcon(ev.name);
   const path = FILE_TOOLS.test(ev.name) && ev.detail && !/\s\(|…$/.test(ev.detail) ? ev.detail : null;
-  return h('div', { class: `tool-row${ev.sub ? ' sub' : ''}`, title: path ? `Xem ${ev.detail}` : ev.detail ? `${ev.name}: ${ev.detail}` : ev.name, 'data-path': path, role: path ? 'button' : null, tabindex: path ? '0' : null },
+  const state = h('span', { class: 'tool-state' });
+  const row = h('div', { class: `tool-row${ev.sub ? ' sub' : ''}`, title: path ? `Xem ${ev.detail}` : ev.detail ? `${ev.name}: ${ev.detail}` : ev.name, 'data-path': path, role: path ? 'button' : null, tabindex: path ? '0' : null },
     ev.sub ? h('span', { class: 'tool-sub', title: tr('Bước của subagent') }, '↳') : null,
-    icon(t.icon, { size: 14 }), h('span', { class: 'tool-name' }, t.label), ev.detail ? h('span', { class: 'tool-detail' }, ev.detail) : null);
+    icon(t.icon, { size: 14 }), h('span', { class: 'tool-name' }, t.label), ev.detail ? h('span', { class: 'tool-detail' }, ev.detail) : null, state);
+  /** How it went: 'running' (a spinner), or the fields of a tool-end event or a saved step. */
+  row.settle = (r) => {
+    const running = r === 'running';
+    const bad = ['error', 'refused', 'stopped'].includes(r?.status) ? r.status : null;
+    row.classList.toggle('running', running);
+    row.classList.toggle('bad', bad === 'error');
+    state.replaceChildren(...(running ? [h('i', { class: 'tool-spin', 'aria-hidden': 'true' }), h('span', { class: 'sr-only' }, tr('đang chạy'))] : [[
+      bad === 'error' ? (Number.isInteger(r.exit) && r.exit ? tf`mã thoát ${r.exit}` : tr('lỗi')) : bad === 'refused' ? tr('bị từ chối') : bad === 'stopped' ? tr('đã dừng') : '',
+      r?.ms >= 1000 ? fmtDuration(r.ms) : '', // a step that took no time says nothing
+    ].filter(Boolean).join(' · ')]));
+  };
+  if (ev.type !== 'tool') row.settle(ev); // saved
+  else if (ev.id) row.settle('running');
+  return row;
+}
+
+/** Rows of steps that run now, by id. */
+function runningSteps() {
+  const rows = new Map();
+  return {
+    add(ev, row) { if (ev.id) rows.set(ev.id, row); },
+    end(ev) { rows.get(ev.id)?.settle(ev); rows.delete(ev.id); },
+    clear() { for (const row of rows.values()) row.settle(null); rows.clear(); },
+  };
 }
 
 /** The agent's task list (Claude TodoWrite, Codex plan): one checklist, updated in place. */
@@ -503,7 +528,7 @@ function toolGroup() {
     thumbs.hidden = !pics.length;
     el.style.setProperty('--thumbs', String(Math.min(pics.length, THUMBS) + (pics.length > THUMBS ? 0.7 : 0)));
   };
-  return { el, add(ev) { rows.append(toolRow(ev)); addThumb(ev); sync(); } };
+  return { el, add(ev) { const row = toolRow(ev); rows.append(row); addThumb(ev); sync(); return row; } };
 }
 
 /** URL of a picture the agent read with a tool (served by /fi/ only for paths it really read). */
@@ -2384,6 +2409,7 @@ async function send({ answers = null, attach = false } = {}) {
   let liveText = '';
   const liveAsks = [];
   const approvalCards = new Map();
+  const steps = runningSteps();
   let seg = null; // last segment: { kind: 'text', el, text } | { kind: 'tools', group } | { kind: 'think', ... }
   let started = attach && S.chat.runningSince ? S.chat.runningSince : Date.now();
   // Activity line at the bottom of the bubble, like the Claude app: what the agent does now + time.
@@ -2544,8 +2570,10 @@ async function send({ answers = null, attach = false } = {}) {
     } else if (ev.type === 'tool') {
       ensureLive(currentProfile);
       if (seg?.kind !== 'tools') { seg = { kind: 'tools', group: toolGroup() }; liveBody.append(seg.group.el); }
-      seg.group.add(ev);
+      steps.add(ev, seg.group.add(ev));
       setActivity(tf`Đang chạy ${toolIcon(ev.name).label}`);
+    } else if (ev.type === 'tool-end') {
+      steps.end(ev);
     } else if (ev.type === 'rate' && ev.rateLimit?.status === 'allowed_warning') {
       // Every runner start (each turn, a resumed turn, a re-attached page) reports the warning
       // again. The chat keeps a single quota line: a newer warning replaces the older one.
@@ -2632,6 +2660,7 @@ async function send({ answers = null, attach = false } = {}) {
   } finally {
     dropDraft();
     painter.flush();
+    steps.clear(); // nothing runs once the turn is over
     if (act.el) stopActivity(liveBody?.children.length ? 'Xong' : null);
     if (live && !liveBody.children.length) box.drop(live);
     S.streams.delete(chatId);
@@ -3325,6 +3354,7 @@ function teamBoard(box) {
     h('div', { class: 'tb-title' }, tr('Nhóm agent'), h('span', { class: 'pulse' }), count),
     progress);
   box.append(el);
+  const steps = runningSteps();
   const lanes = new Map();
   const tasks = new Map(); // task id -> last status
   const st = { running: tr('đang chạy'), done: 'xong', failed: tr('lỗi'), aborted: tr('đã dừng'), waiting: tr('chờ'), blocked: tr('bị chặn'), unverified: tr('chưa kiểm chứng') };
@@ -3426,11 +3456,13 @@ function teamBoard(box) {
       const key = ev.task === 'review' ? ([...lanes.keys()].filter((k) => k.startsWith('review')).pop() ?? 'review0') : ev.task;
       const L = lanes.get(key) ?? lane(key, key);
       if (ev.type === 'agent') L.who.textContent = ` · ${ev.profile}`;
-      else if (ev.type === 'tool') { L.log.append(toolRow(ev)); while (L.log.children.length > 60) L.log.firstChild.replaceWith(); }
+      else if (ev.type === 'tool-end') steps.end(ev);
+      else if (ev.type === 'tool') { const row = toolRow(ev); steps.add(ev, row); L.log.append(row); while (L.log.children.length > 60) L.log.firstChild.replaceWith(); }
       else if (ev.type === 'text') addLog(L, ev.text.length > 400 ? `${ev.text.slice(0, 400)}…` : ev.text);
     },
     finish(r) {
       el.querySelector('.pulse')?.replaceWith();
+      steps.clear();
       // a stopped or failed run leaves no lane claiming it is still working
       if (!r?.ok) {
         for (const L of lanes.values()) if (L.state === 'running' || L.state === 'waiting') L.set('aborted', r?.aborted ? tr('đã dừng') : tr('không chạy'));

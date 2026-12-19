@@ -652,7 +652,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // The running turn, grouped like the desktop: each message you sent, then one reply with its steps.
       const live = [];
       let status = null, background = [];
-      for (const e of turn?.log.recent(300) ?? []) {
+      for (const e of turn?.log.recent(500) ?? []) {
         if (e.type === 'user' || e.type === 'inject') { live.push({ role: 'user', text: e.text, attachments: e.attachments }); continue; }
         if (e.type === 'status' || e.type === 'warn') status = String(e.text ?? '').slice(0, 160);
         if (e.type === 'background' && Array.isArray(e.tasks)) background = e.tasks.slice(0, 10).map(t => String(t?.label || t?.id || '').slice(0, 120));
