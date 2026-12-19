@@ -54,7 +54,9 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
   for (const { provider, root, recursive = true, ref } of roots) {
     try {
       // the long form of the folder: on Windows, watching a short 8.3 path (C:\Users\RUNNER~1) aborts Node
-      const w = watch(realpathSync.native(root), { recursive }, (_event, name) => {
+      // macOS reports a changed file only to a recursive watch (a plain one: files added or removed);
+      // each source's ref() accepts just the names it wants
+      const w = watch(realpathSync.native(root), { recursive: recursive || process.platform === 'darwin' }, (_event, name) => {
         if (!name) return;
         const rel = String(name);
         if (ref) {
