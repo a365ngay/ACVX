@@ -128,6 +128,7 @@ export async function readTarGz(file, onEntry, { onBytes = () => {} } = {}) {
   let pax = {};
   let longName = null;
   let done = false;
+  let failure = null; // what stopped the read: Node 22's pipeline reports an AbortError instead
   async function consume(source) {
     for await (const chunk of source) {
       if (done) continue;
@@ -188,8 +189,11 @@ export async function readTarGz(file, onEntry, { onBytes = () => {} } = {}) {
     }
   }
   try {
-    await pipeline(createReadStream(file), createGunzip(), consume);
-  } catch (error) {
+    await pipeline(createReadStream(file), createGunzip(), async (source) => {
+      try { await consume(source); } catch (error) { failure = error; throw error; }
+    });
+  } catch (e) {
+    const error = failure ?? e;
     if (error instanceof StopTar) return;
     if (!done) throw error;
   }

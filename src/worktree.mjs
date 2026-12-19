@@ -12,7 +12,7 @@
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { ensureDir, isLink, linkDir, removeLink } from './fsx.mjs';
@@ -45,7 +45,9 @@ function git(cwd, args, { input = null, env = process.env, timeout = 180_000 } =
 export async function worktreeBlocker(cwd) {
   try {
     const top = (await git(cwd, ['rev-parse', '--show-toplevel'])).toString().trim();
-    if (resolve(top).toLowerCase() !== resolve(cwd).toLowerCase()) return 'thư mục làm việc không phải gốc của repo git';
+    // git answers with the real path; the folder may be written through a link or a short 8.3 name
+    const real = (p) => realpathSync.native(p).toLowerCase();
+    if (real(top) !== real(cwd)) return 'thư mục làm việc không phải gốc của repo git';
     await git(cwd, ['rev-parse', '--verify', 'HEAD']);
     return null;
   } catch {

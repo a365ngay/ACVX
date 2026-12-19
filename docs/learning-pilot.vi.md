@@ -1,6 +1,6 @@
 # Dùng thử Tự học trên máy cá nhân
 
-Mở [bản chạy thử](http://127.0.0.1:43591/) trên máy đang chạy ACM. Nếu đã tắt, từ thư mục dự án chạy `node tools/learning-pilot.mjs`. Cần Node từ 22.13. Máy thử dùng Node 24.19.0.
+Mở [bản chạy thử](http://127.0.0.1:43591/) trên máy đang chạy ACM. Nếu đã tắt, từ thư mục dự án chạy `node tools/learning-pilot.mjs`. Cần Node từ 22.16. Máy thử dùng Node 24.19.0.
 
 ## Thử trong năm phút
 

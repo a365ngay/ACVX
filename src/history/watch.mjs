@@ -53,7 +53,8 @@ export function watchTranscripts(hub, onBatch, { debounceMs = 1200, maxWaitMs = 
   };
   for (const { provider, root, recursive = true, ref } of roots) {
     try {
-      const w = watch(root, { recursive }, (_event, name) => {
+      // the long form of the folder: on Windows, watching a short 8.3 path (C:\Users\RUNNER~1) aborts Node
+      const w = watch(realpathSync.native(root), { recursive }, (_event, name) => {
         if (!name) return;
         const rel = String(name);
         if (ref) {

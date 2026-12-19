@@ -75,11 +75,14 @@ export function learningTurn(cfg, chat, text, profile, enabled = true) {
 }
 
 // The bounded spool references the transcript. No duplicate prompt or response in it.
+let lastStamp = 0;
 export function recordTurn(cfg, turn, offset, bytes) {
   if (!turn) return;
   try {
     const { note, ...event } = turn;
-    const id = Date.now()+'-'+randomUUID();
+    // names sort in the order turns ended, also for two in the same millisecond
+    lastStamp = Math.max(Date.now(),lastStamp+1);
+    const id = lastStamp+'-'+randomUUID();
     const path = join(root(cfg),'pending',id);
     writeFileSync(path+'.tmp',JSON.stringify({ ...event, id, offset, bytes, at:Date.now() }),{flag:'wx'});
     renameSync(path+'.tmp',path);

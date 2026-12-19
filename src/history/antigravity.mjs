@@ -4,7 +4,7 @@ import http from 'node:http';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
+import { fileUriPath } from './uri.mjs';
 
 /*
  * Antigravity (Google): the desktop app keeps its chats in ~/.gemini/antigravity, the separately
@@ -177,14 +177,6 @@ function summaryTitle(dir, id) {
   } catch { return null; }
 }
 
-function uriToPath(uri) {
-  if (!uri || !String(uri).startsWith('file:')) return null;
-  try {
-    const p = fileURLToPath(uri);
-    return /^[a-z]:/.test(p) ? p[0].toUpperCase() + p.slice(1) : p;
-  } catch { return null; }
-}
-
 const DONE = 'CORTEX_STEP_STATUS_DONE';
 
 /**
@@ -232,7 +224,7 @@ export async function readAntigravity(ref, { maxMessages = Infinity } = {}) {
   const firstUser = messages.find((m) => m.role === 'user');
   return {
     id, provider: ANTIGRAVITY, file: ref,
-    cwd: uriToPath(ws?.workspaceFolderAbsoluteUri ?? ws?.gitRootAbsoluteUri),
+    cwd: fileUriPath(ws?.workspaceFolderAbsoluteUri ?? ws?.gitRootAbsoluteUri),
     title: summaryTitle(dir, id) ?? (firstUser ? firstUser.text.replace(/\s+/g, ' ').slice(0, 80) : null),
     external: null,
     firstTs: messages[0]?.ts ?? t.metadata?.createdAt ?? null,

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileUriPath } from './uri.mjs';
 
 /*
  * VS Code chat (GitHub Copilot Chat and other chat agents) keeps each session as a file:
@@ -95,10 +95,7 @@ function workspaceCwd(ref) {
   const file = join(dirname(dirname(ref)), 'workspace.json');
   if (!existsSync(file)) return null;
   try {
-    const uri = JSON.parse(readFileSync(file, 'utf8')).folder;
-    if (!uri?.startsWith('file:')) return null; // remote / virtual workspaces
-    const p = fileURLToPath(uri);
-    return /^[a-z]:/.test(p) ? p[0].toUpperCase() + p.slice(1) : p;
+    return fileUriPath(JSON.parse(readFileSync(file, 'utf8')).folder); // null: remote / virtual workspaces
   } catch { return null; }
 }
 

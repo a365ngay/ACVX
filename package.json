@@ -8,7 +8,7 @@
     "acvx": "bin/acm.mjs"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.16"
   },
   "scripts": {
     "desktop:build": "npx --yes --package=@tauri-apps/cli@2.13.1 tauri build",

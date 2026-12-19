@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
+import { fileUriPath } from './uri.mjs';
 
 /*
  * Cursor keeps its chats (composers) in <User>/globalStorage/state.vscdb, table cursorDiskKV:
@@ -84,9 +84,8 @@ function composerFolders(userDir) {
       if (!existsSync(state) || !existsSync(wsFile)) continue;
       try {
         const uri = JSON.parse(readFileSync(wsFile, 'utf8')).folder;
-        if (!uri?.startsWith('file:')) continue;
-        let folder = fileURLToPath(uri);
-        if (/^[a-z]:/.test(folder)) folder = folder[0].toUpperCase() + folder.slice(1);
+        const folder = fileUriPath(uri);
+        if (!folder) continue;
         const data = withDb(state, (db) => json(db.prepare("SELECT value FROM ItemTable WHERE key = 'composer.composerData'").get()?.value));
         for (const c of data?.allComposers ?? []) if (c?.composerId) map.set(c.composerId, folder);
       } catch { /* locked or another layout: that workspace stays unknown */ }

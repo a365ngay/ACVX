@@ -22,7 +22,7 @@ Token chỉ lưu trên máy này trong `tunnel-token.txt` cạnh `relay.json`, �
 
 ## Cài đặt Relay riêng
 
-Cần Node.js 22.13 trở lên. Trong thư mục gốc repo trên **PC**, chạy `npm ci --prefix remote` rồi mở lại ACVX sau khi các lượt đang chạy kết thúc. ACVX chỉ kết nối ra ngoài khi có yêu cầu ghép nối hoặc có thiết bị được cấp quyền.
+Cần Node.js 22.16 trở lên. Trong thư mục gốc repo trên **PC**, chạy `npm ci --prefix remote` rồi mở lại ACVX sau khi các lượt đang chạy kết thúc. ACVX chỉ kết nối ra ngoài khi có yêu cầu ghép nối hoặc có thiết bị được cấp quyền.
 
 Trên **máy chủ Relay** chỉ cần thư mục `remote/` với `package.json`, `package-lock.json`, `relay.mjs` và `public/`. Không chép thư mục dữ liệu ACVX của PC lên máy chủ. Dùng tên miền riêng, HTTPS và reverse proxy hỗ trợ WebSocket. Không chuyển tiếp cổng 4317.
 
