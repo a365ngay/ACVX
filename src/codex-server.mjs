@@ -131,7 +131,7 @@ export function codexSummary(env) {
   return /^\s*(model_reasoning_summary|model_provider|openai_base_url)\s*=/m.test(own) ? null : 'detailed';
 }
 
-const STOP_MS = 2000; // for Codex to end its turn
+const STOP_MS = 2000; // for Codex to end its turn, and for the process list (Windows may need longer the first time)
 /** Steps that end with the turn, or whose processes stopTurn can end. With any other, Codex itself is ended. */
 const STOPPABLE = new Set(['commandExecution', 'fileChange', 'reasoning', 'agentMessage', 'userMessage', 'plan', 'webSearch', 'contextCompaction']);
 
@@ -147,7 +147,7 @@ async function stopTurn(proc, turnId, completed) {
     before?.catch(() => {});
     let timer;
     const ended = await Promise.race([
-      Promise.all([proc.call('turn/interrupt', { threadId: proc.threadId, turnId }).catch(() => {}), completed]).then(() => true),
+      Promise.all([proc.call('turn/interrupt', { threadId: proc.threadId, turnId }).catch(() => {}), completed, before]).then(() => true),
       new Promise((ok) => { timer = setTimeout(ok, STOP_MS, false); }),
     ]);
     clearTimeout(timer);

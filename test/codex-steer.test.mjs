@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { after, beforeEach, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 
 import { closeWarmCodex, warmCodexInfo } from '../src/codex-server.mjs';
-import { processTable } from '../src/proc-tree.mjs';
+import { processesBelow, processTable } from '../src/proc-tree.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { runTurn } from '../src/runners.mjs';
 
@@ -16,6 +16,8 @@ const cfg = initAcm({ log: silent });
 const calls = join(root, 'calls.jsonl');
 const pids = join(root, 'pids');
 const all = new Set();
+// on Windows the first process list can take seconds, and then Stop rightly does not wait for it
+before(async () => { for (let i = 0; i < 5; i += 1) if (await processesBelow(process.pid).catch(() => null)) return; });
 after(() => { closeWarmCodex(); for (const pid of all) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } });
 beforeEach(() => { closeWarmCodex(); for (const f of [calls, pids]) rmSync(f, { force: true }); });
 
