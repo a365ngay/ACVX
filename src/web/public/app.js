@@ -9,7 +9,7 @@ import { initLayout } from './layout.js';
 import { initViewer } from './viewer.js';
 import { chatUsage, diffRows } from './changes.js';
 import { initBrowserPane } from './browserpane.js';
-import { draftText, framePainter } from './stream-paint.js';
+import { draftText, followBottom, framePainter } from './stream-paint.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 
 const applyLanguage = localizeTemplate(document);
@@ -1241,6 +1241,7 @@ function renderChatHead() {
 
 const LIMIT = 120;
 
+const follow = followBottom($('#messages'), nearBottom);
 function renderMessages() {
   renderTranscript();
   // a turn running in this chat: show what it has streamed so far
@@ -1249,7 +1250,7 @@ function renderMessages() {
     const box = $('#messages');
     box.querySelector('.empty')?.remove();
     box.append(...st.nodes);
-    box.scrollTop = box.scrollHeight;
+    follow.toEnd();
   }
 }
 function renderTranscript() {
@@ -1320,7 +1321,7 @@ function renderTranscript() {
         h('span', { class: 'act-label' }, tf`Đang chạy trong ${appName(prov)} (ngoài ACVX)`),
         h('span', { class: 'act-time' }, tf`cập nhật ${ago(S.chat.external.at)}`))));
   }
-  box.scrollTop = box.scrollHeight;
+  follow.toEnd();
 }
 
 /* Steps you did yourself in the browser pane (saved by the server, typed text never kept). */
@@ -2431,13 +2432,13 @@ async function send({ answers = null, attach = false } = {}) {
   let bgEl = null; // what the agent left running in the background, updated in place
   // Streamed text is re-rendered (markdown) at most once per frame and the scroll position is read
   // once per frame: a fast stream, or replaying a long running turn on attach, stays smooth.
-  const painter = framePainter(() => { if (here() && nearBottom(view)) view.scrollTop = view.scrollHeight; });
+  const painter = framePainter(() => { if (here()) follow.keep(); });
   const scroll = painter.later;
 
   S.streams.set(chatId, st);
   let draft = null;
   syncComposer();
-  view.scrollTop = view.scrollHeight;
+  follow.toEnd();
   try {
     const res = attach
       ? await fetch(`/api/chats/${encodeURIComponent(chatId)}/stream`, { headers: { 'x-acm-token': TOKEN } })
@@ -2482,6 +2483,7 @@ async function send({ answers = null, attach = false } = {}) {
           draft?.text.drop();
           draft?.el.remove();
           draft = null;
+          if (here()) follow.sync();
           continue;
         }
         if (ev.type === 'idle') { idle = true; continue; }

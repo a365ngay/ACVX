@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 
-import { draftText, framePainter } from '../src/web/public/stream-paint.js';
+import { draftText, followBottom, framePainter } from '../src/web/public/stream-paint.js';
 
 let frames;
 beforeEach(() => {
@@ -62,4 +62,89 @@ test('the chat hands preview chunks to the draft instead of handling each one', 
   const branch = app.slice(start, app.indexOf("if (ev.type === 'preview-end')", start));
   assert.match(branch, /draft\.text\.add\(ev\.text\)/);
   assert.doesNotMatch(branch, /draft\.raw/);
+});
+
+/** A scroll box like the browser's: the position is limited by the content, and scroll events come later. */
+function scrollBox() {
+  let top = 0;
+  let height = 100;
+  let moved = false;
+  let onScroll;
+  const limit = () => Math.max(0, height - 500);
+  const set = (v) => { const next = Math.min(Math.max(0, v), limit()); moved ||= next !== top; top = next; };
+  const view = {
+    clientHeight: 500,
+    get scrollHeight() { return Math.max(500, height); },
+    get scrollTop() { return top; },
+    set scrollTop(v) { set(v); },
+    addEventListener(_, fn) { onScroll = fn; },
+  };
+  const near = (b) => b.scrollHeight - b.scrollTop - b.clientHeight < 120;
+  return {
+    view, follow: followBottom(view, near),
+    size(h) { height = h; set(top); },
+    event() { if (moved) { moved = false; onScroll(); } },
+    user(v) { set(v); this.event(); },
+    atEnd: () => top === limit(),
+  };
+}
+
+test('the view stays at the end when a long reply replaces its draft', () => {
+  for (const eventBetween of [true, false]) {
+    const b = scrollBox();
+    for (let h = 1000; h <= 9000; h += 1000) { b.size(h); b.follow.keep(); b.event(); }
+    b.size(600); // draft gone
+    b.follow.sync();
+    if (eventBetween) b.event();
+    b.size(12000); // final text, taller than the draft
+    b.follow.keep();
+    b.event();
+    assert.ok(b.atEnd());
+  }
+});
+
+test('one block taller than the screen does not stop following', () => {
+  const b = scrollBox();
+  b.size(5000);
+  b.follow.keep();
+  b.size(9000);
+  b.event(); // the event of the scroll above, seen only after the content grew
+  b.follow.keep();
+  assert.ok(b.atEnd());
+});
+
+test('a reader who scrolled up is left alone, and keeps their place when the draft is replaced', () => {
+  const b = scrollBox();
+  b.size(9000);
+  b.follow.keep();
+  b.event();
+  b.user(3000);
+  b.size(10000);
+  b.follow.keep();
+  assert.equal(b.view.scrollTop, 3000);
+  b.size(600);
+  b.follow.sync();
+  b.event();
+  b.follow.keep(); // nothing there yet
+  b.size(12000);
+  b.follow.keep();
+  b.event();
+  assert.equal(b.view.scrollTop, 3000);
+  b.user(11500); // back to the end: follows again
+  b.size(15000);
+  b.follow.keep();
+  assert.ok(b.atEnd());
+});
+
+test('opening another chat starts at its end and follows', () => {
+  const b = scrollBox();
+  b.size(9000);
+  b.follow.keep();
+  b.user(100);
+  b.size(2000);
+  b.follow.toEnd();
+  b.event();
+  b.size(4000);
+  b.follow.keep();
+  assert.ok(b.atEnd());
 });

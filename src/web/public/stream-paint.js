@@ -37,3 +37,42 @@ export function draftText(painter, node, clean) {
   };
   return draft;
 }
+
+/**
+ * Keeps the end of `view` in sight while content is added, unless the reader scrolled up. That has to
+ * be remembered from how they scrolled: once a long reply is in, its end is far away for everyone.
+ * Content that goes away for a moment (the draft, before its final text) makes the browser pull the
+ * view up; that is not the reader's doing, and their place is given back when the text is there.
+ */
+export function followBottom(view, near) {
+  let on = true;
+  let held = null; // where the reader was before the content under them went away
+  let top = view.scrollTop;
+  let height = view.scrollHeight;
+  const end = () => view.scrollHeight - view.clientHeight;
+  const remember = () => { top = view.scrollTop; height = view.scrollHeight; };
+  /** Take in what moved since last time; call it right after removing content. */
+  const sync = () => {
+    const now = view.scrollTop;
+    if (now < top && view.scrollHeight < height && now >= end() - 1) {
+      if (!on) held ??= top;
+    } else if (now !== top) {
+      held = null;
+      if (now < top) on = on && near(view);
+      else if (near(view)) on = true;
+    }
+    remember();
+  };
+  const toEnd = () => { on = true; held = null; view.scrollTop = view.scrollHeight; remember(); };
+  view.addEventListener('scroll', sync, { passive: true });
+  return {
+    sync,
+    toEnd,
+    /** After content was added. */
+    keep() {
+      if (on) return toEnd();
+      if (held !== null && end() >= held) { view.scrollTop = held; held = null; }
+      remember();
+    },
+  };
+}
