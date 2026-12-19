@@ -585,6 +585,10 @@ model field is a list (Codex from its own model catalogue, Claude aliases `opus/
 - Claude: `providers.claude.permissionMode` defaults to `acceptEdits` (file edits allowed; shell commands that need
   permission are denied). Full trust: `acm config set providers.claude.permissionMode bypassPermissions`.
 - Codex: `providers.codex.sandbox` defaults to `workspace-write`.
+- The same permission mode does not hold every agent back equally. Claude asks you; Codex is stopped by a sandbox;
+  Antigravity and ZCode refuse what they would have asked. Gemini CLI refuses too, but headless it may approve its own
+  plan and go on with full access, so do not count on its plan mode to change nothing.
+  **Settings → Accounts** shows this per agent and mode.
 
 ## History
 

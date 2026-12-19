@@ -1451,10 +1451,39 @@ function browserLogEl(e) {
 const permissionOptions = () => [
   { id: 'ask', icon: 'hand', label: tr('Hỏi trước'), desc: tr('Hỏi bạn trước khi sửa file hoặc chạy lệnh') },
   { id: 'edits', icon: 'pencil', label: tr('Tự sửa file'), desc: tr('Sửa file không cần hỏi, hỏi trước khi chạy lệnh') },
-  { id: 'plan', icon: 'map', label: tr('Lên kế hoạch'), desc: tr('Chỉ đọc và lên kế hoạch, không thay đổi gì') },
+  { id: 'plan', icon: 'map', label: tr('Lên kế hoạch'), desc: tr('Đọc và lên kế hoạch. Mức chặn tuỳ từng agent') },
   { id: 'full', icon: 'zap', label: tr('Toàn quyền'), desc: tr('Làm mọi thứ không hỏi. Chỉ dùng khi bạn tin việc đang làm') },
 ];
 const permOf = (chat) => permissionOptions().find((p) => p.id === chat?.permission) ?? permissionOptions()[1]; // account default: edit files freely
+
+/** What really holds an agent back (codes from permissionGuarantees in config.mjs): [badge, text]. */
+const guarantees = () => {
+  const asks = ['ok', tr('Hỏi bạn')];
+  const box = ['ok', tr('Sandbox chặn')];
+  const refuses = ['mid', tr('Tự từ chối')];
+  const rules = ['mid', tr('Theo quy tắc của CLI')];
+  const open = ['bad', tr('Không chắc chắn')];
+  const selfApproves = tr('Gemini có thể tự duyệt kế hoạch của nó rồi làm tiếp với toàn quyền.');
+  return {
+    ask: [asks, tr('Hỏi bạn trước khi sửa file hoặc chạy lệnh')],
+    'ask-commands': [asks, tr('Sửa file không cần hỏi, hỏi trước khi chạy lệnh')],
+    'ask-sandbox': [asks, tr('Hỏi trước khi sửa file và chạy lệnh, trừ lệnh đọc mà Codex coi là vô hại.')],
+    'sandbox-ask': [box, tr('Tự sửa file và chạy lệnh trong sandbox, hỏi bạn khi cần ra ngoài.')],
+    sandbox: [box, tr('Không hỏi: tự sửa file và chạy lệnh. Sandbox chặn ghi ra ngoài thư mục dự án và thư mục tạm.')],
+    'sandbox-read': [box, tr('Sandbox chặn ghi file, kể cả từ lệnh.')],
+    'rules-ask': [rules, tr('Claude không sửa file theo quy tắc của nó, lệnh cần quyền thì hỏi bạn. Không có sandbox.')],
+    rules: [rules, tr('CLI từ chối công cụ làm thay đổi. Không có sandbox.')],
+    'as-edits': [refuses, tr('Không hỏi được và không có chế độ này: chạy như "Tự sửa file".')],
+    'refuse-commands': [refuses, tr('Tự sửa file. Không hỏi được: lệnh cần quyền bị từ chối.')],
+    'refuse-all-open': [open, `${tr('Không hỏi được: sửa file và chạy lệnh bị từ chối.')} ${selfApproves}`],
+    'refuse-commands-open': [open, `${tr('Tự sửa file. Không hỏi được: lệnh cần quyền bị từ chối.')} ${selfApproves}`],
+    'plan-full-open': [open, `${tr('CLI từ chối công cụ làm thay đổi. Không có sandbox.')} ${selfApproves}`],
+    'plan-open': [open, tr('CLI từ chối công cụ sửa file khi lập kế hoạch, nhưng tự cho qua bước duyệt kế hoạch.')],
+    none: [['bad', tr('Không chặn')], tr('Làm mọi thứ không hỏi. Chỉ dùng khi bạn tin việc đang làm')],
+  };
+};
+/** [badge, text] of a permission mode for one platform; null when the platform is not known yet. */
+const guaranteeOf = (provider, mode) => guarantees()[S.ov?.providers?.[provider]?.guarantees?.[mode]] ?? null;
 
 function renderPerm() {
   const btn = $('#perm-btn');
@@ -1465,29 +1494,27 @@ function renderPerm() {
   btn.setAttribute('aria-label', tf`Chế độ quyền: ${p.label}. Bấm để đổi`);
 }
 
-/** What a permission mode means when Codex runs next. */
-function codexAsks(mode) {
-  if (!S.ov?.providers?.codex?.askApproval) return tr(' (Codex: theo sandbox, không hỏi được)');
-  return mode === 'edits' ? tr(' (Codex: tự chạy trong sandbox, hỏi khi cần ra ngoài)') : '';
-}
-
 async function setPerm(id) {
   if (!S.chat) return;
   await guard(async () => {
     const r = await api(`chats/${encodeURIComponent(S.chat.id)}`, { method: 'PATCH', body: { permission: id } });
     S.chat = r.chat;
     renderPerm();
-    toast(tf`Chế độ quyền: ${permOf(S.chat).label}${S.chat.next?.provider === 'codex' ? codexAsks(id) : ''}`);
+    const { provider } = S.chat.next ?? {};
+    const g = guaranteeOf(provider, id);
+    toast(tf`Chế độ quyền: ${permOf(S.chat).label}${g ? ` (${S.ov.providers[provider].label}: ${g[0][1]})` : ''}`);
   });
 }
 
 function openPermMenu() {
   const menu = $('#perm-menu');
   const cur = permOf(S.chat).id;
-  menu.replaceChildren(...permissionOptions().map((p) => h('button', {
+  const { provider } = S.chat?.next ?? {}; // the agent that answers next: what the mode means for it
+  const about = (p) => guaranteeOf(provider, p.id)?.[1] ?? p.desc;
+  menu.replaceChildren(...(guaranteeOf(provider, 'ask') ? [h('div', { class: 'perm-for hint' }, tf`Với ${S.ov.providers[provider].label}`)] : []), ...permissionOptions().map((p) => h('button', {
     type: 'button', role: 'menuitemradio', class: `perm-item${p.id === cur ? ' on' : ''}`, 'aria-checked': String(p.id === cur),
     onclick: () => { closePermMenu(); setPerm(p.id); },
-  }, icon(p.icon, { size: 15 }), h('span', { class: 'perm-text' }, h('span', { class: 'perm-label' }, p.label), h('span', { class: 'perm-desc' }, p.desc)),
+  }, icon(p.icon, { size: 15 }), h('span', { class: 'perm-text' }, h('span', { class: 'perm-label' }, p.label), h('span', { class: 'perm-desc' }, about(p))),
   p.id === cur ? icon('check', { size: 14 }) : null)));
   if (S.chat?.allowRules?.length) {
     menu.append(h('div', { class: 'perm-rules' }, h('span', { class: 'hint' }, tf`Luôn cho phép trong chat này: ${S.chat.allowRules.map((r) => (r === 'mcp:acm_browser' ? tr('trình duyệt') : r.replace(/^mcp:/, 'MCP ').replace(':', ' '))).join(', ')}`),
@@ -3942,6 +3969,7 @@ function settingsAccounts(body, tools) {
     h('div', { id: 'accounts', class: 'acct-grid' })));
   renderAccounts();
   settingsPlatforms(body);
+  settingsGuarantees(body);
   body.append(h('details', { class: 'fs-adv', open: S.acctCfgOpen ?? true, ontoggle: (e) => { S.acctCfgOpen = e.target.open; } },
     h('summary', {}, h('h3', { style: 'display:inline' }, tr('Cấu hình tài khoản')), h('span', { class: 'hint' }, tr(' · ưu tiên, model, effort, bật/tắt, gỡ'))),
     h('table', { class: 't' },
@@ -3979,6 +4007,25 @@ function settingsPlatforms(body) {
     h('p', { class: 'hint' }, tr('Dùng khi tài khoản và chat không chọn riêng. Đổi cho từng chat ở nút chọn model cạnh ô nhắn.')),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(ov.providers.codex?.askApproval), onchange: (e) => patchAndRefresh('providers/codex', { askApproval: e.target.checked }) }), tr('Codex hỏi xin quyền ngay trong chat (thử nghiệm)')),
     h('p', { class: 'hint' }, tr('Chế độ "Hỏi trước": hỏi trước khi sửa file và chạy lệnh, trừ lệnh đọc mà Codex coi là vô hại. Chế độ "Tự sửa file": tự làm trong sandbox, chỉ hỏi khi cần ra ngoài. Chat Codex có trình duyệt chưa hỏi được. Không ai trả lời trong 30 phút thì coi như từ chối.'))));
+}
+
+/** What each permission mode really guarantees, per platform: asked, refused, or stopped by a sandbox. */
+function settingsGuarantees(body) {
+  const modes = permissionOptions();
+  const section = h('section', { class: 'guarantees' });
+  const draw = (mode) => section.replaceChildren(
+    h('h3', {}, tr('Mức bảo đảm quyền')),
+    h('p', { class: 'hint' }, tr('Cùng một chế độ, mỗi agent bị chặn theo cách khác nhau. Chọn chế độ để so sánh.')),
+    h('div', { class: 'seg', role: 'group', 'aria-label': tr('Chế độ quyền') }, ...modes.map((m) =>
+      h('button', { type: 'button', 'aria-pressed': String(m === mode), class: m === mode ? 'on' : '', onclick: () => { S.guaranteeMode = m.id; draw(m); section.querySelector('.seg .on').focus(); } }, m.label))),
+    h('table', { class: 't' }, Object.entries(S.ov.providers).map(([id, p]) => {
+      const g = guaranteeOf(id, mode.id);
+      return g && h('tr', {}, h('th', { scope: 'row' }, h('span', { class: 'sub' }, h('i', { class: `dot ${id}` }), p.label)),
+        h('td', {}, h('span', { class: `guarantee ${g[0][0]}` }, g[0][1])), h('td', {}, g[1]));
+    })),
+    h('p', { class: 'hint' }, tr('Sandbox do hệ điều hành chặn; các cách khác dựa vào CLI tự giữ quy tắc. Công cụ MCP chạy ngoài sandbox.')));
+  draw(modes.find((m) => m.id === S.guaranteeMode) ?? modes[1]);
+  body.append(section);
 }
 
 function settingsPool(body) {
