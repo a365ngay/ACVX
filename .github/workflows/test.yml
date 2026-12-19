@@ -1,0 +1,63 @@
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit:
+    name: ${{ matrix.os }} · Node ${{ matrix.node }} · ${{ matrix.shard }}/2
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+        node: ['24']
+        shard: [1, 2]
+        include:
+          # the oldest Node.js package.json allows
+          - { os: ubuntu-24.04, node: '22.13', shard: 1 }
+          - { os: ubuntu-24.04, node: '22.13', shard: 2 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # the app itself has no dependencies to install
+      - run: node --test --test-reporter=spec --test-shard=${{ matrix.shard }}/2 "test/*.test.mjs"
+
+  remote:
+    name: Phone access (relay)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: remote
+      - run: npm test
+        working-directory: remote
+
+  # One stable name to require in branch protection, whatever the matrix looks like.
+  all-tests:
+    name: All tests
+    if: always()
+    needs: [unit, remote]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.unit.result }}" = success && test "${{ needs.remote.result }}" = success

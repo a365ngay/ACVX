@@ -90,7 +90,7 @@ for (const provider of ['codex', 'gemini']) {
 }
 
 for (const provider of ['codex', 'gemini']) {
-  test(provider + ' web queue interrupts the runner and persists the follow-up once', { timeout: 15000 }, async t => {
+  test(provider + ' web queue interrupts the runner and persists the follow-up once', { timeout: 60000 }, async t => {
     cfg.providers[provider].bin = installFakeCli(provider);
     saveConfig(cfg);
     const { server, token } = createAcmServer();

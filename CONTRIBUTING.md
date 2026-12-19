@@ -17,8 +17,10 @@ Cảm ơn bạn muốn đóng góp! Nhánh `main` được bảo vệ: không ai
    npm test
    ```
 4. Commit, push lên fork của bạn rồi mở **Pull Request** vào `a365ngay/ACVX:main`.
+   GitHub Actions tự chạy toàn bộ test trên Windows, Linux và macOS (mục **All tests**).
 5. Chủ repo xem xét. PR chỉ được merge khi:
    - có ít nhất 1 lượt duyệt của chủ repo (CODEOWNERS),
+   - mục **All tests** đạt,
    - mọi trao đổi trong PR đã được giải quyết,
    - nhánh đã cập nhật theo `main` mới nhất.
 
