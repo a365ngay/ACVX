@@ -445,16 +445,20 @@ function backgroundCard(tasks) {
   return el;
 }
 
-function todoCard(todos) {
+function todoCard(todos, title = null) {
   const el = h('div', { class: 'todos', role: 'group', 'aria-label': tr('Danh sách việc của agent') });
-  el.update = (list) => {
+  el.update = (list, newTitle = null) => {
+    if (newTitle) title = newTitle;
     const done = list.filter((t) => t.status === 'completed').length;
-    el.replaceChildren(
+    // replaceChildren would print a null child as the text "null"
+    el.replaceChildren(...[
       h('div', { class: 'todos-head' }, icon('listChecks', { size: 14 }), h('span', {}, tr('Việc cần làm')), h('span', { class: 'hint' }, `${done}/${list.length}`)),
+      title ? h('div', { class: 'todos-title' }, title) : null,
       h('ul', {}, list.map((t) => h('li', { class: `todo ${t.status}` },
         h('span', { class: 'todo-box', 'aria-hidden': 'true' }, t.status === 'completed' ? icon('check', { size: 11 }) : t.status === 'in_progress' ? h('i', { class: 'todo-dot' }) : null),
         h('span', { class: 'sr-only' }, t.status === 'completed' ? tr('xong: ') : t.status === 'in_progress' ? tr('đang làm: ') : tr('chưa làm: ')),
-        h('span', { class: 'todo-text' }, t.text)))));
+        h('span', { class: 'todo-text' }, t.text)))),
+    ].filter(Boolean));
   };
   el.update(todos);
   return el;
@@ -465,7 +469,9 @@ function toolGroup() {
   const SHOW = 3;
   const rows = h('div', { class: 'tool-rows' });
   const more = h('button', { class: 'tool-more', type: 'button', hidden: true, onclick: () => { el.classList.toggle('open'); sync(); } });
-  const el = h('div', { class: 'tools' }, more, rows);
+  const thumbs = h('div', { class: 'tool-thumbs', hidden: true });
+  const el = h('div', { class: 'tools' }, h('div', { class: 'tools-head' }, more, thumbs), rows);
+  const seen = new Set();
   const sync = () => {
     const n = rows.children.length;
     const hidden = Math.max(0, n - SHOW);
@@ -473,7 +479,38 @@ function toolGroup() {
     more.replaceChildren(icon(el.classList.contains('open') ? 'chevronDown' : 'chevronRight', { size: 12 }),
       el.classList.contains('open') ? tf`Thu gọn ${n} bước` : tf`${hidden} bước trước`);
   };
-  return { el, add(ev) { rows.append(toolRow(ev)); sync(); } };
+  const addThumb = (ev) => {
+    const src = readImageUrl(ev);
+    if (!src || seen.has(src)) return;
+    seen.add(src);
+    const name = String(ev.detail).split(/[\\/]/).pop();
+    const btn = h('button', { type: 'button', class: 'tool-thumb', title: tf`Xem ảnh agent đã đọc: ${name}`, 'aria-label': tf`Phóng to ${name}`, onclick: () => zoomImage(src, name) },
+      h('img', { src, alt: '', loading: 'lazy', decoding: 'async', onerror: () => { btn.remove(); layoutThumbs(); } }));
+    thumbs.insertBefore(btn, extra);
+    layoutThumbs();
+  };
+  // one row: the first THUMBS pictures, then "+N" (opens the group, where every Read row shows the file)
+  const THUMBS = 4;
+  const extra = h('button', { type: 'button', class: 'tool-thumb-more', hidden: true, onclick: () => { el.classList.add('open'); sync(); } });
+  thumbs.append(extra);
+  const layoutThumbs = () => {
+    const pics = [...thumbs.querySelectorAll('.tool-thumb')];
+    pics.forEach((p, i) => { p.hidden = i >= THUMBS; });
+    extra.hidden = pics.length <= THUMBS;
+    extra.textContent = `+${pics.length - THUMBS}`;
+    thumbs.hidden = !pics.length;
+    el.style.setProperty('--thumbs', String(Math.min(pics.length, THUMBS) + (pics.length > THUMBS ? 0.7 : 0)));
+  };
+  return { el, add(ev) { rows.append(toolRow(ev)); addThumb(ev); sync(); } };
+}
+
+/** URL of a picture the agent read with a tool (served by /fi/ only for paths it really read). */
+const READ_IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+function readImageUrl(ev) {
+  const base = S.chat?.attachBase;
+  const d = typeof ev?.detail === 'string' ? ev.detail : '';
+  if (!base || !READ_IMAGE.test(d) || /…$/.test(d) || !/read|view|image|open/i.test(ev.name ?? '') || /write|edit|save/i.test(ev.name ?? '')) return null;
+  return base.replace(/^\/fa\//, '/fi/') + encodeURIComponent(d);
 }
 
 /* Copy buttons on a rendered message body (whole message, and each code block). */
@@ -1443,8 +1480,10 @@ function extractAsk(text) {
     if (t) next = t.slice(0, 300);
     return '';
   });
+  // acm-plan: the agent's step list, already shown as the checklist card (plan.mjs)
+  s = s.replace(/```acm-plan[^\n]*\n[\s\S]*?```/g, () => { found = true; return ''; });
   // while streaming: an unclosed block, or one whose fence is still being typed ("```acm-ne")
-  let open = s.search(/```acm-(ask|next)/);
+  let open = s.search(/```acm-(ask|next|plan)/);
   if (open < 0) open = s.search(/```a(c(m(-[a-z]*)?)?)?$/);
   if (open >= 0) s = s.slice(0, open);
   if (found || open >= 0) s = s.trim();
@@ -1561,7 +1600,7 @@ function messageEl(e, { last = false, reply = null } = {}) {
       }
       group = null;
       if (f.k === 'think') body.append(thinkingBlock(f.text));
-      else if (f.k === 'todos') body.append(todoCard(f.todos));
+      else if (f.k === 'todos') body.append(todoCard(f.todos, f.title));
       else if (f.k === 'approval') body.append(approvalRecord(f, e.profile));
       else if (f.k === 'ask') asks.push(...normQuestions(f.questions));
       else if (f.k === 'text') {
@@ -1607,7 +1646,7 @@ function thinkingBlock(text) {
  */
 S.pending = new Map(); // chat id -> [{ key, name, size, image, id?, error?, url? }]
 const pendingOf = (chatId = S.chat?.id) => S.pending.get(chatId) ?? [];
-const fmtSize = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const fmtSize = (n) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 function attachUrl(chat, id) {
   return chat?.attachBase ? `${chat.attachBase}${encodeURIComponent(id)}` : null;
@@ -1617,20 +1656,35 @@ function renderAttachments() {
   const box = $('#attach-list');
   const list = pendingOf();
   box.hidden = !list.length;
-  box.replaceChildren(...list.map((a) => h('span', { class: `attach-chip${a.error ? ' bad' : ''}${a.id ? '' : ' busy'}`, title: a.error ?? `${a.name} · ${fmtSize(a.size)}` },
-    a.image && a.id ? h('img', { src: attachUrl(S.chat, a.id), alt: '' }) : icon('file', { size: 14 }),
+  const progress = (a) => (a.folder && a.files ? tf`đang tải ${a.done ?? 0}/${a.files}` : a.folder ? tr('đang đọc…') : tr('đang tải…'));
+  box.replaceChildren(...list.map((a) => h('span', { class: `attach-chip${a.error ? ' bad' : ''}${a.id ? '' : ' busy'}`, title: a.error ?? ((a.linked ? `${a.path}
+${tr('Dùng thẳng bản gốc, không chép')}
+` : '') + (a.folder ? tf`Thư mục ${a.name} · ${a.files ?? 0} tệp · ${fmtSize(a.size)}` : `${a.name} · ${fmtSize(a.size)}`)) },
+    a.image && a.id ? h('img', { src: attachUrl(S.chat, a.id), alt: '' }) : icon(a.folder ? 'folder' : 'file', { size: 14 }),
     h('span', { class: 'attach-name' }, a.name),
-    h('span', { class: 'attach-size' }, a.error ? tr('lỗi') : a.id ? fmtSize(a.size) : tr('đang tải…')),
+    h('span', { class: 'attach-size' }, a.error ? tr('lỗi') : a.id ? (a.folder ? tf`${a.files} tệp · ${fmtSize(a.size)}` : fmtSize(a.size)) : progress(a)),
     h('button', { type: 'button', class: 'attach-x', 'aria-label': tf`Bỏ ${a.name}`, onclick: () => { S.pending.set(S.chat.id, pendingOf().filter((x) => x !== a)); renderAttachments(); syncSend(); } }, icon('x', { size: 12 })))));
 }
 
-async function addAttachments(files) {
-  if (!S.chat || !files?.length) return;
+// Like the Claude / Codex apps: no size limit (the server streams each file to disk), and a
+// dropped folder is one attachment that keeps its tree.
+const MAX_FOLDER_FILES = 5000;
+const refresh = (chatId) => { if (S.chat?.id === chatId) { renderAttachments(); syncSend(); } };
+
+async function addAttachments(files, folders = []) {
+  if (!S.chat || (!files?.length && !folders.length)) return;
   const chatId = S.chat.id;
   const list = [...pendingOf(chatId)];
-  for (const file of [...files]) {
+  for (const dir of folders) {
     if (list.length >= 10) { toast(tr('Tối đa 10 tệp mỗi tin nhắn'), true); break; }
-    if (file.size > 100 * 1024 * 1024) { toast(tf`${file.name}: lớn hơn 100 MB`, true); continue; }
+    const a = { key: Math.random().toString(36).slice(2), name: dir.name, size: 0, image: false, folder: true, files: 0, done: 0 };
+    list.push(a);
+    // a drop entry, or { name, items } from the folder picker
+    (dir.items ? uploadFolderItems(chatId, dir.name, dir.items, a) : uploadFolder(chatId, dir, a))
+      .catch((e) => { a.error = e.message; toast(`${dir.name}: ${e.message}`, true); }).finally(() => refresh(chatId));
+  }
+  for (const file of [...(files ?? [])]) {
+    if (list.length >= 10) { toast(tr('Tối đa 10 tệp mỗi tin nhắn'), true); break; }
     if (!file.size) { toast(tf`${file.name}: tệp trống`, true); continue; }
     const name = file.name && file.name !== 'image.png' ? file.name : `anh-dan-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
     const a = { key: Math.random().toString(36).slice(2), name, size: file.size, image: /^image\/(png|jpe?g|gif|webp)$/.test(file.type) };
@@ -1644,17 +1698,112 @@ async function addAttachments(files) {
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       Object.assign(a, { id: data.id, name: data.name, image: data.image });
     }).catch((e) => { a.error = e.message; toast(`${name}: ${e.message}`, true); })
-      .finally(() => { if (S.chat?.id === chatId) { renderAttachments(); syncSend(); } });
+      .finally(() => refresh(chatId));
   }
   S.pending.set(chatId, list);
   renderAttachments();
   syncSend();
 }
 
+/*
+ * Desktop app: a dropped or picked file is sent to the app (WebView2), which answers with its real
+ * path (src-tauri file_paths.rs); the chat then links the original instead of copying it, like the
+ * Claude / Codex apps. In a browser, or an older app without the bridge, files are uploaded.
+ */
+const webview = window.chrome?.webview;
+const canLink = typeof webview?.postMessageWithAdditionalObjects === 'function';
+function nativePaths(files) {
+  if (!canLink || !files.length) return Promise.resolve(null);
+  return new Promise((done) => {
+    const id = Math.random().toString(36).slice(2);
+    const finish = (paths) => { clearTimeout(timer); webview.removeEventListener('message', onMessage); done(paths); };
+    const onMessage = (e) => { if (e.data?.type === 'acvx-paths' && e.data.id === id) finish(Array.isArray(e.data.paths) ? e.data.paths : null); };
+    const timer = setTimeout(() => finish(null), 3000);
+    webview.addEventListener('message', onMessage);
+    try { webview.postMessageWithAdditionalObjects(`acvx-paths:${id}`, files); } catch { finish(null); }
+  });
+}
+
+/** Link paths of this computer to the open chat (no copy). False when that is not possible. */
+async function linkPaths(paths) {
+  if (!S.chat || !paths?.length) return false;
+  const chatId = S.chat.id;
+  const list = [...pendingOf(chatId)];
+  const room = 10 - list.length;
+  if (room <= 0) { toast(tr('Tối đa 10 tệp mỗi tin nhắn'), true); return true; }
+  if (paths.length > room) toast(tr('Tối đa 10 tệp mỗi tin nhắn'), true);
+  const { items } = await api(`chats/${encodeURIComponent(chatId)}/attachments/link`, { method: 'POST', body: { paths: paths.slice(0, room) } });
+  for (const x of items) list.push({ key: Math.random().toString(36).slice(2), ...x });
+  S.pending.set(chatId, list);
+  refresh(chatId);
+  return true;
+}
+
+/** Files picked or dropped: linked by path in the desktop app, uploaded otherwise. */
+async function attachFiles(files, folders = []) {
+  const all = [...files, ...folders.map((f) => f.file).filter(Boolean)];
+  const paths = all.length === files.length + folders.length ? await nativePaths(all) : null;
+  if (paths?.length === all.length) {
+    try { if (await linkPaths(paths)) return; } catch (e) { toast(e.message, true); return; }
+  }
+  addAttachments(files, folders.map((f) => f.entry ?? f));
+}
+
+/** Every file under a dropped folder: [{ file, rel }] (rel uses "/"). */
+async function readFolder(dir) {
+  const out = [];
+  const walk = async (d, prefix) => {
+    const reader = d.createReader();
+    for (;;) {
+      const batch = await new Promise((ok, fail) => reader.readEntries(ok, fail)); // at most ~100 per call
+      if (!batch.length) return;
+      for (const e of batch) {
+        if (out.length > MAX_FOLDER_FILES) return;
+        if (e.isDirectory) await walk(e, `${prefix}${e.name}/`);
+        else if (e.isFile) out.push({ file: await new Promise((ok, fail) => e.file(ok, fail)), rel: `${prefix}${e.name}` });
+      }
+    }
+  };
+  await walk(dir, '');
+  return out;
+}
+
+async function uploadFolder(chatId, dir, a) {
+  return uploadFolderItems(chatId, dir.name, await readFolder(dir), a);
+}
+
+async function uploadFolderItems(chatId, name, items, a) {
+  if (!items.length) throw new Error(tr('thư mục trống'));
+  if (items.length > MAX_FOLDER_FILES) throw new Error(tf`quá ${MAX_FOLDER_FILES} tệp, hãy kéo thư mục con cần dùng`);
+  Object.assign(a, { files: items.length, size: items.reduce((n, x) => n + x.file.size, 0) });
+  refresh(chatId);
+  const { id } = await api(`chats/${encodeURIComponent(chatId)}/attachments/folder`, { method: 'POST', body: { name } });
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const { file, rel } = items[next++];
+      const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/attachments`, {
+        method: 'POST',
+        headers: { 'x-acm-token': TOKEN, 'x-folder': encodeURIComponent(id), 'x-rel-path': encodeURIComponent(rel), 'content-type': 'application/octet-stream' },
+        body: file,
+      });
+      if (!res.ok) throw new Error(`${rel}: ${(await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`}`);
+      a.done++;
+      refresh(chatId);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
+  a.id = id;
+}
+
 /** Attachment chips under your message (pictures as small previews). */
 function attachmentsEl(list, chat = S.chat) {
   if (!list?.length) return null;
   return h('div', { class: 'msg-files' }, list.map((a) => {
+    if (a.folder) {
+      return h('span', { class: 'attach-chip', title: tf`Thư mục ${a.name} · ${a.files ?? 0} tệp · ${fmtSize(a.size ?? 0)}` },
+        icon('folder', { size: 14 }), h('span', { class: 'attach-name' }, a.name));
+    }
     const url = attachUrl(chat, a.id);
     return h('a', { class: 'attach-chip', href: url ?? '#', target: '_blank', rel: 'noopener', title: `${a.name} · ${fmtSize(a.size ?? 0)}` },
       a.image && url ? h('img', { src: url, alt: a.name }) : icon('file', { size: 14 }),
@@ -2328,24 +2477,15 @@ async function send({ answers = null, attach = false } = {}) {
           if (!draft) {
             setActivity(tr('Đang viết'));
             const el = h('div', { class: 'msg-body' });
-            draft = { el, text: document.createTextNode(''), tail: '', hidden: false };
+            draft = { el, text: document.createTextNode(''), raw: '' };
             el.append(draft.text);
             liveBody.append(el);
           }
-          // An acm-next or acm-ask fence can span multiple chunks.
-          if (draft.hidden) continue;
-          const chunk = draft.tail + ev.text;
-          const marker = '```acm-';
-          const start = chunk.indexOf(marker);
-          draft.hidden = start >= 0;
-          let end = draft.hidden ? start : chunk.length;
-          if (!draft.hidden) {
-            for (let n = marker.length - 1; n > 0; n--) {
-              if (chunk.endsWith(marker.slice(0, n))) { end -= n; break; }
-            }
-          }
-          draft.tail = draft.hidden ? '' : chunk.slice(end);
-          draft.text.appendData(chunk.slice(0, end));
+          // acm-ask / acm-next / acm-plan fences can span chunks; extractAsk hides closed and open
+          // ones, so text after a closed acm-plan block keeps streaming.
+          draft.raw += ev.text;
+          const shown = extractAsk(draft.raw).clean;
+          if (shown !== draft.text.data) draft.text.data = shown;
           scroll();
           continue;
         }
@@ -2445,8 +2585,8 @@ async function send({ answers = null, attach = false } = {}) {
           box.append(line);
         } else if (ev.type === 'todos') {
           ensureLive(currentProfile);
-          if (todoEl && todoEl.isConnected) todoEl.update(ev.todos);
-          else { todoEl = todoCard(ev.todos); seg = null; liveBody.append(todoEl); }
+          if (todoEl && todoEl.isConnected) todoEl.update(ev.todos, ev.title);
+          else { todoEl = todoCard(ev.todos, ev.title); seg = null; liveBody.append(todoEl); }
           const now = ev.todos.find((t) => t.status === 'in_progress');
           if (now) setActivity(now.text.slice(0, 80));
         } else if (ev.type === 'background' && Array.isArray(ev.tasks)) {
@@ -4185,6 +4325,7 @@ async function openBrowserMenu() {
 }
 function closeMenus() {
   closePermMenu();
+  closeAttachMenu();
   closeAgentMenu();
   $('#browser-menu').hidden = true;
   $('#browser-btn').setAttribute('aria-expanded', 'false');
@@ -4289,10 +4430,10 @@ $('#perm-btn').addEventListener('click', (e) => { e.stopPropagation(); const was
 $('#browser-btn').addEventListener('click', (e) => { e.stopPropagation(); const was = $('#browser-menu').hidden; closeMenus(); if (was) openBrowserMenu(); });
 $('#agent-btn').addEventListener('click', (e) => { e.stopPropagation(); const was = $('#agent-menu').hidden; closeMenus(); if (was) openAgentMenu(); });
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.perm-wrap')) closeMenus(); });
-for (const m of ['#perm-menu', '#browser-menu', '#agent-menu']) $(m).addEventListener('keydown', (e) => {
+for (const m of ['#perm-menu', '#browser-menu', '#agent-menu', '#attach-menu']) $(m).addEventListener('keydown', (e) => {
   const items = [...$(m).querySelectorAll('.perm-item')];
   const i = items.indexOf(document.activeElement);
-  if (e.key === 'Escape') { e.stopPropagation(); closeMenus(); $({ '#perm-menu': '#perm-btn', '#browser-menu': '#browser-btn', '#agent-menu': '#agent-btn' }[m]).focus(); }
+  if (e.key === 'Escape') { e.stopPropagation(); closeMenus(); $({ '#perm-menu': '#perm-btn', '#browser-menu': '#browser-btn', '#agent-menu': '#agent-btn', '#attach-menu': '#attach-btn' }[m]).focus(); }
   if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
   if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
 });
@@ -4390,8 +4531,44 @@ $('#history-q').addEventListener('input', () => { clearTimeout(historyTimer); hi
 $('#history-provider').addEventListener('change', searchHistory);
 $('#composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
 $('#input').addEventListener('input', autosize);
-$('#attach-btn').addEventListener('click', () => { if (!S.chat) { toast(tr('Mở một chat trước'), true); return; } $('#attach-input').click(); });
-$('#attach-input').addEventListener('change', (e) => { addAttachments(e.target.files); e.target.value = ''; });
+function openAttachMenu() {
+  const menu = $('#attach-menu');
+  const item = (ic, label, desc, input) => h('button', { type: 'button', role: 'menuitem', class: 'perm-item', onclick: () => { closeAttachMenu(); $(input).click(); } },
+    icon(ic, { size: 15 }), h('span', { class: 'perm-text' }, h('span', { class: 'perm-label' }, label), h('span', { class: 'perm-desc' }, desc)));
+  menu.replaceChildren(
+    item('file', tr('Tệp…'), canLink ? tr('Dùng thẳng tệp gốc, không chép, không giới hạn dung lượng') : tr('Ảnh, tài liệu, video… không giới hạn dung lượng'), '#attach-input'),
+    item('folder', tr('Thư mục…'), canLink ? tr('Agent đọc thẳng thư mục gốc') : tr('Cả thư mục, giữ nguyên cấu trúc'), '#attach-dir-input'));
+  menu.hidden = false;
+  $('#attach-btn').setAttribute('aria-expanded', 'true');
+  menu.querySelector('.perm-item')?.focus();
+}
+function closeAttachMenu() {
+  $('#attach-menu').hidden = true;
+  $('#attach-btn').setAttribute('aria-expanded', 'false');
+}
+$('#attach-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!S.chat) { toast(tr('Mở một chat trước'), true); return; }
+  const was = $('#attach-menu').hidden;
+  closeMenus();
+  if (was) openAttachMenu();
+});
+$('#attach-input').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; guard(() => attachFiles(files)); });
+$('#attach-dir-input').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length) return;
+  const name = files[0].webkitRelativePath.split('/')[0] || 'thu-muc';
+  guard(async () => {
+    // desktop: the folder's own path is the first file's path minus its path inside the folder
+    const [first] = (await nativePaths([files[0]])) ?? [];
+    const rel = files[0].webkitRelativePath.split('/').slice(1).join('\\');
+    if (first && rel && first.replace(/\//g, '\\').endsWith('\\' + rel)) {
+      try { if (await linkPaths([first.slice(0, -(rel.length + 1))])) return; } catch (err) { toast(err.message, true); return; }
+    }
+    addAttachments([], [{ name, items: files.map((file) => ({ file, rel: file.webkitRelativePath.split('/').slice(1).join('/') })) }]);
+  });
+});
 $('#input').addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files ?? [])];
   if (!files.length) return; // plain text: paste as usual
@@ -4403,7 +4580,18 @@ $('#input').addEventListener('paste', (e) => {
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files');
   box.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); box.classList.add('dropping'); });
   box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('dropping'); });
-  box.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); box.classList.remove('dropping'); addAttachments(e.dataTransfer.files); });
+  box.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    box.classList.remove('dropping');
+    // folders: the entries must be taken now, the drop data is gone once this handler returns
+    // dataTransfer.files lines up with the items of kind "file" (a dragged link adds string items)
+    const entries = [...(e.dataTransfer.items ?? [])].filter((it) => it.kind === 'file').map((it) => it.webkitGetAsEntry?.() ?? null);
+    const dropped = [...e.dataTransfer.files];
+    const folders = dropped.map((file, i) => (entries[i]?.isDirectory ? { file, entry: entries[i] } : null)).filter(Boolean);
+    const files = dropped.filter((_, i) => !entries[i]?.isDirectory);
+    guard(() => attachFiles(files, folders));
+  });
 }
 /* ---------------- "@" files and "/" skills in the message box ---------------- */
 const turnCommands = () => [

@@ -21,6 +21,9 @@ function oneLine(value, max = 120) {
   return t.length > max ? `${t.slice(0, max)}…` : t;
 }
 
+// the folder an agent is given access to for an attachment: a folder itself, a file's own folder
+const attachmentDir = (a) => (a.folder ? a.path : dirname(a.path));
+
 function summarizeToolInput(name, input) {
   if (!input || typeof input !== 'object') return '';
   if (typeof input.file_path === 'string' || typeof input.notebook_path === 'string') return oneLine(input.file_path ?? input.notebook_path, 500);
@@ -324,7 +327,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   args.push(...settings.extraArgs);
   // attached files live outside the project: let Claude read that folder without asking
   // the chat's attachments folder too when it exists, so files sent mid-turn can be read as well
-  const dirs = new Set(attachments.map((a) => dirname(a.path)));
+  const dirs = new Set(attachments.map(attachmentDir));
   if (inject && attachDir && existsSync(attachDir)) dirs.add(attachDir);
   for (const d of dirs) args.push('--add-dir', d);
   // the account's MCP servers as stand-ins that start the real one on first use (lazy-config.mjs)
@@ -712,7 +715,7 @@ function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent
   const args = ['--output-format', 'stream-json', '--skip-trust'];
   if (settings.model) args.push('--model', settings.model);
   if (settings.permissionMode) args.push('--approval-mode', settings.permissionMode);
-  for (const d of new Set(attachments.map((a) => dirname(a.path)))) args.push('--include-directories', d);
+  for (const d of new Set(attachments.map(attachmentDir))) args.push('--include-directories', d);
   args.push(...settings.extraArgs);
   args.push(isNew ? '--session-id' : '--resume', sessionId);
   if (isNew) onEvent?.({ type: 'session', id: sessionId });
@@ -809,7 +812,7 @@ export function runAgyTurn({ cfg, profile, settings, vendorSessionId, prompt, cw
   if (settings.effort) args.push('--effort', settings.effort);
   if (settings.permissionMode === 'full') args.push('--dangerously-skip-permissions');
   else if (settings.permissionMode) args.push('--mode', settings.permissionMode);
-  for (const d of new Set(attachments.map((a) => dirname(a.path)))) args.push('--add-dir', d);
+  for (const d of new Set(attachments.map(attachmentDir))) args.push('--add-dir', d);
   args.push(...(settings.extraArgs ?? []));
   if (!isNew) args.push('--conversation', vendorSessionId);
 

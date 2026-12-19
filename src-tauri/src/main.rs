@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod file_paths;
 mod links;
 mod updates;
 use std::{
@@ -110,6 +111,7 @@ fn main() {
                     }
                 })
                 .build()?;
+            file_paths::install(&window);
             let menu = MenuBuilder::new(app)
                 .text("open", updates::TITLE)
                 .text("notes", "What's new")

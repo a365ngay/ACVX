@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test';
 
 import { Readable } from 'node:stream';
 
-import { MAX_ATTACHMENT, attachmentNote, attachmentsDir, resolveAttachments, safeName, saveAttachment, saveAttachmentStream, startAttachment } from '../src/attachments.mjs';
+import { MAX_REMOTE_ATTACHMENT, attachmentNote, attachmentPath, attachmentsDir, linkAttachments, resolveAttachments, safeName, saveAttachment, saveAttachmentStream, saveFolderFileStream, startAttachment, startFolder } from '../src/attachments.mjs';
 import { changes, fileDiff, snapshot, snapshotAllowed, undo } from '../src/checkpoint.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
@@ -108,14 +108,20 @@ test('attachments: safe names, only this chat\'s own files, note for the agent',
 });
 
 test('attachments: written to disk piece by piece, nothing left behind on failure', async () => {
-  assert.equal(MAX_ATTACHMENT, 100 * 1024 * 1024);
+  assert.equal(MAX_REMOTE_ATTACHMENT, 100 * 1024 * 1024);
   const dir = attachmentsDir(cfg, 'chat0003');
   const a = await saveAttachmentStream(cfg, 'chat0003', 'báo cáo.pdf', Readable.from([Buffer.from('%PDF-'), Buffer.from('1.7')]));
   assert.equal(a.size, 8);
   assert.equal(readFileSync(resolveAttachments(cfg, 'chat0003', [a.id])[0].path, 'utf8'), '%PDF-1.7');
-  // Too large: stops reading and removes the partial file.
-  const big = Readable.from((function* () { for (let i = 0; i <= 100; i++) yield Buffer.alloc(1024 * 1024); })());
-  await assert.rejects(saveAttachmentStream(cfg, 'chat0003', 'to.bin', big), /lớn hơn 100 MB/);
+  // No size limit from this computer: 101 MB goes through.
+  const mb = (n) => Readable.from((function* () { for (let i = 0; i < n; i++) yield Buffer.alloc(1024 * 1024); })());
+  const big = await saveAttachmentStream(cfg, 'chat0003', 'to.bin', mb(101));
+  assert.equal(big.size, 101 * 1024 * 1024);
+  rmSync(resolveAttachments(cfg, 'chat0003', [big.id])[0].path);
+  // The phone relay keeps its cap: stops and removes the partial file.
+  const phone = startAttachment(cfg, 'chat0003', 'dien-thoai.bin', { max: 4 });
+  assert.throws(() => phone.append(Buffer.from('12345')), /lớn hơn/);
+  phone.abort();
   await assert.rejects(saveAttachmentStream(cfg, 'chat0003', 'rong.txt', Readable.from([])), /trống/);
   // Chunked (the phone's path), then abandoned.
   const up = startAttachment(cfg, 'chat0003', 'dang-do.bin');
@@ -123,6 +129,49 @@ test('attachments: written to disk piece by piece, nothing left behind on failur
   up.abort();
   assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith('.part')), []);
   assert.deepEqual(readdirSync(dir), [a.id]);
+});
+
+test('attachments: a dropped folder keeps its tree, is one attachment, and cannot escape', async () => {
+  const f = startFolder(cfg, 'chat0004', 'tài liệu');
+  const put = (rel, text) => saveFolderFileStream(cfg, 'chat0004', f.id, rel, Readable.from(text ? [Buffer.from(text)] : []));
+  await put('a.txt', 'A');
+  await put('sub/.env.example', 'B=1');
+  await put('sub/sau/rong.txt', '');
+  await assert.rejects(put('../thoat.txt', 'x'), /không hợp lệ/);
+  await assert.rejects(put('sub/../../x', 'x'), /không hợp lệ/);
+  await assert.rejects(put('a.txt', 'again'), /Trùng/);
+  const [r] = resolveAttachments(cfg, 'chat0004', [f.id]);
+  assert.equal(r.folder, true);
+  assert.equal(r.files, 3);
+  assert.equal(r.size, 4);
+  assert.equal(readFileSync(join(r.path, 'sub', '.env.example'), 'utf8'), 'B=1');
+  assert.match(attachmentNote([r]), /thư mục tài liệu, 3 tệp/);
+  assert.equal(attachmentPath(cfg, 'chat0004', f.id), null); // a folder is never served as a file
+  assert.deepEqual(readdirSync(r.path).filter((x) => x.endsWith('.part')), []);
+});
+
+test('attachments: desktop links the original file or folder by path, nothing is copied', () => {
+  const src = mkdtempSync(join(tmpdir(), 'acm-link-'));
+  writeFileSync(join(src, 'video lớn.mp4'), 'mp4');
+  writeFileSync(join(src, 'anh.png'), 'png');
+  mkdirSync(join(src, 'du-an', 'sub'), { recursive: true });
+  writeFileSync(join(src, 'du-an', 'sub', 'a.txt'), 'abc');
+  const [video, pic, folder] = linkAttachments(cfg, 'chat0005', [join(src, 'video lớn.mp4'), join(src, 'anh.png'), join(src, 'du-an')]);
+  assert.equal(video.path, join(src, 'video lớn.mp4'));
+  assert.equal(video.linked, true);
+  assert.equal(folder.folder, true);
+  assert.equal(folder.files, 1);
+  // the chat keeps only links, and a message resolves them again
+  assert.deepEqual(readdirSync(attachmentsDir(cfg, 'chat0005')), ['.links.json']);
+  assert.equal(resolveAttachments(cfg, 'chat0005', [folder.id])[0].path, join(src, 'du-an'));
+  assert.match(attachmentNote([video]), /bản gốc trên máy người dùng/);
+  // a linked picture is shown back; other linked files are not served
+  assert.equal(attachmentPath(cfg, 'chat0005', pic.id), join(src, 'anh.png'));
+  assert.equal(attachmentPath(cfg, 'chat0005', video.id), null);
+  // another chat cannot use these links; bad paths are refused
+  assert.throws(() => resolveAttachments(cfg, 'chat0006', [video.id]), /Không còn/);
+  assert.throws(() => linkAttachments(cfg, 'chat0005', ['relative/path.txt']), /không hợp lệ/);
+  assert.throws(() => linkAttachments(cfg, 'chat0005', [join(src, 'khong-co.txt')]), /Không tìm thấy/);
 });
 
 /* ---------------- through the web server ---------------- */
