@@ -1033,8 +1033,9 @@ export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, c
   });
 }
 
-// One-shot CLIs close stdin after the prompt. Stop only this child, wait for its
-// exit, then resume the same native conversation inside the existing ACVX turn.
+// A message you add mid-turn. Codex's app server takes it into the running turn (live.steer). The
+// one-shot CLIs close stdin after the prompt, and Codex may say no: then stop only this child, wait
+// for its exit, and resume the same native conversation inside the existing ACVX turn.
 async function runInterruptible(run, opts) {
   const { inject, signal, onEvent } = opts;
   let { vendorSessionId, prompt } = opts;
@@ -1042,17 +1043,44 @@ async function runInterruptible(run, opts) {
   for (;;) {
     const step = new AbortController();
     const combined = signal ? AbortSignal.any([signal, step.signal]) : step.signal;
+    const sent = new Map(); // id -> item, on its way into the running turn
+    let line = Promise.resolve(); // one after the other, so they arrive in your order
+    const live = {
+      steer: null,
+      /** Codex has it: shown, and out of the queue, once. */
+      taken(id) {
+        const item = sent.get(id);
+        if (!item || !sent.delete(id)) return;
+        onEvent?.(injectEvent(item));
+      },
+      settled: () => line,
+    };
+    const restart = (item) => { pending.push(item); step.abort(); };
     inject.fn = (text, id, shown = null) => {
       if (signal?.aborted) return false;
-      pending.push({ text, id, shown });
-      step.abort();
+      const item = { text, id, shown };
+      if (!live.steer || pending.length) { restart(item); return true; }
+      sent.set(String(id), item);
+      line = line.then(async () => {
+        const { steer } = live;
+        try {
+          if (!steer || pending.length) throw Object.assign(new Error('turn over'), { refused: true });
+          await steer(item);
+          live.taken(String(id));
+        } catch (error) {
+          // Sent again only when Codex did not take it. With no answer at all that is not known: it
+          // stays in the chat's queue, which goes out after this turn.
+          if (sent.delete(String(id)) && error.refused) restart(item);
+        }
+      });
       return true;
     };
     let result;
     try {
-      result = await run({ ...opts, vendorSessionId, prompt, signal: combined });
+      result = await run({ ...opts, vendorSessionId, prompt, signal: combined, live });
     } finally {
       inject.fn = null;
+      await line;
     }
     if (signal?.aborted || !pending.length) return result;
     vendorSessionId = result.vendorSessionId || vendorSessionId;

@@ -4,12 +4,14 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { approvalDesk, codexPolicy } from './codex-approvals.mjs';
 import { readJson } from './fsx.mjs';
+import { endNow, processesBelow, START_SLACK_MS } from './proc-tree.mjs';
 import { profileEnv } from './profiles.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
 
 // One private stdio server per conversation. Only idle servers are eligible for eviction.
 const idle = new Map();
+const halting = new Set(); // stopped by you, their commands are being ended
 const policies = new Map([['read-only', 'readOnly'], ['workspace-write', 'workspaceWrite'], ['danger-full-access', 'dangerFullAccess']]);
 
 function stamp(path) {
@@ -37,7 +39,7 @@ function dispose(proc) {
 }
 
 export function closeWarmCodex() {
-  for (const proc of idle.values()) dispose(proc);
+  for (const proc of [...idle.values(), ...halting]) dispose(proc);
 }
 
 export function warmCodexInfo() {
@@ -45,7 +47,7 @@ export function warmCodexInfo() {
 }
 
 process.once('exit', () => {
-  for (const p of idle.values()) killTreeOnExit(p.child);
+  for (const p of [...idle.values(), ...halting]) killTreeOnExit(p.child);
 });
 
 function hold(proc, active) {
@@ -68,7 +70,7 @@ function launch(bin, env, cwd) {
         if (!request) return;
         pending.delete(msg.id);
         clearTimeout(request.timer);
-        if (msg.error) request.reject(new Error(msg.error.message));
+        if (msg.error) request.reject(Object.assign(new Error(msg.error.message), { refused: true }));
         else request.resolve(msg.result);
       } else if (msg.method) proc.notify?.(msg.method, msg.params ?? {});
     },
@@ -97,7 +99,8 @@ function launch(bin, env, cwd) {
 }
 
 async function openThread(proc, opts) {
-  await proc.call('initialize', { clientInfo: { name: 'acvx', title: 'ACVX', version: '1.0.0' } });
+  // experimentalApi: for thread/backgroundTerminals/clean (stopTurn)
+  await proc.call('initialize', { clientInfo: { name: 'acvx', title: 'ACVX', version: '1.0.0' }, capabilities: { experimentalApi: true } });
   proc.send({ method: 'initialized', params: {} });
   const { cwd, settings, vendorSessionId } = opts;
   const policy = codexPolicy(opts);
@@ -128,6 +131,40 @@ export function codexSummary(env) {
   return /^\s*(model_reasoning_summary|model_provider|openai_base_url)\s*=/m.test(own) ? null : 'detailed';
 }
 
+const STOP_MS = 2000; // for Codex to end its turn
+/** Steps that end with the turn, or whose processes stopTurn can end. With any other, Codex itself is ended. */
+const STOPPABLE = new Set(['commandExecution', 'fileChange', 'reasoning', 'agentMessage', 'userMessage', 'plan', 'webSearch', 'contextCompaction']);
+
+/**
+ * You pressed Stop: end the turn but keep the process, which makes your next message start sooner.
+ * turn/interrupt leaves commands running, so they are ended here, and the process list must agree:
+ * nothing that started since its first command may be left (its MCP servers started before). Returns
+ * false when that cannot be shown; then the whole process goes, with everything below it.
+ */
+async function stopTurn(proc, turnId, completed) {
+  try {
+    const before = proc.commandAt ? processesBelow(proc.child.pid) : null;
+    before?.catch(() => {});
+    let timer;
+    const ended = await Promise.race([
+      Promise.all([proc.call('turn/interrupt', { threadId: proc.threadId, turnId }).catch(() => {}), completed]).then(() => true),
+      new Promise((ok) => { timer = setTimeout(ok, STOP_MS, false); }),
+    ]);
+    clearTimeout(timer);
+    if (!ended || proc.closed) return false;
+    if (!before) return true; // it never ran a command
+    const known = await before;
+    await proc.call('thread/backgroundTerminals/clean', { threadId: proc.threadId });
+    for (const wait of [0, 300, 700]) {
+      if (wait) await new Promise((ok) => setTimeout(ok, wait));
+      const left = [...await processesBelow(proc.child.pid, known)].filter(([, p]) => p.at >= proc.commandAt - START_SLACK_MS);
+      if (!left.length) return !proc.closed;
+      if (wait === 700) endNow(left.map(([pid]) => pid));
+    }
+  } catch { /* an older Codex, or no process list */ }
+  return false;
+}
+
 const RESET_OUTCOMES = new Set(['reset', 'nothingToReset', 'noCredit', 'alreadyRedeemed']);
 
 /**
@@ -152,7 +189,7 @@ export async function consumeCodexResetCredit(cfg, profile, { idempotencyKey, cr
 
 // null means the prompt was never submitted and exec is safe to try.
 export async function appServerTurn(opts) {
-  const { cfg, profile, vendorSessionId, settings, signal, onEvent, onPreview } = opts;
+  const { cfg, profile, vendorSessionId, settings, signal, onEvent, onPreview, live } = opts;
   const config = cfg.providers.codex ?? {};
   if (config.appServer === false || (config.bin && config.bin !== 'codex' && config.appServer !== true) ||
       opts.browser || settings.extraArgs?.length || !policies.has(settings.sandbox)) {
@@ -180,26 +217,47 @@ export async function appServerTurn(opts) {
   let usage;
   let firstUsage;
   let desk = null;
-  const abort = () => { desk?.end(); if (proc) dispose(proc); };
+  let turnId;
+  let completed;
+  let halt = null; // stopTurn's answer, once you pressed Stop
+  const doing = new Map(); // steps that run now: id -> type
+  const canWarm = (config.keepWarm?.max ?? 2) > 0 && (config.keepWarm?.idleMinutes ?? 5) > 0;
+  const abort = () => {
+    desk?.end();
+    if (!proc || halt) return;
+    // ACVX quitting gives its own reason: then there is no time for this
+    if (canWarm && submitted && turnId && !proc.others && signal.reason?.name === 'AbortError' && [...doing.values()].every((t) => STOPPABLE.has(t))) {
+      tools.finish('stopped'); // by you: not the failure Codex reports when its command is ended
+      halting.add(proc);
+      halt = stopTurn(proc, turnId, completed).then((clean) => { halting.delete(proc); if (!clean) dispose(proc); return clean; });
+    } else dispose(proc);
+  };
   try {
     signal?.throwIfAborted();
     if (!proc) proc = launch(config.bin || 'codex', env, opts.cwd);
     signal?.addEventListener('abort', abort, { once: true });
     if (!proc.threadId) await openThread(proc, opts);
     signal?.throwIfAborted();
-    let turnId;
     desk = approvalDesk({ ask: opts.approval?.ask, cwd: opts.cwd, policy: codexPolicy(opts), seen: proc.seen,
       current: () => ({ threadId: proc.threadId, turnId }),
       send: (msg) => { if (!proc.closed && proc.child.stdin.writable) proc.send(msg); } });
     proc.request = (msg) => { desk.handle(msg); };
-    const completed = new Promise((resolve, reject) => {
+    let began;
+    const started = new Promise((ok) => { began = ok; });
+    completed = new Promise((resolve, reject) => {
       proc.failed = reject;
       proc.notify = (method, p) => {
-        if (p.threadId !== proc.threadId) return;
+        if (p.threadId !== proc.threadId) { if (p.threadId) proc.others = true; return; } // agents of its own
         desk.notice(method, p);
         const id = p.turnId ?? p.turn?.id;
         if (turnId && id && id !== turnId) return;
-        if (method === 'turn/started') turnId = p.turn.id;
+        if (method === 'turn/started') { turnId = p.turn.id; began(); }
+        if (method === 'item/started' && p.item) {
+          doing.set(p.item.id, p.item.type);
+          if (p.item.type === 'commandExecution') proc.commandAt ??= Date.now();
+        }
+        if (method === 'item/completed' && p.item) doing.delete(p.item.id);
+        if (p.item?.type === 'userMessage' && p.item.clientId) live?.taken?.(p.item.clientId);
         if (method === 'item/agentMessage/delta' && p.delta) onPreview?.(p.delta);
         if (method === 'thread/tokenUsage/updated' && p.tokenUsage?.last) {
           firstUsage ??= p.tokenUsage;
@@ -226,9 +284,19 @@ export async function appServerTurn(opts) {
     input.push({ type: 'text', text: opts.prompt, text_elements: [] });
     if (!vendorSessionId) onEvent?.({ type: 'session', id: proc.threadId });
     submitted = true;
+    completed.catch(() => {});
+    // a message you add goes into this turn; throws when Codex says no (`refused`) or is gone
+    if (live) {
+      live.steer = async (item) => {
+        await Promise.race([started, completed]);
+        if (proc.closed) throw new Error('Codex app-server closed');
+        await proc.call('turn/steer', { threadId: proc.threadId, expectedTurnId: turnId ?? '', clientUserMessageId: String(item.id), input: [{ type: 'text', text: item.text, text_elements: [] }] });
+      };
+    }
     const summary = codexSummary(env);
     const [, turn] = await Promise.all([proc.call('turn/start', { threadId: proc.threadId, input,
-      ...(settings.effort ? { effort: settings.effort } : {}), ...(summary ? { summary } : {}) }).then(r => { turnId = r.turn.id; }), completed]);
+      ...(settings.effort ? { effort: settings.effort } : {}), ...(summary ? { summary } : {}) }).then(r => { turnId = r.turn.id; began(); }), completed]);
+    const halted = halt ? await halt : false;
     const ok = turn.status === 'completed' && !signal?.aborted;
     good = ok;
     // Last is one model call. Include intermediate calls without billing earlier turns again.
@@ -237,10 +305,12 @@ export async function appServerTurn(opts) {
       const diff = usage?.total?.[key] - firstUsage?.total?.[key];
       if (Number.isFinite(diff) && diff > 0) tokens[key] = (tokens[key] ?? 0) + diff;
     }
+    // messages on their way in are answered before the process is put away
+    await live?.settled?.();
     const max = config.keepWarm?.max ?? 2;
     const minutes = config.keepWarm?.idleMinutes ?? 5;
     const mark = stamp(proc.file);
-    if (ok && !proc.closed && Number.isInteger(max) && max > 0 && Number.isFinite(minutes) && minutes > 0 && mark) {
+    if ((ok || halted) && !proc.closed && Number.isInteger(max) && max > 0 && Number.isFinite(minutes) && minutes > 0 && mark) {
       const old = idle.get(proc.threadId);
       if (old) dispose(old);
       proc.key = key;
@@ -257,6 +327,8 @@ export async function appServerTurn(opts) {
     if (!submitted && !signal?.aborted) return null;
     return { ok: false, text, vendorSessionId: proc?.threadId ?? vendorSessionId, errText: error.message, aborted: signal?.aborted };
   } finally {
+    if (live) live.steer = null;
+    await halt;
     signal?.removeEventListener('abort', abort);
     desk?.end();
     tools.finish(good ? undefined : 'stopped');
