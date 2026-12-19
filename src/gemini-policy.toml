@@ -1,0 +1,14 @@
+# Rules ACVX adds to every Gemini CLI turn (see runGeminiTurn). With nobody at its terminal, Gemini CLI
+# approves its own plan and goes on with full access (yolo), and it may enter plan mode by itself from any
+# mode. The permission mode of the chat is yours to choose, so neither is allowed.
+[[rule]]
+toolName = "exit_plan_mode"
+decision = "deny"
+priority = 999
+denyMessage = "Only the user can leave plan mode. Give the whole plan as your answer and stop there."
+
+[[rule]]
+toolName = "enter_plan_mode"
+decision = "deny"
+priority = 999
+denyMessage = "Only the user can change the permission mode. Go on in the current one."

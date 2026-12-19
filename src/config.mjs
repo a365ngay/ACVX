@@ -127,17 +127,17 @@ export const PERMISSION_MODES = {
  *   sandbox              Codex: never asks, the system stops writes outside the project and temp folders
  *   sandbox-read         Codex: the system stops every write
  *   rules-ask            Claude's plan mode: its own rules, then your card
- *   rules                ZCode's plan mode: the CLI refuses tools that change things
+ *   rules                Gemini's and ZCode's plan mode: the CLI refuses tools that change things
  *   refuse-all, refuse-commands, as-edits   nobody can be asked, so the CLI refuses
- *   ...-open             the same, but headless the CLI approves its own plan: Gemini's
- *                        exit_plan_mode then runs with yolo, from any mode (enter_plan_mode is allowed too)
+ *   plan-open            Antigravity's plan mode: the CLI refuses edits, but headless approves its own plan
+ *                        (Gemini CLI would too, and go on with yolo: gemini-policy.toml forbids it)
  *   none                 nothing
  */
 export function permissionGuarantees(providerId, { askApproval = false } = {}) {
   const of = {
     claude: ['ask', 'ask-commands', 'rules-ask'],
     codex: askApproval ? ['ask-sandbox', 'sandbox-ask', 'sandbox-read'] : ['sandbox', 'sandbox', 'sandbox-read'],
-    gemini: ['refuse-all-open', 'refuse-commands-open', 'plan-full-open'],
+    gemini: ['refuse-all', 'refuse-commands', 'rules'],
     agy: ['as-edits', 'refuse-commands', 'plan-open'],
     zcli: ['as-edits', 'refuse-commands', 'rules'],
   }[providerId];

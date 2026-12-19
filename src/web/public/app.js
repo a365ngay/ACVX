@@ -1463,7 +1463,6 @@ const guarantees = () => {
   const refuses = ['mid', tr('Tự từ chối')];
   const rules = ['mid', tr('Theo quy tắc của CLI')];
   const open = ['bad', tr('Không chắc chắn')];
-  const selfApproves = tr('Gemini có thể tự duyệt kế hoạch của nó rồi làm tiếp với toàn quyền.');
   return {
     ask: [asks, tr('Hỏi bạn trước khi sửa file hoặc chạy lệnh')],
     'ask-commands': [asks, tr('Sửa file không cần hỏi, hỏi trước khi chạy lệnh')],
@@ -1475,9 +1474,7 @@ const guarantees = () => {
     rules: [rules, tr('CLI từ chối công cụ làm thay đổi. Không có sandbox.')],
     'as-edits': [refuses, tr('Không hỏi được và không có chế độ này: chạy như "Tự sửa file".')],
     'refuse-commands': [refuses, tr('Tự sửa file. Không hỏi được: lệnh cần quyền bị từ chối.')],
-    'refuse-all-open': [open, `${tr('Không hỏi được: sửa file và chạy lệnh bị từ chối.')} ${selfApproves}`],
-    'refuse-commands-open': [open, `${tr('Tự sửa file. Không hỏi được: lệnh cần quyền bị từ chối.')} ${selfApproves}`],
-    'plan-full-open': [open, `${tr('CLI từ chối công cụ làm thay đổi. Không có sandbox.')} ${selfApproves}`],
+    'refuse-all': [refuses, tr('Không hỏi được: sửa file và chạy lệnh bị từ chối.')],
     'plan-open': [open, tr('CLI từ chối công cụ sửa file khi lập kế hoạch, nhưng tự cho qua bước duyệt kế hoạch.')],
     none: [['bad', tr('Không chặn')], tr('Làm mọi thứ không hỏi. Chỉ dùng khi bạn tin việc đang làm')],
   };
