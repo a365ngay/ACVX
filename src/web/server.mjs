@@ -10,7 +10,7 @@ import { desktopRemote } from '../../remote/desktop.mjs';
 
 import { appendChatTranscript, chatPaths, chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTail, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, listBrowsers, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
-import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState } from '../config.mjs';
+import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees } from '../config.mjs';
 import { followPage } from './follower.mjs';
 import { createTurnLog } from './turn-log.mjs';
 import { treesStopped } from '../proc-tree.mjs';
@@ -483,6 +483,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       learningWeek: learningSnapshot(c)?.weekly,
       providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, {
         ...(id === 'codex' ? { askApproval: c.providers.codex?.askApproval === true } : {}),
+        guarantees: permissionGuarantees(id, c.providers[id]),
         label: p.label, efforts: p.efforts, model: c.providers[id]?.model ?? null, effort: c.providers[id]?.effort ?? null,
       }])),
       profiles: all.sort((a, b) => {

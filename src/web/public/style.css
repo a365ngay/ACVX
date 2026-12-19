@@ -559,6 +559,14 @@ table.t input, table.t select { width: 100%; }
 .perm-text { display: grid; gap: 1px; flex: 1; }
 .perm-label { font-size: 13px; font-weight: 600; }
 .perm-desc { font-size: 12px; color: var(--mute); line-height: 1.4; }
+.perm-for { padding: 4px 10px 2px; }
+.guarantees .seg { margin: 8px 0; }
+.guarantees table.t th { color: var(--ink); font-size: 13px; white-space: nowrap; }
+.guarantees table.t td, .guarantees table.t th { vertical-align: top; padding: 7px 6px; line-height: 1.45; }
+.guarantee { white-space: nowrap; font-size: 12px; font-weight: 500; }
+.guarantee.ok { color: var(--ok); }
+.guarantee.mid { color: var(--warn); }
+.guarantee.bad { color: var(--bad); }
 .perm-rules { border-top: 1px solid var(--line); margin-top: 4px; padding: 8px 10px 4px; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 
 /* approval card */

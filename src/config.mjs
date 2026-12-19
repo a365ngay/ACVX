@@ -102,13 +102,14 @@ export function listProfiles(cfg) {
  * Permission modes, like the Claude app's, chosen per chat:
  *   ask   – ask before edits and commands      (Claude default,          Codex workspace-write)
  *   edits – edit files freely, ask for commands (Claude acceptEdits,     Codex workspace-write)
- *   plan  – read and plan only, change nothing  (Claude plan,            Codex read-only)
+ *   plan  – read and plan, meant to change nothing (Claude plan,         Codex read-only)
  *   full  – do everything without asking        (Claude bypassPermissions, Codex danger-full-access)
  * Gemini CLI: default / auto_edit / plan / yolo (headless it refuses what it would have asked).
  * Antigravity CLI: accept-edits / plan / full; it has no ask-only mode, so "ask" runs as accept-edits
  * (commands still need approval, which headless refuses). ZCode: edit / plan / yolo, "ask" runs as edit.
  * Asking happens through acm's Allow / Deny card (Claude, and Codex with askApproval on). Else
  * Codex does not ask: its sandbox decides. No chat mode: the account/platform settings apply.
+ * The same mode is not equally safe everywhere: see permissionGuarantees.
  */
 export const PERMISSION_MODES = {
   ask: { claude: 'default', codex: 'workspace-write', gemini: 'default', agy: 'accept-edits', zcli: 'edit' },
@@ -116,6 +117,32 @@ export const PERMISSION_MODES = {
   plan: { claude: 'plan', codex: 'read-only', gemini: 'plan', agy: 'plan', zcli: 'plan' },
   full: { claude: 'bypassPermissions', codex: 'danger-full-access', gemini: 'yolo', agy: 'full', zcli: 'yolo' },
 };
+
+/**
+ * What really holds an agent back in each mode, for the labels in the app (GUARANTEES in app.js).
+ * Checked against Claude Code 2.1, Codex 0.177, Gemini CLI 0.74, Antigravity CLI 1.6 and ZCode:
+ *   ask, ask-commands    you are asked on acm's card
+ *   ask-sandbox          Codex: you are asked, commands it trusts run in its sandbox
+ *   sandbox-ask          Codex: works in its sandbox, asks to leave it
+ *   sandbox              Codex: never asks, the system stops writes outside the project and temp folders
+ *   sandbox-read         Codex: the system stops every write
+ *   rules-ask            Claude's plan mode: its own rules, then your card
+ *   rules                ZCode's plan mode: the CLI refuses tools that change things
+ *   refuse-all, refuse-commands, as-edits   nobody can be asked, so the CLI refuses
+ *   ...-open             the same, but headless the CLI approves its own plan: Gemini's
+ *                        exit_plan_mode then runs with yolo, from any mode (enter_plan_mode is allowed too)
+ *   none                 nothing
+ */
+export function permissionGuarantees(providerId, { askApproval = false } = {}) {
+  const of = {
+    claude: ['ask', 'ask-commands', 'rules-ask'],
+    codex: askApproval ? ['ask-sandbox', 'sandbox-ask', 'sandbox-read'] : ['sandbox', 'sandbox', 'sandbox-read'],
+    gemini: ['refuse-all-open', 'refuse-commands-open', 'plan-full-open'],
+    agy: ['as-edits', 'refuse-commands', 'plan-open'],
+    zcli: ['as-edits', 'refuse-commands', 'rules'],
+  }[providerId];
+  return of && { ask: of[0], edits: of[1], plan: of[2], full: 'none' };
+}
 
 export function permissionSettings(providerId, mode, permissionMode, sandbox) {
   const m = PERMISSION_MODES[mode];
