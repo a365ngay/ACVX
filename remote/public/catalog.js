@@ -29,6 +29,8 @@ export const catalog = [
   ["{}  ngày trước","{} days ago","{} 天前","{} 日前","{}일 전","il y a {} j","vor {} Tagen","hace {} días","há {} dias","{} วันที่แล้ว"],
   ["Đang chạy trong ACVX","Running in ACVX","正在 ACVX 中运行","ACVX で実行中","ACVX에서 실행 중","En cours dans ACVX","Läuft in ACVX","En ejecución en ACVX","Em execução no ACVX","กำลังทำงานใน ACVX"],
   ["Đang chạy ngoài ACVX, trong  {}","Running outside ACVX in {}","正在 ACVX 外的 {} 中运行","ACVX 外の {} で実行中","ACVX 외부의 {}에서 실행 중","En cours hors d’ACVX, dans {}","Läuft außerhalb von ACVX in {}","En ejecución fuera de ACVX, en {}","Em execução fora do ACVX, em {}","กำลังทำงานนอก ACVX ใน {}"],
+  ["bị từ chối","refused","被拒绝","拒否","거부됨","refusé","abgelehnt","rechazado","recusado","ถูกปฏิเสธ"],
+  ["mã thoát  {}","exit code {}","退出代码 {}","終了コード {}","종료 코드 {}","code de sortie {}","Exit-Code {}","código de salida {}","código de saída {}","รหัสออก {}"],
   ["đang chạy","running","运行中","実行中","실행 중","en cours","läuft","en ejecución","em execução","กำลังทำงาน"],
   ["đang chạy trong  {}","running in {}","在 {} 中运行","{} で実行中","{}에서 실행 중","en cours dans {}","läuft in {}","en ejecución en {}","em execução em {}","กำลังทำงานใน {}"],
   ["Bỏ thứ tự tự xếp, quay về sắp theo hoạt động mới nhất?","Reset the custom order and sort by most recent activity?","清除自定义排序，改为按最近活动排序？","カスタムの並び順を解除し、最新のアクティビティ順に戻しますか？","사용자 지정 순서를 지우고 최근 활동순으로 정렬할까요?","Réinitialiser l’ordre personnalisé et trier par activité récente ?","Eigene Reihenfolge zurücksetzen und nach letzter Aktivität sortieren?","¿Restablecer el orden personalizado y ordenar por actividad reciente?","Redefinir a ordem personalizada e ordenar por atividade recente?","ล้างลำดับที่จัดเองและเรียงตามกิจกรรมล่าสุดหรือไม่"],

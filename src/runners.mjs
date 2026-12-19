@@ -10,6 +10,7 @@ import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
 import { profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
+import { codexStep, toolTracker } from './tool-events.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
 import { explainZcliError } from './zcli.mjs';
 
@@ -352,6 +353,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   let rateLimit = null;
   let lastUsage = null; // the last model call: how full the context window is
   const errorTexts = [];
+  const tools = toolTracker(onEvent);
   let child = null;
   let open = true; // stdin still takes messages
   let replays = 0; // your messages claude has taken in (the first is the turn's own prompt)
@@ -415,12 +417,21 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
         }
         return;
       }
+      if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
+        for (const c of ev.message.content) {
+          if (c?.type !== 'tool_result') continue;
+          const said = typeof c.content === 'string' ? c.content : c.content?.find?.((x) => x?.type === 'text')?.text ?? '';
+          const exit = c.is_error ? /^\s*Exit code (\d+)/.exec(said)?.[1] : null;
+          tools.end(c.tool_use_id, { status: c.is_error ? 'error' : 'ok', ...(exit ? { exit: Number(exit) } : {}) });
+        }
+        return;
+      }
       if (ev.type === 'assistant') {
         if (ev.message?.usage && !ev.parent_tool_use_id) lastUsage = ev.message.usage;
         const sub = Boolean(ev.parent_tool_use_id); // a subagent's own step: shown, never part of the reply
         for (const c of ev.message?.content ?? []) {
           if (sub) {
-            if (c.type === 'tool_use') onEvent?.({ type: 'tool', name: c.name, detail: summarizeToolInput(c.name, c.input), sub: true });
+            if (c.type === 'tool_use') tools.start(c.id, { name: c.name, detail: summarizeToolInput(c.name, c.input), sub: true });
             continue;
           }
           if (c.type === 'tool_use') acted = true;
@@ -434,7 +445,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
             // the agent asks you to decide: acm shows it as a question card with buttons
             onEvent?.({ type: 'ask', questions: c.input.questions });
           } else if (c.type === 'tool_use') {
-            onEvent?.({ type: 'tool', name: c.name, detail: summarizeToolInput(c.name, c.input) });
+            tools.start(c.id, { name: c.name, detail: summarizeToolInput(c.name, c.input) });
           } else if (c.type === 'thinking' && c.thinking) {
             onEvent?.({ type: 'thinking', text: c.thinking });
           }
@@ -500,7 +511,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       // being written) and it takes this message in at once, in the same session. Idle (only waiting
       // on background work) there is nothing to cut: the message alone wakes it. A message already
       // waiting has cut the step itself: this one goes in right after it.
-      if (!idle && !waiting.length) child.stdin.write(interruptLine());
+      if (!idle && !waiting.length) { child.stdin.write(interruptLine()); tools.finish('stopped'); }
       waiting.push({ id, text: msg, shown });
       child.stdin.write(userLine(msg));
       return true;
@@ -519,6 +530,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       proc.handler = null;
     }
     const failed = !result || result.is_error || code !== 0;
+    tools.finish(failed || signal?.aborted ? 'stopped' : undefined);
     const errText = [result?.is_error ? result.result : '', result?.subtype !== 'success' ? result?.subtype : '', ...errorTexts, stderr]
       .filter(Boolean).join('\n');
     return finish({
@@ -587,6 +599,7 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
     }, 5000);
   }
   let preview = '';
+  const tools = toolTracker(onEvent);
   const { child, done } = runJsonLines(bin, args, {
     env: profileEnv(profile), cwd, stdin: prompt,
     onLine: (ev) => {
@@ -608,8 +621,7 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
             break;
           }
           if (ev.type === 'item.updated') break;
-          if (item?.type === 'command_execution') onEvent?.({ type: 'tool', name: 'shell', detail: oneLine(item.command, 100) });
-          else if (item?.type === 'mcp_tool_call') onEvent?.({ type: 'tool', name: `${item.server}.${item.tool}`, detail: '' });
+          if (item) codexStep(tools, item, false);
           break;
         case 'item.completed':
           if (item?.type === 'agent_message' && item.text) {
@@ -618,13 +630,11 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
             onEvent?.({ type: 'text', text: item.text });
           } else if (item?.type === 'todo_list' && Array.isArray(item.items)) {
             onEvent?.({ type: 'todos', todos: item.items.map((t) => ({ text: String(t.text ?? '').slice(0, 300), status: t.completed ? 'completed' : 'pending' })) });
-          } else if (item?.type === 'file_change') {
-            onEvent?.({ type: 'tool', name: 'edit', detail: (item.changes ?? []).map((c) => c.path).join(', ') });
           } else if (item?.type === 'reasoning' && item.text) {
             onEvent?.({ type: 'thinking', text: item.text });
           } else if (item?.type === 'error' && item.message) {
             errors.push(item.message);
-          }
+          } else if (item) codexStep(tools, item, true);
           break;
         case 'turn.completed':
           markCompleted();
@@ -660,6 +670,7 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
     signal?.removeEventListener('abort', abort);
     clearTimeout(cleanupTimer);
     const failed = (code !== 0 && !forcedCleanup) || (!completed && errors.length > 0) || (!completed && !text);
+    tools.finish(failed || signal?.aborted ? 'stopped' : undefined);
     const errText = [...errors, stderr].filter(Boolean).join('\n');
     return finish({
       ok: !failed,
@@ -737,6 +748,7 @@ function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent
     onEvent?.({ type: 'text', text: t });
   };
   const bin = cfg.providers.gemini?.bin || 'gemini';
+  const tools = toolTracker(onEvent);
   const { child, done } = runJsonLines(bin, args, {
     env, cwd, stdin: prompt,
     onLine: (ev) => {
@@ -756,12 +768,13 @@ function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent
           if (ev.tool_name === 'write_todos' && Array.isArray(p.todos)) {
             onEvent?.({ type: 'todos', todos: p.todos.map((t) => ({ text: String(t.description ?? t.content ?? '').slice(0, 300), status: t.status === 'cancelled' ? 'completed' : t.status })) });
           } else {
-            onEvent?.({ type: 'tool', name: ev.tool_name ?? 'tool', detail: summarizeToolInput(ev.tool_name, p) });
+            tools.start(ev.tool_id, { name: ev.tool_name ?? 'tool', detail: summarizeToolInput(ev.tool_name, p) });
           }
           break;
         }
         case 'tool_result':
           // a refused tool (approval mode) is the agent's to handle; it is not a failed turn
+          tools.end(ev.tool_id, { status: ev.status === 'error' ? 'error' : 'ok' });
           break;
         case 'error':
           if (ev.severity !== 'warning' && ev.message) errors.push(ev.message);
@@ -784,6 +797,7 @@ function runGeminiProcess({ cfg, settings, vendorSessionId, prompt, cwd, onEvent
     signal?.removeEventListener('abort', abort);
     flush();
     const failed = code !== 0 || !result || result.status === 'error';
+    tools.finish(failed || signal?.aborted ? 'stopped' : undefined);
     const errText = [...errors, stderr].filter(Boolean).join('\n');
     const stats = result?.stats ?? null;
     return finish({
@@ -834,6 +848,7 @@ export function runAgyTurn({ cfg, profile, settings, vendorSessionId, prompt, cw
     onEvent?.({ type: 'text', text: t });
   };
   const bin = cfg.providers.agy?.bin || 'agy';
+  const tools = toolTracker(onEvent);
   const { child, done } = runJsonLines(bin, args, {
     env: profileEnv(profile), cwd,
     stdin: JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',
@@ -851,10 +866,17 @@ export function runAgyTurn({ cfg, profile, settings, vendorSessionId, prompt, cw
           if (s.step_type === 'agent_response' && typeof s.text_delta === 'string' && s.text_delta) {
             segment += s.text_delta;
             onPreview?.(s.text_delta);
-          } else if (s.step_type === 'tool' && s.state === 'ACTIVE') {
-            flush();
+          } else if (s.step_type === 'tool') {
+            const key = s.step_index ?? s.step_idx;
             const name = s.tool_name ?? s.tool_info?.name ?? 'tool';
-            onEvent?.({ type: 'tool', name, detail: summarizeToolInput(name, s.tool_info?.parameters) });
+            if (s.state === 'ACTIVE') {
+              if (key != null && tools.has(key)) break;
+              flush();
+              tools.start(key, { name, detail: summarizeToolInput(name, s.tool_info?.parameters) });
+            } else if (/DONE|COMPLETE|SUCCESS|ERROR|FAIL|CANCEL|INTERRUPT/.test(s.state)) {
+              const how = { status: /ERROR|FAIL/.test(s.state) ? 'error' : /CANCEL|INTERRUPT/.test(s.state) ? 'stopped' : 'ok' };
+              if (key != null && tools.has(key)) tools.end(key, how); else tools.endNamed(name, how);
+            }
           }
           break;
         }
@@ -879,6 +901,7 @@ export function runAgyTurn({ cfg, profile, settings, vendorSessionId, prompt, cw
       onEvent?.({ type: 'text', text });
     }
     const failed = code !== 0 || !result || result.status !== 'SUCCESS';
+    tools.finish(failed || signal?.aborted ? 'stopped' : undefined);
     const errText = [...errors, stderr].filter(Boolean).join('\n');
     const u = result?.usage ?? null;
     return finish({
@@ -942,7 +965,7 @@ export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, c
     reported = String(id);
     if (isNew) onEvent?.({ type: 'session', id: reported });
   };
-  const toolsShown = new Set();
+  const tools = toolTracker(onEvent);
   const { child, done } = runJsonLines(cfg.providers.zcli?.bin || 'zcode', args, {
     env: profileEnv(profile), cwd,
     onLine: (ev) => {
@@ -959,11 +982,12 @@ export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, c
         case 'tool.updated': {
           // one line per call: shown when it is scheduled (the input is known then)
           const id = p.toolCallId ?? p.id;
-          if ((p.kind === 'scheduled' || p.kind === 'started') && !(id && toolsShown.has(id))) {
-            if (id) toolsShown.add(id);
+          if ((p.kind === 'scheduled' || p.kind === 'started') && !(id && tools.has(id))) {
             flush();
             const name = p.toolName ?? p.display?.name ?? 'tool';
-            onEvent?.({ type: 'tool', name, detail: summarizeToolInput(name, p.input) });
+            tools.start(id, { name, detail: summarizeToolInput(name, p.input) });
+          } else if (p.kind === 'result' || p.kind === 'error') {
+            tools.end(id, { status: p.kind === 'error' ? 'error' : 'ok', ms: p.duration });
           }
           break;
         }
@@ -991,6 +1015,7 @@ export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, c
       onEvent?.({ type: 'text', text });
     }
     const failed = code !== 0 || !result;
+    tools.finish(failed || signal?.aborted ? 'stopped' : undefined);
     const errText = explainZcliError([...errors, stderr].filter(Boolean).join('\n').trim());
     const proj = result?.projection ?? {};
     return finish({

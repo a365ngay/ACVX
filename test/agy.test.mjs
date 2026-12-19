@@ -69,7 +69,7 @@ emit({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', respon
   assert.equal(first.text, long);
   assert.equal(first.vendorSessionId, 'conv-1');
   assert.deepEqual(first.tokens, { input: 10, cached: 4, output: 2 });
-  assert.deepEqual(events.map((e) => e.type), ['session', 'tool', 'text']);
+  assert.deepEqual(events.map((e) => e.type), ['session', 'tool', 'text', 'tool-end']);
   assert.equal(events[1].detail, 'C:/x/a.txt');
 
   const second = await runAgyTurn({ cfg, profile, settings: { permissionMode: 'full', extraArgs: [] }, cwd: root, prompt: 'again', vendorSessionId: 'conv-1' });

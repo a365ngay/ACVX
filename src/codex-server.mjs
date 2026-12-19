@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { profileEnv } from './profiles.mjs';
+import { codexStep, toolTracker } from './tool-events.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
 
 // One private stdio server per conversation. Only idle servers are eligible for eviction.
@@ -129,12 +130,6 @@ export async function consumeCodexResetCredit(cfg, profile, { idempotencyKey, cr
   }
 }
 
-function tool(item) {
-  if (item.type === 'commandExecution') return { name: 'shell', detail: String(item.command ?? '').slice(0, 100) };
-  if (item.type === 'mcpToolCall') return { name: item.server + '.' + item.tool, detail: '' };
-  if (item.type === 'fileChange') return { name: 'edit', detail: (item.changes ?? []).map(c => c.path).join(', ').slice(0, 160) };
-}
-
 // null means the prompt was never submitted and exec is safe to try.
 export async function appServerTurn(opts) {
   const { cfg, profile, vendorSessionId, settings, signal, onEvent, onPreview } = opts;
@@ -159,6 +154,8 @@ export async function appServerTurn(opts) {
   }
   let submitted = false;
   let parked = false;
+  let good = false;
+  const tools = toolTracker(onEvent);
   let text = '';
   let usage;
   let firstUsage;
@@ -185,10 +182,7 @@ export async function appServerTurn(opts) {
         if (method === 'turn/plan/updated' && Array.isArray(p.plan)) {
           onEvent?.({ type: 'todos', ...(p.explanation ? { title: String(p.explanation) } : {}), todos: p.plan.map(x => ({ text: x.step, status: x.status === 'inProgress' ? 'in_progress' : x.status })) });
         }
-        if (method === 'item/started' && p.item) {
-          const event = tool(p.item);
-          if (event) onEvent?.({ type: 'tool', ...event });
-        }
+        if ((method === 'item/started' || method === 'item/completed') && p.item) codexStep(tools, p.item, method === 'item/completed');
         if (method === 'item/completed' && p.item?.type === 'agentMessage' && p.item.text) {
           text += (text ? '\n' : '') + p.item.text;
           onEvent?.({ type: 'text', text: p.item.text });
@@ -203,6 +197,7 @@ export async function appServerTurn(opts) {
     const [, turn] = await Promise.all([proc.call('turn/start', { threadId: proc.threadId, input,
       ...(settings.effort ? { effort: settings.effort } : {}) }).then(r => { turnId = r.turn.id; }), completed]);
     const ok = turn.status === 'completed' && !signal?.aborted;
+    good = ok;
     // Last is one model call. Include intermediate calls without billing earlier turns again.
     const tokens = { ...firstUsage?.last };
     for (const key of ['inputTokens', 'cachedInputTokens', 'outputTokens']) {
@@ -230,6 +225,7 @@ export async function appServerTurn(opts) {
     return { ok: false, text, vendorSessionId: proc?.threadId ?? vendorSessionId, errText: error.message, aborted: signal?.aborted };
   } finally {
     signal?.removeEventListener('abort', abort);
+    tools.finish(good ? undefined : 'stopped');
     if (proc) {
       proc.notify = proc.failed = null;
       if (!parked) dispose(proc);

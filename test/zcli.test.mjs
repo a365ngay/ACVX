@@ -79,7 +79,7 @@ emit({ type: 'result', sessionId: id, response: prompt, usage: { inputTokens: 10
   assert.equal(first.text, 'hello world');
   assert.equal(first.vendorSessionId, 'sess_1');
   assert.deepEqual(first.tokens, { input: 10, cached: 0, output: 2 });
-  assert.deepEqual(events.map((e) => e.type), ['session', 'tool', 'text']);
+  assert.deepEqual(events.map((e) => e.type), ['session', 'tool', 'text', 'tool-end']);
   assert.equal(events[1].detail, 'C:/x/a.txt');
 
   const long = 'y'.repeat(40_000); // longer than a Windows command line: goes in as an attached file

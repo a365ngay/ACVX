@@ -295,8 +295,19 @@ const FLOW_MAX_THINKING = 12_000;
  */
 export function recordFlow() {
   const flow = [];
+  const running = new Map(); // id of a tool step -> its saved row
   let hasSteps = false;
   return {
+    /** A tool step of this part is over: how it went is saved with it. */
+    end(ev) {
+      const row = running.get(ev.id);
+      if (!row) return false;
+      running.delete(ev.id);
+      if (['error', 'refused', 'stopped'].includes(ev.status)) row.status = ev.status;
+      if (Number.isFinite(ev.ms)) row.ms = ev.ms;
+      if (Number.isInteger(ev.exit)) row.exit = ev.exit;
+      return true;
+    },
     add(ev) {
       if (!ev || flow.length >= FLOW_MAX_ITEMS) return;
       const last = flow.at(-1);
@@ -307,6 +318,7 @@ export function recordFlow() {
       } else if (ev.type === 'tool') {
         hasSteps = true;
         flow.push({ k: 'tool', name: String(ev.name ?? '').slice(0, 120), ...(ev.detail ? { detail: String(ev.detail).slice(0, 300) } : {}), ...(ev.sub ? { sub: true } : {}) });
+        if (ev.id) running.set(ev.id, flow.at(-1));
       } else if (ev.type === 'todos' && Array.isArray(ev.todos)) {
         // one checklist per turn, kept where it first appeared, always its latest state
         hasSteps = true;
@@ -443,7 +455,8 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
         if ((id && noteTurnSession(chat, profile, id)) || own) saveTurnChat(cfg, chat);
         return;
       }
-      if (ev?.type === 'inject') {
+      if (ev?.type === 'tool-end') segs.some((s) => s.flow.end(ev)); // it may have started before a message you added
+      else if (ev?.type === 'inject') {
         segs.push({ flow: recordFlow(), text: '', at: Date.now(), user: String(ev.text ?? ''), ts: new Date().toISOString(), ...(Array.isArray(ev.attachments) && ev.attachments.length ? { attachments: ev.attachments } : {}) });
       } else {
         const seg = segs.at(-1);
