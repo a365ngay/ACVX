@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { readJson, writeJsonAtomic } from './fsx.mjs';
 import { project } from './learning/client.mjs';
 import { sensitive, unsafe } from './learning/ai.mjs';
+import { judge } from './team-evidence.mjs';
 
 /*
  * Execution experience for agent teams, after Harness² (google-research/harness2):
@@ -67,26 +68,54 @@ const writeStore = (cfg, cwd, entries) => {
 };
 
 /*
- * Is a lesson worth its prompt space? Runs that showed it are compared with runs of the same
- * project that showed none. With at least MIN_RUNS of each, a lesson whose runs pass review the
- * first time clearly less often, or need a whole extra fix round on average, is muted.
- * Small numbers and other differences between requests make this a guard, not a measurement.
+ * Is a lesson worth its prompt space? Runs that showed it are compared with runs of the same project
+ * that showed none, and only like with like: the same kinds of tasks, done by the same platforms.
+ * Otherwise a lesson that is shown for hard tasks looks bad because the tasks are hard. A lesson is
+ * muted only when its runs do clearly worse, by more than chance would explain; with fewer than
+ * MIN_RUNS of each to compare, the answer is "not enough evidence" and nothing happens.
  */
 const MIN_RUNS = 3;
 const WORSE_PASS = 0.25;
 const WORSE_ROUNDS = 1;
+const SURE = 2.3; // standard errors: it is looked at again after every run, so more than the usual 2
 const MAX_OUTCOMES = 200;
 
-export function lessonStats(outcomes, id) {
-  const used = outcomes.filter((o) => o.applied?.includes(id));
-  const base = outcomes.filter((o) => !o.applied?.length);
-  const pass = (l) => (l.length ? l.filter((o) => o.firstPass).length / l.length : null);
-  const rounds = (l) => (l.length ? l.reduce((s, o) => s + (o.fixRounds ?? 0), 0) / l.length : null);
-  return { used: used.length, firstPass: pass(used), rounds: rounds(used), baseRuns: base.length, baseFirstPass: pass(base), baseRounds: rounds(base) };
+const alike = (o) => [o.kinds, o.providers].map((l) => [...new Set(l ?? [])].sort().join('+')).join('|');
+const mean = (l) => l.reduce((s, x) => s + x, 0) / l.length;
+
+/** Runs with and without, group by group; groups count by how many runs showed the lesson. */
+function compare(groups, value) {
+  const n = groups.reduce((s, g) => s + g.used.length, 0);
+  let used = 0; let base = 0; let variance = 0;
+  for (const g of groups) {
+    const u = g.used.map(value); const b = g.base.map(value); const all = [...u, ...b];
+    const w = u.length / n; const m = mean(all);
+    used += w * mean(u);
+    base += w * mean(b);
+    variance += w * w * mean(all.map((x) => (x - m) ** 2)) * (1 / u.length + 1 / b.length);
+  }
+  return { used, base, z: variance ? (used - base) / Math.sqrt(variance) : 0 };
 }
 
-const worse = (s) => s.used >= MIN_RUNS && s.baseRuns >= MIN_RUNS &&
-  (s.firstPass + WORSE_PASS < s.baseFirstPass || s.rounds - s.baseRounds >= WORSE_ROUNDS);
+/** { used, compared, baseRuns, firstPass, baseFirstPass, rounds, baseRounds, verdict: insufficient | worse | better | similar } */
+export function lessonStats(outcomes, id) {
+  const used = outcomes.filter((o) => o.applied?.includes(id));
+  const none = outcomes.filter((o) => !o.applied?.length);
+  const groups = [...new Set(used.map(alike))].map((k) => ({ used: used.filter((o) => alike(o) === k), base: none.filter((o) => alike(o) === k) })).filter((g) => g.base.length);
+  const compared = groups.reduce((s, g) => s + g.used.length, 0);
+  const baseRuns = groups.reduce((s, g) => s + g.base.length, 0);
+  const passed = (o) => (o.firstPass ? 1 : 0);
+  const rounds = (o) => o.fixRounds ?? 0;
+  if (!compared) return { used: used.length, compared, baseRuns, firstPass: used.length ? mean(used.map(passed)) : null, rounds: used.length ? mean(used.map(rounds)) : null, baseFirstPass: null, baseRounds: null, verdict: 'insufficient' };
+  const p = compare(groups, passed);
+  const r = compare(groups, rounds);
+  const worse = (p.base - p.used > WORSE_PASS && p.z <= -SURE) || (r.used - r.base >= WORSE_ROUNDS && r.z >= SURE);
+  const better = p.used - p.base > WORSE_PASS && p.z >= SURE;
+  return {
+    used: used.length, compared, baseRuns, firstPass: p.used, baseFirstPass: p.base, rounds: r.used, baseRounds: r.base,
+    verdict: compared < MIN_RUNS || baseRuns < MIN_RUNS ? 'insufficient' : worse ? 'worse' : better ? 'better' : 'similar',
+  };
+}
 
 /** Store one team run's outcome; returns the ids of lessons muted because of it. */
 export function recordOutcome(cfg, cwd, outcome) {
@@ -95,19 +124,43 @@ export function recordOutcome(cfg, cwd, outcome) {
   const store = readStore(file);
   const applied = [...new Set((outcome.applied ?? []).filter((id) => typeof id === 'string'))].slice(0, 5);
   store.project = project(cwd);
+  const names = (l) => (l ?? []).filter((k) => typeof k === 'string').slice(0, 6);
+  // tests and builds come before the reviewer's opinion; `by` says which one decided
+  const first = judge(outcome.checksFirst, outcome.firstPass);
+  const end = judge(outcome.checks, outcome.ok);
   store.outcomes = [...store.outcomes, {
-    at: Date.now(), applied, firstPass: Boolean(outcome.firstPass), fixRounds: Math.max(0, Number(outcome.fixRounds) || 0),
-    ok: Boolean(outcome.ok), kinds: (outcome.kinds ?? []).filter((k) => typeof k === 'string').slice(0, 6),
+    at: Date.now(), applied, firstPass: first.ok, by: first.by, fixRounds: Math.max(0, Number(outcome.fixRounds) || 0),
+    ok: end.ok, okBy: end.by, kinds: names(outcome.kinds), providers: names(outcome.providers),
+    evidence: { ...outcome.checks, review: Boolean(outcome.ok) }, ...(typeof outcome.chat === 'string' ? { chat: outcome.chat } : {}),
   }].slice(-MAX_OUTCOMES);
-  const muted = [];
-  for (const id of applied) {
-    const e = store.entries.find((x) => x.id === id);
-    if (!e || e.muted) continue;
-    const s = lessonStats(store.outcomes, id);
-    if (worse(s)) { e.muted = { at: Date.now(), reason: 'worse', stats: s }; muted.push(id); }
-  }
+  const muted = muteWorse(store, applied);
   saveStore(file, store);
   return muted;
+}
+
+function muteWorse(store, ids) {
+  const muted = [];
+  for (const id of ids) {
+    const e = store.entries.find((x) => x.id === id);
+    // one you turned on again yourself is yours to judge
+    if (!e || e.muted || e.kept) continue;
+    const s = lessonStats(store.outcomes, id);
+    if (s.verdict === 'worse') { e.muted = { at: Date.now(), reason: 'worse', stats: s }; muted.push(id); }
+  }
+  return muted;
+}
+
+/** You undid everything a team run changed: it did not do what you wanted, whatever was said of it. */
+export function recordUndone(cfg, cwd, { chat, after = 0, until = Date.now() }) {
+  if (!cwd || !chat) return false;
+  const file = experienceFile(cfg, cwd);
+  const store = readStore(file);
+  const o = store.outcomes.findLast((x) => x.chat === chat && x.at > after && x.at <= until);
+  if (!o || o.evidence?.undone) return false;
+  Object.assign(o, { firstPass: false, by: 'undone', ok: false, okBy: 'undone', evidence: { ...o.evidence, undone: true } });
+  muteWorse(store, o.applied ?? []);
+  saveStore(file, store);
+  return true;
 }
 
 /**
@@ -166,13 +219,20 @@ export function forgetExperience(cfg, cwd, id) {
   return forgetExperienceByKey(cfg, experienceKey(cwd), id);
 }
 
+/** What the runs that used a lesson were judged by: { tests: 2, review: 1 }. */
+function decidedBy(outcomes, id) {
+  const n = {};
+  for (const o of outcomes) if (o.applied?.includes(id)) n[o.by ?? 'review'] = (n[o.by ?? 'review'] ?? 0) + 1;
+  return n;
+}
+
 /** Every project's store, newest activity first: [{ key, project, runs, entries (with stats) }]. */
 export function allExperiences(cfg) {
   let names = [];
   try { names = readdirSync(storeDir(cfg)); } catch { return []; }
   return names.map((n) => n.slice(0, -5)).filter((key) => KEY.test(key)).map((key) => {
     const { project: name, entries, outcomes } = readStore(join(storeDir(cfg), `${key}.json`));
-    return { key, project: name, runs: outcomes.length, entries: entries.map((e) => ({ ...e, stats: lessonStats(outcomes, e.id) })) };
+    return { key, project: name, runs: outcomes.length, entries: entries.map((e) => ({ ...e, stats: lessonStats(outcomes, e.id), by: decidedBy(outcomes, e.id) })) };
   }).filter((p) => p.entries.length)
     .sort((a, b) => (b.entries.at(-1)?.at ?? 0) - (a.entries.at(-1)?.at ?? 0));
 }
@@ -196,7 +256,7 @@ export function setExperienceMuted(cfg, key, id, muted) {
   const e = store.entries.find((x) => x.id === id);
   if (!e) return false;
   if (muted) e.muted = { at: Date.now(), reason: 'user' };
-  else delete e.muted;
+  else { if (e.muted?.reason === 'worse') e.kept = true; delete e.muted; }
   saveStore(file, store);
   return true;
 }

@@ -7,6 +7,8 @@ import { earliestRecovery, fmtTime, handoffEntries, markLimited, projectPool, un
 import { BACKENDS, PROVIDERS, kindOf } from './providers.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
 import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, parseExperience, recordExperience, recordOutcome, relevantExperiences } from './team-experience.mjs';
+import { budgetNote, teamBudget } from './team-budget.mjs';
+import { checkWatcher } from './team-evidence.mjs';
 import { KIND_CHECKS, PROBE_PLAN_NOTE, PROBE_VARIANTS, STRATEGY_SWITCH, TASK_KINDS, needsPreview, normalizeKind, parseSelection, selectorPrompt } from './team-probe.mjs';
 import { applyWorktree, createWorktree, folderLock, removeWorktree, worktreeBlocker, worktreePatch } from './worktree.mjs';
 
@@ -423,7 +425,7 @@ function contextBlock(cfg, chat) {
 /** A task line the planner writes as soon as it settles one task (stream mode). */
 export const TASK_LINE = /^@@task\s+(\{.*\})\s*$/gm;
 
-function plannerPrompt(cfg, chat, team, request, { auto = false, experience = '' } = {}) {
+function plannerPrompt(cfg, chat, team, request, { auto = false, experience = '', probe = team.probe } = {}) {
   const workers = team.roles.filter((r) => r.kind === 'worker');
   const planner = team.roles.find((r) => r.kind === 'planner');
   const example = `{"id":"t1","title":"...","role":"${workers[0].id}","kind":"bugfix","detail":"...","files":["..."],"after":[]}`;
@@ -437,7 +439,7 @@ function plannerPrompt(cfg, chat, team, request, { auto = false, experience = ''
     experience,
     `Yêu cầu của người dùng:\n${request}`,
     `Chia thành tối đa ${team.maxTasks} task. Các task chạy song song phải sửa các file KHÁC NHAU; task nào cần kết quả task khác thì ghi "after". Việc nhỏ thì chỉ cần 1 task. Mỗi "detail" phải đủ để một agent khác làm mà không cần hỏi lại (file, hàm, tiêu chí xong). Mỗi task ghi "kind" là một trong: ${TASK_KINDS.join(' | ')}.`,
-    team.probe ? PROBE_PLAN_NOTE : '',
+    probe ? PROBE_PLAN_NOTE : '',
     team.stream ? `Để nhóm bắt đầu sớm: ngay khi chốt xong MỘT task, viết ngay một tin nhắn ngắn riêng chỉ gồm một dòng\n@@task ${example}\nrồi mới phân tích tiếp các task sau. Agent khác bắt đầu làm task đó ngay lập tức, nên không sửa lại task đã gửi; "after" chỉ được nhắc task đã gửi trước nó hoặc sẽ gửi sau.` : '',
     `Kết thúc câu trả lời bằng đúng một khối \`\`\`json theo mẫu${team.stream ? ' (liệt kê đủ mọi task, kể cả task đã gửi bằng @@task)' : ''}:`,
     '```json\n{"summary":"tóm tắt cách làm","tasks":[' + example + ']}\n```',
@@ -503,6 +505,12 @@ function verdictPrompt(text) {
   ].join('\n\n');
 }
 
+/** What the tests and builds that were run said, next to the reviewer's word. */
+const checkLine = (c) => {
+  const parts = [['tests', 'test'], ['build', 'build/lint']].filter(([k]) => k in c).map(([k, label]) => `${label} ${c[k] ? 'đạt' : 'HỎNG'}`);
+  return parts.length ? `**Kiểm tra đã chạy:** ${parts.join(', ')}` : '';
+};
+
 /* ---------------- the team run ---------------- */
 
 function normalizeTask(t, i, workers, request) {
@@ -534,6 +542,7 @@ export function parseTaskLines(text) {
  * A dependency cycle runs what is left anyway. `finished` resolves with Map(id → result).
  */
 export function taskScheduler(parallel, runOne) {
+  const room = typeof parallel === 'function' ? parallel : () => parallel; // may shrink while it runs
   const done = new Map();
   const pending = [];
   const ids = new Set();
@@ -544,7 +553,7 @@ export function taskScheduler(parallel, runOne) {
   const pump = () => {
     if (closed) for (const t of pending) t.after = t.after.filter((a) => ids.has(a));
     for (const t of [...pending]) {
-      if (active >= parallel) break;
+      if (active && active >= room()) break;
       if (!t.after.every((a) => done.has(a))) continue;
       pending.splice(pending.indexOf(t), 1);
       active++;
@@ -583,11 +592,21 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   const state = loadState(env);
   const ctx = { cfg, chat, state, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval };
   const emit = (ev) => ui.event?.({ type: 'team', ...ev });
-  const tagged = (task) => (ev) => ui.event?.({ ...ev, task });
+  const checks = checkWatcher();
+  const tagged = (task, lane = task) => (ev) => { checks.event(lane, ev); ui.event?.({ ...ev, task }); };
   const roleOf = (id) => team.roles.find((r) => r.id === id);
   const planner = team.roles.find((r) => r.kind === 'planner');
   const reviewer = team.roles.find((r) => r.kind === 'reviewer');
   const workers = team.roles.filter((r) => r.kind === 'worker');
+  // what may be spent now (team-budget.mjs): the planner only proposes, this is the ceiling
+  let saidBudget = '';
+  const budget = () => {
+    const accounts = new Map(workers.flatMap((w) => candidatesFor(cfg, state, w.agent, ctx.busy, new Set(), chat.cwd)).map((a) => [a.name, a]));
+    const b = teamBudget(team, [...accounts.values()], state);
+    const note = budgetNote(b, team);
+    if (note && note !== saidBudget) { saidBudget = note; ui.warn?.(note); emit({ phase: 'budget', level: b.level, parallel: b.parallel, probe: b.probe }); }
+    return b;
+  };
   let cost = 0;
   // runs, cost and tokens per account, kept with the team's reply for the usage stats
   const usage = new Map();
@@ -644,7 +663,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     emit({ phase: 'probe', id: task.id, status: 'running' });
     await Promise.all(lanes.map(async (l) => {
       const prompt = `${workerPrompt(chat, team, request, plan, { ...task, deps: depText }, role, l.wt.path)}\n\n${PROBE_VARIANTS[l.label]}`;
-      l.r = track(await runAgent(ctx, { agent: l.agent, prompt, label: `${role.label} ${task.id}${l.label}`, onEvent: tagged(task.id), cwd: l.wt.path, commands: role.commands }));
+      l.r = track(await runAgent(ctx, { agent: l.agent, prompt, label: `${role.label} ${task.id}${l.label}`, onEvent: tagged(task.id, `${task.id}${l.label}`), cwd: l.wt.path, commands: role.commands }));
       if (l.r.ok) {
         cost += l.r.cost;
         l.diff = (await worktreePatch(l.wt.path, l.wt.base, { env }).catch(() => Buffer.alloc(0))).toString('utf8');
@@ -660,7 +679,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       // no usable choice: one more try, by another of the team's agents when it has one
       const second = team.roles.find((r) => r.agent !== reviewer.agent)?.agent ?? reviewer.agent;
       for (const agent of [reviewer.agent, second]) {
-        const sv = track(await runAgent(ctx, { agent, readOnly: true, label: `${reviewer.label} · chọn ${task.id}`, onEvent: tagged(task.id), prompt }));
+        const sv = track(await runAgent(ctx, { agent, readOnly: true, label: `${reviewer.label} · chọn ${task.id}`, onEvent: tagged(task.id, null), prompt }));
         if (sv.aborted) { await cleanup(); return { id: task.id, title: task.title, role: task.role, ok: false, aborted: true }; }
         if (!sv.ok) continue;
         cost += sv.cost;
@@ -695,6 +714,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       borrow.length && loser ? `Điểm nên lấy thêm từ bản ${loser.label} (review quyết định có giao sửa không):\n- ${borrow.join('\n- ')}` : '',
       merge && !merge.applied ? `Thay đổi CHƯA được gộp vào dự án vì xung đột: ${merge.error}. Worktree: ${pick.wt.path}${merge.patchFile ? `; bản vá: ${merge.patchFile}` : ''}.` : '',
     ].filter(Boolean).join('\n');
+    for (const l of lanes) checks.move(`${task.id}${l.label}`, l === pick ? task.id : null); // the other version is gone
     const info = { task: task.id, pick: pick?.label ?? null, why: selection?.why ?? '', borrow, agents: lanes.map((l) => l.r.profile ?? null) };
     probeInfo.push(info);
     emit({ phase: 'probe', id: task.id, status: 'done', pick: info.pick, why: info.why, borrow });
@@ -715,7 +735,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     const iso = await isolation();
     emit({ phase: 'task', id: task.id, status: 'running', fix: !!fixText });
     const depText = deps.filter(Boolean).map((d) => `${d.id}: ${String(d.text ?? '').slice(-2000)}`);
-    if (!fixText && task.probe && team.probe && !probeUsed) {
+    if (!fixText && task.probe && !probeUsed && budget().probe) {
       probeUsed = true;
       const out = await probeTask(task, depText, role);
       if (out) return out;
@@ -752,7 +772,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     emit({ phase: 'task', id: task.id, status: ok ? 'done' : r.aborted ? 'aborted' : 'failed', profile: r.profile, error: out.error, fix: !!fixText, ...(wt ? { worktree: true } : {}) });
     return out;
   };
-  const sched = taskScheduler(team.parallel, (t, deps) => work(t, deps));
+  const sched = taskScheduler(() => budget().parallel, (t, deps) => work(t, deps));
   const brief = ({ id, title, role, files, after }) => ({ id, title, role, files, after });
   const addTask = (raw) => {
     if (planClosed || plan.tasks.length >= team.maxTasks) return;
@@ -777,7 +797,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   if (xpMode === 'apply' && chat.cwd) {
     try { xpUsed = relevantExperiences(cfg, chat.cwd, request); } catch { /* unreadable store: plan without it */ }
   }
-  const p = track(await runAgent(ctx, { agent: planner.agent, prompt: plannerPrompt(cfg, chat, team, request, { auto, experience: experienceNote(xpUsed) }), readOnly: true, label: planner.label, onEvent: onPlanEvent }));
+  const p = track(await runAgent(ctx, { agent: planner.agent, prompt: plannerPrompt(cfg, chat, team, request, { auto, experience: experienceNote(xpUsed), probe: budget().probe }), readOnly: true, label: planner.label, onEvent: onPlanEvent }));
   if (p.aborted || signal?.aborted) { planClosed = true; sched.close(); return finish({ ok: false, aborted: true }); }
   if (!p.ok && !plan.tasks.length) { emit({ phase: 'plan', status: 'failed', error: p.error?.message }); return finish({ ok: false, error: p.error }); }
   if (p.ok) cost += p.cost;
@@ -801,7 +821,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   emit({ phase: 'plan', status: 'done', profile: p.profile, summary: plan.summary, fallback: !!plan.fallback, tasks: plan.tasks.map(brief) });
 
   // 2. work (stream mode: some tasks are already running or done)
-  ui.status?.(`Nhóm agent · ${plan.tasks.length} task, tối đa ${team.parallel} chạy cùng lúc`);
+  ui.status?.(`Nhóm agent · ${plan.tasks.length} task, tối đa ${budget().parallel} chạy cùng lúc`);
   for (const [id, r] of await sched.close()) results.set(id, r);
   if (signal?.aborted) return finish({ ok: false, aborted: true });
 
@@ -809,6 +829,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   let review = null;
   let xpFound = null;
   let firstPass = null;
+  let checksFirst = null;
   let fixRounds = 0;
   // how often review sent each task back: the second time it is told to change approach
   const returned = new Map();
@@ -845,7 +866,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     ].slice(0, 10);
     review = { ok: passed, summary: String(parsed.summary ?? rv.text.slice(-1500)), fixes, suggestions, profile: rv.profile };
     emit({ phase: 'review', status: 'done', round, ok: review.ok, summary: review.summary, fixes, suggestions, profile: rv.profile });
-    if (round === 0) firstPass = review.ok;
+    if (round === 0) { firstPass = review.ok; checksFirst = checks.state(); }
     if (review.ok || round >= team.reviewRounds) break;
     fixRounds++;
     const byTask = new Map();
@@ -868,7 +889,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       emit({ phase: 'strategy', id: t.id, count: n });
       return `${text}\n\n${STRATEGY_SWITCH}`;
     };
-    for (const [id, r] of await runTasks(fixTasks, team.parallel, (t, deps) => (blocked.has(t.id) ? firstRun(t, deps) : work(t, [], fixText(t))))) {
+    for (const [id, r] of await runTasks(fixTasks, () => budget().parallel, (t, deps) => (blocked.has(t.id) ? firstRun(t, deps) : work(t, [], fixText(t))))) {
       results.set(id, blocked.has(id) ? r : { ...r, text: `${results.get(id)?.text ?? ''}\n\n[Sau khi sửa]\n${r.text ?? r.error ?? ''}` });
     }
     if (signal?.aborted) return finish({ ok: false, aborted: true });
@@ -885,11 +906,12 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   // outcome of this run, so lessons can be judged against runs without them (team-experience.mjs)
   let muted = [];
   if (xpMode !== 'off' && chat.cwd && firstPass !== null && review?.ok !== null) {
-    try { muted = recordOutcome(cfg, chat.cwd, { applied: xpUsed.map((e) => e.id), firstPass, fixRounds, ok: review?.ok === true, kinds, chat: chat.id }); } catch { /* outcome stats are best effort */ }
+    try { muted = recordOutcome(cfg, chat.cwd, { applied: xpUsed.map((e) => e.id), firstPass, fixRounds, ok: review?.ok === true, checksFirst, checks: checks.state(), kinds, providers: [...new Set([...results.values()].map((r) => cfg.profiles[r.profile]?.provider).filter(Boolean))], chat: chat.id }); } catch { /* outcome stats are best effort */ }
   }
   const xpLines = [
     probeInfo.length ? probeInfo.map((p) => `**Thử hai cách làm (${p.task}):** ${p.pick ? `giữ bản ${p.pick}${p.why ? ` — ${p.why}` : ''}` : p.kept ? `chưa chọn được, giữ cả hai bản — ${p.kept.map((k) => `${k.label}: ${k.path}`).join(' · ')}` : 'không bản nào hoàn tất'}`).join('\n') : '',
     muted.length ? `**Tự tắt ${muted.length} kinh nghiệm cũ** vì các lần dùng nó kết quả kém hơn các lần không dùng. Bật lại trong Cài đặt → Tự học nếu muốn.` : '',
+    checkLine(checks.state()),
     xpUsed.length ? `**Đã dùng kinh nghiệm cũ của dự án:**\n${xpUsed.map((e) => `- Khi ${e.lesson.cue}: ${e.lesson.lesson}`).join('\n')}` : '',
     xpSaved?.lesson ? `**Kinh nghiệm rút ra${xpMode === 'apply' ? '' : ' (chỉ ghi nhận, chưa áp dụng)'}:** Khi ${xpSaved.lesson.cue}: ${xpSaved.lesson.lesson} (tin cậy: ${xpSaved.lesson.confidence})` : '',
   ];

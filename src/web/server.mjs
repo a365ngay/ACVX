@@ -15,7 +15,7 @@ import { followPage } from './follower.mjs';
 import { createTurnLog } from './turn-log.mjs';
 import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
-import { allExperiences, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
+import { allExperiences, forgetExperienceByKey, recordUndone, setExperienceMuted } from '../team-experience.mjs';
 import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, teamPresets, turnTeamMode, globalTeamMode, updateTeamPreset } from '../team.mjs';
 import { closeWarmCodex, consumeCodexResetCredit } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
@@ -182,6 +182,14 @@ async function readBody(req) {
 
 const str = (v, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : null);
 const nullable = (v) => (v === '' || v === null || v === undefined ? null : v);
+
+/** A turn you undid counts against the team run that made it (team-experience.mjs). */
+function learnUndone(cfg, chat, cp) {
+  if (!cp?.undone) return;
+  const at = Date.parse(cp.at);
+  const before = Math.max(0, ...(chat.checkpoints ?? []).map((x) => Date.parse(x.at)).filter((t) => t < at));
+  try { recordUndone(cfg, chat.cwd, { chat: chat.id, after: before, until: at }); } catch { /* only for learning */ }
+}
 
 export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000 } = {}) {
   const updateAbort = new Error("ACVX update");
@@ -767,6 +775,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           const mine = (fresh.checkpoints ?? []).find(x => x.id === cp.id);
           if (mine) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts };
           saveChat(c, fresh);
+          learnUndone(c, fresh, mine);
           return { undo: { files: r.restored.length + r.removed.length, conflicts: r.conflicts.slice(0, 10).map(x => String(x).slice(-200)) } };
         });
       }
@@ -1678,6 +1687,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           if (mine && single && !r.conflicts.length) (mine.reverted ??= []).push(onlyPath);
           if (mine && (!single || mine.reverted?.length === mine.files)) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts };
           saveChat(c, fresh);
+          learnUndone(c, fresh, mine);
           return sendJson(res, 200, { ...r, chat: chatView(c, fresh) });
         }
       }
