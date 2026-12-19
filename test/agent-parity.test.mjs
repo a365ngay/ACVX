@@ -73,7 +73,7 @@ for (const provider of ['codex', 'gemini']) {
     const events = [];
     const result = await runTurn({ cfg, profile, settings: { extraArgs: [] }, prompt: 'start', cwd: root, inject,
       onPreview: text => events.push({ type: 'preview', text }),
-      browser: provider === 'gemini' ? { mcpName: 'acm_browser', mcp: { command: 'demo-browser' } } : null,
+      browser: provider === 'gemini' ? { mcpName: 'acm_browser', approvalRelay: true, mcp: { command: 'demo-browser', args: [] } } : null,
       onEvent(e) {
         events.push(e);
         if (e.type === 'tool') {
@@ -169,8 +169,7 @@ const args = process.argv;
 const gem = args.includes('--output-format');
 const id = gem ? args.at(-1) : 'codex-thread';
 if (gem && prompt === 'start') {
-  const defaults = JSON.parse(readFileSync(process.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH, 'utf8'));
-  if (defaults.mcpServers.acm_browser.command !== 'demo-browser') process.exit(4);
+  if (JSON.parse(process.env.ACVX_GEMINI_BROWSER)[0] !== 'demo-browser') process.exit(4);
 }
 emit(gem ? {type:'init',session_id:id} : {type:'thread.started',thread_id:id});
 if (prompt.startsWith('start')) {
