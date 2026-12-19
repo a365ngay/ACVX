@@ -2,6 +2,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/**
+ * Do a write now and again until the returned stop() is called. macOS starts a file watch a moment
+ * after fs.watch returns, so a single write right after it can go unreported.
+ */
+export function keepWriting(write, everyMs = 500) {
+  write();
+  const timer = setInterval(write, everyMs);
+  return () => clearInterval(timer);
+}
+
 /** Fake machine: ACM_HOME plus "already logged in" Claude and Codex homes with some history. */
 export function makeSandbox() {
   const root = mkdtempSync(join(tmpdir(), 'acm-test-'));
