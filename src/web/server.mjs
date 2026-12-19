@@ -11,6 +11,7 @@ import { desktopRemote } from '../../remote/desktop.mjs';
 import { appendChatTranscript, chatPaths, chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTail, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, listBrowsers, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
 import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState } from '../config.mjs';
+import { followPage } from './follower.mjs';
 import { createTurnLog } from './turn-log.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
 import { allExperiences, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
@@ -186,7 +187,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
    * does not stop it, and any page can attach again (GET /api/chats/<id>/stream) to replay what it
    * has streamed so far and follow the rest. Only the Stop button (or the app quitting) aborts. */
-  const turns = new Map(); // chat id -> { id, log (turn-log.mjs), subs: Set<res>, startedAt }
+  const turns = new Map(); // chat id -> { id, log (turn-log.mjs), draft, pages: Set (follower.mjs), startedAt }
   const sendAfterStop = new Set(); // chat ids stopped by "send now": their queue goes out once the turn ends
   /* What a running agent was started with and cannot change mid-run: the chosen account, model /
    * effort / permission overrides and the chat's browser. A message sent after one of these changed
@@ -211,10 +212,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (resume && t?.id !== resume.id) t = null; // that turn is over: its reply is in the saved chat
     res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', ...(t ? { 'x-acm-turn': t.id } : {}) });
     if (!t) { res.end(`${JSON.stringify({ type: 'idle' })}\n`); return; }
-    for (const ev of t.log.replay(resume?.from)) res.write(`${JSON.stringify(ev)}\n`);
-    if (t.preview) res.write(`${JSON.stringify({ type: 'preview', text: t.preview })}\n`);
-    t.subs.add(res);
-    res.on('close', () => t.subs.delete(res));
+    const page = followPage(res, t, { from: resume?.from });
+    t.pages.add(page);
+    res.on('close', () => t.pages.delete(page));
   };
   // profiles of Chrome / Edge with acm's extension (connect to /ext; no port, no prompt)
   const hub = createExtHub({ cfg: () => cfg(), saveCfg: (c) => saveConfig(c, env) });
@@ -1773,23 +1773,18 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const controller = new AbortController();
     running.set(chat.id, controller);
     const inject = { fn: null }; // set by the active runner while it takes messages mid-turn
-    const turn = { id: randomBytes(6).toString('hex'), inject, runKey: runKey(chat), log: createTurnLog([{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }]), subs: new Set(), startedAt: Date.now() };
+    const turn = { id: randomBytes(6).toString('hex'), inject, runKey: runKey(chat), log: createTurnLog([{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }]), draft: { no: 0, text: '' }, pages: new Set(), startedAt: Date.now() };
     turn.cwd = normCwd(chat.cwd);
     for (const other of turns.values()) {
       if (other.cwd === turn.cwd) other.concurrent = turn.concurrent = true;
     }
     turns.set(chat.id, turn);
-    const broadcast = (ev) => {
-      const line = `${JSON.stringify(ev)}\n`;
-      for (const r of turn.subs) if (!r.writableEnded) r.write(line);
-    };
+    const pump = () => { for (const page of turn.pages) page.pump(); };
     // Keep one draft for reconnects. Only completed blocks belong in the replay log.
     const emit = (ev) => {
-      if (turn.preview && ['text', 'inject', 'status', 'done', 'tool', 'ask'].includes(ev.type)) {
-        turn.preview = '';
-        broadcast({ type: 'preview-end' });
-      }
-      broadcast(turn.log.add(ev));
+      if (turn.draft.text && ['text', 'inject', 'status', 'done', 'tool', 'ask'].includes(ev.type)) turn.draft = { no: turn.draft.no + 1, text: '' };
+      turn.log.add(ev);
+      pump();
     };
     turn.emit = emit;
     // kept until the turn ends, so a turn cut off by acm stopping can be resumed on the next start
@@ -1925,8 +1920,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
       const how = turnTeamMode(c, chat, text);
       ui.preview = (text) => {
-        turn.preview = (turn.preview ?? '') + text;
-        broadcast({ type: 'preview', text });
+        turn.draft.text += text;
+        pump();
       };
       let result;
       if (how.mode === 'solo') result = await sendMessage(c, chat, how.text, opts);
@@ -1963,8 +1958,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       turnEndedAt.set(chat.id, Date.now());
       // messages you sent meanwhile go out now (not after Stop: they wait for you to send or drop them)
       if (sendAfterStop.delete(chat.id) || !controller.signal.aborted) flushQueue(chat.id, String(req.headers?.host), req.socket?.localPort);
-      for (const r of turn.subs) r.end();
-      turn.subs.clear();
+      for (const page of turn.pages) page.end(); // a slow one still gets the rest
     }
   }
 

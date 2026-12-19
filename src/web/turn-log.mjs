@@ -49,13 +49,17 @@ export function createTurnLog(first = [], max = TURN_EVENTS_MAX) {
       if (events.length > max) condense();
       return sent;
     },
-    /** What a page that has everything up to `from` still needs, in order. */
-    replay(from = 0) {
-      if (from >= headSeq) return events.filter((ev) => ev.seq > from);
+    /** Up to this number the log is condensed. */
+    get condensedTo() { return headSeq; },
+    /**
+     * What a page that has everything up to `from` still needs, in order.
+     * @param whole nothing it got so far is missing here: then the number of steps left out is known
+     */
+    replay(from = 0, whole = !from) {
+      if (from >= headSeq) return events.slice(from - headSeq); // numbered without gaps
       return [
         ...head.filter((ev) => ev.seq > from && current(ev)),
-        // how many steps are missing is only known to a page that starts from nothing
-        ...(droppedSeq > from ? [{ type: 'trimmed', ...(from ? {} : { count: dropped }) }] : []),
+        ...(droppedSeq > from ? [{ type: 'trimmed', upTo: headSeq, ...(whole ? { count: dropped } : {}) }] : []),
         ...events,
       ];
     },

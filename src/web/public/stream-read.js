@@ -40,6 +40,7 @@ export async function followTurn({ first, reopen, handle, lost = () => {}, resum
           last = ev.seq;
           tries = 0;
         }
+        if (ev.upTo > last) last = ev.upTo; // these were left out: do not ask for them again
         if (ev.type === 'done' || ev.type === 'idle') ended = true;
         handle(ev);
       }
