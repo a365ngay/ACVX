@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readJson, writeJsonAtomic } from './fsx.mjs';
+import { PRIVATE, readJson, writeJsonAtomic } from './fsx.mjs';
 import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
 import { profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
@@ -151,7 +151,7 @@ function approvalServers(approval, browser) {
 function approvalArgs(servers) {
   if (!Object.keys(servers).length) return { args: [], env: {}, cleanup: () => {} };
   const file = join(tmpdir(), `acm-mcp-${randomUUID().slice(0, 12)}.json`);
-  writeFileSync(file, JSON.stringify({ mcpServers: servers }));
+  writeFileSync(file, JSON.stringify({ mcpServers: servers }), { flag: 'wx', mode: PRIVATE });
   return {
     args: ['--mcp-config', file, ...(servers.acm_approve ? ['--permission-prompt-tool', APPROVE_TOOL] : [])],
     env: { MCP_TOOL_TIMEOUT: String(31 * 60_000) }, // you may take a while to answer
@@ -701,7 +701,7 @@ export async function runGeminiTurn(opts) {
   const file = join(tmpdir(), 'acvx-gemini-' + randomUUID() + '.json');
   try {
     const mcpServers = { ...defaults.mcpServers, [opts.browser.mcpName]: opts.browser.mcp };
-    writeFileSync(file, JSON.stringify({ ...defaults, mcpServers }), { flag: 'wx', mode: 0o600 });
+    writeFileSync(file, JSON.stringify({ ...defaults, mcpServers }), { flag: 'wx', mode: PRIVATE });
     return await runGeminiProcess(opts, { ...env, GEMINI_CLI_SYSTEM_DEFAULTS_PATH: file });
   } finally {
     rmSync(file, { force: true });
@@ -913,7 +913,7 @@ export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, c
   let text0 = prompt;
   if (prompt.length > ZCLI_ARG_MAX) {
     promptFile = join(tmpdir(), `acm-zcode-${randomUUID()}.md`);
-    writeFileSync(promptFile, prompt, 'utf8');
+    writeFileSync(promptFile, prompt, { flag: 'wx', mode: PRIVATE });
     args.push('--attach', promptFile);
     text0 = 'Yêu cầu đầy đủ nằm trong tệp đính kèm (quá dài để gửi trực tiếp). Đọc và làm theo đúng nội dung tệp đó.';
   }

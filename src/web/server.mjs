@@ -30,7 +30,7 @@ import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
 import {
   earliestRecovery, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, titleFrom, unavailableReason,
 } from '../orchestrator.mjs';
-import { accountIdentity, addProfileWithCli, cleanBaseUrl, homeHasLogin, readApiKey, removeProfile, renameProfile, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
+import { accountIdentity, addProfileWithCli, cleanBaseUrl, homeHasLogin, readApiKey, removeProfile, renameProfile, securePrivateFiles, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
 import { MAX_REMOTE_ATTACHMENT, attachmentNote, attachmentPath, linkAttachments, resolveAttachments, saveAttachment, saveAttachmentStream, saveFolderFileStream, startAttachment, startFolder } from '../attachments.mjs';
@@ -2290,6 +2290,7 @@ async function keepCutTurn(c, chat, p) {
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
   const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules, remoteAutostart } = createAcmServer({ env });
+  try { const c = loadConfig(env); if (c) securePrivateFiles(c, env); } catch { /* best effort */ }
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
   // such a turn becomes chat.interrupted; recent ones are resumed once the server listens.

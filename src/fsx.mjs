@@ -1,5 +1,5 @@
 import {
-  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync,
+  chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync,
   renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -18,11 +18,34 @@ export function readJson(path, fallback = null) {
   }
 }
 
-/** Write via temp file + rename so a crash never leaves a half-written file. */
-export function writeFileAtomic(path, content) {
+/**
+ * Only the user may read it: API keys, sign-ins, configs that can hold tokens.
+ * No effect on Windows, where the access list of the user's folder applies.
+ */
+export const PRIVATE = 0o600;
+
+/** Take group and other access away from something that exists; links are left alone. Best effort. */
+export function makePrivate(path) {
+  if (process.platform === 'win32') return;
+  try {
+    const s = lstatSync(path);
+    if (!s.isSymbolicLink() && s.mode & 0o077) chmodSync(path, s.mode & 0o700);
+  } catch { /* missing, or not ours */ }
+}
+
+/**
+ * Write via temp file + rename so a crash never leaves a half-written file. The new file keeps the
+ * old one's permissions unless `mode` sets them, and is never readable by more people on the way.
+ */
+export function writeFileAtomic(path, content, { mode } = {}) {
   ensureDir(dirname(path));
   const tmp = `${path}.acm-tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, content);
+  const keep = mode ?? (process.platform === 'win32' ? undefined : statSync(path, { throwIfNoEntry: false })?.mode);
+  if (keep === undefined) writeFileSync(tmp, content);
+  else {
+    writeFileSync(tmp, content, { mode: PRIVATE });
+    if ((keep & 0o777) !== PRIVATE) chmodSync(tmp, keep & 0o777);
+  }
   // Windows: rename over a file another process briefly holds open (a watcher, antivirus) fails
   // with EPERM/EBUSY/EACCES; retry a few times before giving up.
   for (let attempt = 0; ; attempt += 1) {
@@ -40,8 +63,8 @@ export function writeFileAtomic(path, content) {
   }
 }
 
-export function writeJsonAtomic(path, value) {
-  writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+export function writeJsonAtomic(path, value, options) {
+  writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`, options);
 }
 
 export function lstatOrNull(path) {

@@ -3,9 +3,9 @@ import { dirname, join, resolve } from 'node:path';
 
 import { defaultConfig, getProfile, listProfiles, loadConfig, loadState, saveConfig, saveState } from './config.mjs';
 import {
-  copyIfNewer, ensureDir, isLink, readJson, writeJsonAtomic, linkDir, linkFile, linkTarget, lstatOrNull, mergeMoveDir, removeLink, sameFile,
+  PRIVATE, copyIfNewer, ensureDir, isLink, readJson, writeJsonAtomic, linkDir, linkFile, linkTarget, lstatOrNull, makePrivate, mergeMoveDir, removeLink, sameFile,
 } from './fsx.mjs';
-import { acmHome, claudeGlobalConfigFile, defaultProviderHome } from './paths.mjs';
+import { acmHome, claudeGlobalConfigFile, configFile, defaultProviderHome } from './paths.mjs';
 import { API_KEY_FILE, BACKENDS, PROVIDER_IDS, agentKind, homeEnvValue, kindLabel, loginFiles, provider } from './providers.mjs';
 import { ensureCli } from './cli-install.mjs';
 import { agyStatus } from './agy.mjs';
@@ -73,7 +73,22 @@ export function initAcm({ hub, adopt = true, env = process.env, log = console.lo
   ensureDir(join(cfg.hub, 'chats'));
   ensureDir(join(cfg.hub, 'handoffs'));
   saveConfig(cfg, env);
+  securePrivateFiles(cfg, env);
   return cfg;
+}
+
+/**
+ * macOS and Linux: only the user may open acm's folder (accounts, chats, tokens) and every account's
+ * sign-in files. Run at each start, because older versions left them readable by other users.
+ */
+export function securePrivateFiles(cfg, env = process.env) {
+  if (process.platform === 'win32') return;
+  makePrivate(acmHome(env));
+  makePrivate(configFile(env));
+  for (const profile of listProfiles(cfg)) {
+    for (const name of provider(profile.provider).secrets ?? []) makePrivate(join(profile.home, name));
+    if (profile.provider === 'claude') makePrivate(claudeGlobalConfigFile(profile, env));
+  }
 }
 
 /**
@@ -154,7 +169,7 @@ function checkApiKey(key) {
 export function setApiKey(profile, key) {
   const k = checkApiKey(key);
   ensureDir(profile.home);
-  writeJsonAtomic(join(profile.home, API_KEY_FILE), { key: k, savedAt: new Date().toISOString() });
+  writeJsonAtomic(join(profile.home, API_KEY_FILE), { key: k, savedAt: new Date().toISOString() }, { mode: PRIVATE });
   if (profile.provider === 'gemini') useGeminiKeyAuth(profile);
 }
 

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import { readJson, writeJsonAtomic } from './fsx.mjs';
+import { PRIVATE, readJson, writeJsonAtomic } from './fsx.mjs';
 import { fetchAgyQuota } from './agy.mjs';
 
 /* ---------- classify a failed turn ---------- */
@@ -210,7 +210,7 @@ export async function refreshClaudeToken(home, fetchImpl = fetch, now = Date.now
     expiresAt: Date.now() + Number(data.expires_in ?? 3600) * 1000,
     ...(data.scope ? { scopes: String(data.scope).split(/\s+/).filter(Boolean) } : {}),
   };
-  writeJsonAtomic(path, { ...(latest ?? creds), claudeAiOauth: next });
+  writeJsonAtomic(path, { ...(latest ?? creds), claudeAiOauth: next }, { mode: PRIVATE });
   return next;
 }
 

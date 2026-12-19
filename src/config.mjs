@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import { readJson, writeJsonAtomic } from './fsx.mjs';
+import { PRIVATE, readJson, writeJsonAtomic } from './fsx.mjs';
 import { acmHome, configFile, stateFile } from './paths.mjs';
 import { modelEfforts } from './models.mjs';
 import { BACKENDS, normalizeEffort, provider } from './providers.mjs';
@@ -71,7 +71,7 @@ export function requireConfig(env = process.env) {
 }
 
 export function saveConfig(cfg, env = process.env) {
-  writeJsonAtomic(configFile(env), cfg);
+  writeJsonAtomic(configFile(env), cfg, { mode: PRIVATE }); // MCP servers can carry tokens
 }
 
 export function loadState(env = process.env) {
