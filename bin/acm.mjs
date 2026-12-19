@@ -12,7 +12,7 @@ import { externalConfig } from '../src/history/sources.mjs';
 import { addServer, presetServer, removeServer, syncAll } from '../src/mcp.mjs';
 import { fmtTime, poolProfiles, refreshQuotas, resetProfiles, unavailableReason } from '../src/orchestrator.mjs';
 import { configFile } from '../src/paths.mjs';
-import { accountIdentity, addProfileWithCli, doctor, initAcm, linkProfile, profileEnv, removeProfile, readApiKey, renameProfile, setApiKey, useGeminiKeyAuth } from '../src/profiles.mjs';
+import { accountIdentity, addProfileWithCli, doctor, initAcm, linkProfile, placeKeys, profileEnv, removeProfile, readApiKey, renameProfile, setApiKey, useGeminiKeyAuth } from '../src/profiles.mjs';
 import { BACKENDS, agentKind, kindLabel, normalizeEffort, provider } from '../src/providers.mjs';
 import { prepareProfile } from '../src/mcp.mjs';
 import { indexPath, locateTranscript, openHubIndex } from '../src/sessions.mjs';
@@ -157,6 +157,7 @@ async function cmdProfile(pos, flags) {
       const [key] = kv;
       if (!name || !key) throw new Error('Dùng: acm profile key <tên> <api key>');
       setApiKey(getProfile(cfg, name), key);
+      if (cfg.secretStore) await placeKeys(cfg);
       const st = loadState();
       resetProfiles(st, [name]);
       saveState(st);
