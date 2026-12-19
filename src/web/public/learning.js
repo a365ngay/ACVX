@@ -1,6 +1,7 @@
 export async function learningSettings(panel, { h, api, guard, chat, vi }) {
   const t = (a,b) => vi ? a : b;
   let xpData = Promise.resolve([]);
+  let kind = 'all'; // which experience the list shows: all | mine | team
   const hint = text => h('p',{class:'hint'},text);
   const row = (...items) => h('div',{class:'learn-row'},...items);
   const section = (title,...items) => h('section',{},h('h3',{},title),...items);
@@ -29,14 +30,15 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
     const decide = (rows,action) => load('decisions',{requestId:crypto.randomUUID(),items:rows.map(({id,version})=>({id,version,action}))});
     const card = r => {
       const active = ['active','trial'].includes(r.state);
-      return h('article',{},r.kind?hint(t('AI · Khi nhắc đến “','AI · Trigger “')+r.trigger+'”'):null,
+      return h('article',{},h('span',{class:'learn-kind'},t('Từ chat của bạn','From your chats')),r.kind?hint(t('AI · Khi nhắc đến “','AI · Trigger “')+r.trigger+'”'):null,
         h('strong',{},vi?r.text:r.english),
         hint([states[r.state],r.scope==='*'?t('Mọi dự án','All projects'):r.scope,r.signals+' '+t('tín hiệu','signals')].join(' · ')),
-        row(active?button(t('Tạm ngưng','Pause'),()=>decide([r],'suspend')):
-          button(t('Duyệt','Approve'),()=>decide([r],'approve')),
+        row(active?button(t('Tạm tắt','Pause'),()=>decide([r],'suspend')):
+          button(r.state==='suspended'?t('Bật lại','Turn on'):t('Duyệt','Approve'),()=>decide([r],'approve')),
           r.state==='candidate'?button(t('Hoãn 7 ngày','Defer 7 days'),()=>decide([r],'later')):null,
-          r.state!=='rejected'?button(t('Bỏ qua','Reject'),()=>decide([r],'reject')):null),
-        h('details',{},h('summary',{},t('Nguồn và lịch sử','Sources and history')),
+          r.state!=='rejected'?button(t('Bỏ qua','Reject'),()=>decide([r],'reject')):null,
+          button(t('Xoá','Delete'),()=>window.confirm(t('Xoá bài học này và bằng chứng của nó? Chat gốc vẫn được giữ.','Delete this lesson and its evidence? Chats are kept.'))&&decide([r],'delete'))),
+        h('details',{},h('summary',{},t('Bằng chứng','Evidence')),
           hint('Chat · '+r.sources.join(', ')),...audit.filter(a=>a.lesson===r.id).map(a=>hint(
             new Date(a.at).toLocaleString()+' · v'+a.version+' · '+states[a.action]))));
     };
@@ -174,11 +176,24 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
           'Runs daily at 08:00 local time or when ACM opens afterward. Run now processes the current queue.')),
         live,controls,feedback);
     };
-    // Agent-team experience (team-experience.mjs): recorded by the reviewer after fix rounds.
+    /* One list for both kinds of experience: what you said in chats (learning/store.mjs) and what
+     * agent teams found out (team-experience.mjs). Each stays in its own store. */
     const xpBox = h('div',{class:'team-xp','aria-live':'polite'});
+    const xpTitle = h('h3',{},t('Kinh nghiệm','Experience'));
     const verdicts = { helped:t('Giúp ích','Helped'), hurt:t('Gây hại','Hurt'), 'no effect':t('Không tác dụng','No effect'),
       confounded:t('Chưa tách được nguyên nhân','Confounded') };
     const confidence = { high:t('cao','high'), medium:t('vừa','medium'), low:t('thấp','low') };
+    const judged = { tests:t('test','tests'), build:'build', undone:t('bạn đã hoàn tác','your undo'), review:t('agent review','the reviewer') };
+    const pct = x => x==null?'—':Math.round(x*100)+'%';
+    /** What the numbers say about a lesson, and when they say nothing. */
+    const worth = s => {
+      const alike = t(' Chỉ so với lần chạy cùng loại việc, cùng nền tảng.',' Compared only with runs of the same kind of task on the same platform.');
+      const rates = t('đạt ngay lần đầu ','first-pass ')+pct(s.firstPass)+t(', không dùng thì ',', without it ')+pct(s.baseFirstPass)+
+        ' ('+s.compared+' / '+s.baseRuns+t(' lần so được)',' comparable runs)');
+      if (!s.verdict || s.verdict==='insufficient') return t('Chưa đủ bằng chứng · đã dùng ','Not enough evidence · used ')+s.used+t(' lần, so được ',' times, comparable ')+
+        (s.compared??0)+' / '+s.baseRuns+t(' lần không dùng, cần ít nhất 3 / 3.',' without it, needs at least 3 / 3.')+alike;
+      return ({better:t('Giúp ích · ','Helps · '),worse:t('Kém hơn · ','Worse · '),similar:t('Không khác rõ · ','No clear difference · ')})[s.verdict]+rates+'.'+alike;
+    };
     const drawXp = projects => {
       const remove = (key,id,ask) => guard(async () => {
         if (!window.confirm(ask)) return;
@@ -191,48 +206,59 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
         xpData = Promise.resolve(projects);
         drawXp(projects);
       });
-      const pct = x => x==null?'—':Math.round(x*100)+'%';
-      const entry = (p,e) => h('article',{},
+      const entry = (p,e) => h('article',{},h('span',{class:'learn-kind'},t('Từ nhóm agent','From agent teams')),
         e.lesson?h('strong',{},t('Khi ','When ')+e.lesson.cue+': '+e.lesson.lesson):
           h('strong',{},t('Chỉ có ghi nhận thay đổi, không rút ra bài học','Changes recorded, no lesson')),
-        hint([new Date(e.at).toLocaleString(vi?'vi-VN':'en-US'),e.lesson?t('Tin cậy ','Confidence ')+(confidence[e.lesson.confidence]??e.lesson.confidence):null,
+        hint([p.project??t('Dự án không rõ','Unknown project'),new Date(e.at).toLocaleString(vi?'vi-VN':'en-US'),e.lesson?t('Tin cậy ','Confidence ')+(confidence[e.lesson.confidence]??e.lesson.confidence):null,
           e.edits.length+t(' thay đổi',' changes'),e.source==='probe'?t('từ so sánh hai cách làm','from comparing two approaches'):t('từ vòng sửa','from a fix round')].filter(Boolean).join(' · ')),
         e.muted?h('p',{class:'hint warn'},e.muted.reason==='worse'?t('Đã tự tắt: các lần dùng bài học này đạt kém hơn các lần không dùng.','Muted automatically: runs using this lesson did worse than runs without it.'):
           t('Đã tắt, agent lập kế hoạch không thấy bài học này.','Muted. Planners do not see this lesson.')):null,
-        e.lesson&&e.stats?.used?hint(t('Đã dùng ','Used ')+e.stats.used+t(' lần · đạt ngay lần đầu ',' times · first-pass ')+pct(e.stats.firstPass)+
-          (e.stats.baseRuns?t(' (không dùng: ',' (without: ')+pct(e.stats.baseFirstPass)+t(' trên ',' over ')+e.stats.baseRuns+t(' lần)',' runs)'):'')):null,
+        e.lesson&&e.stats?.used?hint(worth(e.stats)):null,
+        e.lesson&&e.stats?.used?hint(t('Kết quả dựa trên · ','Judged by · ')+Object.entries(e.by??{}).map(([k,n])=>(judged[k]??k)+' '+n).join(', ')):null,
         h('details',{},h('summary',{},t('Bằng chứng','Evidence')),
           e.request?hint(t('Yêu cầu · ','Request · ')+e.request):null,
           ...e.edits.map(x=>hint((verdicts[x.verdict]??x.verdict)+' · '+x.change+' → '+x.observed)),
           e.lesson?hint(t('Căn cứ · ','Basis · ')+e.lesson.evidence):null),
-        row(e.lesson?button(e.muted?t('Bật lại','Unmute'):t('Tắt','Mute'),()=>mute(p.key,e.id,!e.muted)):null,
+        row(e.lesson?button(e.muted?t('Bật lại','Turn on'):t('Tạm tắt','Pause'),()=>mute(p.key,e.id,!e.muted)):null,
           button(t('Xoá','Delete'),()=>remove(p.key,e.id,t('Xoá kinh nghiệm này? Agent lập kế hoạch sẽ không thấy nó nữa.',
           'Delete this experience? Planners will no longer see it.')))));
-      const mine = project ? projects.find(p=>p.project===project) : null;
-      const group = p => {
-        const lessons = p.entries.filter(e=>e.lesson).length;
-        return h('details',{open:p===mine},
-          h('summary',{},(p.project??t('Dự án không rõ','Unknown project'))+' · '+lessons+t(' bài học / ',' lessons / ')+p.entries.length+t(' lần ghi',' records')),
-          ...[...p.entries].reverse().map(e=>entry(p,e)),
-          row(button(t('Xoá tất cả của dự án này','Delete all for this project'),()=>remove(p.key,'*',
-            t('Xoá mọi kinh nghiệm nhóm agent của dự án này?','Delete all agent-team experience for this project?')))));
-      };
-      xpTitle.textContent = t('Kinh nghiệm nhóm agent','Agent-team experience')+' · '+projects.reduce((n,p)=>n+p.entries.filter(e=>e.lesson).length,0);
-      xpBox.replaceChildren(...(projects.length?[...(mine?[group(mine)]:[]),...projects.filter(p=>p!==mine).map(group)]:
-        [hint(t('Chưa có. Kinh nghiệm được ghi khi nhóm agent có vòng sửa rồi review lại.',
-          'None yet. Experience is recorded when an agent team re-reviews after a fix round.'))]));
+      const team = projects.flatMap(p=>p.entries.map(e=>({at:e.at,here:p.project===project,on:!e.muted,lesson:!!e.lesson,node:()=>entry(p,e)})));
+      const own = list => list.map(r=>({at:r.changed,here:r.scope===project||r.scope==='*',on:true,lesson:true,node:()=>card(r)}));
+      const order = list => list.sort((a,b)=>b.here-a.here||b.at-a.at);
+      const pick = (mine,teams) => order([...(kind==='team'?[]:own(mine)),...(kind==='mine'?[]:teams)]);
+      const waiting = kind==='team'?[]:candidates;
+      const using = pick(current,team.filter(e=>e.lesson&&e.on));
+      const off = pick(other,team.filter(e=>e.lesson&&!e.on));
+      const notes = pick([],team.filter(e=>!e.lesson));
+      const some = (list,n=8) => [...list.slice(0,n).map(x=>x.node()),
+        list.length>n?h('details',{},h('summary',{},t('Xem thêm','More')+' · '+(list.length-n)),...list.slice(n).map(x=>x.node())):null];
+      const fold = (title,list) => list.length?h('details',{},h('summary',{},title+' · '+list.length),...some(list,50)):null;
+      const filter = h('select',{'aria-label':t('Loại kinh nghiệm','Kind of experience'),onchange:()=>{ kind=filter.value; drawXp(projects); xpBox.querySelector('select')?.focus(); }},
+        ...[['all',t('Tất cả','All')],['mine',t('Từ chat của bạn','From your chats')],['team',t('Từ nhóm agent','From agent teams')]].map(([v,l])=>h('option',{value:v,selected:kind===v},l)));
+      xpBox.replaceChildren(...[
+        row(filter,kind!=='team'&&safe.length>1?button(t('Duyệt nhóm an toàn','Approve safe group')+' ('+safe.length+')',()=>decide(safe,'approve')):null),
+        h('h4',{},t('Chờ bạn duyệt','Waiting for you')+' · '+waiting.length),
+        ...(waiting.length?some(own(waiting),3):[hint(t('Không có đề xuất cần duyệt.','Nothing to review.'))]),
+        h('h4',{},t('Đang bật','On')+' · '+using.length),
+        ...(using.length?some(using):[hint(t('Chưa có bài học nào đang bật.','No lessons are on yet.'))]),
+        fold(t('Đã tắt hoặc bỏ qua','Off or rejected'),off),
+        fold(t('Ghi nhận của nhóm agent chưa thành bài học','Agent-team records without a lesson'),notes),
+        kind!=='mine'&&projects.length?h('details',{},h('summary',{},t('Xoá kinh nghiệm nhóm agent theo dự án','Delete agent-team experience by project')),
+          ...projects.map(p=>row(h('span',{},(p.project??t('Dự án không rõ','Unknown project'))+' · '+p.entries.length),
+            button(t('Xoá tất cả','Delete all'),()=>remove(p.key,'*',t('Xoá mọi kinh nghiệm nhóm agent của dự án này?','Delete all agent-team experience for this project?')))))):null,
+      ].filter(Boolean));
+      xpTitle.textContent = t('Kinh nghiệm','Experience')+' · '+(using.length+waiting.length);
     };
-    const xpTitle = h('h3',{},t('Kinh nghiệm nhóm agent','Agent-team experience'));
     const xpSection = h('section',{},xpTitle,
-      hint(t('Agent review so sánh trước và sau mỗi vòng sửa, ghi thay đổi nào giúp ích và tối đa một bài học. Bật hoặc tắt việc áp dụng cho từng nhóm trong Điều phối → Tuỳ chọn nâng cao.',
-        'After each fix round the reviewer compares before and after, records which changes helped and at most one lesson. Turn applying on or off per team in Orchestration → Advanced options.')),
+      hint(t('Gồm lời dặn của bạn trong chat và bài học nhóm agent rút ra sau mỗi vòng sửa. Nhóm agent có dùng bài học hay không đặt ở Nâng cao → Nhóm agent.',
+        'Your own instructions in chats, and lessons agent teams draw after a fix round. Whether a team applies them is set in Advanced → Agent team.')),
       xpBox);
     // fetched on open and on Refresh only; other re-renders (settings, decisions) reuse it
     if (path==='status' && !body) xpData = Promise.resolve().then(()=>api('team-experience')).then(r=>r?.projects??[]);
-    xpData.then(drawXp,
-      ()=>xpBox.replaceChildren(hint(t('Không đọc được kinh nghiệm nhóm agent.','Could not load agent-team experience.'))));
+    xpData.then(drawXp,()=>{ drawXp([]); xpBox.append(hint(t('Không đọc được kinh nghiệm nhóm agent.','Could not load agent-team experience.'))); });
     const confirmForget = () => window.confirm(t('Xóa dữ liệu học liên quan? Lịch sử chat vẫn được giữ.','Forget related learning data? Chat history is kept.'));
     panel.replaceChildren(
+      xpSection,
       section(t('Học từ những lượt chat mới','Learn from new turns'),
         row(mode,button(t('Lưu cài đặt','Save settings'),save,true),button(t('Làm mới','Refresh'),()=>load())),
         hint(t('Xử lý nền trên máy. ACM nhận diện lời dặn ngắn về ngôn ngữ, độ dài, định dạng và một số bước kiểm tra.',
@@ -257,14 +283,6 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
       history(),
       section(t('Tổng kết tuần','Weekly review'),reports.length?report(reports[0]):hint(t('Chưa có tuần hoàn chỉnh có dữ liệu.','No completed weeks with data yet.')),
         reports.length>1?h('details',{},h('summary',{},t('Các tuần trước','Previous weeks')),...reports.slice(1).map(report)):null),
-      section(t('Đề xuất','Recommendations')+' · '+candidates.length,
-        safe.length>1?row(button(t('Duyệt nhóm an toàn','Approve safe group')+' ('+safe.length+')',()=>decide(safe,'approve'))):null,
-        ...candidates.slice(0,3).map(card),
-        candidates.length>3?h('details',{},h('summary',{},t('Xem thêm','More')),...candidates.slice(3).map(card)):null,
-        !candidates.length?hint(t('Không có đề xuất cần duyệt.','Nothing to review.')):null),
-      section(t('Bài học đã chọn','Selected lessons')+' · '+current.length,...current.map(card),
-        other.length?h('details',{},h('summary',{},t('Lịch sử','History')+' · '+other.length),...other.map(card)):null),
-      xpSection,
       section(t('Quyền riêng tư','Privacy'),
         chat?hint(chat.cwd+' · '+chat.id):null,
         row(chat?button(blockedChat?t('Cho học lại từ chat này','Resume this chat'):t('Quên và loại trừ chat','Forget and exclude chat'),()=>{

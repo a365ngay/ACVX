@@ -910,7 +910,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   }
   const xpLines = [
     probeInfo.length ? probeInfo.map((p) => `**Thử hai cách làm (${p.task}):** ${p.pick ? `giữ bản ${p.pick}${p.why ? ` — ${p.why}` : ''}` : p.kept ? `chưa chọn được, giữ cả hai bản — ${p.kept.map((k) => `${k.label}: ${k.path}`).join(' · ')}` : 'không bản nào hoàn tất'}`).join('\n') : '',
-    muted.length ? `**Tự tắt ${muted.length} kinh nghiệm cũ** vì các lần dùng nó kết quả kém hơn các lần không dùng. Bật lại trong Cài đặt → Tự học nếu muốn.` : '',
+    muted.length ? `**Tự tắt ${muted.length} kinh nghiệm cũ** vì các lần dùng nó kết quả kém hơn các lần không dùng. Bật lại trong Cài đặt → Nâng cao → Tự học nếu muốn.` : '',
     checkLine(checks.state()),
     xpUsed.length ? `**Đã dùng kinh nghiệm cũ của dự án:**\n${xpUsed.map((e) => `- Khi ${e.lesson.cue}: ${e.lesson.lesson}`).join('\n')}` : '',
     xpSaved?.lesson ? `**Kinh nghiệm rút ra${xpMode === 'apply' ? '' : ' (chỉ ghi nhận, chưa áp dụng)'}:** Khi ${xpSaved.lesson.cue}: ${xpSaved.lesson.lesson} (tin cậy: ${xpSaved.lesson.confidence})` : '',

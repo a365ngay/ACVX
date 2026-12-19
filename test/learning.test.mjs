@@ -43,6 +43,21 @@ test('P0 off creates no learning files, L04 strict input boundary',()=>{
   assert.equal(detect('Tu nay tra loi ngan gon').key,'short');
 });
 
+test('a lesson you delete is gone with its evidence, and the same words learned later start afresh',()=>{
+  const {f,send,decide}=fixture();
+  send('Từ nay trả lời ngắn gọn');
+  f('tick');
+  const [r]=f().lessons;
+  assert.equal(r.state,'active');
+  assert.equal(decide(r,'delete').lessons.length,0);
+  assert.equal(f().audit.length,0);
+  assert.equal(f('tick').lessons.length,0);
+  assert.throws(()=>decide(r,'delete'),{status:409});
+  send('Từ nay trả lời ngắn gọn');
+  f('tick');
+  assert.equal(f().lessons.length,1);
+});
+
 const feedback='Sai rồi, từ nay khi xuất báo cáo doanh thu hãy tách riêng cột tiền thuế và cột doanh thu thuần để kế toán đối chiếu.';
 test('agent requires provider consent, rejects one-offs and sends only the current instruction',async()=>{
   const {f}=fixture();
