@@ -183,7 +183,7 @@ export async function appServerTurn(opts) {
           usage = p.tokenUsage;
         }
         if (method === 'turn/plan/updated' && Array.isArray(p.plan)) {
-          onEvent?.({ type: 'todos', todos: p.plan.map(x => ({ text: x.step, status: x.status === 'inProgress' ? 'in_progress' : x.status })) });
+          onEvent?.({ type: 'todos', ...(p.explanation ? { title: String(p.explanation) } : {}), todos: p.plan.map(x => ({ text: x.step, status: x.status === 'inProgress' ? 'in_progress' : x.status })) });
         }
         if (method === 'item/started' && p.item) {
           const event = tool(p.item);

@@ -182,7 +182,7 @@ ACVX Desktop checks for updates at startup and every six hours. You can also cho
 ### 💬 Chat and change control
 
 - Keep sending messages and files while the agent works. **Stop** keeps your message and what the agent already did.
-- Attach up to 10 files of 100 MB each (📎, paste, drag and drop). `@` inserts a project file, `/` picks a skill.
+- Attach up to 10 items with no size limit (📎, paste, drag and drop; whole folders too, up to 5000 files each). `@` inserts a project file, `/` picks a skill.
 - **View changes**: per-file unified or side-by-side diffs, open in VS Code, and **Undo** a file or a whole turn from separate checkpoints. The project's `.git` is untouched, and undo is disabled when overlapping chats edit the same folder.
 - To-do checklists, subagent steps, background tasks and **Allow/Deny** cards when the agent needs permission.
 - Turns run in the server: closing the window doesn't stop them, and a turn cut off by a crash or restart resumes when ACVX opens again. Windows notifications when a turn finishes, fails or needs you.
@@ -425,16 +425,20 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
 
 ### Attachments, diffs and per-turn undo
 
-- **Attachments**: 📎, paste an image (Ctrl+V) or drop files on the composer (up to 10 files, 100 MB each). Files are
+- **Attachments**: 📎, paste an image (Ctrl+V) or drop files on the composer (up to 10 items, no size limit; drop a whole folder and its tree is kept, up to 5000 files; 100 MB per file from the phone). Files are
   stored in `~/.acm/shared/attachments/<chat>/`, never in the project. Claude reads them through `--add-dir`, Codex
-  gets images through `--image`.
+  gets images through `--image`. In the desktop app, files and folders dropped or picked with 📎 (Files… / Folder…) are
+  used **in place** by their real path, nothing is copied (like the Claude / Codex apps), and the agent is told to only
+  read the originals. In a plain browser they are uploaded as above.
+- **Pictures the agent looked at**: images an agent reads with a tool show as small thumbnails beside its steps; click to zoom.
 - **What a turn changed**: before and after each turn ACVX snapshots the folder into a private git store,
   `~/.acm/shared/checkpoints/` (the project's `.git` is untouched; `node_modules`, `dist`, `.venv`… are skipped; no
   snapshots in Plan mode, on a drive root or the home folder). Under the answer a "Changed N files" card shows each
   diff, and **Undo** restores a file to how it was before the turn; files edited again afterwards are kept and
   reported. Disable: `acm config set checkpoints.enabled false`.
 - **Composer suggestions**: `@` inserts a project file path, `/` at the start picks a skill.
-- **To-dos**: the agent's task list (Claude TodoWrite, Codex plans) shows as a checklist; sub-agent steps are
+- **To-dos**: the agent's task list (Codex plans, Gemini write_todos; Claude, Antigravity and ZCode write the
+  `acm-plan` block ACVX asks for) shows as a checklist with its summary line; turn off with `ui.planCards: false`; sub-agent steps are
   indented (↳) and kept out of the answer.
 - **Windows notifications** when a turn finishes, fails, or needs your approval / decision (only when the ACVX window
   isn't in front).

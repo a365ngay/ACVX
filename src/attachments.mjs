@@ -5,15 +5,17 @@
  * its Read tool; Codex gets pictures with --image and reads other files by path.
  */
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, createWriteStream, existsSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 
-import { ensureDir } from './fsx.mjs';
+import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
 
-export const MAX_ATTACHMENT = 100 * 1024 * 1024;
-export const MAX_ATTACHMENT_MB = MAX_ATTACHMENT / 1024 / 1024;
-const TOO_BIG = `Tệp lớn hơn ${MAX_ATTACHMENT_MB} MB`;
+// Like the Claude / Codex apps, a file from this computer has no size limit: it is streamed to disk,
+// never held whole in memory, and the agent reads it by path. Only the phone relay keeps a cap.
+export const MAX_REMOTE_ATTACHMENT = 100 * 1024 * 1024;
 export const MAX_PER_MESSAGE = 10;
+// a dropped folder is one attachment; this many files at most (a stray node_modules is not a message)
+export const MAX_FOLDER_FILES = 5000;
 
 const MIME = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
@@ -43,7 +45,6 @@ export const mimeOf = (name) => MIME[extname(String(name)).toLowerCase()] ?? 'ap
 /** Save one uploaded file. Returns { id, name, mime, size, image }. */
 export function saveAttachment(cfg, chatId, name, bytes) {
   if (!bytes?.length) throw new Error('Tệp trống');
-  if (bytes.length > MAX_ATTACHMENT) throw new Error(TOO_BIG);
   const up = startAttachment(cfg, chatId, name);
   try { up.append(bytes); } catch (e) { up.abort(); throw e; }
   return up.finish();
@@ -54,7 +55,8 @@ export function saveAttachment(cfg, chatId, name, bytes) {
  * Pieces go to a hidden ".upload-*.part" file in the chat's folder (its name never matches an
  * attachment id, so it cannot be served or attached) that `finish` renames into place.
  */
-export function startAttachment(cfg, chatId, name) {
+export function startAttachment(cfg, chatId, name, { max = Infinity } = {}) {
+  const TOO_BIG = `Tệp lớn hơn ${Math.round(max / 1024 / 1024)} MB`;
   const dir = ensureDir(attachmentsDir(cfg, chatId));
   const clean = safeName(name);
   const tmp = join(dir, `.upload-${randomBytes(8).toString('hex')}.part`);
@@ -67,14 +69,14 @@ export function startAttachment(cfg, chatId, name) {
     get size() { return size; },
     append(bytes) {
       if (done) throw new Error('Tệp đã đóng');
-      if (size + bytes.length > MAX_ATTACHMENT) throw new Error(TOO_BIG);
+      if (size + bytes.length > max) throw new Error(TOO_BIG);
       appendFileSync(tmp, bytes);
       size += bytes.length;
     },
     /** Account for bytes another writer (a stream) put in `tmp`. */
     grew(n) {
       size += n;
-      if (size > MAX_ATTACHMENT) throw new Error(TOO_BIG);
+      if (size > max) throw new Error(TOO_BIG);
     },
     finish() {
       if (done) throw new Error('Tệp đã đóng');
@@ -91,14 +93,25 @@ export function startAttachment(cfg, chatId, name) {
   };
 }
 
-/** Save an uploaded stream (an HTTP request body) straight to disk, at most MAX_ATTACHMENT bytes. */
+/** Save an uploaded stream (an HTTP request body) straight to disk. */
 export async function saveAttachmentStream(cfg, chatId, name, stream) {
-  const up = startAttachment(cfg, chatId, name);
+  return pipeTo(startAttachment(cfg, chatId, name), stream);
+}
+
+async function pipeTo(up, stream) {
   const out = createWriteStream(up.tmp, { flags: 'a' });
   try {
     for await (const chunk of stream) {
       up.grew(chunk.length);
-      if (!out.write(chunk)) await new Promise((ok, fail) => { out.once('drain', ok); out.once('error', fail); });
+      if (!out.write(chunk)) {
+        // both listeners go away together: a multi-GB file waits for drain thousands of times
+        await new Promise((ok, fail) => {
+          const drained = () => { out.off('error', failed); ok(); };
+          const failed = (e) => { out.off('drain', drained); fail(e); };
+          out.once('drain', drained);
+          out.once('error', failed);
+        });
+      }
     }
     await new Promise((ok, fail) => out.end((e) => (e ? fail(e) : ok())));
     return up.finish();
@@ -110,18 +123,124 @@ export async function saveAttachmentStream(cfg, chatId, name, stream) {
   }
 }
 
-/** The attachments a message names, checked to be this chat's own files: [{ id, name, path, mime, size, image }]. */
+/* ---- folders ----
+ * A dropped folder becomes one attachment: a directory <id> in the chat's attachments folder, its
+ * files uploaded one by one under their relative paths. The agent gets the folder's path. */
+
+/** One path segment of a file inside a dropped folder: dot files keep their dot, "." and ".." never pass. */
+function folderSegment(seg) {
+  const s = String(seg ?? '').normalize('NFC').replace(/[\x00-\x1f\\/:*?"<>|]/g, '_').replace(/[.\s]+$/g, '').slice(-120);
+  if (!s || /^\.+$/.test(s)) throw new Error('Đường dẫn tệp trong thư mục không hợp lệ');
+  return s;
+}
+
+/** Make the directory of a dropped folder. Returns its id (used like a file attachment's id). */
+export function startFolder(cfg, chatId, name) {
+  const dir = ensureDir(attachmentsDir(cfg, chatId));
+  const clean = safeName(name);
+  const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+  const id = `${stamp}-${randomBytes(3).toString('hex')}-${clean}`;
+  mkdirSync(join(dir, id));
+  return { id, name: clean };
+}
+
+/** Save one file of a dropped folder (rel: its path inside the folder, "/"-separated). Empty files are kept. */
+export async function saveFolderFileStream(cfg, chatId, folderId, rel, stream) {
+  if (!ID.test(String(folderId))) throw new Error('Thư mục đính kèm không hợp lệ');
+  const root = join(attachmentsDir(cfg, chatId), String(folderId));
+  if (!existsSync(root) || !statSync(root).isDirectory()) throw new Error('Không còn thư mục đính kèm này');
+  const segs = String(rel ?? '').split(/[\\/]+/).filter(Boolean).map(folderSegment);
+  if (!segs.length || segs.length > 64) throw new Error('Đường dẫn tệp trong thư mục không hợp lệ');
+  if (countFiles(root, MAX_FOLDER_FILES + 1) >= MAX_FOLDER_FILES) throw new Error(`Thư mục quá ${MAX_FOLDER_FILES} tệp`);
+  const target = join(root, ...segs);
+  if (existsSync(target)) throw new Error('Trùng tệp trong thư mục');
+  const tmp = join(root, `.upload-${randomBytes(8).toString('hex')}.part`);
+  writeFileSync(tmp, '', { flag: 'wx' });
+  let size = 0;
+  const up = { tmp, grew: (n) => { size += n; }, abort: () => rmSync(tmp, { force: true }),
+    finish: () => { mkdirSync(dirname(target), { recursive: true }); renameSync(tmp, target); return { path: segs.join('/'), size }; } };
+  return pipeTo(up, stream);
+}
+
+/** Files under a folder (stops counting at `stop`), skipping unfinished uploads. */
+function countFiles(dir, stop = Infinity) {
+  let n = 0;
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (n >= stop) return;
+      if (e.isDirectory()) walk(join(d, e.name));
+      else if (!e.name.startsWith('.upload-')) n++;
+    }
+  };
+  walk(dir);
+  return n;
+}
+
+function folderSize(dir) {
+  let size = 0;
+  let files = 0;
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (files > MAX_FOLDER_FILES) return;
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (!e.name.startsWith('.upload-')) { files++; size += statSync(p).size; }
+    }
+  };
+  walk(dir);
+  return { size, files };
+}
+
+/* ---- linked files ----
+ * In the desktop app a dropped or picked file comes with its real path (src-tauri file_paths.rs).
+ * Like the Claude / Codex apps, nothing is copied then: the chat keeps a link (<dir>/.links.json,
+ * id -> absolute path) and the agent is pointed at the original file or folder. */
+
+const linksFile = (cfg, chatId) => join(attachmentsDir(cfg, chatId), '.links.json');
+const readLinks = (cfg, chatId) => readJson(linksFile(cfg, chatId), {}) ?? {};
+
+/** Link files / folders of this computer to a chat by path. Returns the resolved attachments. */
+export function linkAttachments(cfg, chatId, paths) {
+  if (!Array.isArray(paths) || !paths.length) throw new Error('Không có đường dẫn');
+  ensureDir(attachmentsDir(cfg, chatId));
+  const links = readLinks(cfg, chatId);
+  const ids = [];
+  for (const raw of paths.slice(0, MAX_PER_MESSAGE)) {
+    const p = String(raw ?? '');
+    if (!p || p.length > 4000 || !isAbsolute(p) || /[\x00-\x1f]/.test(p)) throw new Error('Đường dẫn không hợp lệ');
+    const abs = resolve(p);
+    if (!existsSync(abs)) throw new Error(`Không tìm thấy ${abs}`);
+    const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+    const id = `${stamp}-${randomBytes(3).toString('hex')}-${safeName(basename(abs) || abs)}`;
+    links[id] = abs;
+    ids.push(id);
+  }
+  writeJsonAtomic(linksFile(cfg, chatId), links);
+  return resolveAttachments(cfg, chatId, ids);
+}
+
+function describe(id, path, name, linked) {
+  if (statSync(path).isDirectory()) {
+    const { size, files } = folderSize(path);
+    return { id, name, path, mime: 'inode/directory', size, image: false, folder: true, files, ...(linked ? { linked: true } : {}) };
+  }
+  return { id, name, path, mime: mimeOf(name), size: statSync(path).size, image: isImage(name), ...(linked ? { linked: true } : {}) };
+}
+
+/** The attachments a message names, checked to be this chat's own files: [{ id, name, path, mime, size, image, folder?, files?, linked? }]. */
 export function resolveAttachments(cfg, chatId, ids) {
   if (!Array.isArray(ids) || !ids.length) return [];
   const dir = attachmentsDir(cfg, chatId);
+  const links = readLinks(cfg, chatId);
   const out = [];
   for (const raw of ids.slice(0, MAX_PER_MESSAGE)) {
     const id = String(raw ?? '');
     if (!ID.test(id)) throw new Error('Tệp đính kèm không hợp lệ');
-    const path = join(dir, id);
-    if (!existsSync(path)) throw new Error(`Không còn tệp đính kèm ${id}`);
     const name = id.replace(/^\d{14}-[0-9a-f]{6}-/, '');
-    out.push({ id, name, path, mime: mimeOf(name), size: statSync(path).size, image: isImage(name) });
+    const linked = Object.hasOwn(links, id) ? links[id] : null;
+    const path = linked ?? join(dir, id);
+    if (!existsSync(path)) throw new Error(linked ? `Không còn ${linked}` : `Không còn tệp đính kèm ${id}`);
+    out.push(describe(id, path, name, Boolean(linked)));
   }
   return out;
 }
@@ -129,8 +248,12 @@ export function resolveAttachments(cfg, chatId, ids) {
 /** Path of one attachment of a chat, or null (for serving it back to the page). */
 export function attachmentPath(cfg, chatId, id) {
   if (!ID.test(String(id))) return null;
+  // a linked picture is shown back too (only pictures: a link may point anywhere on this computer)
+  const links = readLinks(cfg, chatId);
+  const linked = Object.hasOwn(links, String(id)) ? links[String(id)] : null;
+  if (linked) return isImage(linked) && existsSync(linked) && statSync(linked).isFile() ? linked : null;
   const path = join(attachmentsDir(cfg, chatId), String(id));
-  return existsSync(path) && readdirSync(attachmentsDir(cfg, chatId)).includes(String(id)) ? path : null;
+  return existsSync(path) && !statSync(path).isDirectory() && readdirSync(attachmentsDir(cfg, chatId)).includes(String(id)) ? path : null;
 }
 
 const kb = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -140,6 +263,8 @@ export function attachmentNote(list) {
   if (!list?.length) return '';
   return [
     '[acm] Người dùng đính kèm các tệp sau (đọc trực tiếp theo đường dẫn; ảnh xem bằng công cụ đọc tệp/ảnh):',
-    ...list.map((a) => `- ${a.path} (${a.name}, ${a.mime}, ${kb(a.size)})`),
+    ...list.map((a) => (a.folder
+      ? `- ${a.path} (thư mục ${a.name}, ${a.files ?? '?'} tệp, ${kb(a.size)}; xem cấu trúc bằng công cụ liệt kê/tìm tệp rồi đọc các tệp cần)`
+      : `- ${a.path} (${a.name}, ${a.mime}, ${kb(a.size)})`) + (a.linked ? ' [bản gốc trên máy người dùng: chỉ đọc, đừng sửa/xoá/di chuyển trừ khi được yêu cầu]' : '')),
   ].join('\n');
 }

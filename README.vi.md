@@ -182,7 +182,7 @@ ACVX Desktop kiểm tra bản mới khi mở và mỗi 6 giờ. Bạn cũng có 
 ### 💬 Chat và kiểm soát thay đổi
 
 - Gửi thêm tin nhắn, tệp trong lúc agent đang làm. **Dừng** vẫn giữ tin nhắn của bạn và phần agent đã làm.
-- Đính kèm tối đa 10 tệp, mỗi tệp 100 MB (📎, dán, kéo thả). `@` chèn tệp trong dự án, `/` chọn skill.
+- Đính kèm tối đa 10 mục, không giới hạn dung lượng (📎, dán, kéo thả; kéo cả thư mục được, tối đa 5000 tệp/thư mục). `@` chèn tệp trong dự án, `/` chọn skill.
 - **Xem thay đổi**: diff từng tệp dạng gộp hoặc song song, mở bằng VS Code, **Hoàn tác** một tệp hoặc cả lượt từ checkpoint riêng. Không đụng tới `.git` của dự án, và tắt hoàn tác khi có chat khác cùng sửa thư mục đó.
 - Danh sách việc cần làm, bước của subagent, tác vụ nền và thẻ **Cho phép/Từ chối** khi agent cần quyền.
 - Lượt chạy trong server: đóng cửa sổ không dừng lượt, lượt bị ngắt do crash hay khởi động lại sẽ chạy tiếp khi mở lại ACVX. Thông báo Windows khi lượt xong, lỗi hoặc cần bạn duyệt.
@@ -432,14 +432,18 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
 
 ### Đính kèm, diff và hoàn tác từng lượt
 
-- **Đính kèm**: nút 📎, dán ảnh (Ctrl+V) hoặc kéo thả tệp vào ô nhập (tối đa 10 tệp, 100 MB/tệp). Tệp lưu ở
+- **Đính kèm**: nút 📎, dán ảnh (Ctrl+V) hoặc kéo thả tệp vào ô nhập (tối đa 10 mục, không giới hạn dung lượng; thả cả thư mục được, giữ nguyên cấu trúc, tối đa 5000 tệp; từ điện thoại vẫn 100 MB/tệp). Tệp lưu ở
   `~/.acm/shared/attachments/<chat>/`, không vào thư mục dự án. Claude đọc qua `--add-dir`, Codex nhận ảnh qua `--image`.
+  Trong app desktop, tệp/thư mục kéo thả hoặc chọn bằng 📎 (Tệp… / Thư mục…) được dùng thẳng **bản gốc** theo đường dẫn,
+  không chép (giống app Claude/Codex); agent được dặn chỉ đọc bản gốc. Trong trình duyệt thường thì tệp được tải lên như trên.
+- **Ảnh agent đã xem**: ảnh agent đọc bằng công cụ hiện thành thumbnail nhỏ cạnh nhóm bước, bấm để phóng to.
 - **Thay đổi của lượt**: trước và sau mỗi lượt acm chụp thư mục vào kho git riêng `~/.acm/shared/checkpoints/`
   (không đụng `.git` của dự án; bỏ `node_modules`, `dist`, `.venv`…; không chụp ở chế độ Plan, ổ gốc hay thư mục home).
   Dưới câu trả lời có thẻ "Đã đổi N tệp": bấm từng tệp để xem diff, **Hoàn tác** đưa tệp về như trước lượt. Tệp đã
   bị sửa tiếp sau lượt đó được giữ nguyên và báo lại. Tắt: `acm config set checkpoints.enabled false`.
 - **Gợi ý trong ô nhập**: `@` chèn đường dẫn tệp của dự án, `/` ở đầu tin chọn skill.
-- **Việc cần làm**: danh sách việc của agent (Claude TodoWrite, kế hoạch của Codex) hiện thành checklist; bước của
+- **Việc cần làm**: danh sách việc của agent (kế hoạch của Codex, write_todos của Gemini; Claude, Antigravity, ZCode viết
+  khối `acm-plan` mà ACVX dặn sẵn) hiện thành checklist có tiêu đề; tắt bằng `ui.planCards: false`; bước của
   subagent hiện thụt vào (↳) và không lẫn vào câu trả lời.
 - **Thông báo Windows** khi xong lượt, lỗi, hoặc agent cần bạn duyệt/quyết định (chỉ khi cửa sổ acm không ở trước mặt).
 

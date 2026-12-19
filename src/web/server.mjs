@@ -33,7 +33,7 @@ import {
 import { accountIdentity, addProfileWithCli, cleanBaseUrl, homeHasLogin, readApiKey, removeProfile, renameProfile, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
-import { MAX_ATTACHMENT, attachmentNote, attachmentPath, resolveAttachments, saveAttachment, saveAttachmentStream, startAttachment } from '../attachments.mjs';
+import { MAX_REMOTE_ATTACHMENT, attachmentNote, attachmentPath, linkAttachments, resolveAttachments, saveAttachment, saveAttachmentStream, saveFolderFileStream, startAttachment, startFolder } from '../attachments.mjs';
 import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, snapshotAllowed, undo as cpUndo } from '../checkpoint.mjs';
 import { officePart, readDocx, readPptx } from '../office.mjs';
 import { cleanUrl, createBrowserLog } from '../browser-log.mjs';
@@ -247,6 +247,42 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       res.end(p.bytes);
       return;
     }
+    sendFile(req, res, abs);
+  }
+
+  /* Pictures an agent read (/fi/<key>/<path>): shown as thumbnails beside its tool steps. Such a
+   * picture often lies outside the project (temp frames, attachments), so only a path that this
+   * chat's agent actually read with a tool, and only a raster image, is served. */
+  const READ_IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+  const readImages = new Map(); // chat id -> { updatedAt, paths: Set<abs> }
+  const readImagePath = (cwd, p) => resolve(cwd, String(p ?? ''));
+  function agentReadImage(chat, abs) {
+    const want = abs.toLowerCase();
+    const hit = (d) => typeof d === 'string' && READ_IMAGE.test(d) && readImagePath(chat.cwd, d).toLowerCase() === want;
+    if ((turns.get(chat.id)?.events ?? []).some(e => e.type === 'tool' && hit(e.detail))) return true;
+    let known = readImages.get(chat.id);
+    if (!known || known.updatedAt !== chat.updatedAt) {
+      const paths = new Set();
+      for (const e of readChatTranscript(cfg(), chat.id)) {
+        for (const f of Array.isArray(e.flow) ? e.flow : []) {
+          if (f?.k === 'tool' && typeof f.detail === 'string' && READ_IMAGE.test(f.detail)) paths.add(readImagePath(chat.cwd, f.detail).toLowerCase());
+        }
+      }
+      known = { updatedAt: chat.updatedAt, paths };
+      readImages.set(chat.id, known);
+    }
+    return known.paths.has(want);
+  }
+  function serveReadImage(req, res, url) {
+    const [, , key, ...rest] = url.pathname.split('/');
+    const chatId = fileKeys.get(key);
+    const chat = chatId ? loadChat(cfg(), chatId) : null;
+    if (!chat) throw new HttpError(404, 'Liên kết ảnh đã hết hạn, mở lại chat trong ACVX');
+    const abs = readImagePath(chat.cwd, decodeURIComponent(rest.join('/')));
+    if (!READ_IMAGE.test(abs) || !agentReadImage(chat, abs)) throw new HttpError(404, 'Không có ảnh này');
+    let st;
+    try { st = statSync(abs); } catch { throw new HttpError(404, 'Ảnh không còn trên máy'); }
+    if (!st.isFile() || st.size > 30 * 1024 * 1024) throw new HttpError(404, 'Không có ảnh này');
     sendFile(req, res, abs);
   }
 
@@ -508,8 +544,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let u;
     if (r.offset === 0 && r.uploadId == null) {
       if (typeof r.name !== 'string' || !r.name.trim() || r.name.length > 200) throw Error();
-      if (!Number.isSafeInteger(r.size) || r.size < 1 || r.size > MAX_ATTACHMENT || uploads.size >= 8) throw Error();
-      u = { id: randomBytes(8).toString('hex'), chat: chat.id, size: r.size, got: 0, file: startAttachment(c, chat.id, r.name) };
+      if (!Number.isSafeInteger(r.size) || r.size < 1 || r.size > MAX_REMOTE_ATTACHMENT || uploads.size >= 8) throw Error();
+      u = { id: randomBytes(8).toString('hex'), chat: chat.id, size: r.size, got: 0, file: startAttachment(c, chat.id, r.name, { max: MAX_REMOTE_ATTACHMENT }) };
       uploads.set(u.id, u);
     } else {
       u = uploads.get(r.uploadId);
@@ -1517,13 +1553,27 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (!chat.cwd || !existsSync(chat.cwd)) return sendJson(res, 200, { items: [] });
         return sendJson(res, 200, { items: suggest(projectFiles(chat.cwd), q).map((path) => ({ path })) });
       }
+      if (c2 === 'attachments' && parts[3] === 'link' && method === 'POST') {
+        // desktop app: files and folders by their real path (nothing copied, see attachments.mjs)
+        const body = await readBody(req);
+        try {
+          return sendJson(res, 200, { items: linkAttachments(c, chat.id, body.paths).map(({ id, name, path, size, image, folder, files, linked }) => ({ id, name, path, size, image, ...(folder ? { folder, files } : {}), linked })) });
+        } catch (e) { throw new HttpError(400, e.message); }
+      }
+      if (c2 === 'attachments' && parts[3] === 'folder' && method === 'POST') {
+        // a dropped folder: make its directory first, then its files come in one by one (below)
+        const body = await readBody(req);
+        try { return sendJson(res, 200, startFolder(c, chat.id, str(body.name, 200) ?? 'thu-muc')); } catch (e) { throw new HttpError(400, e.message); }
+      }
       if (c2 === 'attachments' && method === 'POST') {
-        const declared = Number(req.headers['content-length']);
-        if (declared > MAX_ATTACHMENT) throw new HttpError(413, `Tệp lớn hơn ${MAX_ATTACHMENT / 1024 / 1024} MB`);
-        let name = 'tep';
-        try { name = decodeURIComponent(String(req.headers['x-file-name'] ?? 'tep')); } catch { /* keep default */ }
-        try { return sendJson(res, 200, await saveAttachmentStream(c, chat.id, name, req)); } catch (e) {
-          throw new HttpError(/lớn hơn/.test(e.message) ? 413 : 400, e.message);
+        // no size limit: the body is streamed to disk (see attachments.mjs)
+        const header = (k, d) => { try { return decodeURIComponent(String(req.headers[k] ?? d)); } catch { return d; } };
+        const folder = req.headers['x-folder'] ? header('x-folder', '') : null;
+        try {
+          if (folder) return sendJson(res, 200, await saveFolderFileStream(c, chat.id, folder, header('x-rel-path', ''), req));
+          return sendJson(res, 200, await saveAttachmentStream(c, chat.id, header('x-file-name', 'tep'), req));
+        } catch (e) {
+          throw new HttpError(/lớn hơn|quá \d+ tệp/.test(e.message) ? 413 : 400, e.message);
         }
       }
       if (c2 === 'checkpoints' && parts[3]) {
@@ -1661,7 +1711,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     } else if (t?.inject?.fn) {
       // files go in as their paths (the agent reads them itself), like at the start of a turn;
       // the chat shows your text and the files, not that note
-      const shown = files.length ? { text: item.text, attachments: files.map(({ id, name, mime, size, image, path }) => ({ id, name, mime, size, image, path })) } : null;
+      const shown = files.length ? { text: item.text, attachments: files.map(({ id, name, mime, size, image, path, folder, files: count }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files: count } : {}) })) } : null;
       try {
         if (t.inject.fn(files.length ? `${item.text}\n\n${attachmentNote(files)}` : item.text, item.id, shown)) {
           item.inject = true;
@@ -1712,7 +1762,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!text) text = 'Xem các tệp đính kèm.';
     if (text.length > 200_000) throw new HttpError(413, 'Tin nhắn quá dài');
     if (running.has(chat.id)) throw new HttpError(409, 'Chat này đang chạy một lượt khác');
-    const shownFiles = attachments.map(({ id, name, mime, size, image }) => ({ id, name, mime, size, image }));
+    const shownFiles = attachments.map(({ id, name, mime, size, image, folder, files }) => ({ id, name, mime, size, image, ...(folder ? { folder, files } : {}) }));
 
     browserLog.flush(chat.id); // your browser steps so far go before this message
     const controller = new AbortController();
@@ -2029,6 +2079,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         sendFile(req, res, p);
       } else if (url.pathname.startsWith('/f/') && (req.method === 'GET' || req.method === 'HEAD')) {
         serveChatFile(req, res, url);
+      } else if (url.pathname.startsWith('/fi/') && (req.method === 'GET' || req.method === 'HEAD')) {
+        serveReadImage(req, res, url);
       } else if (req.method === 'GET') {
         serveStatic(res, url.pathname);
       } else {
@@ -2070,6 +2122,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     scheduleCount = count;
     return started;
   }
+  // attachments have no size limit: a multi-GB upload must not be cut by Node's 5-minute request
+  // timeout (the server is on 127.0.0.1 only; headersTimeout still guards slow headers)
+  server.requestTimeout = 0;
   server.on('close', remote.close);
   const stopLearning=startLearning(() => ({...cfg(),historyHub}));
   server.on('close', stopLearning);
@@ -2215,7 +2270,7 @@ export async function recoverInterrupted(c, now = Date.now()) {
 async function keepCutTurn(c, chat, p) {
   const ts = new Date(Number(p.at) || Date.now()).toISOString();
   let files = [];
-  try { files = resolveAttachments(c, chat.id, p.attachments).map(({ id, name, mime, size, image, path }) => ({ id, name, mime, size, image, path })); } catch { /* gone */ }
+  try { files = resolveAttachments(c, chat.id, p.attachments).map(({ id, name, mime, size, image, path, folder, files }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files } : {}) })); } catch { /* gone */ }
   const got = await cutTurnReplies(c, chat, p);
   const who = { profile: p.session?.profile ?? null, provider: got.provider ?? null };
   const entries = [];

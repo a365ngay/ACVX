@@ -8,6 +8,7 @@ import { dropDuplicateChats, projectAccounts } from './projects.mjs';
 import { kindLabel } from './providers.mjs';
 import { blockingWindow, fetchQuota, maxUsed } from './quota.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
+import { NATIVE_TODOS, PLAN_NOTE, PLAN_NOTE_COMPACT, splitPlan } from './plan.mjs';
 
 /* ---------------- picking an account ---------------- */
 
@@ -227,10 +228,13 @@ export const browserIssueNote = (x) => `[acm] Chat này được gắn trình du
 export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [], tailOnly = false } = {}) {
   const vendor = chat.vendors[providerId];
   const file = chatPaths(cfg, chat.id).transcript;
+  const compact = saverMode(cfg, chat) === 'maximum' || (vendor && saverMode(cfg, chat) === 'balanced');
+  // agents without their own task-list tool in headless mode write an acm-plan block instead
+  const plan = cfg.ui?.planCards === false || NATIVE_TODOS.has(providerId) ? '' : compact ? `\n${PLAN_NOTE_COMPACT}` : `\n\n${PLAN_NOTE}`;
   const ask = (browser ? `\n\n${browserNote(browser)}` : browserIssue ? `\n\n${browserIssueNote(browserIssue)}` : '')
-    + (saverMode(cfg, chat) === 'maximum' || (vendor && saverMode(cfg, chat) === 'balanced') ? compactNotes(cfg) :
+    + (compact ? compactNotes(cfg) + plan :
       (cfg.ui?.askCards === false ? '' : `\n\n${ASK_NOTE}`)
-      + (cfg.ui?.nextSuggest === false ? '' : `\n\n${NEXT_NOTE}`) + `\n\n${UI_PREVIEW_NOTE}`)
+      + (cfg.ui?.nextSuggest === false ? '' : `\n\n${NEXT_NOTE}`) + plan + `\n\n${UI_PREVIEW_NOTE}`)
     + saverNote(cfg, chat);
   const body = (interrupted
     ? `(Lượt trước bị ngắt giữa chừng vì tài khoản hết quota/đăng nhập. Kiểm tra lại những gì đã làm dở rồi hoàn thành yêu cầu.)\n${userText}`
@@ -297,8 +301,9 @@ export function recordFlow() {
         // one checklist per turn, kept where it first appeared, always its latest state
         hasSteps = true;
         const todos = ev.todos.slice(0, 50).map((t) => ({ text: String(t.text ?? '').slice(0, 300), status: ['completed', 'in_progress'].includes(t.status) ? t.status : 'pending' }));
+        const title = ev.title ? String(ev.title).slice(0, 300) : null;
         const prev = flow.find((f) => f.k === 'todos');
-        if (prev) prev.todos = todos; else flow.push({ k: 'todos', todos });
+        if (prev) { prev.todos = todos; if (title) prev.title = title; } else flow.push({ k: 'todos', todos, ...(title ? { title } : {}) });
       } else if (ev.type === 'approval' && ev.tool) {
         hasSteps = true;
         flow.push({
@@ -412,6 +417,13 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     // history keeps it where the agent took it in: you, agent, you, agent.
     const segs = [{ flow: recordFlow(), text: '', at: Date.now() }];
     const onEvent = (ev) => {
+      if (ev?.type === 'text' && typeof ev.text === 'string' && ev.text.includes('```acm-plan')) {
+        // an acm-plan block (see plan.mjs): shown as the turn's checklist, not as reply text
+        const { text, plan } = splitPlan(ev.text);
+        if (plan) onEvent({ type: 'todos', ...plan });
+        if (!text) return;
+        ev = { ...ev, text };
+      }
       if (ev?.type === 'session') {
         // The native session this turn writes belongs to this chat from its first line, and stays
         // so even if the turn fails or is stopped: lists and import never show it as another chat.
@@ -446,12 +458,12 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       const now = new Date().toISOString();
       const who = { profile: profile.name, provider: profile.provider, ...(profile.backend ? { kind: profile.backend } : {}) };
       const entries = [
-        { ts: now, role: 'user', text: shownText ?? userText, ...who, ...(shownText ? { resumed: true } : {}), ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path }) => ({ id, name, mime, size, image, path })) } : {}) },
+        { ts: now, role: 'user', text: shownText ?? userText, ...who, ...(shownText ? { resumed: true } : {}), ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path, folder, files, linked }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files } : {}), ...(linked ? { linked } : {}) })) } : {}) },
       ];
       segs.forEach((seg, i) => {
         if (i > 0) entries.push({ ts: seg.ts, role: 'user', text: seg.user, ...who, injected: true, ...(seg.attachments ? { attachments: seg.attachments } : {}) });
         const end = segs[i + 1]?.at ?? Date.now();
-        entries.push({ ts: now, role: 'assistant', text: segs.length > 1 || finalText == null ? seg.text : finalText, ...who, ...seg.flow.entry(end - (i ? seg.at : startedAt)) });
+        entries.push({ ts: now, role: 'assistant', text: segs.length > 1 || finalText == null ? seg.text : splitPlan(finalText).text, ...who, ...seg.flow.entry(end - (i ? seg.at : startedAt)) });
       });
       return entries;
     };
