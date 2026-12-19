@@ -83,32 +83,41 @@ test('after 20,000 events a reloaded page still shows the pending approval and c
   assert.ok(page.some((e) => e.type === 'done'));
 });
 
+const bare = (list) => list.map(({ seq, ...ev }) => ev);
+
 test('below the limit the log is replayed as it happened', () => {
   const log = createTurnLog([{ type: 'user' }], 4);
   const more = [{ type: 'todos', todos: [1] }, { type: 'text', text: 'a' }, { type: 'todos', todos: [2] }];
   more.forEach((ev) => log.add(ev));
-  assert.deepEqual(log.replay(), [{ type: 'user' }, ...more]);
-  assert.deepEqual(log.recent(2), more.slice(-2));
+  assert.deepEqual(bare(log.replay()), [{ type: 'user' }, ...more]);
+  assert.deepEqual(log.replay().map((ev) => ev.seq), [1, 2, 3, 4]);
+  assert.deepEqual(bare(log.recent(2)), more.slice(-2));
 });
 
-test('past the limit only the newest state is kept, so it cannot grow with output', () => {
-  const log = createTurnLog([{ type: 'user' }], 1);
+test('past the limit steps and old state go, so it cannot grow with them', () => {
+  const log = createTurnLog([{ type: 'user' }], 8);
   for (let i = 0; i < 5000; i += 1) {
-    log.add({ type: 'text', text: 'x' });
+    log.add({ type: 'tool', name: 'Read' });
+    log.add({ type: 'thinking', text: 'x' });
     log.add({ type: 'todos', todos: [i] });
     log.add({ type: 'status', text: `s${i}`, task: `t${i % 2}` });
-    log.add({ type: 'approval', id: `a${i}` });
-    log.add({ type: 'approval-done', id: `a${i}`, allow: true });
   }
-  assert.deepEqual(log.replay().slice(1), [
-    { type: 'status', text: 's4998', task: 't0' }, { type: 'todos', todos: [4999] }, { type: 'status', text: 's4999', task: 't1' },
-  ]);
-  assert.equal(log.count, 25_001, 'a follower still sees that something happened');
+  assert.ok(log.replay().length <= 8 + 5, `${log.replay().length}`);
+  assert.equal(log.replay()[0].type, 'user');
+  assert.equal(log.count, 20_001, 'a follower still sees that something happened');
 });
 
-test('messages sent mid-turn, questions, team steps and the end are all kept past the limit', () => {
-  const log = createTurnLog([], 0);
-  const all = ['inject', 'inject', 'ask', 'team', 'team', 'checkpoint', 'done'].map((type, n) => ({ type, n }));
+test('messages, questions, approvals, team steps, the reply and the end all stay', () => {
+  const log = createTurnLog([], 4);
+  const all = ['inject', 'text', 'ask', 'team', 'approval', 'approval-done', 'text', 'checkpoint', 'done'].map((type, n) => ({ type, n }));
   all.forEach((ev) => log.add(ev));
-  assert.deepEqual(log.replay(), all);
+  assert.deepEqual(bare(log.replay()), all);
+});
+
+test('the phone gets the state set long before the last events', () => {
+  const log = createTurnLog([], 100);
+  log.add({ type: 'status', text: 'claude-main' });
+  log.add({ type: 'background', tasks: ['dev'] });
+  for (let i = 0; i < 500; i += 1) log.add({ type: 'tool', n: i });
+  assert.deepEqual(log.recent(3).map((ev) => ev.type), ['status', 'background', 'tool', 'tool', 'tool']);
 });

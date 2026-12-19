@@ -186,7 +186,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
    * does not stop it, and any page can attach again (GET /api/chats/<id>/stream) to replay what it
    * has streamed so far and follow the rest. Only the Stop button (or the app quitting) aborts. */
-  const turns = new Map(); // chat id -> { log (turn-log.mjs), subs: Set<res>, startedAt }
+  const turns = new Map(); // chat id -> { id, log (turn-log.mjs), subs: Set<res>, startedAt }
   const sendAfterStop = new Set(); // chat ids stopped by "send now": their queue goes out once the turn ends
   /* What a running agent was started with and cannot change mid-run: the chosen account, model /
    * effort / permission overrides and the chat's browser. A message sent after one of these changed
@@ -205,11 +205,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!a || a.at <= (turnEndedAt.get(chatId) ?? 0) + 3000) return null;
     return { provider: a.provider, at: new Date(a.at).toISOString() };
   };
-  const attachTurn = (chatId, res) => {
-    const t = turns.get(chatId);
-    res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+  /** `resume`: a page that lost its connection to turn `id` and has its events up to `from`. */
+  const attachTurn = (chatId, res, resume = null) => {
+    let t = turns.get(chatId);
+    if (resume && t?.id !== resume.id) t = null; // that turn is over: its reply is in the saved chat
+    res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', ...(t ? { 'x-acm-turn': t.id } : {}) });
     if (!t) { res.end(`${JSON.stringify({ type: 'idle' })}\n`); return; }
-    for (const ev of t.log.replay()) res.write(`${JSON.stringify(ev)}\n`);
+    for (const ev of t.log.replay(resume?.from)) res.write(`${JSON.stringify(ev)}\n`);
     if (t.preview) res.write(`${JSON.stringify({ type: 'preview', text: t.preview })}\n`);
     t.subs.add(res);
     res.on('close', () => t.subs.delete(res));
@@ -1660,7 +1662,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (!flushQueue(chat.id, String(req.headers.host), req.socket.localPort)) throw new HttpError(404, 'Hàng chờ trống');
         return sendJson(res, 200, { ok: true });
       }
-      if (c2 === 'stream' && method === 'GET') return attachTurn(chat.id, res);
+      if (c2 === 'stream' && method === 'GET') {
+        const id = url.searchParams.get('turn');
+        return attachTurn(chat.id, res, id ? { id, from: Math.max(0, Number.parseInt(url.searchParams.get('from'), 10) || 0) } : null);
+      }
     }
 
     throw new HttpError(404, 'Không có API này');
@@ -1768,7 +1773,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const controller = new AbortController();
     running.set(chat.id, controller);
     const inject = { fn: null }; // set by the active runner while it takes messages mid-turn
-    const turn = { inject, runKey: runKey(chat), log: createTurnLog([{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }]), subs: new Set(), startedAt: Date.now() };
+    const turn = { id: randomBytes(6).toString('hex'), inject, runKey: runKey(chat), log: createTurnLog([{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }]), subs: new Set(), startedAt: Date.now() };
     turn.cwd = normCwd(chat.cwd);
     for (const other of turns.values()) {
       if (other.cwd === turn.cwd) other.concurrent = turn.concurrent = true;
@@ -1784,8 +1789,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         turn.preview = '';
         broadcast({ type: 'preview-end' });
       }
-      turn.log.add(ev);
-      broadcast(ev);
+      broadcast(turn.log.add(ev));
     };
     turn.emit = emit;
     // kept until the turn ends, so a turn cut off by acm stopping can be resumed on the next start

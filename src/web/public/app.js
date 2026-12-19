@@ -10,6 +10,7 @@ import { initViewer } from './viewer.js';
 import { chatUsage, diffRows } from './changes.js';
 import { initBrowserPane } from './browserpane.js';
 import { draftText, followBottom, framePainter } from './stream-paint.js';
+import { followTurn } from './stream-read.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 
 const applyLanguage = localizeTemplate(document);
@@ -2437,6 +2438,172 @@ async function send({ answers = null, attach = false } = {}) {
 
   S.streams.set(chatId, st);
   let draft = null;
+  const dropDraft = () => { draft?.text.drop(); draft?.el.remove(); draft = null; };
+  /** Show one event of the turn. */
+  const show = (ev) => {
+    if (ev.type === 'preview') {
+      ensureLive(currentProfile);
+      if (!draft) {
+        setActivity(tr('Đang viết'));
+        const el = h('div', { class: 'msg-body' });
+        const node = document.createTextNode('');
+        el.append(node);
+        draft = { el, text: draftText(painter, node, (raw) => extractAsk(raw).clean) };
+        liveBody.append(el);
+      }
+      // acm-ask / acm-next / acm-plan fences can span chunks; extractAsk hides closed and open
+      // ones, so text after a closed acm-plan block keeps streaming.
+      draft.text.add(ev.text);
+      return;
+    }
+    if (ev.type === 'preview-end') {
+      dropDraft();
+      if (here()) follow.sync();
+      return;
+    }
+    if (ev.type === 'trimmed') {
+      ensureLive(currentProfile);
+      seg = null;
+      liveBody.append(h('div', { class: 'relay info' }, ev.count ? tf`Lượt này rất dài: đã lược ${ev.count} bước cũ, phần trả lời vẫn đủ.` : tr('Lượt này rất dài: đã lược một số bước cũ, phần trả lời vẫn đủ.')));
+      return;
+    }
+    if (ev.type === 'idle') { idle = true; return; }
+    if (ev.type === 'queue') { if (here()) { S.chat.queued = ev.queued; renderQueue(); } return; }
+    if (ev.type === 'inject') {
+      // the agent took in a message you sent mid-turn: it shows here, the answer goes on below it
+      stopActivity();
+      if (live && !liveBody.children.length) box.drop(live);
+      live = null;
+      seg = null;
+      box.append(messageEl({ role: 'user', text: ev.text, ts: new Date().toISOString(), attachments: ev.attachments }));
+      ensureLive(currentProfile);
+      scroll();
+      return;
+    }
+    if (ev.type === 'user') {
+      // the turn's own message: already on screen when this page sent it
+      if (attach) {
+        if (ev.ts) started = new Date(ev.ts).getTime();
+        box.append(messageEl({ role: 'user', text: ev.text, ts: ev.ts, attachments: ev.attachments }));
+        ensureLive(currentProfile);
+      }
+      return;
+    }
+    if (ev.type === 'team' || ev.task) {
+      board ??= teamBoard(box);
+      board.handle(ev);
+      scroll();
+      return;
+    }
+    if (ev.type === 'status') {
+      currentProfile = ev.text.split(' · ')[0];
+      setHint(`▸ ${ev.text}`);
+      if (live && !liveBody.children.length) {
+        // nothing shown yet: the bubble belongs to the account that actually runs
+        liveWho.textContent = currentProfile;
+        const prov = providerOf(currentProfile);
+        live.className = `msg assistant ${prov ?? ''}`;
+        live.querySelector('.msg-who .dot').className = `dot ${prov ?? ''}`;
+      }
+    } else if (ev.type === 'warn') {
+      if (live && !liveBody.children.length) { stopActivity(); box.drop(live); }
+      else stopActivity(tr('Chuyển tài khoản'));
+      live = null;
+      box.append(h('div', { class: 'relay' }, ev.text));
+      ensureLive(currentProfile);
+    } else if (ev.type === 'thinking') {
+      ensureLive(currentProfile);
+      addThinking(ev.text);
+      setActivity(tr('Đang suy nghĩ'));
+    } else if (ev.type === 'text') {
+      ensureLive(currentProfile);
+      setActivity(tr('Đang viết'));
+      if (seg?.kind !== 'text') { seg = { kind: 'text', el: h('div', { class: 'msg-body' }), text: '' }; liveBody.append(seg.el); }
+      seg.text += `${seg.text ? '\n\n' : ''}${ev.text}`;
+      if (!seg.paint) { const s = seg; s.paint = () => { s.el.innerHTML = replyMarkdown(extractAsk(s.text).clean); enhanceCode(s.el); }; }
+      painter.mark(seg);
+      liveText += `${liveText ? '\n\n' : ''}${ev.text}`;
+    } else if (ev.type === 'approval') {
+      ensureLive(currentProfile);
+      const card = approvalCard(ev, currentProfile, chatId);
+      approvalCards.set(ev.id, card);
+      seg = null;
+      liveBody.append(card);
+      setActivity(tr('Chờ bạn duyệt'));
+      if (document.hidden) document.title = tr('● ACVX: cần bạn duyệt');
+      notify(tr('ACVX: cần bạn duyệt'), tf`${currentProfile ?? 'Agent'} muốn chạy ${ev.tool}${ev.detail ? `: ${ev.detail}` : ''}`, chatId);
+    } else if (ev.type === 'approval-done') {
+      approvalCards.get(ev.id)?.settle(ev.allow);
+      setActivity(ev.allow ? tr('Đang chạy') : tr('Đang suy nghĩ'));
+      document.title = 'ACVX';
+    } else if (ev.type === 'ask') {
+      ensureLive(currentProfile);
+      liveAsks.push(...normQuestions(ev.questions));
+      setActivity(tr('Chờ bạn quyết định'));
+      notify(tr('ACVX: cần bạn quyết định'), normQuestions(ev.questions)[0]?.question ?? '', chatId);
+    } else if (ev.type === 'tool') {
+      ensureLive(currentProfile);
+      if (seg?.kind !== 'tools') { seg = { kind: 'tools', group: toolGroup() }; liveBody.append(seg.group.el); }
+      seg.group.add(ev);
+      setActivity(tf`Đang chạy ${toolIcon(ev.name).label}`);
+    } else if (ev.type === 'rate' && ev.rateLimit?.status === 'allowed_warning') {
+      // Every runner start (each turn, a resumed turn, a re-attached page) reports the warning
+      // again. The chat keeps a single quota line: a newer warning replaces the older one.
+      const resetsAt = Number(ev.rateLimit.resetsAt) || 0;
+      const pct = Number(ev.rateLimit.utilization);
+      const detail = [Number.isFinite(pct) ? `${Math.round(pct <= 1 ? pct * 100 : pct)}%` : '', resetsAt ? `reset ${fmtTime(resetsAt)}` : ''].filter(Boolean).join(' · ');
+      const line = h('div', { class: 'relay quota-warn', title: detail || null }, tf`${currentProfile} sắp hết quota`, detail ? ` (${detail})` : '');
+      for (const old of st.nodes.filter((n) => n.classList?.contains('quota-warn'))) box.drop(old);
+      if (here()) view.querySelectorAll('.quota-warn').forEach((n) => n.remove());
+      box.append(line);
+    } else if (ev.type === 'todos') {
+      ensureLive(currentProfile);
+      if (todoEl && todoEl.isConnected) todoEl.update(ev.todos, ev.title);
+      else { todoEl = todoCard(ev.todos, ev.title); seg = null; liveBody.append(todoEl); }
+      const now = ev.todos.find((t) => t.status === 'in_progress');
+      if (now) setActivity(now.text.slice(0, 80));
+    } else if (ev.type === 'background' && Array.isArray(ev.tasks)) {
+      if (!bgEl?.isConnected && !ev.tasks.length) { /* nothing was shown: nothing to clear */ } else {
+        ensureLive(currentProfile);
+        if (bgEl?.isConnected) bgEl.update(ev.tasks);
+        else { bgEl = backgroundCard(ev.tasks); seg = null; liveBody.append(bgEl); }
+        setActivity(ev.tasks.length ? tf`Chờ ${ev.tasks.length} tác vụ chạy ngầm` : tr('Đang tổng hợp kết quả'));
+      }
+    } else if (ev.type === 'checkpoint') {
+      if (S.chat?.id === chatId && !S.chat.checkpoints?.some(cp => cp.id === ev.checkpoint.id)) {
+        (S.chat.checkpoints ??= []).push(ev.checkpoint);
+        renderTurnBar();
+      }
+      box.append(checkpointCard(ev.checkpoint, chatId));
+    } else if (ev.type === 'note') {
+      box.append(h('div', { class: 'relay info' }, ev.text));
+    } else if (ev.type === 'done') {
+      painter.flush();
+      const r = ev.result;
+      if (!attach || !idle) {
+        const name = S.chats?.find?.((x) => x.id === chatId)?.title ?? (here() ? S.chat?.title : null) ?? 'Chat';
+        if (r.ok) notify(`ACVX: xong · ${name}`, (liveText || r.text || '').replace(/```acm-(ask|next)[\s\S]*?```/g, '').replace(/[#*`>_]/g, '').trim() || tr('Agent đã trả lời'), chatId);
+        else if (!r.aborted) notify(tf`ACVX: lỗi · ${name}`, r.error?.message ?? tr('Lỗi'), chatId);
+      }
+      board?.finish(r);
+      if (r.ok) stopActivity('Xong');
+      if (r.ok && live) {
+        const qs = [...liveAsks, ...(extractAsk(liveText).questions ?? [])];
+        if (qs.length) liveBody.append(askCard(qs, { profile: currentProfile }));
+      }
+      else { stopActivity(); if (live && !liveBody.children.length) { box.drop(live); live = null; } }
+      refreshProjects().catch(() => {}); // the chat just moved to the top of its group
+      viewer?.refresh(); loadEnv(); // the agent may have changed the open file
+      if (r.ok) {
+        if (r.cost) toast(`${r.profile} · $${r.cost.toFixed(4)}`);
+      } else if (r.aborted) {
+        box.append(h('div', { class: 'relay info' }, tr('Đã dừng lượt này')));
+      } else {
+        box.append(h('div', { class: 'relay bad' }, r.error?.message ?? tr('Lỗi')));
+      }
+    }
+    scroll();
+  };
   syncComposer();
   follow.toEnd();
   try {
@@ -2451,186 +2618,19 @@ async function send({ answers = null, attach = false } = {}) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error ?? `HTTP ${res.status}`);
     }
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let nl;
-      while ((nl = buf.indexOf('\n')) !== -1) {
-        const line = buf.slice(0, nl);
-        buf = buf.slice(nl + 1);
-        if (!line.trim()) continue;
-        const ev = JSON.parse(line);
-        if (ev.type === 'preview') {
-          ensureLive(currentProfile);
-          if (!draft) {
-            setActivity(tr('Đang viết'));
-            const el = h('div', { class: 'msg-body' });
-            const node = document.createTextNode('');
-            el.append(node);
-            draft = { el, text: draftText(painter, node, (raw) => extractAsk(raw).clean) };
-            liveBody.append(el);
-          }
-          // acm-ask / acm-next / acm-plan fences can span chunks; extractAsk hides closed and open
-          // ones, so text after a closed acm-plan block keeps streaming.
-          draft.text.add(ev.text);
-          continue;
-        }
-        if (ev.type === 'preview-end') {
-          draft?.text.drop();
-          draft?.el.remove();
-          draft = null;
-          if (here()) follow.sync();
-          continue;
-        }
-        if (ev.type === 'idle') { idle = true; continue; }
-        if (ev.type === 'queue') { if (here()) { S.chat.queued = ev.queued; renderQueue(); } continue; }
-        if (ev.type === 'inject') {
-          // the agent took in a message you sent mid-turn: it shows here, the answer goes on below it
-          stopActivity();
-          if (live && !liveBody.children.length) box.drop(live);
-          live = null;
-          seg = null;
-          box.append(messageEl({ role: 'user', text: ev.text, ts: new Date().toISOString(), attachments: ev.attachments }));
-          ensureLive(currentProfile);
-          scroll();
-          continue;
-        }
-        if (ev.type === 'user') {
-          // the turn's own message: already on screen when this page sent it
-          if (attach) {
-            if (ev.ts) started = new Date(ev.ts).getTime();
-            box.append(messageEl({ role: 'user', text: ev.text, ts: ev.ts, attachments: ev.attachments }));
-            ensureLive(currentProfile);
-          }
-          continue;
-        }
-        if (ev.type === 'team' || ev.task) {
-          board ??= teamBoard(box);
-          board.handle(ev);
-          scroll();
-          continue;
-        }
-        if (ev.type === 'status') {
-          currentProfile = ev.text.split(' · ')[0];
-          setHint(`▸ ${ev.text}`);
-          if (live && !liveBody.children.length) {
-            // nothing shown yet: the bubble belongs to the account that actually runs
-            liveWho.textContent = currentProfile;
-            const prov = providerOf(currentProfile);
-            live.className = `msg assistant ${prov ?? ''}`;
-            live.querySelector('.msg-who .dot').className = `dot ${prov ?? ''}`;
-          }
-        } else if (ev.type === 'warn') {
-          if (live && !liveBody.children.length) { stopActivity(); box.drop(live); }
-          else stopActivity(tr('Chuyển tài khoản'));
-          live = null;
-          box.append(h('div', { class: 'relay' }, ev.text));
-          ensureLive(currentProfile);
-        } else if (ev.type === 'thinking') {
-          ensureLive(currentProfile);
-          addThinking(ev.text);
-          setActivity(tr('Đang suy nghĩ'));
-        } else if (ev.type === 'text') {
-          ensureLive(currentProfile);
-          setActivity(tr('Đang viết'));
-          if (seg?.kind !== 'text') { seg = { kind: 'text', el: h('div', { class: 'msg-body' }), text: '' }; liveBody.append(seg.el); }
-          seg.text += `${seg.text ? '\n\n' : ''}${ev.text}`;
-          if (!seg.paint) { const s = seg; s.paint = () => { s.el.innerHTML = replyMarkdown(extractAsk(s.text).clean); enhanceCode(s.el); }; }
-          painter.mark(seg);
-          liveText += `${liveText ? '\n\n' : ''}${ev.text}`;
-        } else if (ev.type === 'approval') {
-          ensureLive(currentProfile);
-          const card = approvalCard(ev, currentProfile, chatId);
-          approvalCards.set(ev.id, card);
-          seg = null;
-          liveBody.append(card);
-          setActivity(tr('Chờ bạn duyệt'));
-          if (document.hidden) document.title = tr('● ACVX: cần bạn duyệt');
-          notify(tr('ACVX: cần bạn duyệt'), tf`${currentProfile ?? 'Agent'} muốn chạy ${ev.tool}${ev.detail ? `: ${ev.detail}` : ''}`, chatId);
-        } else if (ev.type === 'approval-done') {
-          approvalCards.get(ev.id)?.settle(ev.allow);
-          setActivity(ev.allow ? tr('Đang chạy') : tr('Đang suy nghĩ'));
-          document.title = 'ACVX';
-        } else if (ev.type === 'ask') {
-          ensureLive(currentProfile);
-          liveAsks.push(...normQuestions(ev.questions));
-          setActivity(tr('Chờ bạn quyết định'));
-          notify(tr('ACVX: cần bạn quyết định'), normQuestions(ev.questions)[0]?.question ?? '', chatId);
-        } else if (ev.type === 'tool') {
-          ensureLive(currentProfile);
-          if (seg?.kind !== 'tools') { seg = { kind: 'tools', group: toolGroup() }; liveBody.append(seg.group.el); }
-          seg.group.add(ev);
-          setActivity(tf`Đang chạy ${toolIcon(ev.name).label}`);
-        } else if (ev.type === 'rate' && ev.rateLimit?.status === 'allowed_warning') {
-          // Every runner start (each turn, a resumed turn, a re-attached page) reports the warning
-          // again. The chat keeps a single quota line: a newer warning replaces the older one.
-          const resetsAt = Number(ev.rateLimit.resetsAt) || 0;
-          const pct = Number(ev.rateLimit.utilization);
-          const detail = [Number.isFinite(pct) ? `${Math.round(pct <= 1 ? pct * 100 : pct)}%` : '', resetsAt ? `reset ${fmtTime(resetsAt)}` : ''].filter(Boolean).join(' · ');
-          const line = h('div', { class: 'relay quota-warn', title: detail || null }, tf`${currentProfile} sắp hết quota`, detail ? ` (${detail})` : '');
-          for (const old of st.nodes.filter((n) => n.classList?.contains('quota-warn'))) box.drop(old);
-          if (here()) view.querySelectorAll('.quota-warn').forEach((n) => n.remove());
-          box.append(line);
-        } else if (ev.type === 'todos') {
-          ensureLive(currentProfile);
-          if (todoEl && todoEl.isConnected) todoEl.update(ev.todos, ev.title);
-          else { todoEl = todoCard(ev.todos, ev.title); seg = null; liveBody.append(todoEl); }
-          const now = ev.todos.find((t) => t.status === 'in_progress');
-          if (now) setActivity(now.text.slice(0, 80));
-        } else if (ev.type === 'background' && Array.isArray(ev.tasks)) {
-          if (!bgEl?.isConnected && !ev.tasks.length) { /* nothing was shown: nothing to clear */ } else {
-            ensureLive(currentProfile);
-            if (bgEl?.isConnected) bgEl.update(ev.tasks);
-            else { bgEl = backgroundCard(ev.tasks); seg = null; liveBody.append(bgEl); }
-            setActivity(ev.tasks.length ? tf`Chờ ${ev.tasks.length} tác vụ chạy ngầm` : tr('Đang tổng hợp kết quả'));
-          }
-        } else if (ev.type === 'checkpoint') {
-          if (S.chat?.id === chatId && !S.chat.checkpoints?.some(cp => cp.id === ev.checkpoint.id)) {
-            (S.chat.checkpoints ??= []).push(ev.checkpoint);
-            renderTurnBar();
-          }
-          box.append(checkpointCard(ev.checkpoint, chatId));
-        } else if (ev.type === 'note') {
-          box.append(h('div', { class: 'relay info' }, ev.text));
-        } else if (ev.type === 'done') {
-          painter.flush();
-          const r = ev.result;
-          if (!attach || !idle) {
-            const name = S.chats?.find?.((x) => x.id === chatId)?.title ?? (here() ? S.chat?.title : null) ?? 'Chat';
-            if (r.ok) notify(`ACVX: xong · ${name}`, (liveText || r.text || '').replace(/```acm-(ask|next)[\s\S]*?```/g, '').replace(/[#*`>_]/g, '').trim() || tr('Agent đã trả lời'), chatId);
-            else if (!r.aborted) notify(tf`ACVX: lỗi · ${name}`, r.error?.message ?? tr('Lỗi'), chatId);
-          }
-          board?.finish(r);
-          if (r.ok) stopActivity('Xong');
-          if (r.ok && live) {
-            const qs = [...liveAsks, ...(extractAsk(liveText).questions ?? [])];
-            if (qs.length) liveBody.append(askCard(qs, { profile: currentProfile }));
-          }
-          else { stopActivity(); if (live && !liveBody.children.length) { box.drop(live); live = null; } }
-          refreshProjects().catch(() => {}); // the chat just moved to the top of its group
-          viewer?.refresh(); loadEnv(); // the agent may have changed the open file
-          if (r.ok) {
-            if (r.cost) toast(`${r.profile} · $${r.cost.toFixed(4)}`);
-          } else if (r.aborted) {
-            box.append(h('div', { class: 'relay info' }, tr('Đã dừng lượt này')));
-          } else {
-            box.append(h('div', { class: 'relay bad' }, r.error?.message ?? tr('Lỗi')));
-          }
-        }
-        scroll();
-      }
-    }
+    await followTurn({
+      first: res,
+      reopen: (turn, from) => fetch(`/api/chats/${encodeURIComponent(chatId)}/stream?turn=${turn}&from=${from}`, { headers: { 'x-acm-token': TOKEN } }),
+      lost: () => setActivity(tr('Mất kết nối, đang nối lại…')),
+      resumed: () => { dropDraft(); if (here()) follow.sync(); setActivity(tr('Đang suy nghĩ')); },
+      handle: show,
+    });
   } catch (error) {
     stopActivity();
     if (live && !liveBody.children.length) box.drop(live);
     box.append(h('div', { class: 'relay bad' }, error.message));
   } finally {
-    draft?.text.drop();
-    draft?.el.remove();
+    dropDraft();
     painter.flush();
     if (act.el) stopActivity(liveBody?.children.length ? 'Xong' : null);
     if (live && !liveBody.children.length) box.drop(live);
