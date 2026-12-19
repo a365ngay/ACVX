@@ -10,6 +10,21 @@ export function handoffLimit(cfg, chat) {
   return Math.min(cfg.handoff?.maxChars ?? 16000, cap ?? Infinity);
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/** The start of `text`, at most `max` long, ending between whole characters (an emoji can be 11 long). */
+export function cutText(text, max) {
+  if (text.length <= max) return text;
+  // only the characters around the cut matter: a long reply is not walked from its start
+  const from = Math.max(0, max - 64);
+  let end = from;
+  for (const { index } of graphemes.segment(text.slice(from, max + 64))) {
+    if (from + index > max) break;
+    end = from + index;
+  }
+  return text.slice(0, end);
+}
+
 export function saverNote(cfg, chat) {
   const mode = saverMode(cfg, chat);
   if (mode === 'normal') return '';
