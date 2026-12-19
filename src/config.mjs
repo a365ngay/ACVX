@@ -14,7 +14,8 @@ export function defaultConfig(env = process.env) {
       // `max` at once, each ended after `idleMinutes`. max 0 = off. A claude process holds its MCP
       // servers too: 200 MB alone, up to ~1 GB with several user-scope servers (Atlassian, Figma…).
       claude: { model: null, effort: null, permissionMode: 'acceptEdits', extraArgs: [], bin: null, keepWarm: { max: 3, idleMinutes: 5 } },
-      codex: { model: null, effort: null, sandbox: 'workspace-write', extraArgs: [], bin: null, keepWarm: { max: 2, idleMinutes: 5 } },
+      // askApproval: Codex asks on acm's Allow / Deny card, as Claude does (codex-approvals.mjs)
+      codex: { model: null, effort: null, sandbox: 'workspace-write', askApproval: false, extraArgs: [], bin: null, keepWarm: { max: 2, idleMinutes: 5 } },
       // permissionMode is Gemini CLI's --approval-mode: auto_edit edits files and asks (refuses,
       // headless) for commands, like Claude's acceptEdits; yolo does everything.
       gemini: { model: null, effort: null, permissionMode: 'auto_edit', extraArgs: [], bin: null },
@@ -106,8 +107,8 @@ export function listProfiles(cfg) {
  * Gemini CLI: default / auto_edit / plan / yolo (headless it refuses what it would have asked).
  * Antigravity CLI: accept-edits / plan / full; it has no ask-only mode, so "ask" runs as accept-edits
  * (commands still need approval, which headless refuses). ZCode: edit / plan / yolo, "ask" runs as edit.
- * Asking happens through acm's Allow / Deny card (Claude). Codex exec cannot ask: its sandbox
- * decides instead. No chat mode: the account/platform settings apply.
+ * Asking happens through acm's Allow / Deny card (Claude, and Codex with askApproval on). Else
+ * Codex does not ask: its sandbox decides. No chat mode: the account/platform settings apply.
  */
 export const PERMISSION_MODES = {
   ask: { claude: 'default', codex: 'workspace-write', gemini: 'default', agy: 'accept-edits', zcli: 'edit' },
@@ -156,6 +157,8 @@ export function resolveRunSettings(cfg, profile, overrides = {}) {
     // Clamp to what the chosen model accepts (e.g. older Codex models stop at max, not ultra).
     effort: normalizeEffort(profile.provider, pick('effort'), modelEfforts(cfg, profile.provider, pick('model')) ?? undefined),
     ...permissionSettings(profile.provider, overrides.permission, pick('permissionMode'), pick('sandbox')),
+    ...(profile.provider === 'codex' && prov.askApproval === true && !['plan', 'full'].includes(overrides.permission)
+      ? { approvals: overrides.permission === 'ask' ? 'untrusted' : 'on-request' } : {}),
     extraArgs: [...(prov.extraArgs ?? []), ...(profile.extraArgs ?? [])],
   };
 }

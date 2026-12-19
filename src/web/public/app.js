@@ -447,7 +447,7 @@ function toolRow(ev) {
 }
 
 /** What a step printed, and the files it changed. `r`: its fields (see tool-events.mjs). */
-function stepBody(r) {
+function stepBody(r, { asking = false } = {}) {
   const parts = [];
   if (r.output || r.cut) {
     const at = r.cut ? r.cutAt ?? 0 : null;
@@ -459,7 +459,7 @@ function stepBody(r) {
     parts.push(h('div', { class: 'tool-file' },
       h('div', { class: 'tool-file-head' }, h('span', { class: 'tool-file-path', title: f.path }, inProject(f.path) + (f.to ? ` → ${inProject(f.to)}` : '')), h('span', { class: 'hint' }, name[f.kind] ?? ''), diffStat(f)),
       f.diff ? diffEl(f.diff) : null,
-      f.cut ? h('div', { class: 'hint' }, tr('Thay đổi dài, chỉ hiện phần đầu. Xem đủ ở thẻ "Đã đổi" cuối lượt.')) : null));
+      f.cut ? h('div', { class: 'hint' }, asking ? tr('Thay đổi dài, không hiện hết ở đây.') : tr('Thay đổi dài, chỉ hiện phần đầu. Xem đủ ở thẻ "Đã đổi" cuối lượt.')) : null));
   }
   return parts;
 }
@@ -1465,13 +1465,19 @@ function renderPerm() {
   btn.setAttribute('aria-label', tf`Chế độ quyền: ${p.label}. Bấm để đổi`);
 }
 
+/** What a permission mode means when Codex runs next. */
+function codexAsks(mode) {
+  if (!S.ov?.providers?.codex?.askApproval) return tr(' (Codex: theo sandbox, không hỏi được)');
+  return mode === 'edits' ? tr(' (Codex: tự chạy trong sandbox, hỏi khi cần ra ngoài)') : '';
+}
+
 async function setPerm(id) {
   if (!S.chat) return;
   await guard(async () => {
     const r = await api(`chats/${encodeURIComponent(S.chat.id)}`, { method: 'PATCH', body: { permission: id } });
     S.chat = r.chat;
     renderPerm();
-    toast(tf`Chế độ quyền: ${permOf(S.chat).label}${S.chat.next?.provider === 'codex' ? tr(' (Codex: theo sandbox, không hỏi được)') : ''}`);
+    toast(tf`Chế độ quyền: ${permOf(S.chat).label}${S.chat.next?.provider === 'codex' ? codexAsks(id) : ''}`);
   });
 }
 
@@ -1499,7 +1505,7 @@ function closePermMenu() {
   $('#perm-btn').setAttribute('aria-expanded', 'false');
 }
 
-/* Approval card: Claude wants to run a command / edit a file and this chat's mode asks first. */
+/* Approval card: an agent wants to run a command / edit a file and this chat's mode asks first. */
 function approvalCard(ev, profile, chatId = S.chat?.id) {
   const t = toolIcon(ev.tool);
   const ruleName = ev.rule?.startsWith('mcp:') ? tf`mọi công cụ ${ev.rule.slice(4).replace(/^acm_browser$/, tr('trình duyệt'))}` : ev.rule?.includes(':') ? ev.rule.split(':')[1] : t.label;
@@ -1507,7 +1513,11 @@ function approvalCard(ev, profile, chatId = S.chat?.id) {
   const buttons = h('div', { class: 'appr-actions' });
   const card = h('div', { class: 'appr-card', role: 'group', 'aria-label': tf`${profile ?? 'Agent'} xin quyền ${t.label}` },
     h('div', { class: 'appr-head' }, icon('shield', { size: 14 }), h('span', {}, tf`${profile ?? 'Agent'} xin quyền `, h('strong', {}, t.label)), status),
-    h('pre', { class: 'appr-detail' }, ev.detail),
+    ev.outside ? h('div', { class: 'appr-outside' }, tr('Chạy ngoài sandbox: có thể đụng tới mọi thứ trên máy này mà bạn đụng tới được.')) : null,
+    ev.unsure ? h('div', { class: 'hint' }, tr('Codex có thể chạy lệnh này ngoài sandbox mà không nói rõ.')) : null,
+    ev.files ? h('div', { class: 'appr-files' }, ...stepBody(ev, { asking: true })) : h('pre', { class: 'appr-detail' }, ev.detail),
+    ev.where ? h('div', { class: 'hint' }, tf`Trong thư mục ${ev.where}`) : null,
+    ev.reason ? h('div', { class: 'hint' }, tf`Agent nêu lý do: ${ev.reason}`) : null,
     buttons);
   const answer = async (allow, always = false) => {
     for (const b of buttons.querySelectorAll('button')) b.disabled = true;
@@ -1520,7 +1530,7 @@ function approvalCard(ev, profile, chatId = S.chat?.id) {
   };
   buttons.append(
     h('button', { class: 'btn primary small', type: 'button', onclick: () => answer(true) }, tr('Cho phép')),
-    h('button', { class: 'btn small', type: 'button', onclick: () => answer(true, true), title: tf`Không hỏi lại ${ruleName} trong chat này` }, tf`Luôn cho phép ${ruleName}`),
+    ev.rule === null ? '' : h('button', { class: 'btn small', type: 'button', onclick: () => answer(true, true), title: tf`Không hỏi lại ${ruleName} trong chat này` }, tf`Luôn cho phép ${ruleName}`),
     h('button', { class: 'btn ghost small', type: 'button', onclick: () => answer(false) }, tr('Từ chối')));
   card.settle = (allow) => {
     card.classList.add(allow ? 'allowed' : 'denied');
@@ -1537,6 +1547,7 @@ function approvalRecord(f, profile) {
   const status = f.auto ? tr('Tự cho phép (đã chọn luôn cho phép)') : f.allow ? (f.always ? tr('Đã cho phép · luôn cho phép') : tr('Đã cho phép')) : f.note ? tf`Từ chối: ${f.note}` : tr('Đã từ chối');
   return h('div', { class: `appr-card ${f.allow ? 'allowed' : 'denied'}${f.auto ? ' auto' : ''}`, role: 'group', 'aria-label': `${t.label}: ${status}` },
     h('div', { class: 'appr-head' }, icon('shield', { size: 14 }), h('span', {}, tf`${profile ?? 'Agent'} xin quyền `, h('strong', {}, t.label)), h('span', { class: 'appr-status' }, status)),
+    f.outside ? h('div', { class: 'hint' }, tr('Ngoài sandbox')) : null,
     f.detail ? h('pre', { class: 'appr-detail' }, f.detail) : null);
 }
 
@@ -3965,7 +3976,9 @@ function settingsPlatforms(body) {
         return h('tr', {}, h('td', {}, h('span', { class: 'sub' }, h('i', { class: `dot ${id}` }), p.label)), h('td', {}, model),
           h('td', {}, effortSelect(id, p.effort, (v) => patchAndRefresh(`providers/${id}`, { effort: v }), tr('mặc định của CLI'), p.model)));
       })),
-    h('p', { class: 'hint' }, tr('Dùng khi tài khoản và chat không chọn riêng. Đổi cho từng chat ở nút chọn model cạnh ô nhắn.'))));
+    h('p', { class: 'hint' }, tr('Dùng khi tài khoản và chat không chọn riêng. Đổi cho từng chat ở nút chọn model cạnh ô nhắn.')),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(ov.providers.codex?.askApproval), onchange: (e) => patchAndRefresh('providers/codex', { askApproval: e.target.checked }) }), tr('Codex hỏi xin quyền ngay trong chat (thử nghiệm)')),
+    h('p', { class: 'hint' }, tr('Chế độ "Hỏi trước": hỏi trước khi sửa file và chạy lệnh, trừ lệnh đọc mà Codex coi là vô hại. Chế độ "Tự sửa file": tự làm trong sandbox, chỉ hỏi khi cần ra ngoài. Chat Codex có trình duyệt chưa hỏi được. Không ai trả lời trong 30 phút thì coi như từ chối.'))));
 }
 
 function settingsPool(body) {

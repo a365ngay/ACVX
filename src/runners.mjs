@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appServerTurn, codexSummary } from './codex-server.mjs';
+import { codexPolicy } from './codex-approvals.mjs';
 import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1064,7 +1065,13 @@ async function runInterruptible(run, opts) {
 
 async function runCodexChat(opts) {
   const response = await appServerTurn(opts);
-  if (!response) return runCodexTurn(opts);
+  if (!response) {
+    // you chose to be asked first, and this way of running Codex cannot
+    if (opts.settings.approvals === 'untrusted' && opts.settings.sandbox === 'workspace-write') {
+      opts.onEvent?.({ type: 'warn', text: `Lượt này Codex không hỏi trước được${opts.browser ? ' (chat có trình duyệt)' : ''}: nó tự làm trong sandbox của thư mục dự án.` });
+    }
+    return runCodexTurn(opts);
+  }
   const { usage, tokens, ...result } = response;
   const last = usage?.last;
   return finish({ ...result,
@@ -1076,6 +1083,6 @@ async function runCodexChat(opts) {
 export function runTurn(opts) {
   const p = opts.profile.provider;
   if (p === 'claude') return runClaudeTurn(opts);
-  const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : p === 'zcli' ? runZcliTurn : opts.inject ? runCodexChat : runCodexTurn;
+  const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : p === 'zcli' ? runZcliTurn : opts.inject || codexPolicy(opts) !== 'never' ? runCodexChat : runCodexTurn;
   return opts.inject ? runInterruptible(run, opts) : run(opts);
 }

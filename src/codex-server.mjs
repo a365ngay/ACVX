@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { approvalDesk, codexPolicy } from './codex-approvals.mjs';
 import { readJson } from './fsx.mjs';
 import { profileEnv } from './profiles.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
@@ -22,7 +23,7 @@ function identity(opts, env) {
   const home = env.CODEX_HOME || join(homedir(), '.codex');
   const files = [join(home, 'config.toml'), join(home, 'auth.json'), join(home, 'AGENTS.md'),
     join(opts.cwd, 'AGENTS.md'), join(opts.cwd, '.codex', 'config.toml')];
-  return createHash('sha256').update(JSON.stringify([opts.profile.name, home, opts.cwd, opts.settings,
+  return createHash('sha256').update(JSON.stringify([opts.profile.name, home, opts.cwd, opts.settings, codexPolicy(opts),
     opts.cfg.providers.codex?.bin, env.OPENAI_API_KEY, env.CODEX_API_KEY, files.map(stamp)])).digest('hex');
 }
 
@@ -59,8 +60,9 @@ function launch(bin, env, cwd) {
   const { child, done } = runJsonLines(bin, ['app-server'], { cwd, env, stdin: '', keepStdin: true,
     onLine(msg) {
       if (msg.id != null && msg.method) {
-        // Headless mode has no interactive client for server-initiated approvals.
-        send({ id: msg.id, error: { code: -32601, message: 'Unsupported client request' } });
+        // Only a turn that can ask you answers these.
+        if (proc.request) proc.request(msg);
+        else send({ id: msg.id, error: { code: -32601, message: 'Unsupported client request' } });
       } else if (msg.id != null) {
         const request = pending.get(msg.id);
         if (!request) return;
@@ -72,7 +74,7 @@ function launch(bin, env, cwd) {
     },
   });
   const send = msg => child.stdin.write(JSON.stringify(msg) + '\n');
-  const proc = { child, done, send, call(method, params) {
+  const proc = { seen: new Set(), child, done, send, call(method, params) {
     if (proc.closed || !child.stdin.writable) throw new Error('Codex app-server closed');
     return new Promise((resolve, reject) => {
       const id = ++seq;
@@ -98,12 +100,16 @@ async function openThread(proc, opts) {
   await proc.call('initialize', { clientInfo: { name: 'acvx', title: 'ACVX', version: '1.0.0' } });
   proc.send({ method: 'initialized', params: {} });
   const { cwd, settings, vendorSessionId } = opts;
-  const params = { cwd, sandbox: settings.sandbox, approvalPolicy: 'never', model: settings.model ?? null };
+  const policy = codexPolicy(opts);
+  const params = { cwd, sandbox: settings.sandbox, approvalPolicy: policy, model: settings.model ?? null,
+    // you, not the reviewer model Codex may use by default
+    ...(policy === 'never' ? {} : { approvalsReviewer: 'user' }) };
   const result = vendorSessionId
     ? await proc.call('thread/resume', { ...params, threadId: vendorSessionId, excludeTurns: true })
     : await proc.call('thread/start', params);
   if (!result.thread?.id || (vendorSessionId && result.thread.id !== vendorSessionId) ||
-      result.sandbox?.type !== policies.get(settings.sandbox) || result.approvalPolicy !== 'never' ||
+      result.sandbox?.type !== policies.get(settings.sandbox) || result.approvalPolicy !== policy ||
+      (policy !== 'never' && result.approvalsReviewer !== 'user') ||
       resolve(result.cwd) !== resolve(cwd)) throw new Error('Incompatible Codex thread');
   proc.threadId = result.thread.id;
   proc.file = result.thread.path;
@@ -173,7 +179,8 @@ export async function appServerTurn(opts) {
   let text = '';
   let usage;
   let firstUsage;
-  const abort = () => { if (proc) dispose(proc); };
+  let desk = null;
+  const abort = () => { desk?.end(); if (proc) dispose(proc); };
   try {
     signal?.throwIfAborted();
     if (!proc) proc = launch(config.bin || 'codex', env, opts.cwd);
@@ -181,10 +188,15 @@ export async function appServerTurn(opts) {
     if (!proc.threadId) await openThread(proc, opts);
     signal?.throwIfAborted();
     let turnId;
+    desk = approvalDesk({ ask: opts.approval?.ask, cwd: opts.cwd, policy: codexPolicy(opts), seen: proc.seen,
+      current: () => ({ threadId: proc.threadId, turnId }),
+      send: (msg) => { if (!proc.closed && proc.child.stdin.writable) proc.send(msg); } });
+    proc.request = (msg) => { desk.handle(msg); };
     const completed = new Promise((resolve, reject) => {
       proc.failed = reject;
       proc.notify = (method, p) => {
         if (p.threadId !== proc.threadId) return;
+        desk.notice(method, p);
         const id = p.turnId ?? p.turn?.id;
         if (turnId && id && id !== turnId) return;
         if (method === 'turn/started') turnId = p.turn.id;
@@ -246,9 +258,10 @@ export async function appServerTurn(opts) {
     return { ok: false, text, vendorSessionId: proc?.threadId ?? vendorSessionId, errText: error.message, aborted: signal?.aborted };
   } finally {
     signal?.removeEventListener('abort', abort);
+    desk?.end();
     tools.finish(good ? undefined : 'stopped');
     if (proc) {
-      proc.notify = proc.failed = null;
+      proc.notify = proc.failed = proc.request = null;
       if (!parked) dispose(proc);
     }
   }
