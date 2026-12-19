@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appServerTurn } from './codex-server.mjs';
+import { appServerTurn, codexSummary } from './codex-server.mjs';
 import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -574,6 +574,8 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
   }
   if (settings.model) common.push('-m', settings.model);
   if (settings.effort) common.push('-c', `model_reasoning_effort="${settings.effort}"`);
+  const summary = codexSummary(profileEnv(profile));
+  if (summary) common.push('-c', `model_reasoning_summary="${summary}"`);
   if (settings.sandbox) common.push('-c', `sandbox_mode="${settings.sandbox}"`);
   common.push(...settings.extraArgs);
   const args = vendorSessionId

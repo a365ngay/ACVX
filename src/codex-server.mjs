@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { readJson } from './fsx.mjs';
 import { profileEnv } from './profiles.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
@@ -108,6 +109,19 @@ async function openThread(proc, opts) {
   proc.file = result.thread.path;
 }
 
+/**
+ * Codex sends no summary of its thinking unless asked, and "auto" gives none on recent models.
+ * Not asked for with an API key or another provider: those may refuse the whole turn for it. What
+ * the account's own config.toml says about it stays.
+ */
+export function codexSummary(env) {
+  const home = env.CODEX_HOME || join(homedir(), '.codex');
+  if (!readJson(join(home, 'auth.json'), {})?.tokens?.id_token) return null;
+  let own = '';
+  try { own = readFileSync(join(home, 'config.toml'), 'utf8'); } catch { /* none */ }
+  return /^\s*(model_reasoning_summary|model_provider|openai_base_url)\s*=/m.test(own) ? null : 'detailed';
+}
+
 const RESET_OUTCOMES = new Set(['reset', 'nothingToReset', 'noCredit', 'alreadyRedeemed']);
 
 /**
@@ -183,6 +197,12 @@ export async function appServerTurn(opts) {
           onEvent?.({ type: 'todos', ...(p.explanation ? { title: String(p.explanation) } : {}), todos: p.plan.map(x => ({ text: x.step, status: x.status === 'inProgress' ? 'in_progress' : x.status })) });
         }
         if ((method === 'item/started' || method === 'item/completed') && p.item) codexStep(tools, p.item, method === 'item/completed');
+        if (method === 'item/commandExecution/outputDelta' && typeof p.delta === 'string') tools.output(p.itemId, p.delta);
+        if (method === 'item/completed' && p.item?.type === 'reasoning') {
+          // a summary, when the model gives one; never its raw reasoning
+          const thought = (p.item.summary ?? []).filter((x) => typeof x === 'string' && x.trim()).join('\n\n');
+          if (thought) onEvent?.({ type: 'thinking', text: thought });
+        }
         if (method === 'item/completed' && p.item?.type === 'agentMessage' && p.item.text) {
           text += (text ? '\n' : '') + p.item.text;
           onEvent?.({ type: 'text', text: p.item.text });
@@ -194,8 +214,9 @@ export async function appServerTurn(opts) {
     input.push({ type: 'text', text: opts.prompt, text_elements: [] });
     if (!vendorSessionId) onEvent?.({ type: 'session', id: proc.threadId });
     submitted = true;
+    const summary = codexSummary(env);
     const [, turn] = await Promise.all([proc.call('turn/start', { threadId: proc.threadId, input,
-      ...(settings.effort ? { effort: settings.effort } : {}) }).then(r => { turnId = r.turn.id; }), completed]);
+      ...(settings.effort ? { effort: settings.effort } : {}), ...(summary ? { summary } : {}) }).then(r => { turnId = r.turn.id; }), completed]);
     const ok = turn.status === 'completed' && !signal?.aborted;
     good = ok;
     // Last is one model call. Include intermediate calls without billing earlier turns again.

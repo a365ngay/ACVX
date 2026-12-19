@@ -424,14 +424,19 @@ function toolRow(ev) {
   const state = h('span', { class: 'tool-state' });
   const row = h('div', { class: `tool-row${ev.sub ? ' sub' : ''}`, title: path ? `Xem ${ev.detail}` : ev.detail ? `${ev.name}: ${ev.detail}` : ev.name, 'data-path': path, role: path ? 'button' : null, tabindex: path ? '0' : null },
     ev.sub ? h('span', { class: 'tool-sub', title: tr('Bước của subagent') }, '↳') : null,
-    icon(t.icon, { size: 14 }), h('span', { class: 'tool-name' }, t.label), ev.detail ? h('span', { class: 'tool-detail' }, ev.detail) : null, state);
+    icon(t.icon, { size: 14 }), h('span', { class: 'tool-name' }, t.label), ev.detail ? h('span', { class: 'tool-detail' }, ev.name === 'edit' ? String(ev.detail).split(', ').map(inProject).join(', ') : ev.detail) : null, state);
+  const details = stepDetails(row);
+  row.print = details.print;
   /** How it went: 'running' (a spinner), or the fields of a tool-end event or a saved step. */
   row.settle = (r) => {
     const running = r === 'running';
     const bad = ['error', 'refused', 'stopped'].includes(r?.status) ? r.status : null;
     row.classList.toggle('running', running);
     row.classList.toggle('bad', bad === 'error');
-    state.replaceChildren(...(running ? [h('i', { class: 'tool-spin', 'aria-hidden': 'true' }), h('span', { class: 'sr-only' }, tr('đang chạy'))] : [[
+    if (!running) details.over(r);
+    const files = running ? [] : r?.files ?? [];
+    const changed = files.some((f) => Number.isInteger(f.add)) ? { add: files.reduce((n, f) => n + (f.add ?? 0), 0), del: files.reduce((n, f) => n + (f.del ?? 0), 0) } : null;
+    state.replaceChildren(...(running ? [h('i', { class: 'tool-spin', 'aria-hidden': 'true' }), h('span', { class: 'sr-only' }, tr('đang chạy'))] : [...(changed ? [diffStat(changed), ' '] : []), [
       bad === 'error' ? (Number.isInteger(r.exit) && r.exit ? tf`mã thoát ${r.exit}` : tr('lỗi')) : bad === 'refused' ? tr('bị từ chối') : bad === 'stopped' ? tr('đã dừng') : '',
       r?.ms >= 1000 ? fmtDuration(r.ms) : '', // a step that took no time says nothing
     ].filter(Boolean).join(' · ')]));
@@ -441,11 +446,82 @@ function toolRow(ev) {
   return row;
 }
 
+/** What a step printed, and the files it changed. `r`: its fields (see tool-events.mjs). */
+function stepBody(r) {
+  const parts = [];
+  if (r.output || r.cut) {
+    const at = r.cut ? r.cutAt ?? 0 : null;
+    parts.push(h('pre', { class: 'tool-output', tabindex: '0', 'aria-label': tr('Kết quả lệnh') }, ...(at == null ? [r.output]
+      : [r.output.slice(0, at), h('span', { class: 'tool-cut' }, tf`đã lược ${Number(r.cut).toLocaleString()} ký tự`), r.output.slice(at)])));
+  }
+  const name = { add: tr('mới'), delete: tr('xoá'), update: tr('sửa') };
+  for (const f of r.files ?? []) {
+    parts.push(h('div', { class: 'tool-file' },
+      h('div', { class: 'tool-file-head' }, h('span', { class: 'tool-file-path', title: f.path }, inProject(f.path) + (f.to ? ` → ${inProject(f.to)}` : '')), h('span', { class: 'hint' }, name[f.kind] ?? ''), diffStat(f)),
+      f.diff ? diffEl(f.diff) : null,
+      f.cut ? h('div', { class: 'hint' }, tr('Thay đổi dài, chỉ hiện phần đầu. Xem đủ ở thẻ "Đã đổi" cuối lượt.')) : null));
+  }
+  return parts;
+}
+const diffStat = (f) => (Number.isInteger(f.add) ? h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${f.add}`), ' ', h('b', { class: 'del' }, `−${f.del}`)) : null);
+/** A path as seen from the chat's folder. */
+function inProject(path) {
+  const cwd = String(S.chat?.cwd ?? '').replace(/[\\/]+$/, '');
+  const p = String(path);
+  return cwd && p.toLowerCase().startsWith(cwd.toLowerCase()) && /[\\/]/.test(p[cwd.length] ?? '') ? p.slice(cwd.length + 1) : p;
+}
+
+/** Makes a row open to show what its step did. While a command runs longer than a moment, it opens by itself. */
+function stepDetails(row) {
+  const began = Date.now();
+  let shown = null; // the fields it shows
+  let live = null; // the <pre> that follows a running command
+  let byHand = false;
+  let timer = null;
+  const body = h('div', { class: 'tool-body', hidden: true });
+  const toggle = h('button', { type: 'button', class: 'tool-toggle', 'aria-expanded': 'false', 'aria-label': tr('Xem kết quả bước này') }, icon('chevronRight', { size: 12 }));
+  const open = (on) => {
+    if (on && !live && !body.children.length) body.append(...stepBody(shown)); // only made when looked at
+    body.hidden = !on;
+    toggle.setAttribute('aria-expanded', String(on));
+    const pre = live ?? (shown?.status === 'error' ? body.querySelector('.tool-output') : null); // what went wrong is at the end
+    if (on && pre) pre.scrollTop = pre.scrollHeight;
+  };
+  const flip = () => { byHand = true; clearTimeout(timer); open(body.hidden); };
+  toggle.addEventListener('click', (e) => { e.stopPropagation(); flip(); });
+  row.addEventListener('click', (e) => { if (!body.contains(e.target) && !row.dataset.path && toggle.isConnected) flip(); });
+  const ready = () => { if (!toggle.isConnected && !row.contains(toggle)) { row.classList.add('can-open'); row.append(toggle, body); } };
+  return {
+    print(text) {
+      ready();
+      if (!live) {
+        live = h('pre', { class: 'tool-output', tabindex: '0', 'aria-label': tr('Kết quả lệnh') });
+        body.append(live);
+        timer = setTimeout(() => { if (!byHand) open(true); }, Math.max(0, 1000 - (Date.now() - began)));
+      }
+      const end = live.scrollHeight - live.scrollTop - live.clientHeight < 24;
+      live.append(text);
+      if (end) live.scrollTop = live.scrollHeight;
+    },
+    over(r) {
+      clearTimeout(timer);
+      const was = !body.hidden;
+      if (!r?.output && !r?.cut && !r?.files?.length) { if (live && was && !byHand) open(false); return; }
+      ready();
+      shown = r;
+      live = null;
+      body.replaceChildren();
+      open(was && (byHand || r.status === 'error')); // a failed command stays open
+    },
+  };
+}
+
 /** Rows of steps that run now, by id. */
 function runningSteps() {
   const rows = new Map();
   return {
     add(ev, row) { if (ev.id) rows.set(ev.id, row); },
+    print(ev) { rows.get(ev.id)?.print(ev.text); },
     end(ev) { rows.get(ev.id)?.settle(ev); rows.delete(ev.id); },
     clear() { for (const row of rows.values()) row.settle(null); rows.clear(); },
   };
@@ -2572,6 +2648,8 @@ async function send({ answers = null, attach = false } = {}) {
       if (seg?.kind !== 'tools') { seg = { kind: 'tools', group: toolGroup() }; liveBody.append(seg.group.el); }
       steps.add(ev, seg.group.add(ev));
       setActivity(tf`Đang chạy ${toolIcon(ev.name).label}`);
+    } else if (ev.type === 'tool-output') {
+      steps.print(ev);
     } else if (ev.type === 'tool-end') {
       steps.end(ev);
     } else if (ev.type === 'rate' && ev.rateLimit?.status === 'allowed_warning') {
@@ -3456,6 +3534,7 @@ function teamBoard(box) {
       const key = ev.task === 'review' ? ([...lanes.keys()].filter((k) => k.startsWith('review')).pop() ?? 'review0') : ev.task;
       const L = lanes.get(key) ?? lane(key, key);
       if (ev.type === 'agent') L.who.textContent = ` · ${ev.profile}`;
+      else if (ev.type === 'tool-output') steps.print(ev);
       else if (ev.type === 'tool-end') steps.end(ev);
       else if (ev.type === 'tool') { const row = toolRow(ev); steps.add(ev, row); L.log.append(row); while (L.log.children.length > 60) L.log.firstChild.replaceWith(); }
       else if (ev.type === 'text') addLog(L, ev.text.length > 400 ? `${ev.text.slice(0, 400)}…` : ev.text);
