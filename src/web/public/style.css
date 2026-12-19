@@ -380,6 +380,20 @@ details > summary { cursor: pointer; font-size: 12px; color: var(--ink-soft); ma
 .tool-detail { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .tool-state { margin-left: auto; padding-left: 4px; flex: none; color: var(--mute); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tool-state:empty { display: none; }
+.tool-row.can-open { flex-wrap: wrap; cursor: pointer; }
+.tool-row.can-open > .tool-detail { flex: 1 1 0; }
+.tool-row.can-open:hover > .tool-detail { color: var(--ink-soft); }
+.tool-toggle { flex: none; display: inline-grid; place-items: center; width: 24px; height: 20px; margin: -1px -6px -1px 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--mute); cursor: pointer; }
+.tool-toggle:hover { color: var(--ink); }
+.tool-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.tool-body { flex: 1 0 100%; min-width: 0; display: grid; gap: 8px; padding: 2px 0 6px; cursor: auto; }
+.tool-body[hidden] { display: none; }
+.tool-output { margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; background: var(--desk); border: 1px solid var(--line); border-radius: 6px; color: var(--ink-soft); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-cut { display: block; margin: 4px 0; color: var(--mute); font-family: var(--sans, inherit); font-style: italic; }
+.tool-file { min-width: 0; display: grid; gap: 4px; }
+.tool-file-head { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.tool-file-path { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tool-file .diff { max-height: 300px; }
 .tool-row.bad .tool-state { color: var(--bad); }
 .tool-spin { display: block; width: 10px; height: 10px; border: 1.5px solid var(--line-strong); border-top-color: var(--ink-soft); border-radius: 50%; animation: act-spin .9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .tool-spin { animation: none; } }

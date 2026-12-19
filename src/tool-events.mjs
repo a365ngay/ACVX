@@ -2,7 +2,9 @@
  * One contract for the steps of every agent, whatever its CLI calls them:
  *
  *   { type: 'tool', id, name, detail, sub? }       the step starts
- *   { type: 'tool-end', id, status, ms?, exit? }   the same step is over
+ *   { type: 'tool-output', id, text }              it printed this (only what a page can follow)
+ *   { type: 'tool-end', id, status, ms?, exit?,    the same step is over
+ *     output?, cut?, cutAt?, files? }              what it printed and changed (tool-output.mjs)
  *
  * status: ok, error, refused (not allowed to run), stopped (cut off), or unknown (the CLI never said).
  * Every step that started gets exactly one end, at the latest when the turn is over. Ids are made
@@ -10,11 +12,21 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import { commandText, keepChanges, keepOutput, plainText } from './tool-output.mjs';
+
+const KEEP_MAX = 128_000; // characters of output and changes kept for one turn
+const LIVE_MAX = 256_000; // shown while steps run, for one turn
+const LIVE_STEP_MAX = 16_000; // and for one step
+const LIVE_EVERY_MS = 200;
+const HELD = 16_000; // the beginning, and the end, of what a running step printed
+
 export function toolTracker(onEvent) {
   const run = randomUUID().slice(0, 8);
   const open = new Map(); // the CLI's own id -> { id, at }
   const seen = new Set();
   let n = 0;
+  let keepLeft = KEEP_MAX;
+  let liveLeft = LIVE_MAX;
 
   /** `key`: the CLI's id for the step. The same one again is the same step. */
   function start(key, { name, detail = '', sub = false }) {
@@ -26,19 +38,61 @@ export function toolTracker(onEvent) {
     onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}) });
   }
 
-  function close(k, { status = 'ok', ms, exit }) {
+  /** A running step printed something: passed on a few times a second, up to a limit. */
+  function output(key, text) {
+    const t = open.get(key);
+    if (!t || !text) return;
+    const p = (t.printed ??= { head: '', tail: '', missing: 0, live: 0, wait: '', timer: null });
+    const room = HELD - p.head.length;
+    p.head += text.slice(0, Math.max(0, room));
+    p.tail += text.slice(Math.max(0, room));
+    if (p.tail.length > 2 * HELD) { p.missing += p.tail.length - HELD; p.tail = p.tail.slice(-HELD); }
+    const more = Math.min(LIVE_STEP_MAX - p.live, liveLeft);
+    if (more <= 0) return;
+    const part = text.slice(0, more);
+    p.live += part.length;
+    liveLeft -= part.length;
+    p.wait += part;
+    p.timer ??= setTimeout(() => {
+      p.timer = null;
+      const shown = plainText(p.wait);
+      p.wait = '';
+      if (shown) onEvent?.({ type: 'tool-output', id: t.id, text: shown });
+    }, LIVE_EVERY_MS);
+  }
+
+  /** What is kept of it all, within the turn's limit. */
+  function kept(t, text, changes) {
+    const p = t.printed;
+    const o = typeof text === 'string' && (text || !p) ? keepOutput(text) : !p ? {} : p.missing ? keepOutput(p.head, p.tail, p.missing) : keepOutput(p.head + p.tail);
+    const files = keepChanges(changes);
+    if (o.output) {
+      if (o.output.length > keepLeft) { o.cut = (o.cut ?? 0) + o.output.length; o.cutAt = 0; o.output = ''; }
+      keepLeft -= o.output.length;
+    }
+    for (const f of files) {
+      if (f.diff === undefined) continue;
+      if (f.diff.length > keepLeft) { delete f.diff; f.cut = true; } else keepLeft -= f.diff.length;
+    }
+    return { ...o, ...(files.length ? { files } : {}) };
+  }
+
+  function close(k, { status = 'ok', ms, exit, text, changes }) {
     const t = open.get(k);
     open.delete(k);
+    clearTimeout(t.printed?.timer);
     const took = Number.isFinite(ms) ? ms : ms === null ? null : Date.now() - t.at;
-    onEvent?.({ type: 'tool-end', id: t.id, status, ...(took == null ? {} : { ms: Math.max(0, Math.round(took)) }), ...(Number.isInteger(exit) ? { exit } : {}) });
+    onEvent?.({ type: 'tool-end', id: t.id, status, ...(took == null ? {} : { ms: Math.max(0, Math.round(took)) }), ...(Number.isInteger(exit) ? { exit } : {}), ...kept(t, text, changes) });
   }
 
   return {
     start,
     has: (key) => seen.has(key),
+    output,
     /**
      * The step is over. `ms`: how long it took when the CLI says so, else it is measured here.
      * `step`: what to show when the CLI reports it only now (name, detail); its time is not known.
+     * `text`: all it printed, when the CLI says so at the end. `changes`: files it changed.
      */
     end(key, { step = null, ...how } = {}) {
       if (!open.has(key)) {
@@ -65,13 +119,14 @@ const CODEX_STATUS = { completed: 'ok', failed: 'error', declined: 'refused' };
 
 /** A step of Codex, from its app server (camelCase) or `codex exec --json` (snake_case). */
 export function codexStep(tools, item, over) {
-  const step = /^command_?execution$/i.test(item.type) ? { name: 'shell', detail: String(item.command ?? '').replace(/\s+/g, ' ').trim().slice(0, 100) }
+  const step = /^command_?execution$/i.test(item.type) ? { name: 'shell', detail: commandText(item.command).replace(/\s+/g, ' ').trim().slice(0, 200) }
     : /^mcp_?tool_?call$/i.test(item.type) ? { name: `${item.server}.${item.tool}`, detail: '' }
       : /^file_?change$/i.test(item.type) ? { name: 'edit', detail: (item.changes ?? []).map((c) => c.path).join(', ').slice(0, 300) } : null;
   if (!step) return;
   if (!over) { tools.start(item.id, step); return; }
   const exit = item.exitCode ?? item.exit_code ?? undefined;
-  const how = { status: exit ? 'error' : item.status ? CODEX_STATUS[item.status] ?? 'unknown' : 'ok', exit, ms: item.durationMs ?? item.duration_ms ?? undefined };
+  const how = { status: exit ? 'error' : item.status ? CODEX_STATUS[item.status] ?? 'unknown' : 'ok', exit, ms: item.durationMs ?? item.duration_ms ?? undefined,
+    text: item.aggregatedOutput ?? item.aggregated_output, changes: step.name === 'edit' ? item.changes : null };
   if (item.id == null && tools.endNamed(step.name, how)) return;
   tools.end(item.id, { ...how, step });
 }

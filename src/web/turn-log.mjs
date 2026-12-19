@@ -31,7 +31,7 @@ export function createTurnLog(first = [], max = TURN_EVENTS_MAX) {
     headSeq = old.at(-1).seq;
     for (const ev of old) {
       if (LATEST.has(ev.type) || ALWAYS.has(ev.type) || (ev.type === 'text' && !ev.task)) head.push(ev);
-      else { if (ev.type !== 'tool-end') dropped += 1; droppedSeq = ev.seq; }
+      else { if (!/^tool-/.test(ev.type)) dropped += 1; droppedSeq = ev.seq; }
     }
     head = head.filter(current);
   }
@@ -63,9 +63,11 @@ export function createTurnLog(first = [], max = TURN_EVENTS_MAX) {
         ...events,
       ];
     },
-    /** The last `n` events, after the state that was set before them and still holds. */
+    /** The last `n` events (not what steps printed), after the state that was set before them and still holds. */
     recent(n) {
-      const last = events.slice(-n);
+      const last = [];
+      for (let i = events.length - 1; i >= 0 && last.length < n; i -= 1) if (events[i].type !== 'tool-output') last.push(events[i]);
+      last.reverse();
       const start = last[0]?.seq ?? Infinity;
       return [...[...latest.values()].filter((ev) => ev.seq < start).sort((a, b) => a.seq - b.seq), ...last];
     },

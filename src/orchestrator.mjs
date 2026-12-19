@@ -306,6 +306,9 @@ export function recordFlow() {
       if (['error', 'refused', 'stopped'].includes(ev.status)) row.status = ev.status;
       if (Number.isFinite(ev.ms)) row.ms = ev.ms;
       if (Number.isInteger(ev.exit)) row.exit = ev.exit;
+      // what it printed and changed, already cut to size (tool-output.mjs)
+      if (typeof ev.output === 'string') { row.output = ev.output; if (ev.cut) Object.assign(row, { cut: ev.cut, cutAt: ev.cutAt }); }
+      if (Array.isArray(ev.files)) row.files = ev.files;
       return true;
     },
     add(ev) {
