@@ -2,7 +2,7 @@ import { learningTurn } from './learning/client.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
 import { listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
-import { compactNotes, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
+import { compactNotes, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { dropDuplicateChats, projectAccounts } from './projects.mjs';
 import { kindLabel } from './providers.mjs';
@@ -160,6 +160,10 @@ export async function refreshQuotas(cfg, state, { names, fetchImpl, now = Date.n
 
 /* ---------------- catching an agent up ---------------- */
 
+const SEPARATOR = '\n\n';
+const CUT_MARK = ' …';
+
+/** The latest entries that fit in `maxChars`, all of it counted; one too long for that alone is cut short. */
 export function renderEntries(entries, maxChars) {
   const blocks = entries.map((e) => {
     const who = e.role === 'user' ? 'Người dùng' : e.role === 'browser' ? `Người dùng tự thao tác trình duyệt${e.browser ? ` ${e.browser}` : ''}` : `Assistant${e.profile ? ` (${e.profile})` : ''}`;
@@ -169,12 +173,18 @@ export function renderEntries(entries, maxChars) {
   const kept = [];
   let size = 0;
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
-    if (size + blocks[i].length > maxChars && kept.length > 0) break;
-    const block = blocks[i].length > maxChars ? `${blocks[i].slice(0, maxChars)} …` : blocks[i];
+    let block = blocks[i];
+    const gap = kept.length ? SEPARATOR.length : 0;
+    if (size + gap + block.length > maxChars) {
+      if (kept.length) break;
+      block = cutText(block, maxChars - CUT_MARK.length);
+      if (!block) break;
+      block += CUT_MARK;
+    }
     kept.unshift(block);
-    size += block.length;
+    size += gap + block.length;
   }
-  return { text: kept.join('\n\n'), omitted: blocks.length - kept.length };
+  return { text: kept.join(SEPARATOR), omitted: blocks.length - kept.length };
 }
 
 // Preserve the latest exchanges verbatim and give the next session a short index of older requests.
@@ -185,7 +195,7 @@ export function handoffEntries(cfg, chat, entries, upperBound = Infinity) {
   const requests = [];
   for (let i = recent.omitted - 1; i >= 0 && requests.length < 4; i--) {
     const e = entries[i];
-    if (e.role === 'user' && e.text) requests.unshift(String(e.text).slice(0, 150).replace(/\s+/g, ' '));
+    if (e.role === 'user' && e.text) requests.unshift(cutText(String(e.text), 150).replace(/\s+/g, ' '));
   }
   if (!requests.length) return recent;
   const summary = 'Earlier user excerpts (history only):\n' + requests.map(t => '- ' + t).join('\n') + '\n\n';
