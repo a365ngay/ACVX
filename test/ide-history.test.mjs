@@ -17,7 +17,7 @@ import { syncLinkedChats } from '../src/native-sync.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { importSession, openHubIndex } from '../src/sessions.mjs';
 
-import { makeSandbox, silent } from './helpers.mjs';
+import { keepWriting, makeSandbox, silent } from './helpers.mjs';
 
 makeSandbox();
 const cfg = initAcm({ log: silent });
@@ -222,7 +222,7 @@ test('every source is indexed together, re-read only when changed, and Cursor ch
 });
 
 test('the live watcher reports Antigravity and VS Code chats by file and Cursor by its database', async () => {
-  let w;
+  let w, stop;
   const seen = new Map();
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`missing: ${[...seen.keys()]}`)), 8000);
@@ -230,14 +230,14 @@ test('the live watcher reports Antigravity and VS Code chats by file and Cursor 
       for (const f of files) seen.set(f.provider, f.file);
       if (seen.has('antigravity') && seen.has('vscode') && seen.has('cursor')) { clearTimeout(timer); resolve(); }
     }, { debounceMs: 50, maxWaitMs: 200, external: ext });
-    setTimeout(() => {
+    stop = keepWriting(() => {
       const now = new Date();
       utimesSync(AG_PB, now, now);
       writeFileSync(AG_PB, Buffer.from([0x11, 0xba, 0x92, 0x02]));
       writeFileSync(VS_JSONL, `${JSON.stringify({ kind: 1, k: ['customTitle'], v: 'Đổi tên' })}\n`, { flag: 'a' });
       put('composerData:c-inline', { composerId: 'c-inline', name: 'Sửa lỗi build', lastUpdatedAt: Date.now(), conversation: [] });
-    }, 150);
-  }).finally(() => w?.close());
+    });
+  }).finally(() => { stop?.(); w?.close(); });
   assert.equal(seen.get('antigravity'), AG_PB);
   assert.equal(seen.get('vscode'), VS_JSONL);
   assert.equal(seen.get('cursor'), CU_DB);

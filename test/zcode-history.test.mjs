@@ -13,7 +13,7 @@ import { syncLinkedChats } from '../src/native-sync.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { importSession, openHubIndex } from '../src/sessions.mjs';
 
-import { makeSandbox, silent } from './helpers.mjs';
+import { keepWriting, makeSandbox, silent } from './helpers.mjs';
 
 makeSandbox();
 const cfg = initAcm({ log: silent });
@@ -148,13 +148,13 @@ test('a ZCode chat opened in acm keeps receiving what you write in ZCode', async
 });
 
 test('a write to the ZCode database is reported to the live index as a ZCode batch', async () => {
-  let w;
+  let w, stop;
   const batch = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('no ZCode batch')), 8000);
     w = watchTranscripts(cfg.hub, (files) => {
       if (files.some((f) => f.provider === 'zcode')) { clearTimeout(timer); resolve(files); }
     }, { debounceMs: 50, maxWaitMs: 200, zcodeDb: DB });
-    setTimeout(() => addMessage(zdb, 'sess_a', 'user', [['text', 'ping']], { semantics: USER }), 150);
-  }).finally(() => w?.close());
+    stop = keepWriting(() => addMessage(zdb, 'sess_a', 'user', [['text', 'ping']], { semantics: USER }));
+  }).finally(() => { stop?.(); w?.close(); });
   assert.deepEqual(batch.filter((f) => f.provider === 'zcode'), [{ provider: 'zcode', file: DB }]);
 });
