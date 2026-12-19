@@ -1260,6 +1260,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           for (const ch of listChats(c).filter((x) => normCwd(x.cwd) === key)) {
             if (running.has(ch.id)) continue;
             deleteChat(c, ch.id);
+            relay.forget(ch.id);
             removed++;
           }
         }
@@ -1400,7 +1401,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           if (PERMISSION_MODES[body.permission]) chat.overrides.permission = body.permission; else delete chat.overrides.permission;
         }
         if ('browser' in body) {
+          const had = chat.browser;
           if (body.browser && allBrowsers(c, env)[body.browser]) chat.browser = body.browser; else delete chat.browser;
+          if (chat.browser !== had) relay.forget(chat.id);
         }
         if (Array.isArray(body.allowRules)) chat.allowRules = body.allowRules.map((r) => str(r, 200)).filter(Boolean).slice(0, 100);
         if (body.team && typeof body.team === 'object') {
@@ -1439,6 +1442,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           }
         }
         if (running.has(chat.id)) throw new HttpError(409, 'Chat đang chạy, dừng nó trước');
+        relay.forget(chat.id);
         return sendJson(res, 200, deleteChat(c, chat.id));
       }
       if (c2 === 'approval' && method === 'POST') {
@@ -1889,20 +1893,22 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
             saveChat(c, fresh);
             chat.browserTab = fresh.browserTab;
             workTab = { url: tab.url || 'about:blank', title: tab.title || '' };
-            relayToken = relay.open(pt, { workTab: b.ext ? { tabId: Number(tab.id), url: tab.url || 'about:blank', title: tab.title || '' } : null });
+            relayToken = relay.open(pt, { key: chat.id, workTab: b.ext ? { tabId: Number(tab.id), url: tab.url || 'about:blank', title: tab.title || '' } : null });
             agentPoint = { ws: `ws://127.0.0.1:${req.socket.localPort}/cdp/${relayToken}` };
           } else if (typeof pt === 'number') {
             // an acm profile: through the relay too, so its pages show what the agent does
             const v = await debugEndpoint(pt);
             if (v?.webSocketDebuggerUrl && /^ws:\/\/(127\.0\.0\.1|localhost):\d+\/devtools\/browser\/[\w-]+$/.test(v.webSocketDebuggerUrl)) {
-              relayToken = relay.open({ ws: v.webSocketDebuggerUrl });
+              relayToken = relay.open({ ws: v.webSocketDebuggerUrl }, { key: chat.id });
               agentPoint = { ws: `ws://127.0.0.1:${req.socket.localPort}/cdp/${relayToken}` };
             }
           }
           browser = { id: chat.browser, name: b.name, port: b.port ?? null, real: Boolean(b.real || b.ext), profileName: b.profileName ?? null, workTab, mcpName: BROWSER_MCP_NAME, mcp: browserMcp(agentPoint) };
-          // The Codex browser bridge only gets the relay's per-turn capability.
+          // The Codex browser bridge only gets the relay's capability (none between turns).
           if (relayToken) {
+            const t = relayToken;
             browser.approvalRelay = true;
+            browser.lease = { keep: (p) => relay.keep(t, p), release: (p) => relay.release(t, p) };
             turnsByToken.set(relayToken, { chatId: chat.id, emit, approval, browserOnly: true });
           }
         } catch (e) {
@@ -1947,7 +1953,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       turnsByToken.delete(approveToken);
       if (relayToken) {
         turnsByToken.delete(relayToken);
-        relay.revoke(relayToken);
+        relay.endTurn(relayToken);
       }
       for (const a of [...approvals.values()]) if (a.chatId === chat.id) a.finish({ allow: false, message: 'Lượt đã kết thúc.' });
       // Startup recovery needs the saved request only for turns interrupted by the updater.
@@ -2187,8 +2193,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     try { return await syncLinkedChats(cfg(), { sessionIds: ids, skip: new Set(running.keys()) }); } catch { return []; }
   }
 
-  // the agent side of the browser relay: ws://127.0.0.1:<port>/cdp/<turn token>
+  // the agent side of the browser relay: ws://127.0.0.1:<port>/cdp/<token>
   server.on('upgrade', (req, socket) => {
+    socket.on('error', () => {}); // Node leaves it to us from here on
     const host = String(req.headers.host ?? '').replace(/:\d+$/, '');
     if (new URL(req.url, 'http://127.0.0.1').pathname === '/ext') {
       // acm's extension in one of your browser profiles (it proves itself with its key)

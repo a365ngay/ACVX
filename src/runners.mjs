@@ -248,6 +248,7 @@ function holdLoop(proc, on) {
 function endWarm(proc) {
   clearTimeout(proc.timer);
   if (warmPool.get(proc.sessionId) === proc) warmPool.delete(proc.sessionId);
+  proc.lease?.release(proc);
   try { proc.child.stdin.end(); } catch { /* gone */ }
   killTree(proc.child);
 }
@@ -264,6 +265,7 @@ function parkWarm(proc, { max, idleMs }) {
   proc.timer.unref?.();
   warmPool.delete(proc.sessionId);
   warmPool.set(proc.sessionId, proc);
+  proc.lease?.keep(proc); // it may reach the chat's browser again in the next turn
   while (warmPool.size > max) endWarm(warmPool.values().next().value);
 }
 
@@ -277,6 +279,7 @@ function takeWarm(sessionId, sig) {
     endWarm(proc);
     return null;
   }
+  proc.lease?.release(proc);
   holdLoop(proc, true);
   return proc;
 }
@@ -479,9 +482,10 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
         else if (ev.type === 'assistant' || ev.type === 'user') endWarm(fresh);
       },
     });
-    const fresh = { child: run.child, done: run.done, handler: onLine, sig, sessionId, cwd, configDir: baseEnv.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), timer: null, stamp: null, file: null, dead: false };
+    const fresh = { child: run.child, done: run.done, handler: onLine, sig, lease: browser?.lease ?? null, sessionId, cwd, configDir: baseEnv.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), timer: null, stamp: null, file: null, dead: false };
     run.done.then(() => {
       fresh.dead = true;
+      fresh.lease?.release(fresh);
       clearTimeout(fresh.timer);
       if (warmPool.get(fresh.sessionId) === fresh) warmPool.delete(fresh.sessionId);
       ask.cleanup(); // claude reads its MCP config once, at start
