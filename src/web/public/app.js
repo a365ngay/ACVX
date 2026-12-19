@@ -2259,9 +2259,23 @@ const tokNum = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n 
 const tok = (t) => (t?.total ? tokNum(t.total) : '—');
 const tokTitle = (t) => (t?.total ? tf`${Number(t.total).toLocaleString(locale())} token: ${Number(t.input).toLocaleString(locale())} vào, ${Number(t.cached).toLocaleString(locale())} đọc từ cache, ${Number(t.output).toLocaleString(locale())} ra` : '');
 
+/** Where the time of a turn goes, per platform (turn-timing.mjs). */
+function speedSection({ providers, keepDays }) {
+  const sec = (v) => (v < 1000 ? `${v} ms` : `${(v / 1000).toFixed(v < 10_000 ? 1 : 0)} s`);
+  const heads = [['prepare', tr('ACVX chuẩn bị')], ['start', tr('CLI khởi động')], ['wait', tr('Chờ chữ đầu')], ['show', tr('Hiện lên màn hình')], ['total', tr('Cả lượt')]];
+  const why = { expired: tr('để lâu quá'), limit: tr('quá số phiên giữ sẵn'), changed: tr('đổi cài đặt, quyền hoặc công cụ'), 'session-changed': tr('phiên đổi từ nơi khác'), ended: tr('tiến trình đã dừng'), none: tr('ACVX vừa mở lại') };
+  const cell = (p) => h('td', { class: 'num' }, p ? [sec(p.p50), h('span', { class: 'speed-slow' }, ` / ${sec(p.p95)}`)] : '—');
+  const kept = ({ hits, could, cold }) => h('td', { class: 'num', title: Object.entries(cold).filter(([k]) => why[k]).map(([k, n]) => `${why[k]}: ${n}`).join('\n') }, could ? `${Math.round((hits / could) * 100)}% (${hits}/${could})` : '—');
+  return h('section', { class: 'stats-sec' }, h('h3', {}, tr('Tốc độ từng lượt')),
+    providers.length ? h('div', { class: 'speed-scroll' }, h('table', { class: 'stats-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Agent'), h('th', { class: 'num' }, tr('Lượt')), ...heads.map(([, t]) => h('th', { class: 'num' }, t)), h('th', { class: 'num' }, tr('Dùng lại phiên giữ sẵn')))),
+      h('tbody', {}, providers.map((r) => h('tr', {}, h('td', {}, h('i', { class: `dot ${r.provider}` }), ' ', S.ov?.providers?.[r.provider]?.label ?? r.provider), h('td', { class: 'num' }, String(r.turns)), ...heads.map(([k]) => cell(r.parts[k])), kept(r.warm)))))) : h('p', { class: 'hint' }, tr('Chưa có lượt nào trong khoảng này.')),
+    h('p', { class: 'hint' }, tf`Mỗi ô: một nửa số lượt nhanh hơn số đầu, 95% nhanh hơn số sau. Chỉ đo lượt một agent, chỉ lưu trên máy này trong ${keepDays} ngày, không kèm nội dung, dự án hay tài khoản.`));
+}
+
 async function renderStats(box, days = 30) {
   S.statsDays = days;
-  const st = await guard(() => api(`stats?days=${days}`));
+  const [st, speed] = await Promise.all([guard(() => api(`stats?days=${days}`)), api(`timings?days=${days}`).catch(() => null)]);
   if (box.dataset.tab !== 'stats') return;
   if (!st) {
     box.replaceChildren(h('div', { class: 'fs-inner' }, h('p', { class: 'hint', role: 'alert' }, tr('Không tải được báo cáo. '),
@@ -2296,6 +2310,7 @@ async function renderStats(box, days = 30) {
     h('div', { class: 'stats-pair' },
       table(tr('Theo tài khoản'), st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), tr('Tài khoản')),
       table(tr('Theo dự án'), st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), tr('Dự án'))),
+    speed ? speedSection(speed) : null,
     h('p', { class: 'hint' }, tr('Chỉ tính các lượt chạy qua acm. Token là số CLI báo mỗi lượt (vào, đọc từ cache, ra); lượt chạy trước khi acm ghi token tính là 0. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex và Gemini không báo chi phí nên hiện $0. Lượt của nhóm agent tính theo từng tài khoản đã chạy.'))));
 }
 
@@ -2502,6 +2517,8 @@ async function send({ answers = null, attach = false } = {}) {
   if (!attach && !text) text = tr('Xem các tệp đính kèm.');
   if (!attach) askNotifyPermission();
   const chatId = S.chat.id;
+  const sentAt = performance.now();
+  let unseen = !attach; // the first words are not on screen yet: how long that took is measured (turn-timing.mjs)
   newChatRevisions.delete(chatId);
   if (!attach) S.pending.delete(chatId);
   const here = () => S.chat?.id === chatId;
@@ -2588,6 +2605,12 @@ async function send({ answers = null, attach = false } = {}) {
   S.streams.set(chatId, st);
   let draft = null;
   const dropDraft = () => { draft?.text.drop(); draft?.el.remove(); draft = null; };
+  const firstWords = () => {
+    if (!unseen) return;
+    unseen = false;
+    if (document.hidden || !here()) return; // nobody looks
+    requestAnimationFrame(() => setTimeout(() => api(`chats/${encodeURIComponent(chatId)}/painted`, { method: 'POST', body: { ms: performance.now() - sentAt } }).catch(() => {})));
+  };
   /** Show one event of the turn. */
   const show = (ev) => {
     if (ev.type === 'preview') {
@@ -2603,6 +2626,7 @@ async function send({ answers = null, attach = false } = {}) {
       // acm-ask / acm-next / acm-plan fences can span chunks; extractAsk hides closed and open
       // ones, so text after a closed acm-plan block keeps streaming.
       draft.text.add(ev.text);
+      firstWords();
       return;
     }
     if (ev.type === 'preview-end') {
@@ -2671,6 +2695,7 @@ async function send({ answers = null, attach = false } = {}) {
       seg.text += `${seg.text ? '\n\n' : ''}${ev.text}`;
       if (!seg.paint) { const s = seg; s.paint = () => { s.el.innerHTML = replyMarkdown(extractAsk(s.text).clean); enhanceCode(s.el); }; }
       painter.mark(seg);
+      firstWords();
       liveText += `${liveText ? '\n\n' : ''}${ev.text}`;
     } else if (ev.type === 'approval') {
       ensureLive(currentProfile);
