@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { listProfiles, saveConfig } from './config.mjs';
-import { readJson, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
+import { PRIVATE, readJson, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { claudeGlobalConfigFile } from './paths.mjs';
 import { syncCopiedFiles } from './profiles.mjs';
 import { resolveBin } from './spawnx.mjs';
@@ -112,7 +112,7 @@ export function syncClaudeProfile(cfg, profile, baseProfile) {
     owned.push(name);
     if (!sameJson(servers[name], def)) { servers[name] = def; changed.push(`+${name}`); }
   }
-  if (changed.length) writeJsonAtomic(file, { ...readJson(file, {}), mcpServers: servers });
+  if (changed.length) writeJsonAtomic(file, { ...readJson(file, {}), mcpServers: servers }, { mode: PRIVATE });
   if (!sameJson(tracked.claude ?? [], owned)) writeJsonAtomic(trackFile(profile), { ...tracked, claude: owned });
   return { changed };
 }
@@ -177,7 +177,7 @@ export function syncCodexProfile(cfg, profile) {
   const base = stripCodexBlock(text).replace(/\s+$/, '');
   const next = block ? `${base}${base ? '\n\n' : ''}${block}\n` : (base ? `${base}\n` : '');
   if (next === text || (!text && !next)) return { changed: [] };
-  writeFileAtomic(file, next);
+  writeFileAtomic(file, next, { mode: PRIVATE }); // a server's env and headers can hold tokens
   return { changed: entries.map(([n]) => `+${n}`), skipped: [...own].filter((n) => cfg.mcp.servers[n]) };
 }
 
@@ -205,7 +205,7 @@ function syncGeminiProfile(cfg, profile) {
     servers[name] = def;
     names.push(name);
   }
-  if (changed.length) writeJsonAtomic(file, { ...settings, mcpServers: servers });
+  if (changed.length) writeJsonAtomic(file, { ...settings, mcpServers: servers }, { mode: PRIVATE });
   if (!sameJson(tracked.gemini ?? [], names)) writeJsonAtomic(trackFile(profile), { ...tracked, gemini: names });
   return { changed, skipped };
 }
