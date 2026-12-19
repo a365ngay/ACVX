@@ -4029,6 +4029,15 @@ function settingsAccounts(body, tools) {
     h('div', { id: 'accounts', class: 'acct-grid' })));
   renderAccounts();
   settingsPlatforms(body);
+  const seal = h('input', { type: 'checkbox', checked: Boolean(ov.secretStore), onchange: async () => {
+    seal.disabled = true;
+    await guard(async () => { S.ov = await api('secret-store', { method: 'PUT', body: { on: seal.checked } }); toast(tr('Đã chuyển API key')); });
+    renderSettings();
+  } });
+  body.append(h('section', {}, h('h3', {}, tr('Nơi cất API key')),
+    h('label', { class: 'check' }, seal, tr('Cất trong kho bí mật của hệ điều hành')),
+    h('p', { class: 'hint' }, tr('Windows DPAPI, macOS Keychain hoặc keyring của Linux. Bật thì bản sao thư mục ACVX không mở được key; tắt thì key trở lại file chỉ mình bạn đọc được. Chuyển máy phải nhập lại key, như trước giờ.')),
+    ov.keysInFiles?.length ? h('p', { class: 'hint warn', role: 'status' }, tf`Chưa đưa vào kho được, key vẫn nằm trong file: ${ov.keysInFiles.join(', ')}`) : null));
   settingsGuarantees(body);
   body.append(h('details', { class: 'fs-adv', open: S.acctCfgOpen ?? true, ontoggle: (e) => { S.acctCfgOpen = e.target.open; } },
     h('summary', {}, h('h3', { style: 'display:inline' }, tr('Cấu hình tài khoản')), h('span', { class: 'hint' }, tr(' · ưu tiên, model, effort, bật/tắt, gỡ'))),

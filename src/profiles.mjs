@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { defaultConfig, getProfile, listProfiles, loadConfig, loadState, saveConfig, saveState } from './config.mjs';
@@ -6,6 +6,7 @@ import {
   PRIVATE, copyIfNewer, ensureDir, isLink, readJson, writeJsonAtomic, linkDir, linkFile, linkTarget, lstatOrNull, makePrivate, mergeMoveDir, removeLink, sameFile,
 } from './fsx.mjs';
 import { acmHome, claudeGlobalConfigFile, configFile, defaultProviderHome } from './paths.mjs';
+import { forgetSecret, openSecret, preopen, sealSecret } from './secret-store.mjs';
 import { API_KEY_FILE, BACKENDS, PROVIDER_IDS, agentKind, homeEnvValue, kindLabel, loginFiles, provider } from './providers.mjs';
 import { ensureCli } from './cli-install.mjs';
 import { agyStatus } from './agy.mjs';
@@ -169,7 +170,9 @@ function checkApiKey(key) {
 export function setApiKey(profile, key) {
   const k = checkApiKey(key);
   ensureDir(profile.home);
+  const old = keyFile(profile);
   writeJsonAtomic(join(profile.home, API_KEY_FILE), { key: k, savedAt: new Date().toISOString() }, { mode: PRIVATE });
+  if (old?.sealed) forgetSecret(old.sealed).catch(() => {});
   if (profile.provider === 'gemini') useGeminiKeyAuth(profile);
 }
 
@@ -190,9 +193,55 @@ export function useGeminiKeyAuth(profile) {
   return true;
 }
 
+const keyFile = (profile) => readJson(join(profile.home, API_KEY_FILE), null);
+const plainKey = (f) => (typeof f?.key === 'string' && f.key ? f.key : null);
+
+/** The account's API key; null when it has none or the system's secret store does not give it. */
 export function readApiKey(profile) {
-  const k = readJson(join(profile.home, API_KEY_FILE), null)?.key;
-  return typeof k === 'string' && k ? k : null;
+  const f = keyFile(profile);
+  if (plainKey(f) || !f?.sealed) return plainKey(f);
+  try { return openSecret(f.sealed); } catch { return null; }
+}
+
+/** Does it have a key? Without opening it. */
+export function hasApiKey(profile) {
+  const f = keyFile(profile);
+  return Boolean(plainKey(f) || f?.sealed);
+}
+
+/** Accounts whose key is still in a readable file although the store is on (it did not take it). */
+export const keysLeftInFiles = (cfg) => (sealsKeys(cfg) ? listProfiles(cfg).filter((p) => plainKey(keyFile(p))).map((p) => p.name) : []);
+
+/** The system's secret store is used for API keys (off unless you turn it on). */
+export const sealsKeys = (cfg) => cfg.secretStore === 'os';
+
+/**
+ * Bring every saved API key to where the setting says: into the system's secret store, or back into
+ * a file only you can read. A key is replaced only once its new place gave it back; one that does
+ * not move stays where it was. Returns the accounts it did not work for: [{ name, message }].
+ */
+export async function placeKeys(cfg) {
+  const seal = sealsKeys(cfg);
+  const problems = [];
+  for (const profile of listProfiles(cfg)) {
+    const path = join(profile.home, API_KEY_FILE);
+    let before;
+    try { before = readFileSync(path, 'utf8'); } catch (e) { if (e.code === 'ENOENT') continue; problems.push({ name: profile.name, message: e.message }); continue; } // ENOENT: no key
+    try {
+      const f = JSON.parse(before);
+      if (f.sealed) await preopen(f.sealed); // the next turn does not wait for it
+      if (seal ? !plainKey(f) : !f.sealed) continue;
+      const { key: _, sealed: from, tail: __, ...rest } = f;
+      const key = seal ? f.key : openSecret(from);
+      const next = seal ? { ...rest, sealed: await sealSecret(key), tail: key.slice(-4) } : { key, ...rest };
+      if (readFileSync(path, 'utf8') !== before) { if (next.sealed) await forgetSecret(next.sealed); continue; } // you saved another one meanwhile
+      writeJsonAtomic(path, next, { mode: PRIVATE });
+      if (from) await forgetSecret(from);
+    } catch (error) {
+      problems.push({ name: profile.name, message: error instanceof SyntaxError ? 'file key hỏng' : error.message });
+    }
+  }
+  return problems;
 }
 
 /** Accounts that can only sign in with an API key (no browser login). */
@@ -386,8 +435,9 @@ export function homeHasLogin(profile, cfg = null) {
 export function accountIdentity(profile, env = process.env) {
   try {
     if (profile.backend) {
-      const key = readApiKey(profile);
-      return { email: null, org: `${kindLabel(profile)} · API key${key ? ` …${key.slice(-4)}` : ''}` };
+      const f = keyFile(profile);
+      const tail = plainKey(f)?.slice(-4) ?? f?.tail;
+      return { email: null, org: `${kindLabel(profile)} · API key${tail ? ` …${tail}` : ''}` };
     }
     if (profile.provider === 'agy') {
       const s = agyStatus(loadConfig(env), { env });
@@ -401,7 +451,7 @@ export function accountIdentity(profile, env = process.env) {
     if (profile.provider === 'gemini') {
       const accounts = readJson(join(profile.home, 'google_accounts.json'), {});
       if (typeof accounts.active === 'string' && accounts.active) return { email: accounts.active, org: 'Google' };
-      return { email: null, org: readApiKey(profile) ? 'Gemini API key' : null };
+      return { email: null, org: hasApiKey(profile) ? 'Gemini API key' : null };
     }
     if (profile.provider === 'claude') {
       const json = readJson(claudeGlobalConfigFile(profile, env), {});

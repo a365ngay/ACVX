@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { PRIVATE, readJson, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
-import { profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
+import { hasApiKey, profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
@@ -760,7 +760,7 @@ export async function runGeminiTurn(opts) {
     // individuals"): fail as auth at once, so the turn moves on and the account asks for a key.
     return {
       ok: false, text: '', vendorSessionId: opts.vendorSessionId ?? null,
-      error: { kind: 'auth', message: `${opts.profile.name}: Gemini CLI chỉ chạy bằng API key từ Google AI Studio (Google đã ngừng cho tài khoản cá nhân). Nhập API key, hoặc dùng tài khoản Antigravity.` },
+      error: { kind: 'auth', message: hasApiKey(opts.profile) ? `${opts.profile.name}: không lấy được API key từ kho bí mật của hệ điều hành. Nhập lại API key.` : `${opts.profile.name}: Gemini CLI chỉ chạy bằng API key từ Google AI Studio (Google đã ngừng cho tài khoản cá nhân). Nhập API key, hoặc dùng tài khoản Antigravity.` },
     };
   }
   const env = profileEnv(opts.profile);

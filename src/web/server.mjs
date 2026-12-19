@@ -34,7 +34,7 @@ import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
 import {
   earliestRecovery, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, titleFrom, unavailableReason,
 } from '../orchestrator.mjs';
-import { accountIdentity, addProfileWithCli, cleanBaseUrl, homeHasLogin, readApiKey, removeProfile, renameProfile, securePrivateFiles, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
+import { accountIdentity, addProfileWithCli, cleanBaseUrl, hasApiKey, homeHasLogin, keysLeftInFiles, placeKeys, removeProfile, renameProfile, sealsKeys, securePrivateFiles, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
 import { MAX_REMOTE_ATTACHMENT, attachmentNote, attachmentPath, linkAttachments, resolveAttachments, saveAttachment, saveAttachmentStream, saveFolderFileStream, startAttachment, startFolder } from '../attachments.mjs';
@@ -424,7 +424,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       kindLabel: kindLabel(p),
       // signs in with an API key only (GLM, DeepSeek…); Gemini may use either
       apiKey: usesApiKey(p),
-      hasKey: p.provider === 'gemini' || p.backend ? Boolean(readApiKey(p)) : false,
+      hasKey: p.provider === 'gemini' || p.backend ? hasApiKey(p) : false,
       ...(p.backend ? { baseUrl: p.baseUrl ?? BACKENDS[p.backend]?.baseUrl ?? null } : {}),
       enabled: p.enabled !== false,
       base: Boolean(p.base),
@@ -482,6 +482,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       hub: c.hub,
       tokenSaver: c.tokenSaver ?? { mode: 'balanced' },
       nextSuggest: c.ui?.nextSuggest !== false,
+      secretStore: sealsKeys(c),
+      keysInFiles: keysLeftInFiles(c),
       learningWeek: learningSnapshot(c)?.weekly,
       providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, {
         ...(id === 'codex' ? { askApproval: c.providers.codex?.askApproval === true } : {}),
@@ -858,6 +860,20 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       return sendJson(res, 200, c.tokenSaver);
     }
 
+    // API keys in the system's secret store or in files: all of them move, or the setting stays as it was
+    if (a === 'secret-store' && method === 'PUT') {
+      const { on } = await readBody(req);
+      if (typeof on !== 'boolean') throw new HttpError(400, 'on?');
+      const was = cfg().secretStore;
+      const set = (value) => { const c = cfg(); if (value) c.secretStore = value; else delete c.secretStore; saveConfig(c, env); return c; };
+      const problems = await placeKeys(set(on ? 'os' : null));
+      if (problems.length) {
+        await placeKeys(set(was));
+        throw new HttpError(409, `${problems.map((p) => `${p.name}: ${p.message}`).join('; ')}. Giữ nguyên như cũ, không mất key nào.`);
+      }
+      return sendJson(res, 200, overview());
+    }
+
     if (a === 'quota' && b === 'refresh' && method === 'POST') {
       await syncQuota({ force: true });
       return sendJson(res, 200, overview());
@@ -893,6 +909,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         await addProfileWithCli(c, { name, kind: kindId, apiKey: apiKey || undefined, baseUrl: str(body.baseUrl, 300) || undefined, model: kind.backend ? str(body.model, 100) || undefined : undefined }, { env, ensure, log: () => {} });
         missingBins.delete(c.providers[kind.provider]?.bin || PROVIDERS[kind.provider].bin);
       } catch (error) { throw new HttpError(400, error.message); }
+      if (apiKey && sealsKeys(cfg())) await placeKeys(cfg());
       autoLibrary(cfg(), { env }); // skills + MCP already installed work for the new account at once
       if (wantsLogin) startLogin(name);
       return sendJson(res, 200, overview());
@@ -905,6 +922,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!p.backend && p.provider !== 'gemini') throw new HttpError(400, `${b} đăng nhập qua trình duyệt, không dùng API key`);
       const body = await readBody(req);
       try { setApiKey({ name: b, ...p }, body.apiKey); } catch (error) { throw new HttpError(400, error.message); }
+      if (sealsKeys(c)) await placeKeys(c);
       const st = loadState(env);
       resetProfiles(st, [b]); // a new key: the old "needs login" / cooldown no longer applies
       saveState(st, env);
@@ -939,7 +957,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (a === 'profiles' && b && c2 === 'login' && method === 'POST') {
       const c = cfg();
       if (!c.profiles[b]) throw new HttpError(404, `Không có tài khoản ${b}`);
-      if (c.profiles[b].provider === 'gemini' && !readApiKey(c.profiles[b])) throw new HttpError(400, GEMINI_KEY_ONLY);
+      if (c.profiles[b].provider === 'gemini' && !hasApiKey(c.profiles[b])) throw new HttpError(400, GEMINI_KEY_ONLY);
       startLogin(b);
       return sendJson(res, 200, overview());
     }
@@ -2344,7 +2362,7 @@ async function keepCutTurn(c, chat, p) {
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
   const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, tickSchedules, remoteAutostart } = createAcmServer({ env });
-  try { const c = loadConfig(env); if (c) securePrivateFiles(c, env); } catch { /* best effort */ }
+  try { const c = loadConfig(env); if (c) { securePrivateFiles(c, env); placeKeys(c).catch(() => {}); } } catch { /* best effort */ }
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
   // such a turn becomes chat.interrupted; recent ones are resumed once the server listens.

@@ -851,6 +851,7 @@ kbd { font: 12px/1.4 var(--mono, ui-monospace, monospace); padding: 1px 6px; bor
 .fs-saver { max-width: 1000px; gap: 18px; }
 .saver-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 24px; }
 .saver-modes, .saver-chat { border-top: 1px solid var(--line); padding-top: 18px; }
+.hint.warn { color: var(--warn); }
 .fs-saver p { margin: 6px 0 0; line-height: 1.55; }
 .saver-chat { display: grid; justify-items: start; gap: 10px; }
 .saver-chat input { display: block; margin-top: 6px; }
