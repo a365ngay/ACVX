@@ -389,7 +389,7 @@ async function main() {
     const before = await p.run(async () => { const b = document.querySelector('#messages > .more, #messages .more'); b.focus(); await new Promise((ok) => setTimeout(ok, 400)); const m = document.querySelector('#messages > .msg'); m.dataset.mark = m.textContent.slice(0, 60); return { y: m.getBoundingClientRect().top, text: m.textContent.slice(0, 60), n: document.querySelectorAll('#messages > .msg').length }; });
     await p.key('Enter');
     await sleep(400);
-    const after = await p.run((text) => { const m = [...document.querySelectorAll('#messages > .msg')].find((x) => x.textContent.slice(0, 60) === text); return { y: m?.getBoundingClientRect().top, n: document.querySelectorAll('#messages > .msg').length }; }, before.text);
+    const after = await p.run((text) => { const m = [...document.querySelectorAll('#messages > .msg')].find((x) => x.textContent.slice(0, 60) === text); return { top: document.querySelector('#messages').scrollTop, anchors: CSS.supports('overflow-anchor', 'auto'), y: m?.getBoundingClientRect().top, n: document.querySelectorAll('#messages > .msg').length }; }, before.text);
     must(after.n > before.n, 'không thêm tin nào');
     must(Math.abs(after.y - before.y) < 5, { before, after });
     return `lệch ${Math.abs(after.y - before.y).toFixed(1)} px`;
