@@ -433,13 +433,19 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
 - **Hiệu quả bài học**: mỗi lượt ghi lại bài học đã dùng, có đạt ngay lần đầu không và mất bao nhiêu vòng sửa (tối đa
   200 lượt mỗi dự án). Kết quả test và build agent đã chạy quyết định trước, rồi mới tới ý kiến agent review; bạn hoàn
   tác cả lượt thì tính là không đạt. Chỉ so với lượt cùng loại việc, cùng nền tảng, cần ít nhất ba lượt mỗi bên, nếu
-  không thì ghi "chưa đủ bằng chứng". Bài học kém rõ rệt, quá mức ngẫu nhiên, sẽ tự bị tắt; bạn bật lại thì nó giữ nguyên.
+  không thì ghi "chưa đủ bằng chứng". Bài học có kết quả kém rõ rệt được ghi là *nghi ngờ* và báo
+  cho bạn, không tự tắt, vì có thể do việc khó hơn. Muốn chắc chắn, `acm config set learning.holdout true` bật phép thử có
+  đối chứng: mỗi lượt chọn một bài học phù hợp, tung đồng xu để dùng hoặc không dùng, và xem kết quả ở mốc 40, 80, 120 lượt.
+  Chỉ bài học trượt phép thử này mới có thể tự tắt, và chỉ khi bật `learning.autoMute true`. Cả hai mặc định tắt.
+- **Giới hạn một lượt nhóm agent** (tuỳ chọn): số lượt gọi agent, số phút và token mới tối đa. Lượt gọi cuối được dành cho
+  review. Số lượt gọi không bao giờ vượt; phút và token chỉ biết sau mỗi lượt gọi nên ACVX báo rõ vượt bao nhiêu. Việc bị cắt
+  ngang hoặc chưa review được ghi là chưa kiểm chứng.
 - **Trần ngân sách**: ACVX quyết định theo quota còn lại, agent lập kế hoạch không nâng được. Mọi tài khoản đã dùng từ
   85%: chạy lần lượt từng task và không thử hai cách. Chỉ còn một tài khoản còn rộng và đã dùng từ 70%: tối đa hai task cùng lúc.
 - **Thử hai cách làm** (mặc định tắt): agent lập kế hoạch có thể đánh dấu tối đa một task khó. Task đó chạy song song
   hai lần trong hai git worktree riêng, một bên được yêu cầu làm theo quy trình cẩn thận, một bên dựa vào kiến thức
-  chuyên môn, dùng agent làm việc thứ hai nếu đội có. Agent review so sánh hai diff ở chế độ chỉ đọc, chọn một bản và
-  có thể nêu ý nên mượn; chỉ bản được chọn được gộp. Không có git hoặc có thay đổi chưa commit xung đột thì task chạy
+  chuyên môn, dùng agent làm việc thứ hai nếu đội có. Agent review so sánh hai diff ở chế độ chỉ đọc, chọn một bản
+  (hoặc không bản nào nếu cả hai hỏng: khi đó không gộp gì và giữ cả hai bản sao) và có thể nêu ý nên mượn; chỉ bản được chọn được gộp. Không có git hoặc có thay đổi chưa commit xung đột thì task chạy
   một lần như thường.
 - **Đổi cách làm**: khi review trả lại cùng một task lần thứ hai, yêu cầu sửa bắt agent nêu vì sao cách cũ thất bại và
   thử cách khác.
@@ -480,7 +486,8 @@ còn nhiều quota tuần mà sắp reset được dùng trước, để không 
   đang bận thì chạy ngay khi lượt đó xong. Lượt theo lịch dùng chế độ quyền của chat.
 - **Thống kê** (nút đồng hồ trên thanh trên): số lượt, thời gian agent làm và chi phí quy đổi trong 7/30/90 ngày,
   theo ngày, theo tài khoản và theo dự án. Chi phí là giá API mà Claude báo (gói đăng ký không bị tính thêm); Codex
-  không báo chi phí nên hiện $0.
+  và Gemini không báo nên không có trong tổng. Lượt lỗi, bị dừng và chạy lại cũng được tính, và báo cáo ghi rõ bao nhiêu
+  lần chạy không có số.
 
 ### Kho skill & MCP: dùng lại cái đã cài
 
@@ -685,6 +692,36 @@ chụp trước rồi mới bấm. Lưu ý an toàn:
 
 acm chỉ thêm/gỡ server do nó quản lý (`.acm-mcp.json` trong từng home, khối `# >>> acm managed mcp` trong
 `config.toml`), không đụng tới server bạn tự khai báo.
+
+## Khi có sự cố
+
+**Báo cáo → Chẩn đoán → Xem bản chẩn đoán** cho biết phiên bản, thời gian chờ mỗi lượt, nút Dừng, số lần chuyển tài khoản,
+tin chưa rõ agent đã nhận, key cần nhập lại và bản sao nhóm agent để lại. Bản này chỉ có số đếm: không có tin nhắn, key,
+đường dẫn hay tên tài khoản. Bạn xem trước rồi mới lưu, và nó không tự gửi đi đâu.
+
+| Bạn thấy | Cách xử lý |
+|---|---|
+| Tin nhắn ghi "chưa rõ agent đã nhận" | Mở chat, xem câu trả lời cuối của agent rồi chọn gửi lại hoặc bỏ. ACVX không tự gửi hai lần |
+| "Kho bí mật của máy chưa mở được key này" | Mở khoá kho (Keychain, hoặc keyring đăng nhập trên Linux) rồi gửi lại |
+| "Key đã lưu không đọc được trên máy này" | Nhập lại API key: key được khoá theo máy và người dùng, không bao giờ nằm trong file chuyển máy |
+| Nhóm agent báo **chưa kiểm chứng** | Chưa ai xác nhận kết quả: review không có kết luận, hoặc đã hết giới hạn. Thay đổi vẫn được giữ; hãy xem diff hoặc yêu cầu review lại |
+| "Cả hai bản đều chưa đạt", hoặc còn hai bản sao | Cài đặt → Nâng cao → Nhóm agent: xem thay đổi từng bản, lấy phần cần dùng rồi xoá |
+| Không gộp được một bản sao | Commit hoặc hoàn tác thay đổi của bạn ở cùng tệp, rồi tự gộp bản sao đó |
+| Codex chỉ đọc được, trên Windows | Codex cần mục `[windows]` có `sandbox = "unelevated"` trong `config.toml`; thiếu mục này nó tự lùi về chỉ đọc |
+| Codex không hỏi dù bạn chọn "hỏi trước" | Phiên bản đó không hỏi được ở chế độ này. ACVX dừng trước khi gửi và đưa lựa chọn; không bao giờ chạy tiếp với quyền rộng hơn |
+| Mọi tài khoản đều hết quota | Thông báo ghi tài khoản nào có lại sớm nhất. Dự án đã gắn tài khoản riêng thì không dùng tài khoản khác |
+| App bị đóng giữa lượt | Mở lại chat: phần đã làm vẫn còn. Chọn làm tiếp hoặc hoàn tác lượt đó |
+
+Tắt riêng từng phần mà không mất dữ liệu: gợi ý tin tiếp theo, thẻ câu hỏi (Cài đặt), `keepWarm` (0: không giữ tiến trình
+giữa các lượt), `providers.codex.appServer false`, "thử hai cách làm" của nhóm agent, Tự học. `acm config set ui.measure false`
+dừng đo thời gian (số đo chỉ lưu trên máy 30 ngày, không kèm nội dung).
+
+**Nâng cấp và quay lại bản cũ.** Đóng ACVX, chép `~/.acm` ra chỗ an toàn rồi cài bản mới. Muốn quay lại thì cài đè bản cũ:
+chat, dự án và tài khoản vẫn đọc được, trường mà bản cũ không biết thì nó bỏ qua. Key đã chuyển vào kho bí mật phải nhập
+lại nếu bản cũ chưa có kho này.
+
+**Kiểm tra CLI.** `node tools/cli-matrix.mjs --probe` (chạy từ mã nguồn) kiểm tra Claude và Codex trên máy còn giao tiếp
+đúng như ACVX cần không. Lệnh này không gọi model và không dùng đăng nhập.
 
 ## Lưu ý
 

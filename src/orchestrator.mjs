@@ -4,6 +4,7 @@ import { attachmentNote, attachmentsDir } from './attachments.mjs';
 import { keepWithin, listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
 import { allLimits, handoffBrief } from './handoff.mjs';
 import { compactNotes, cutMiddle, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
+import { attemptOf } from './usage.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { dropDuplicateChats, projectAccounts } from './projects.mjs';
 import { kindLabel } from './providers.mjs';
@@ -245,7 +246,9 @@ export const browserNote = (b) => (b.real
 // the chat has a browser but this turn could not connect to it: say so, so the agent tells the user why
 export const browserIssueNote = (x) => `[acm] Chat này được gắn trình duyệt ${x.name} nhưng ACVX không nối được ở lượt này (${String(x.reason ?? '').slice(0, 300)}), nên lượt này không có công cụ trình duyệt. Nếu việc cần trình duyệt, nói rõ cho người dùng lý do trên và cách khắc phục rồi dừng; đừng tự mở trình duyệt khác.`;
 
-export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [], tailOnly = false, onMissing = null } = {}) {
+export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [], tailOnly = false, onContext = null } = {}) {
+  // what another agent is given of this chat, for you to see; nothing new is asked of any agent
+  const tell = (how, entries, { text, omitted, cut, missing }) => onContext?.({ how, given: entries.length - omitted, omitted, cut: Boolean(cut), limits: allLimits(entries, chat.keep).length - missing.length, missing, tokens: Math.ceil(text.length / 4) });
   const vendor = chat.vendors[providerId];
   const file = chatPaths(cfg, chat.id).transcript;
   const compact = saverMode(cfg, chat) === 'maximum' || (vendor && saverMode(cfg, chat) === 'balanced');
@@ -262,9 +265,10 @@ export function buildPrompt(cfg, chat, transcript, providerId, userText, { inter
   if (vendor) {
     const missed = tailOnly ? transcript : transcript.slice(vendor.synced ?? transcript.length);
     if (missed.length === 0) return body;
-    const { text, omitted, missing } = handoffEntries(cfg, chat, missed);
-    if (missing.length) onMissing?.(missing);
+    const given = handoffEntries(cfg, chat, missed);
+    const { text, omitted } = given;
     const onlyBrowser = missed.every((e) => e.role === 'browser');
+    if (!onlyBrowser) tell('caught-up', missed, given);
     return [
       onlyBrowser
         ? '[acm] Từ lượt trước tới giờ, người dùng đã tự thao tác trong trình duyệt của chat (trang đang mở có thể đã khác):'
@@ -276,8 +280,9 @@ export function buildPrompt(cfg, chat, transcript, providerId, userText, { inter
     ].filter(Boolean).join('\n\n');
   }
   if (transcript.length === 0) return body;
-  const { text, omitted, missing } = handoffEntries(cfg, chat, transcript);
-  if (missing.length) onMissing?.(missing);
+  const given = handoffEntries(cfg, chat, transcript);
+  const { text, omitted } = given;
+  tell('handoff', transcript, given);
   const others = [...new Set(transcript.map((e) => e.provider).filter(Boolean))].join(', ') || 'agent khác';
   return [
     `[acm] Bạn đang tiếp nối một cuộc trò chuyện đã làm với ${others}. Thư mục làm việc: ${chat.cwd}.`,
@@ -442,6 +447,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
   let resumeRetried = false;
   let first = null; // what the turn began with: another account may not be allowed more
   let failed = null; // the last try that did not work: { entries, message }
+  const retries = []; // what the tries that did not work used
   let profile = pickProfile(cfg, state, chat, { exclude: tried });
   const startedAt = Date.now();
   while (profile) {
@@ -458,13 +464,20 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       settings.effort = null;
     }
     const experience = learningTurn(cfg, chat, userText, profile.name, learning && !shownText);
-    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true, onMissing: (missing) => ui.warn?.(missingNote(missing)) }) + (experience?.note ?? '');
+    let handed = null;
+    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true, onContext: (x) => { handed = x; } }) + (experience?.note ?? '');
     try {
       prepareProfile(cfg, profile, { forTurn: true });
     } catch (error) {
       ui.warn?.(`Không đồng bộ được cấu hình cho ${profile.name}: ${error.message}`);
     }
     ui.status?.(`${profile.name} · ${kindLabel(profile)}${settings.model ? ` · ${settings.model}` : ''}${settings.effort ? ` · effort ${settings.effort}` : ''}${vendor ? '' : transcript.length ? ' · nạp ngữ cảnh' : ' · phiên mới'}`);
+    if (handed) {
+      const { missing, ...said } = handed;
+      if (missing.length) ui.warn?.(missingNote(missing));
+      handed = { ...said, missing: missing.length };
+      ui.event?.({ type: 'context', ...handed, profile: profile.name });
+    }
     // Parts of the turn: a message you sent mid-turn (event 'inject') starts a new part, so the
     // history keeps it where the agent took it in: you, agent, you, agent.
     const segs = [{ flow: recordFlow(), text: '', at: Date.now() }];
@@ -498,6 +511,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     if (approval) approval.record = (ev) => segs.at(-1).flow.add(ev); // your Allow / Deny answers are saved with the turn
     // a resumed native session: remember it now, so a turn cut off by acm stopping can be read back
     if (vendor?.id && noteTurnSession(chat, profile, vendor.id)) saveTurnChat(cfg, chat);
+    const ranAt = Date.now();
     const res = await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, onPreview: ui.preview, signal, approval, browser, attachments, attachDir: attachmentsDir(cfg, chat.id), inject });
 
     if (res.rateLimit?.utilization != null) {
@@ -516,19 +530,22 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       segs.forEach((seg, i) => {
         if (i > 0) entries.push({ ts: seg.ts, role: 'user', text: seg.user, ...who, injected: true, ...(seg.attachments ? { attachments: seg.attachments } : {}) });
         const end = segs[i + 1]?.at ?? Date.now();
-        entries.push({ ts: now, role: 'assistant', text: segs.length > 1 || finalText == null ? seg.text : splitPlan(finalText).text, ...who, ...seg.flow.entry(end - (i ? seg.at : startedAt)) });
+        entries.push({ ts: now, role: 'assistant', text: segs.length > 1 || finalText == null ? seg.text : splitPlan(finalText).text, ...who, ...(handed && !i ? { handoff: handed } : {}), ...(experience?.lessons?.length && !i ? { lessons: experience.lessons } : {}), ...seg.flow.entry(end - (i ? seg.at : startedAt)) });
       });
+      const last = entries.at(-1);
+      if (Number.isFinite(res.cost)) {
+        last.cost = res.cost; // for the usage stats
+        // the turn's own cost (not the session's running total, see cost-fix.mjs)
+        if (profile.provider === 'claude') last.costTurn = true;
+        if (res.costEstimated) last.costEstimated = true;
+      }
+      if (res.tokens) last.tokens = res.tokens;
+      if (retries.length) last.retries = [...retries]; // the tries before this one
       return entries;
     };
 
     if (res.ok) {
       const entries = turnEntries(res.text);
-      if (Number.isFinite(res.cost)) {
-        entries.at(-1).cost = res.cost; // for the usage stats
-        // the turn's own cost (not the session's running total, see cost-fix.mjs)
-        if (profile.provider === 'claude') entries.at(-1).costTurn = true;
-      }
-      if (res.tokens) entries.at(-1).tokens = res.tokens;
       appendChatTranscript(cfg, chat.id, entries, inject?.skipLearning ? null : experience);
       chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: total + entries.length };
       if (res.context) chat.context = { ...res.context, provider: profile.provider, profile: profile.name, at: Date.now() };
@@ -557,6 +574,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       return { ok: false, aborted: true, profile: profile.name };
     }
     failed = { entries: turnEntries(res.text || null), message };
+    retries.push(attemptOf(res, { profile: profile.name, provider: profile.provider, what: 'chat', ms: Date.now() - ranAt }));
     // messages you added mid-turn go with the request when it is sent again (next account)
     if (segs.length > 1) userText = [userText, ...segs.slice(1).map((x) => (x.attachments ? `${x.user}\n\n${attachmentNote(x.attachments)}` : x.user))].join('\n\n');
     if (kind === 'resume-missing' && (vendor || segs.length > 1) && !resumeRetried) {

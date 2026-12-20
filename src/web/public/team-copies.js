@@ -23,7 +23,7 @@ function show(box, copies) {
 function row(box, c) {
   const name = c.task || c.name;
   const slot = h('div', { class: 'cp-diff', hidden: true });
-  const view = h('button', { type: 'button', class: 'btn small', disabled: c.busy, 'aria-expanded': 'false', onclick: () => guard(async () => {
+  const view = h('button', { type: 'button', class: 'btn small', disabled: c.busy || c.gone, 'aria-expanded': 'false', onclick: () => guard(async () => {
     if (slot.hidden && !slot.firstChild) {
       view.disabled = true;
       try {
@@ -35,11 +35,13 @@ function row(box, c) {
     slot.hidden = !slot.hidden;
     view.setAttribute('aria-expanded', String(!slot.hidden));
   }) }, tr('Xem thay đổi'));
+  const why = c.gone ? tr('thư mục không còn') : c.why === 'undecided' ? tr('review không chọn được bản nào') : c.why === 'conflict' ? tr('không gộp được vào dự án') : null;
   const del = h('button', { type: 'button', class: 'btn small danger', disabled: c.busy, 'aria-label': tf`Xoá bản sao ${name}`, onclick: () => guard(async () => {
-    if (!confirm(tf`Xoá hẳn bản sao "${name}"?\n\nThay đổi trong đó chưa có trong dự án và không khôi phục được. Thư mục dự án không bị đụng tới.`)) return;
+    const { files } = await api(`team-copies/${encodeURIComponent(c.name)}/diff`);
+    if (!confirm(!files ? tf`Xoá bản sao ${name}? Trong đó không có thay đổi nào.` : `${tf`${files} tệp đã đổi trong bản sao này.`}\n\n` + tf`Xoá hẳn bản sao "${name}"?\n\nThay đổi trong đó chưa có trong dự án và không khôi phục được. Thư mục dự án không bị đụng tới.`)) return;
     del.disabled = true;
     try {
-      const r = await api(`team-copies/${encodeURIComponent(c.name)}`, { method: 'DELETE' });
+      const r = await api(`team-copies/${encodeURIComponent(c.name)}?files=${files}`, { method: 'DELETE' });
       show(box, r.copies);
       box.tabIndex = -1;
       box.focus({ preventScroll: true });
@@ -49,7 +51,7 @@ function row(box, c) {
   return h('li', {},
     h('div', { class: 'team-copy' },
       h('div', { class: 'team-copy-text' }, h('b', {}, name),
-        h('span', { class: 'hint' }, [c.project ? baseName(c.project) : tr('không rõ dự án'), fmtTime(c.at), c.busy ? tr('đang chạy') : null].filter(Boolean).join(' · ')),
+        h('span', { class: 'hint' }, [c.project ? baseName(c.project) : tr('không rõ dự án'), fmtTime(c.at), c.busy ? tr('đang chạy') : null, why].filter(Boolean).join(' · ')),
         h('span', { class: 'hint mono' }, c.path)),
       h('div', { class: 'row' }, view, del)),
     slot);

@@ -22,10 +22,11 @@ import { learnUndone } from './undone.mjs';
 import { copyDiff, copyPath, deleteCopy, listCopies } from '../team-copies.mjs';
 import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
-import { allExperiences, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
+import { allExperiences, editExperience, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
 import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, teamPresets, turnTeamMode, globalTeamMode, updateTeamPreset } from '../team.mjs';
 import { closeWarmCodex, consumeCodexResetCredit } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
+import { diagnostics } from '../diagnostics.mjs';
 import { usageStats } from '../stats.mjs';
 import { clearTimings, countEvent, createTiming, saveTiming, timingStats, withTiming } from '../turn-timing.mjs';
 import { saverModes } from '../token-saver.mjs';
@@ -40,7 +41,7 @@ import { addProject, chatForSession, createFolder, deleteFolder, dropDuplicateCh
 import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
 import { allLimits } from '../handoff.mjs';
 import { earliestRecovery, handoffEntries, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, unavailableReason } from '../orchestrator.mjs';
-import { accountIdentity, addProfileWithCli, checkApiKey, cleanBaseUrl, hasApiKey, homeHasLogin, keysLeftInFiles, placeKeys, removeProfile, renameProfile, saveApiKey, sealsKeys, securePrivateFiles, usesApiKey, validProfileName } from '../profiles.mjs';
+import { accountIdentity, addProfileWithCli, checkApiKey, cleanBaseUrl, deleteApiKey, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, removeProfile, renameProfile, saveApiKey, sealsKeys, securePrivateFiles, usesApiKey, validProfileName } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
 import { attachmentNote, attachmentPath, linkAttachments, resolveAttachments, saveAttachmentStream, saveFolderFileStream, startFolder } from '../attachments.mjs';
@@ -229,7 +230,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return s.length > 4000 ? `${s.slice(0, 4000)}\n… (còn ${s.length - 4000} ký tự không hiện)` : s;
   };
   /** `own`: set by a runner in this process (codex-approvals.mjs), never by a request from outside. */
-  function requestApproval(turn, body, own = null, signal = null) {
+  function requestApproval(turn, body, own = null, asked = null) {
+    // Stop counts from the click: Claude takes up to 2 s to end, and must not be allowed anything in them
+    const signal = asked ? AbortSignal.any([asked, turn.signal]) : turn.signal;
     const tool = str(body.tool_name, 200) || 'tool';
     const input = body.input && typeof body.input === 'object' ? body.input : {};
     const c = cfg();
@@ -237,18 +240,18 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const rule = own ? null : ruleKey(tool, input);
     const detail = asShown(own ? own.detail : approvalDetail(tool, input));
     const more = own ? { ...(own.outside ? { outside: true } : {}), ...(own.unsure ? { unsure: true } : {}), ...(own.reason ? { reason: asShown(own.reason) } : {}), ...(own.where ? { where: asShown(own.where) } : {}) } : {};
-    if (signal?.aborted) return Promise.resolve({ allow: false });
+    if (signal.aborted) return Promise.resolve({ allow: false, message: 'Lượt đã kết thúc.' });
     const record = (d) => turn.approval?.record?.({ type: 'approval', tool, detail, ...(more.outside ? { outside: true } : {}), ...d }); // into the turn's saved steps
     if (rule && chat?.allowRules?.includes(rule)) { record({ allow: true, auto: true }); return Promise.resolve({ allow: true, auto: true }); }
     const id = randomBytes(6).toString('hex');
     return new Promise((done) => {
       const timer = setTimeout(() => finish({ allow: false, message: 'Hết thời gian chờ duyệt (30 phút).' }), approvalMs);
       const gone = () => finish({ allow: false, message: 'Lượt đã kết thúc.' });
-      signal?.addEventListener('abort', gone, { once: true });
+      signal.addEventListener('abort', gone, { once: true });
       function finish(d) {
         if (!approvals.has(id)) return;
         clearTimeout(timer);
-        signal?.removeEventListener('abort', gone);
+        signal.removeEventListener('abort', gone);
         approvals.delete(id);
         record({ allow: !!d.allow, always: d.always || undefined, note: d.byUser ? undefined : d.message });
         turn.emit({ type: 'approval-done', id, allow: !!d.allow });
@@ -337,6 +340,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // signs in with an API key only (GLM, DeepSeek…); Gemini may use either
       apiKey: usesApiKey(p),
       hasKey: p.provider === 'gemini' || p.backend ? hasApiKey(p) : false,
+      ...(p.provider === 'gemini' || p.backend ? { keyState: keyState(p) } : {}),
       ...(p.backend ? { baseUrl: p.baseUrl ?? BACKENDS[p.backend]?.baseUrl ?? null } : {}),
       enabled: p.enabled !== false,
       base: Boolean(p.base),
@@ -445,6 +449,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
       if (parts.length === 4 && method === 'POST' && ['mute', 'unmute'].includes(parts[3])) {
         if (!setExperienceMuted(c, b, c2, parts[3] === 'mute')) throw new HttpError(404, 'Unknown experience');
+        return sendJson(res, 200, { projects: allExperiences(c) });
+      }
+      if (parts.length === 3 && method === 'PATCH') {
+        const { lesson } = await readBody(req);
+        let done;
+        try { done = editExperience(c, b, c2, lesson); } catch (error) { throw new HttpError(422, error.message); }
+        if (!done) throw new HttpError(404, 'Unknown experience');
         return sendJson(res, 200, { projects: allExperiences(c) });
       }
       throw new HttpError(404, 'Unknown team-experience action');
@@ -615,7 +626,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (a === 'profiles' && b && !c2 && method === 'DELETE') {
       const c = cfg();
       if (!c.profiles[b]) throw new HttpError(404, `Không có tài khoản ${b}`);
+      const gone = { name: b, ...c.profiles[b] };
       try { removeProfile(c, b, { env }); } catch (error) { throw new HttpError(400, error.message); }
+      // only when you said so: without it the key stays, to be used again if the account comes back
+      if (url.searchParams.get('key') === 'delete') await deleteApiKey(c, gone);
       return sendJson(res, 200, overview());
     }
 
@@ -875,11 +889,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (a === 'timings' && method === 'POST') { // what became of a suggested next message
       const { hint, measure } = await readBody(req);
       if (typeof measure === 'boolean') { const c = cfg(); c.ui = { ...(c.ui ?? {}), measure }; saveConfig(c, env); }
-      else if (['shown', 'tab', 'sent', 'edited', 'dismissed'].includes(hint)) { if (cfg().ui?.measure !== false) countEvent(`hint-${hint}`, { env }); }
+      else if (['shown', 'tab', 'sent', 'edited', 'dismissed', 'typed'].includes(hint)) { if (cfg().ui?.measure !== false) countEvent(`hint-${hint}`, { env }); }
       else throw new HttpError(400, 'hint?');
       return sendJson(res, 200, { ok: true });
     }
     if (a === 'timings' && method === 'GET') return sendJson(res, 200, { ...timingStats({ env, days: Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30)) }), on: cfg().ui?.measure !== false });
+    if (a === 'diagnostics' && method === 'GET') return sendJson(res, 200, diagnostics(cfg(), { env }));
     if (a === 'stats' && method === 'GET') {
       const days = Number(url.searchParams.get('days')) || 30;
       return sendJson(res, 200, usageStats(cfg(), { days: Math.min(365, Math.max(1, days)) }));
@@ -891,7 +906,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!copyPath(c, b)) throw new HttpError(404, 'Không còn bản sao này');
       if (c2 === 'diff' && method === 'GET') return sendJson(res, 200, await copyDiff(c, b, { env }));
       if (!c2 && method === 'DELETE') {
-        await deleteCopy(c, b, { env });
+        await deleteCopy(c, b, { env, files: Number(url.searchParams.get('files') ?? 0) }); // none told: only one without changes goes
         return sendJson(res, 200, { copies: listCopies(c) });
       }
       throw new HttpError(404, 'Không có thao tác này');
@@ -1625,8 +1640,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let approveToken = approveTokens.get(chat.id);
     if (!approveToken) { approveToken = randomBytes(24).toString('hex'); approveTokens.set(chat.id, approveToken); }
     const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null };
-    turnsByToken.set(approveToken, { chatId: chat.id, emit, approval });
-    approval.ask = (what, signal) => requestApproval({ chatId: chat.id, emit, approval }, { tool_name: what.tool, input: what.input }, what, signal);
+    turnsByToken.set(approveToken, { chatId: chat.id, emit, approval, signal: controller.signal });
+    approval.ask = (what, signal) => requestApproval({ chatId: chat.id, emit, approval, signal: controller.signal }, { tool_name: what.tool, input: what.input }, what, signal);
     let relayToken = null;
     // Checkpoint: the folder before the turn, so its changes can be shown and undone afterwards.
     let pre = null;
@@ -1718,7 +1733,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
             const t = relayToken;
             browser.approvalRelay = true;
             browser.lease = { keep: (p) => relay.keep(t, p), release: (p) => relay.release(t, p) };
-            turnsByToken.set(relayToken, { chatId: chat.id, emit, approval, browserOnly: true });
+            turnsByToken.set(relayToken, { chatId: chat.id, emit, approval, signal: controller.signal, browserOnly: true });
           }
         } catch (e) {
           ui.warn(`Không mở được ${b.name}: ${e.message}. Lượt này chạy không có trình duyệt.`);
@@ -1974,6 +1989,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   // attachments have no size limit: a multi-GB upload must not be cut by Node's 5-minute request
   // timeout (the server is on 127.0.0.1 only; headersTimeout still guards slow headers)
   server.requestTimeout = 0;
+  // Node closes a connection after 5 idle seconds. On a busy computer that can meet the next request on
+  // its way in, which then fails (ECONNRESET). Browsers let go after 5 minutes: let them be first
+  server.keepAliveTimeout = 10 * 60_000;
   server.on('close', remote.close);
   const stopLearning=startLearning(() => ({...cfg(),historyHub}));
   server.on('close', stopLearning);

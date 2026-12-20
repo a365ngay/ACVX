@@ -107,7 +107,7 @@ async function team(cwd, review, select = null) {
   const chat = createChat(cfg, { cwd });
   chat.team = normalizeTeam({ enabled: true, reviewRounds: 0, probe: Boolean(select) }, cfg);
   await runTeam(cfg, chat, 'Sửa API', { ui: { event() {}, warn() {} }, runTurn: async ({ prompt, cwd: at }) => {
-    if (prompt.includes('agent LẬP KẾ HOẠCH')) return ok(json({ summary: 'k', tasks: [{ id: 't1', title: 'API', role: 'coder', kind: 'backend', detail: 'd', probe: Boolean(select) }] }));
+    if (prompt.includes('agent LẬP KẾ HOẠCH')) return ok(json({ summary: 'k', tasks: [{ id: 't1', title: 'API', role: 'coder', kind: 'backend', detail: 'd', probe: Boolean(select), probeWhy: 'task rủi ro nhất của lượt' }] }));
     if (prompt.includes('vừa được hai agent làm độc lập')) return ok(select);
     if (prompt.includes('agent REVIEW (') || prompt.includes('chưa có kết luận đọc được')) return ok(review);
     if (select) writeFileSync(join(at, 'app.js'), prompt.includes('CÁCH LÀM A') ? 'A\n' : 'B\n');
@@ -140,7 +140,10 @@ test('two versions nobody could choose between show up in the settings, and go o
   const { copies } = await call('');
   assert.deepEqual(copies.map((c) => [c.task, c.busy]).sort(), [['API · A', false], ['API · B', false]]);
   assert.match((await call(`/${copies[0].name}/diff`)).text, /\+[AB]/);
-  assert.deepEqual((await call(`/${copies[0].name}`, 'DELETE')).copies.map((c) => c.name), [copies[1].name]);
+  assert.equal((await call(`/${copies[0].name}`, 'DELETE')).status, 409, 'it holds a change you were not told of');
+  assert.equal((await call(`/${copies[0].name}/diff`)).files, 1);
+  assert.deepEqual(copies.map((c) => c.why), ['undecided', 'undecided']);
+  assert.deepEqual((await call(`/${copies[0].name}?files=1`, 'DELETE')).copies.map((c) => c.name), [copies[1].name]);
   assert.equal((await call(`/${copies[0].name}`, 'DELETE')).status, 404);
   assert.equal((await call('/..%2F..%2Fchats', 'DELETE')).status, 404);
   assert.equal(readFileSync(join(dir, 'app.js'), 'utf8'), 'base\n');

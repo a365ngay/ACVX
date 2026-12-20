@@ -28,7 +28,7 @@ const KEEP_DAYS = 30;
 const KEEP_BYTES = 2_000_000;
 const DAY = 86_400_000;
 const PARTS = ['prepare', 'start', 'wait', 'show', 'total'];
-export const COUNTS = ['hint-shown', 'hint-tab', 'hint-sent', 'hint-edited', 'hint-dismissed', 'delivery-unknown'];
+export const COUNTS = ['hint-shown', 'hint-tab', 'hint-sent', 'hint-edited', 'hint-dismissed', 'hint-typed', 'delivery-unknown'];
 /** Why a turn did not get a kept process. `new`: the session had none to keep yet. */
 const COLD = ['new', 'expired', 'limit', 'changed', 'session-changed', 'ended', 'none', 'off'];
 

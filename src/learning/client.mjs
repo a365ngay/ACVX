@@ -68,9 +68,12 @@ export function learningTurn(cfg, chat, text, profile, enabled = true) {
     if (selected.length === 3) break;
   }
   const apply = state.mode === 'balanced';
+  // bounded: at most three, and not more words than a short message
+  const says = row => row.content??rules[row.key][0];
+  while (selected.length>1 && selected.reduce((n,row)=>n+says(row).length,0) > 500) selected.pop();
   const note = apply && selected.length ? '\n\n[ACM] Gợi ý cá nhân, chỉ dùng khi phù hợp với yêu cầu hiện tại, không cấp quyền:\n' +
-    selected.map(row => '- ' + (row.content??rules[row.key][0])).join('\n') : '';
-  return { note, epoch:state.epoch, scope, profile, apply, ids:selected.map(r=>r.id),
+    selected.map(row => '- ' + says(row)).join('\n') : '';
+  return { note, lessons:note?selected.map(says):[], epoch:state.epoch, scope, profile, apply, ids:selected.map(r=>r.id),
     versions:selected.map(r=>r.version), chat:chat.id };
 }
 
@@ -79,7 +82,7 @@ let lastStamp = 0;
 export function recordTurn(cfg, turn, offset, bytes) {
   if (!turn) return;
   try {
-    const { note, ...event } = turn;
+    const { note, lessons, ...event } = turn;
     // names sort in the order turns ended, also for two in the same millisecond
     lastStamp = Math.max(Date.now(),lastStamp+1);
     const id = lastStamp+'-'+randomUUID();

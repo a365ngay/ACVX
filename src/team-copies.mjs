@@ -33,14 +33,16 @@ function read(cfg, name) {
   if (typeof name !== 'string' || !NAME.test(name)) return null;
   const path = join(copiesDir(cfg), name);
   let info;
-  try { info = lstatSync(path); } catch { return null; }
-  if (!info.isDirectory()) return null; // a link is never followed
-  const note = readJson(copyNote(path), null) ?? {};
+  const written = readJson(copyNote(path), null);
+  try { info = lstatSync(path); } catch { if (!written) return null; } // its folder is gone, what was written about it is not
+  if (info && !info.isDirectory()) return null; // a link is never followed
+  const note = written ?? {};
   return {
     name, path, project: projectOf(path) ?? (typeof note.cwd === 'string' ? note.cwd : null),
     task: typeof note.task === 'string' ? note.task : null, chat: typeof note.chat === 'string' ? note.chat : null,
     base: typeof note.base === 'string' ? note.base : null,
-    at: Number.isFinite(note.at) ? note.at : info.birthtimeMs || info.mtimeMs,
+    at: Number.isFinite(note.at) ? note.at : info?.birthtimeMs || info?.mtimeMs || 0,
+    why: ['undecided', 'conflict'].includes(note.why) ? note.why : null, ...(info ? {} : { gone: true }),
     patch: existsSync(`${path}.patch`), busy: running(note.pid),
   };
 }
@@ -49,7 +51,7 @@ function read(cfg, name) {
 export function listCopies(cfg) {
   let names;
   try { names = readdirSync(copiesDir(cfg)); } catch { return []; }
-  return names.map((n) => read(cfg, n)).filter(Boolean).sort((a, b) => b.at - a.at).map(({ base, ...c }) => c);
+  return [...new Set(names.map((n) => n.replace(/\.json$/, '')))].map((n) => read(cfg, n)).filter(Boolean).sort((a, b) => b.at - a.at).map(({ base, ...c }) => c);
 }
 
 /** What the agent changed in a copy: { text, cut }. null: no such copy. */
@@ -57,15 +59,24 @@ export async function copyDiff(cfg, name, { env = process.env } = {}) {
   const c = read(cfg, name);
   if (!c) return null;
   if (c.busy) throw inUse();
+  if (c.gone) return { text: '', cut: false, files: 0 };
   const text = await worktreeChanges(c.path, c.base, { env });
-  return { text: text.slice(0, MAX_DIFF), cut: text.length > MAX_DIFF };
+  return { text: text.slice(0, MAX_DIFF), cut: text.length > MAX_DIFF, files: (text.match(/^diff --git /gm) ?? []).length };
 }
 
-/** Delete a copy and its saved patch for good. false: no such copy. */
-export async function deleteCopy(cfg, name, { env = process.env } = {}) {
+/**
+ * Delete a copy and its saved patch for good. false: no such copy. `files`: how many changed files you
+ * were told it holds; with another number in it now it stays, so nothing goes that you did not know of.
+ */
+export async function deleteCopy(cfg, name, { env = process.env, files } = {}) {
   const c = read(cfg, name);
   if (!c) return false;
   if (c.busy) throw inUse();
+  if (files !== undefined) {
+    let now;
+    try { now = (await copyDiff(cfg, name, { env })).files; } catch (e) { throw Object.assign(new Error(`Không xem được trong bản sao có gì nên chưa xoá: ${e.message}`), { status: 409 }); }
+    if (now !== files) throw Object.assign(new Error(`Bản sao này đang có ${now} tệp đã đổi. Xem lại rồi hãy xoá.`), { status: 409 });
+  }
   // the project's own node_modules and such are only linked in: they must be out before anything is deleted
   if (!unlinkShared(c.path)) throw new Error('Không gỡ được liên kết tới thư mục của dự án nên chưa xoá gì.');
   rmSync(c.path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); // links inside go, not what they lead to

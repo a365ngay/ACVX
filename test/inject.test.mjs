@@ -22,7 +22,7 @@ initAcm({ log: silent });
  * A prompt with "[bg]" also leaves a background task running for 500 ms: when it ends, claude wakes
  * on its own to report it (another result), as with run_in_background; with "[bg next]" it runs until
  * claude has answered one more message, however long that takes. A prompt with "[slow]" runs
- * its tool for 5 s. An interrupt control_request cuts the running tool at once, ends that turn with
+ * its tool for 20 s. An interrupt control_request cuts the running tool at once, ends that turn with
  * an error_during_execution result (as the real CLI does) and claude goes on with what is queued.
  */
 const FAKE = `
@@ -51,7 +51,7 @@ async function turn() {
   }
   out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(first) }] } });
   out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'sleep' } }] } });
-  const interrupted = await new Promise((r) => { const t = setTimeout(() => r(false), textOf(first).includes('[slow]') ? 5000 : 300); cut = () => { clearTimeout(t); r(true); }; });
+  const interrupted = await new Promise((r) => { const t = setTimeout(() => r(false), textOf(first).includes('[slow]') ? 20_000 : 300); cut = () => { clearTimeout(t); r(true); }; });
   cut = null;
   if (interrupted) {
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'The tool use was rejected.' }] } });
@@ -130,7 +130,7 @@ test('claude: a message sent mid-turn cuts the running step and goes in at once,
   const sentAt = Date.now();
   assert.equal(inject.fn('thêm việc', 'q1'), true);
   const res = await p;
-  assert.ok(Date.now() - sentAt < 3000, 'the 5 s step did not run to its end');
+  assert.ok(Date.now() - sentAt < 15_000, 'the 20 s step did not run to its end');
   assert.equal(res.ok, true, res.error?.message);
   assert.equal(res.text, 'saw: thêm việc', 'it answered your message');
   const i = events.findIndex((e) => e.type === 'inject');

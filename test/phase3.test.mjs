@@ -47,7 +47,7 @@ test('schedules: checked input, next run for interval / daily / weekly, due when
 /* ---------------- stats ---------------- */
 
 test('turn tokens: Claude result usage and Codex turn.completed usage', () => {
-  assert.deepEqual(turnTokens('claude', { input_tokens: 5, cache_creation_input_tokens: 100, cache_read_input_tokens: 2000, output_tokens: 40 }), { input: 105, cached: 2000, output: 40 });
+  assert.deepEqual(turnTokens('claude', { input_tokens: 5, cache_creation_input_tokens: 100, cache_read_input_tokens: 2000, output_tokens: 40 }), { input: 105, cached: 2000, output: 40, written: 100 });
   assert.deepEqual(turnTokens('codex', { input_tokens: 1200, cached_input_tokens: 1000, output_tokens: 80 }), { input: 200, cached: 1000, output: 80 });
   assert.equal(turnTokens('claude', null), null);
   assert.equal(turnTokens('codex', { input_tokens: 0 }), null);

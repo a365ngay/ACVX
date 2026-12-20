@@ -52,11 +52,13 @@ function transferResult(job) {
       h('p', {}, icon('check', { size: 14 }), tr(' Đã lưu '), h('code', { class: 'mono' }, r.file), ` (${fmtMB(r.size)})`),
       h('p', { class: 'hint' }, tf`${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${r.manifest.native ? tf`, ${k.claude.toLocaleString(locale())} phiên Claude, ${k.codex.toLocaleString(locale())} phiên Codex, ${Number(k.gemini ?? 0).toLocaleString(locale())} phiên Gemini` : ''}. Chép file này sang máy mới rồi mở mục Chuyển máy ở đó.`));
   }
+  const login = r.profiles.created.filter((n) => !r.profiles.needsKey?.includes(n));
   const lines = [
     tf`Chat: ${r.chats.added} mới, ${r.chats.updated} cập nhật, ${r.chats.same} đã có, ${r.chats.keptAside} để riêng`,
     tf`Nhóm dự án: ${r.projects.added} mới, ${r.projects.merged} gộp · Đính kèm: ${r.attachments.added} mới`,
     r.native.imported ? tf`Lịch sử gốc: ${r.native.added.toLocaleString(locale())} mới, ${r.native.updated} cập nhật, ${r.native.same.toLocaleString(locale())} đã có, ${r.native.keptAside} để riêng` : null,
-    r.profiles.created.length ? tf`Tài khoản mới, cần đăng nhập ở mục Tài khoản: ${r.profiles.created.join(', ')}` : null,
+    login.length ? tf`Tài khoản mới, cần đăng nhập ở mục Tài khoản: ${login.join(', ')}` : null,
+    r.profiles.needsKey?.length ? tf`Cần nhập lại API key ở mục Tài khoản: ${r.profiles.needsKey.join(', ')}` : null,
     ...Object.entries(r.profiles.mapped).map(([a, b]) => tf`Tài khoản ${a} của máy cũ dùng ${b} trên máy này`),
   ].filter(Boolean);
   return h('div', { class: 'xfer-done' },

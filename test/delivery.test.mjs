@@ -187,6 +187,10 @@ test(`${RUNS} turns with faults: nothing sent twice by itself, lost without a tr
   if (RUNS >= 200) assert.ok(crashed.length > RUNS / 10);
 });
 
+test('an idle connection is not closed under the next request', () => {
+  assert.ok(server.keepAliveTimeout > 5 * 60_000, 'a browser lets go after 5 minutes: the server must not be first');
+});
+
 test('the agent\'s own session settles a message by its id, never by its text', async () => {
   const file = join(root, 's.jsonl');
   const [a, b, c, first] = ['a', 'b', 'c', 'f'].map((x) => `${x.repeat(8)}-0000-4000-8000-000000000000`);

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { writeJsonAtomic } from '../fsx.mjs';
 import { root, blockSource, excluded } from './client.mjs';
 import { detect, rules, safe, week, weekId } from './policy.mjs';
-import { conversation } from './ai.mjs';
+import { conversation, sensitive, unsafe } from './ai.mjs';
 import { available, historicalEntries, inspectHistory } from './history.mjs';
 import { candidateText, signals } from './agent.mjs';
 
@@ -40,6 +40,9 @@ const schema = sql`
   CREATE TABLE IF NOT EXISTS ai_details(lesson INTEGER PRIMARY KEY REFERENCES lessons(id) ON DELETE CASCADE,
     content TEXT, trigger TEXT, kind TEXT);
   CREATE TABLE IF NOT EXISTS reports(week TEXT PRIMARY KEY, data TEXT);
+  -- turns a deleted lesson came from: going through them again must not bring it back
+  CREATE TABLE IF NOT EXISTS places(event TEXT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE, offset INTEGER);
+  CREATE TABLE IF NOT EXISTS forgotten(source TEXT, offset INTEGER, PRIMARY KEY(source,offset));
   CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, payload TEXT, at INTEGER);
   PRAGMA user_version=1;
 `;
@@ -155,7 +158,7 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
     }
     if (op === 'forget') {
       if (body.all === true && body.epoch === settings.epoch) {
-        db.exec('DELETE FROM events; DELETE FROM attempts');
+        db.exec('DELETE FROM events; DELETE FROM attempts; DELETE FROM forgotten');
         settings.failed = 0;
         Object.assign(settings,empty(),{epoch:settings.epoch+1});
         settings.floor=settings.epoch;
@@ -191,6 +194,7 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       for (const item of scan.jobs.sort((a,b)=>a.ts-b.ts || a.offset-b.offset)) {
         if (item.key.startsWith('local:') && one(`SELECT 1 FROM ai_turns a JOIN events e ON a.event=e.id
           WHERE e.chat=? AND a.offset=? AND e.id NOT LIKE 'history:%'`,item.chat,item.offset)) continue;
+        if (one('SELECT 1 FROM forgotten WHERE source=? AND offset=?',item.key,item.offset)) continue;
         if (!run("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,'[]',1)",item.id,item.chat,item.scope,item.profile,now).changes) continue;
         run('INSERT INTO history_refs VALUES(?,?,?,?)',item.id,item.key,item.hash,item.ts);
         run("INSERT INTO ai_turns(event,offset,bytes,state) VALUES(?,?,?,'pending')",item.id,item.offset,item.bytes);
@@ -206,7 +210,8 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       for (const r of all(`SELECT DISTINCT l.id FROM lessons l JOIN evidence e ON e.lesson=l.id
           WHERE l.state='candidate' AND l.version=1 AND l.key LIKE 'ai:%' AND e.event LIKE 'history:%'`))
         change(r.id,'suspended');
-      db.exec("UPDATE ai_turns SET state='pending',retry=0,ready=0,reason=NULL,lease=NULL WHERE event LIKE 'history:%'");
+      db.exec(`UPDATE ai_turns SET state='pending',retry=0,ready=0,reason=NULL,lease=NULL WHERE event LIKE 'history:%' AND NOT EXISTS
+        (SELECT 1 FROM history_refs h JOIN forgotten f ON f.source=h.source AND f.offset=ai_turns.offset WHERE h.event=ai_turns.event)`);
       settings.historyVersion=randomUUID();
     }
     if (op==='controlHistory') {
@@ -238,7 +243,15 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
           const row = one('SELECT * FROM lessons WHERE id=?',id);
           if (!row || row.version!==version) fail(409);
           if (items.length>1 && (!safe(row.key) || action!=='approve' || row.state!=='candidate')) fail();
-          if (!['approve','reject','suspend','later','delete'].includes(action)) fail();
+          if (!['approve','reject','suspend','later','delete','edit'].includes(action)) fail();
+          if (action==='edit') {
+            // only what was learned in words of its own; the built-in rules stay as they are
+            const text=typeof item.text==='string'?item.text.trim():'';
+            if (!one('SELECT 1 FROM ai_details WHERE lesson=?',id) || text.length<12 || text.length>180 || sensitive.test(text) || unsafe.test(text)) fail();
+            run('UPDATE ai_details SET content=? WHERE lesson=?',text,id);
+            change(id,row.state,row.until);
+            continue;
+          }
           if (action==='approve') {
             const slot = JSON.stringify([row.scope,group(row.key)]);
             if (groups.has(slot)) fail();
@@ -247,6 +260,10 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
               if (group(other.key)===group(row.key)) change(other.id,'suspended');
           }
           if (action==='delete') {
+            run(`INSERT OR IGNORE INTO forgotten SELECT h.source,a.offset FROM evidence e JOIN history_refs h ON h.event=e.event
+              JOIN ai_turns a ON a.event=e.event WHERE e.lesson=?`,id);
+            run(`INSERT OR IGNORE INTO forgotten SELECT 'local:'||e.chat,p.offset FROM evidence e JOIN places p ON p.event=e.event WHERE e.lesson=?`,id);
+            run(`UPDATE ai_turns SET state='skipped',lease=NULL WHERE event IN (SELECT event FROM evidence WHERE lesson=?)`,id);
             run('DELETE FROM lessons WHERE id=?',id);
             for (const table of ['evidence','audit','applications','corrections']) run(`DELETE FROM ${table} WHERE lesson=?`,id);
             continue;
@@ -260,6 +277,7 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       if (!entries.length || entries.at(-1).cut || entries[0].resumed) return;
       if (!run('INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?)',event.id,event.chat,event.scope,event.profile,event.at,
         JSON.stringify(event.ids),+!event.apply).changes) return;
+      run('INSERT OR IGNORE INTO places VALUES(?,?)',event.id,event.offset);
       for (const [i,id] of event.ids.entries())
         run('INSERT OR IGNORE INTO applications VALUES(?,?,?,?)',event.id,id,event.versions?.[i]??1,+!event.apply);
       if (settings.ai && !entries.some(e=>e.attachments?.length || e.answers?.length)) {

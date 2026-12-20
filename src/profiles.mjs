@@ -6,7 +6,7 @@ import {
   PRIVATE, copyIfNewer, ensureDir, isLink, readJson, writeJsonAtomic, linkDir, linkFile, linkTarget, lstatOrNull, makePrivate, mergeMoveDir, removeLink, sameFile,
 } from './fsx.mjs';
 import { acmHome, claudeGlobalConfigFile, configFile, defaultProviderHome } from './paths.mjs';
-import { forgetSecret, nextPlace, openSecret, preopen, sealSecret } from './secret-store.mjs';
+import { forgetSecret, nextPlace, openSecret, preopen, sealSecret, secretState } from './secret-store.mjs';
 import { API_KEY_FILE, BACKENDS, PROVIDER_IDS, agentKind, homeEnvValue, kindLabel, loginFiles, provider } from './providers.mjs';
 import { ensureCli } from './cli-install.mjs';
 import { agyStatus } from './agy.mjs';
@@ -219,6 +219,28 @@ export function readApiKey(profile) {
 export function hasApiKey(profile) {
   const f = keyFile(profile);
   return Boolean(plainKey(f) || f?.sealed);
+}
+
+/** 'absent', 'available', 'unchecked', 'locked' or 'reentry' (see secretState). Having a key file does not mean it can be read. */
+export function keyState(profile) {
+  const f = keyFile(profile);
+  return plainKey(f) ? 'available' : f?.sealed ? secretState(f.sealed) : 'absent';
+}
+
+/**
+ * Delete the saved key of an account, from its file and the system's store. Only ACVX's own key:
+ * a CLI's sign-in is not touched, nor a key another account still points at.
+ */
+export function deleteApiKey(cfg, profile) {
+  const going = placing.then(async () => {
+    const sealed = keyFile(profile)?.sealed;
+    const shared = sealed?.id && listProfiles(cfg).some((p) => p.home !== profile.home && keyFile(p)?.sealed?.id === sealed.id);
+    if (listProfiles(cfg).some((p) => p.home === profile.home)) throw new Error('Thư mục này còn một tài khoản khác dùng, nên key được giữ lại');
+    rmSync(join(profile.home, API_KEY_FILE), { force: true });
+    if (sealed && !shared) await forgetKey(profile, sealed);
+  });
+  placing = going.catch(() => {});
+  return going;
 }
 
 /** Accounts whose key is still in a readable file although the store is on (it did not take it). */

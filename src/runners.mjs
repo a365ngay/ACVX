@@ -50,20 +50,22 @@ export function limitReply(text, rateLimit = null) {
   return t.length > 0 && t.length < 400 && LIMIT_REPLY.test(t);
 }
 
-function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, tokens, aborted, context }) {
+function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, costEstimated, tokens, aborted, context }) {
+  // a run that failed or was stopped was paid for too
+  const used = { ...(Number.isFinite(cost) ? { cost, ...(costEstimated ? { costEstimated } : {}) } : {}), ...(tokens ? { tokens } : {}) };
   if (ok && !aborted && limitReply(text, rateLimit)) {
     // out of quota, not an answer: fail as quota so the turn moves to the next account
-    return { ok: false, text: limitReply(text) ? '' : text, vendorSessionId, rateLimit, error: { kind: 'quota', message: oneLine(text, 400) || 'usage limit reached', resetAt: rateLimit?.resetsAt ?? parseResetAt(text) } };
+    return { ok: false, text: limitReply(text) ? '' : text, vendorSessionId, rateLimit, ...used, error: { kind: 'quota', message: oneLine(text, 400) || 'usage limit reached', resetAt: rateLimit?.resetsAt ?? parseResetAt(text) } };
   }
-  if (ok) return { ok: true, text, vendorSessionId, cost, tokens: tokens ?? null, rateLimit, context };
-  if (aborted) return { ok: false, text, vendorSessionId, error: { kind: 'aborted', message: 'Đã dừng' } };
+  if (ok) return { ok: true, text, vendorSessionId, cost, ...(costEstimated ? { costEstimated } : {}), tokens: tokens ?? null, rateLimit, context };
+  if (aborted) return { ok: false, text, vendorSessionId, ...used, error: { kind: 'aborted', message: 'Đã dừng' } };
   let kind = RESUME_MISSING.test(errText) ? 'resume-missing' : classifyFailure(errText) ?? 'error';
   let resetAt = parseResetAt(errText);
   if (rateLimit?.rejected) {
     kind = 'quota';
     resetAt = rateLimit.resetsAt ?? resetAt;
   }
-  return { ok: false, text, vendorSessionId, rateLimit, error: { kind, message: oneLine(errText, 400) || 'Lỗi không rõ', resetAt } };
+  return { ok: false, text, vendorSessionId, rateLimit, ...used, error: { kind, message: oneLine(errText, 400) || 'Lỗi không rõ', resetAt } };
 }
 
 /* ---------------- Claude Code (claude -p --output-format stream-json) ---------------- */
@@ -81,9 +83,13 @@ let costs = null;
 const costsFile = () => join(acmHome(), 'claude-costs.json');
 const priceWeight = (i, cw, cr, o) => (i || 0) + 1.25 * (cw || 0) + 0.1 * (cr || 0) + 5 * (o || 0);
 
-export function claudeTurnCost(sessionId, result) {
+export const claudeTurnCost = (sessionId, result) => claudeTurnPrice(sessionId, result).cost;
+
+/** { cost, costEstimated }: estimated when only the turn's share of a session total could be worked out. */
+function claudeTurnPrice(sessionId, result) {
   const total = Number(result?.total_cost_usd);
-  if (!Number.isFinite(total)) return null;
+  if (!Number.isFinite(total)) return { cost: null };
+  let costEstimated = false;
   const all = Object.values(result.modelUsage ?? {});
   const w = all.reduce((n, m) => n + priceWeight(m?.inputTokens, m?.cacheCreationInputTokens, m?.cacheReadInputTokens, m?.outputTokens), 0);
   if (!costs) { try { costs = readJson(costsFile(), null) ?? {}; } catch { costs = {}; } } // a broken file only costs the history
@@ -94,6 +100,7 @@ export function claudeTurnCost(sessionId, result) {
     const u = result.usage ?? {};
     const mine = priceWeight(u.input_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens, u.output_tokens);
     cost = w > 0 && mine > 0 ? total * Math.min(1, mine / w) : total;
+    costEstimated = !(mine > 0 && mine >= w * 0.999);
   }
   if (sessionId) {
     delete costs[sessionId];
@@ -102,7 +109,7 @@ export function claudeTurnCost(sessionId, result) {
     for (const id of ids.slice(0, Math.max(0, ids.length - COSTS_KEEP))) delete costs[id];
     try { writeJsonAtomic(costsFile(), costs); } catch { /* stats only */ }
   }
-  return Math.max(0, cost);
+  return { cost: Math.max(0, cost), ...(costEstimated ? { costEstimated } : {}) };
 }
 
 /** Tokens in the context window after the turn, and its size (from the result's model usage). */
@@ -115,7 +122,8 @@ function claudeContext(u, result) {
 
 /**
  * Tokens one turn used, for the usage stats: fresh input (cache writes included), input read from
- * the prompt cache, and output. Claude reports the whole turn in the result's usage; Codex in
+ * the prompt cache, and output; `written`: the part of input written to the cache, when a CLI tells.
+ * Claude reports the whole turn in the result's usage; Codex in
  * turn.completed, where input_tokens already includes cached_input_tokens.
  */
 export function turnTokens(provider, u) {
@@ -133,7 +141,9 @@ export function turnTokens(provider, u) {
           // ZCode's result usage (camelCase); inputTokens includes the cached part when it is reported
           ? { input: Math.max(0, n(u.inputTokens) - n(u.cachedInputTokens ?? u.cacheReadTokens)), cached: n(u.cachedInputTokens ?? u.cacheReadTokens), output: n(u.outputTokens) }
           : { input: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), output: n(u.output_tokens) };
-  return t.input + t.cached + t.output ? t : null;
+  if (t.input + t.cached + t.output === 0) return null;
+  const written = provider === 'claude' ? n(u.cache_creation_input_tokens) : 0;
+  return written ? { ...t, written } : t;
 }
 
 const APPROVE_MCP = join(dirname(fileURLToPath(import.meta.url)), 'approve-mcp.mjs');
@@ -582,7 +592,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       errText: failed && !errText ? `claude thoát với mã ${code}` : errText,
       rateLimit,
       // on another service (GLM, DeepSeek) claude prices the turn as Anthropic models: not a real cost
-      cost: result && !profile.backend ? claudeTurnCost(result.session_id ?? sessionId, result) : null,
+      ...(result && !profile.backend ? claudeTurnPrice(result.session_id ?? sessionId, result) : { cost: null }),
       tokens: turnTokens('claude', result?.usage),
       aborted: signal?.aborted,
       context: claudeContext(lastUsage, result),

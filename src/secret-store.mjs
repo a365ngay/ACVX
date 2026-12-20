@@ -118,7 +118,19 @@ export function openSecret(sealed) {
 
 /** Open it ahead of time without holding anything up. */
 export async function preopen(sealed) {
-  if (usable(sealed) && !opened.has(keyOf(sealed))) opened.set(keyOf(sealed), await ask(store().open(sealed)));
+  if (!usable(sealed) || opened.has(keyOf(sealed))) return;
+  try { opened.set(keyOf(sealed), await ask(store().open(sealed))); refused.delete(keyOf(sealed)); } catch (error) { refused.set(keyOf(sealed), { at: Date.now(), error }); throw error; }
+}
+
+/**
+ * Can it be read? Only says what was seen already: 'available', 'locked' (the store did not give it),
+ * 'reentry' (sealed on another computer, or for another user of this one), 'unchecked' (not tried yet).
+ */
+export function secretState(sealed) {
+  if (!usable(sealed)) return 'reentry';
+  if (opened.has(keyOf(sealed))) return 'available';
+  if (!refused.has(keyOf(sealed))) return 'unchecked';
+  return 'locked';
 }
 
 /** Take it out of the store. Returns whether it is gone (false: ask again later). */

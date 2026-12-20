@@ -1015,7 +1015,7 @@ dialog.fullscreen::backdrop { background: var(--desk); }
 .acct-add-dlg [hidden] { display: none; }
 .acct-add-dlg label.field input, .acct-add-dlg label.field select { width: 100%; }
 .acct-add-note { margin: 0; font-size: 12px; line-height: 1.5; }
-.acct-add-note .warn-ink { color: var(--warn-ink, var(--warn)); }
+.warn-ink { color: var(--warn-ink, var(--warn)); }
 /* sections that fit side by side on a wide screen */
 .fs-inner.fs-transfer { grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); align-items: start; gap: 22px 32px; }
 .fs-inner.fs-transfer > section:first-child { grid-column: 1 / -1; }
