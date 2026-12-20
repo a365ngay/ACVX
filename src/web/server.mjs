@@ -128,8 +128,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (resume && t?.id !== resume.id) t = null; // that turn is over: its reply is in the saved chat
     res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-accel-buffering': 'no', ...(t ? { 'x-acm-turn': t.id } : {}) });
     // WebKit holds back the first bytes to guess what they are: a turn that says little and then waits for
-    // your permission would not show its card. An empty line is nothing to the page.
-    res.write(`${' '.repeat(2047)}\n`);
+    // your permission would not show its card. Spaces before the first event are part of its line: still JSON.
+    res.write(' '.repeat(2048));
     if (!t) { res.end(`${JSON.stringify({ type: 'idle' })}\n`); return; }
     const page = followPage(res, t, { from: resume?.from });
     t.pages.add(page);
