@@ -160,7 +160,8 @@ test('what was there before the commands, like an MCP server, stays with the pro
   } finally { delete process.env.FAKE_HELPER; }
 });
 
-test('a process list that takes too long: Codex is ended itself, with its commands', { timeout: 30_000 }, async () => {
+// only Windows gets the list from another program; elsewhere it is there before the time starts to count
+test('a process list that takes too long: Codex is ended itself, with its commands', { timeout: 30_000, skip: process.platform !== 'win32' }, async () => {
   const { result } = await stopIt('wait', { keepWarm: { stopMs: 1 } });
   assert.equal(result.error.kind, 'aborted');
   assert.equal(warmCodexInfo().length, 0);
