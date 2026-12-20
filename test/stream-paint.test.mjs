@@ -124,12 +124,15 @@ test('an end taken back a few pixels with nobody touching it is gone to again, b
   // as seen in Safari: at 21207 of 21702, then 21188 with nothing new
   const b = scrollBox();
   b.size(5000); b.follow.keep(); b.event();
+  // three times in the macOS window, the last one a second later
+  for (let n = 1; n <= 8; n += 1) { b.user(4481); assert.ok(b.atEnd(), `time ${n}`); }
   b.user(4481);
-  assert.ok(b.atEnd());
-  b.user(4481);
-  assert.ok(b.atEnd());
-  b.user(4481);
-  assert.equal(b.view.scrollTop, 4481, 'a third time: somebody means it');
+  assert.equal(b.view.scrollTop, 4481, 'still there after eight times: somebody means it');
+  // more than a line is not what WebKit takes: twice, then it is somebody
+  b.size(5050); b.follow.keep(); b.event();
+  b.user(4450); assert.ok(b.atEnd());
+  b.user(4450); assert.ok(b.atEnd());
+  b.user(4450); assert.equal(b.view.scrollTop, 4450);
   b.size(5100); b.follow.keep(); b.event();
   b.wheel(4590); b.event();
   assert.equal(b.view.scrollTop, 4590, 'a small turn of the wheel stays');
@@ -145,10 +148,9 @@ test('WebKit takes 18 px of the end away after every new piece: each time it is 
     b.view.scrollTop = end - 18; b.event();
     assert.equal(b.view.scrollTop, end, `piece ${n}`);
   }
-  // without anything new it gives up after two: it never fights whoever is scrolling
+  // without anything new it gives up in the end: it never fights whoever is scrolling
   const end = b.view.scrollTop;
-  b.view.scrollTop = end - 18; b.event();
-  assert.equal(b.view.scrollTop, end);
+  for (let n = 2; n <= 8; n += 1) { b.view.scrollTop = end - 18; b.event(); assert.equal(b.view.scrollTop, end); }
   b.view.scrollTop = end - 18; b.event();
   assert.equal(b.view.scrollTop, end - 18);
 });

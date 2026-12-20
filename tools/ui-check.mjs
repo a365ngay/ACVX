@@ -278,9 +278,9 @@ async function main() {
     await over();
     must((await p.run(focus)).id === 'input', await p.run(focus));
     await p.run(async () => { for (let i = 0; i < 3; i += 1) await new Promise((ok) => requestAnimationFrame(ok)); }); // what was painted, not what is about to be
-    const far = await p.run(gap); await sleep(1000);
+    const far = await p.run(gap); await sleep(3000); // WebKit took the end away a third time 1 to 2 seconds later
     if (far >= 2) console.log(JSON.stringify(await p.run(() => { const b = document.querySelector('#messages'); return { top: b.scrollTop, height: b.scrollHeight, view: b.clientHeight, end: [...b.children].slice(-5).map((x) => [x.className, Math.round(x.getBoundingClientRect().height), x.textContent.slice(0, 40)]), trace: window.__trace.slice(-70).join(' '), inside: [...(b.lastElementChild?.children ?? [])].map((x) => [x.className, Math.round(x.getBoundingClientRect().height)]) }; })));
-    must(far < 2 && await p.run(gap) < 2, `cách cuối chat ${far} px, một giây sau ${await p.run(gap)} px`);
+    must(far < 2 && await p.run(gap) < 2, `cách cuối chat ${far} px, ba giây sau ${await p.run(gap)} px`);
   });
   await check('2. Ba thẻ cùng lúc: focus vào thẻ, Enter khi đó không duyệt gì', async () => {
     await p.run(() => { // what the page reads of a turn, and when: printed when the cards do not come
