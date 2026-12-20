@@ -91,6 +91,7 @@ const cwd = home('project');
 for (let c = 0; c < (again ? 0 : arg('chats', 10)); c += 1) {
   const chat = createChat(cfg, { cwd, title: `Chat dài ${c + 1}` });
   saveChat(cfg, chat);
+  await new Promise((ok) => setTimeout(ok, 5)); // two chats of one instant have no order
   appendChatTranscript(cfg, chat.id, Array.from({ length: 200 }, (_, i) => (i % 2
     ? { ts: new Date(Date.now() - (200 - i) * 60_000).toISOString(), role: 'assistant', provider: i % 4 === 1 ? 'claude' : 'codex', profile: 'mẫu', text: `Trả lời ${i}. ${'Một câu dài vừa phải. '.repeat(12)}`, flow: [{ k: 'tool', name: 'Read', detail: `f${i}.js`, status: 'ok', ms: 5 }] }
     : { ts: new Date(Date.now() - (200 - i) * 60_000).toISOString(), role: 'user', text: `Câu hỏi ${i} của chat ${c + 1}` })));
