@@ -7,7 +7,9 @@
  *   check     run in the folder afterwards; the agent never sees it. Throws when the work is not right
  *   solution  files that pass the check (test/eval-tasks.test.mjs proves that each check can tell)
  */
-export const VERSION = 1;
+import { MORE } from './eval-tasks-2.mjs';
+
+export const VERSION = 2; // 2: tasks 21 to 50 (eval-tasks-2.mjs)
 
 const pkg = JSON.stringify({ name: 'demo', type: 'module', private: true, scripts: { test: 'node --test' } }, null, 2);
 const A = "import assert from 'node:assert/strict';\nimport { readFileSync, existsSync } from 'node:fs';\n";
@@ -169,4 +171,5 @@ export const TASKS = [
     check: `${A}const r = JSON.parse(readFileSync('answer.json', 'utf8'));\nassert.equal(r.cause.trim(), 'db pool exhausted (max 10)'); assert.equal(r.firstRequest, 'r-911');\nassert.equal(r.errors, readFileSync('app.log', 'utf8').split('\\n').filter((l) => l.includes(' ERROR ')).length);`,
     solution: { 'answer.json': '{"cause":"db pool exhausted (max 10)","firstRequest":"r-911","errors":17}\n' },
   },
+  ...MORE,
 ];

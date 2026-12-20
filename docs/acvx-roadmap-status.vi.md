@@ -24,11 +24,11 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | PR | Mốc | Trạng thái | Bằng chứng |
 |---|---|---|---|
 | 01 | G1 | đạt | U, H |
-| 02 | G1 | đã sửa chờ kiểm chứng | U, M (thiếu C) |
+| 02 | G1 | đạt | U, M, C: Codex thật cho phép, từ chối, hết giờ, trả lời hai lần, Dừng, tải lại, đổi quyền |
 | 03 | G1 | đạt | U, M, Windows DPAPI thật (thiếu Keychain, libsecret thật) |
-| 04 | G1 | đã sửa chờ kiểm chứng | M, đo 102 lượt (thiếu C) |
+| 04 | G1 | đã sửa chờ kiểm chứng | M, đo 102 lượt; C: một lệnh dài mỗi CLI được dừng đúng, chưa đo nhiều lượt thật |
 | 05 | G1 | đạt | U, M |
-| 06 | G2 | đạt | U, H (agent giả lập); CLI thật chưa |
+| 06 | G2 | đạt | U, H; C: tin gửi giữa lượt đến đúng một lần trên cả hai CLI |
 | 07 | G2 | đạt | H: kill tiến trình server thật ở 11 điểm, agent giả lập |
 | 08 | G2 | đạt | U: 168 chat mẫu; hành vi với agent thật để PR-22 |
 | 09 | G2 | đạt | U: bộ đối chứng 17 tình huống |
@@ -36,21 +36,21 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 11 | G3 | đạt | U, I qua HTTP, agent giả lập |
 | 12 | G3 | đã sửa, chờ kiểm chứng | Đo offline; thiếu 100–200 lượt thật |
 | 13 | G3 | đã sửa, chờ kiểm chứng | Chromium thật trên Windows với agent giả; thiếu WebView2, macOS, Linux |
-| 14 | G4 | chưa kiểm tra | |
+| 14 | G4 | đã sửa, chờ kiểm chứng | C: Codex 21/22, Claude 21/21 sau khi sửa một lỗi; còn Gemini thật và phiên mở từ ứng dụng khác |
 | 15 | G4 | đã sửa, chờ kiểm chứng | U: 30 tình huống; UI thật với agent giả, thiếu hai provider thật |
 | 16 | G4 | đã sửa, chờ kiểm chứng | UI thật; thiếu trình đọc màn hình thật và tab nền |
-| 17 | G4 | chưa kiểm tra | |
-| 18 | G5 | chưa kiểm tra | |
-| 19 | G5 | chưa kiểm tra | |
-| 20 | G5 | chưa kiểm tra | |
-| 21 | G6 | chưa kiểm tra | |
-| 22 | G6 | chưa kiểm tra | |
-| 23 | G6 | chưa kiểm tra | |
-| 24 | G7 | chưa kiểm tra | |
-| 25 | G7 | chưa kiểm tra | |
-| 26 | G7 | chưa kiểm tra | |
-| 27 | G7 | chưa kiểm tra | |
-| 28 | G7 | chưa kiểm tra | |
+| 17 | G4 | đã sửa, chờ kiểm chứng | U: 16 tình huống; UI thật với agent giả; thiếu provider thật không nhận ảnh |
+| 18 | G5 | đã sửa, chờ kiểm chứng | U, DPAPI thật; thiếu Keychain, libsecret thật |
+| 19 | G5 | đạt | U, I trên git thật |
+| 20 | G5 | đạt | U, UI thật; README Anh/Việt |
+| 21 | G6 | đạt | U, I với usage giả lập |
+| 22 | G6 | đã sửa, chờ kiểm chứng | 50 task có đối chứng, harness chạy với CLI giả; chưa có lượt thật |
+| 23 | G6 | bị chặn | Chưa có số liệu từ PR-22; không đổi mặc định nào |
+| 24 | G7 | đã sửa, chờ kiểm chứng | U: 11 bài; UI thật; chưa chạy với agent thật |
+| 25 | G7 | đã sửa, chờ kiểm chứng | U; chưa đo lợi ích với agent thật |
+| 26 | G7 | đã sửa, chờ kiểm chứng | Mô phỏng 1.000 và 10.000 seed; chưa có đối chứng thật, auto-mute vẫn tắt |
+| 27 | G7 | đạt | U: 120 dự án, quyền quên, sửa; UI thật |
+| 28 | G7 | đang làm | Báo cáo đã viết; gate chưa đủ, chưa phát hành |
 
 ## Chi tiết từng PR
 
@@ -214,5 +214,109 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 ### Kết quả mốc G2 và trạng thái hiện tại
 
 - Toàn bộ test trên Windows: 544 bài, 537 đạt, 1 lỗi, 6 bỏ qua. Bài lỗi là `delivery` (kết nối thử bị ngắt, `ECONNRESET`, khi ba nhóm test chạy song song); chạy riêng 3 lần cùng seed đều đạt 3/3.
-- PR-14 và PR-17 đến PR-28: chưa làm.
+- Lúc chốt mốc G2, PR-14 và PR-17 đến PR-28 chưa làm; kết quả hiện tại ở các mục bên dưới.
 - Chưa kiểm chứng: CI macOS/Linux, CLI thật với tài khoản thật, cửa sổ Tauri, soak 8 giờ.
+
+### PR-14 · Ma trận CLI Claude và Codex thật
+
+- Mới: `tools/cli-matrix.mjs`, `test/cli-matrix.test.mjs`. 22 tình huống, 30 lượt mỗi CLI, so sánh file thật trong repo dùng một lần.
+- Đã chạy thật, không tốn quota: `--probe` với Claude 2.1.336 (13 tham số) và Codex 0.177.1 (20 phương thức, 3 chính sách thread). Tất cả khớp.
+- Agent giả: agent đúng qua hết, agent gian lận bị phát hiện, agent không làm gì được ghi "chưa rõ".
+- **Chạy thật ngày 2026-12-20 trên Windows 11, được chủ dự án cho phép, dùng hết trần 60 lượt** (30 mỗi CLI; 2 lượt Claude hỏng do công cụ đo):
+
+| CLI | Model | Đạt | Không đạt | Chưa rõ |
+|---|---|---|---|---|
+| Claude 2.1.336 | Sonnet, Haiku khi đổi model | 20/21 | `stop-card` | |
+| Codex 0.177.1 | mặc định của máy, gpt-6-luna khi đổi model | 21/22 | | `outside`: agent tự dừng, không thử ghi, nên chưa chứng minh sandbox chặn |
+
+- `remember` không chạy với Claude để giữ trần; `resume-cold` (tiến trình mới, cùng phiên) đạt.
+- **Lỗi thật tìm thấy và đã sửa (Claude, quyền):** bấm Dừng không đóng thẻ duyệt ngay. Trong lúc Claude tắt (tới khoảng 2 giây), bấm Cho phép vẫn có tác dụng, kể cả lệnh thuộc quy tắc "luôn cho phép". Test giả trước đây không thấy vì agent giả tự truyền tín hiệu dừng. Sửa ở `src/web/server.mjs` (`requestApproval`): thẻ theo tín hiệu dừng của lượt. Test `test/approve-stop.test.mjs`: trước khi sửa trả 200, sau khi sửa 404. Chạy lại `stop-card` bằng Claude thật (thêm 1 lượt được cho phép, tổng 61): đạt, có 1 thẻ, trả lời sau khi Dừng bị từ chối, không có tệp. Quay lại: bỏ tham số `signal` trong `requestApproval`.
+- Lỗi của công cụ đo, đã sửa: `CLAUDE_CODE_SAFE_MODE` tắt luôn cổng xin duyệt, nay dùng `--setting-sources=project --strict-mcp-config`. Công cụ cũng in lời agent ra màn hình khi không đạt, không ghi vào tệp kết quả.
+- Còn thiếu: tiếp tục phiên mở từ ứng dụng khác, Gemini thật, CLI thật trên macOS/Linux.
+- Phát hiện: Codex 0.177.1 trên Windows tự trả `readOnly` cho `workspace-write` nếu `config.toml` không có mục `[windows] sandbox`. ACVX từ chối phiên lệch quyền nên không chạy sai quyền. Không phải P0; đã ghi cách xử lý trong README.
+
+### PR-17 · Ngữ cảnh khi chuyển tài khoản
+
+- Sửa: `src/orchestrator.mjs` (`onContext`, `handoff`, `retries`), `src/web/public/app.js` (`contextLine`, `openHandoff`).
+- Test: `test/switch-context.test.mjs` 16 tình huống: hết quota, mất đăng nhập, mất phiên, có ảnh, ba mức quyền, saver, model riêng, tắt chuyển nền tảng, quay lại. Không gọi thêm model để tóm tắt.
+- UI Chromium thật, agent giả: dòng ngữ cảnh hiện đúng số tin, số tin lược và số ràng buộc.
+- Còn thiếu: provider thật không nhận ảnh (tên và đường dẫn ảnh vẫn nằm trong prompt, nhưng chưa thử với Gemini thật).
+
+### PR-18 · Đổi máy và vòng đời key
+
+- Sửa: `src/secret-store.mjs`, `src/profiles.mjs` (`keyState`, `deleteApiKey`), `src/transfer.mjs`.
+- Test với profile tạm: gói chuyển máy không có key; phân biệt key khoá, từ máy khác và không có; chỉ xoá khi được yêu cầu. DPAPI thật; Keychain và libsecret chỉ giả lập.
+
+### PR-19 · Bản sao của nhóm agent
+
+- Sửa: `src/worktree.mjs` (`keepWorktree`), `src/team-copies.mjs`, `src/web/public/team-copies.js`. Không tự gộp, không xoá bản có thay đổi chưa giữ.
+
+### PR-20 · Chẩn đoán và hướng dẫn khôi phục
+
+- Mới: `src/diagnostics.mjs`, `test/diagnostics.test.mjs`. README Anh/Việt có mục "Khi có sự cố" với 10 lỗi, nâng cấp, quay lại bản cũ, kiểm tra CLI.
+- UI Chromium thật: bản chẩn đoán chỉ có số đếm và phiên bản.
+
+### PR-21 · Sổ chi phí theo lần chạy
+
+- Mới: `src/usage.mjs`; sửa `src/stats.mjs`, `src/runners.mjs`. Lượt lỗi, dừng và chạy lại đều được tính, không cộng trùng; ghi rõ bao nhiêu lần chạy không có số.
+
+### PR-22 và PR-23 · Bộ đánh giá và chốt mặc định
+
+- `tools/eval-tasks.mjs`, `tools/eval-tasks-2.mjs`, `tools/acvx-eval.mjs`: 50 task, đối chứng âm và dương đều đúng, JSONL không có dữ liệu riêng, seed tái lập, bootstrap ghép cặp. `--max-runs` bắt buộc khi chạy thật.
+- `test/eval-run.test.mjs`: chạy trọn quy trình với CLI giả. Dry-run: 39 task × 3 chế độ = 114 lần chạy.
+- Chưa chạy lượt trả phí nào. Vì vậy không có kết luận tiết kiệm và **không mặc định nào được đổi**.
+- Đo tại chỗ: mỗi lượt đầy đủ, ACVX thêm khoảng 450 token ghi chú ước tính (UI preview 232, câu hỏi 115, gợi ý tiếp 102), chưa kể danh sách việc.
+
+### PR-24 · Giới hạn một lượt nhóm agent
+
+- Sửa: `src/team-budget.mjs`, `src/team.mjs`, `src/web/public/team.js`. Test `test/team-spending.test.mjs` 11 bài: không vượt trần lượt gọi, giữ lượt cuối cho review, phút và token là trần mềm có báo vượt, thiếu review thì ghi chưa kiểm chứng.
+- UI: đặt 12 lượt gọi, vẽ lại vẫn còn.
+
+### PR-25 · Thử hai cách làm
+
+- Sửa: `src/team-probe.mjs` (`NONE`, `probeWhy`). Cả hai sai hoặc không rõ thì không gộp và giữ hai bản.
+- Lệch có chủ ý: quota không rõ không chặn công tắc mà người dùng tự bật.
+- Chưa đo được số task cải thiện và token tăng thêm với agent thật. Team tự động vẫn tắt.
+
+### PR-26 · Đánh giá bài học có đối chứng
+
+- Sửa: `src/team-experience.mjs` (`trialStats`, `lessonStats`, `lessonsFor`). Kém do tương quan chỉ ghi *nghi ngờ*, không tự tắt. `learning.holdout` và `learning.autoMute` mặc định tắt.
+
+| Nhóm, mô phỏng | Tắt nhầm hoặc phát hiện, 1.000 seed | 10.000 seed độc lập | Chưa kết luận được, 1.000 seed |
+|---|---|---|---|
+| Bài tốt | tắt nhầm 0 % | 0,02 % | 86,7 % |
+| Trung tính | tắt nhầm 0,8 % | 0,38 % và 0,23 % | 98,8 % |
+| Bài xấu | phát hiện 84,7 % | 85,59 % | 15,3 % |
+| Nhiễu | tắt nhầm 0 % | chưa chạy | chưa ghi |
+
+- Trung vị ra quyết định ở 80 lượt. Đây là mô phỏng, chưa phải bằng chứng với agent thật.
+
+### PR-27 · Kiểm soát trí nhớ
+
+- Sửa: `src/learning/store.mjs` (bảng `places`, `forgotten`, quyết định `edit`), `src/learning/client.mjs`, `src/web/public/learning.js`.
+- Test: 120 dự án, 0 lần chèn sai; tối đa 3 bài, dưới 800 ký tự; tắt học hoặc tắt dự án có hiệu lực ngay; bài đã xoá không quay lại khi đọc lại lịch sử, mở lại kho hay nhận câu trả lời muộn; sửa lời có kiểm tra và tăng phiên bản.
+- Lỗi tìm thấy khi thử UI và đã sửa: nút Sửa dùng `window.prompt` nên không hiện trong khung không hỗ trợ; nay là hộp nhập của ứng dụng, báo lý do ngay trong hộp và giữ lại câu đã gõ.
+
+### Lỗi ngoài roadmap
+
+- `src/web/server.mjs`: Node đóng kết nối nhàn rỗi sau 5 giây, đúng lúc trang gửi yêu cầu kế tiếp, gây `ECONNRESET`. Đã đặt `keepAliveTimeout` 10 phút và thêm test trong `test/delivery.test.mjs`. Đây là nguyên nhân thật của lỗi `delivery` mà báo cáo mốc G2 ghi là do tải máy.
+- Chưa sửa: khoảng 20 chuỗi cũ chưa dịch; thông báo lỗi từ máy chủ chỉ có tiếng Việt; nhiều chỗ cũ dùng `prompt()` của trình duyệt (đổi tên, nhân bản nhóm, nhập key), cần thử trên WebView macOS.
+
+### PR-28 · Nghiệm thu 1.6.0 (chưa phát hành)
+
+1. **Phạm vi.** Nền `640a3e4` trên nhánh `leftovers`, toàn bộ thay đổi là diff local. Windows 11, Node 24.19.0, Claude 2.1.336, Codex 0.177.1. Phiên bản trong `package.json` vẫn là 1.4.32.
+2. **Test Windows, chạy local 2026-12-20.** 590 bài: 584 đạt, 0 hỏng, 6 bỏ qua; `remote` 18/18. Lần chạy trước đó, chạy cùng lúc ba nhóm và `remote` khi máy đang bận, có 3 bài hỏng (hai bài quá giờ, một bài đo thời gian); chạy riêng 2 lần và chạy lại toàn bộ với ít luồng hơn đều đạt. Sáu bài bỏ qua chỉ dành cho macOS/Linux (quyền tệp: 4, tiến trình: 2). CI trên ba hệ điều hành chưa chạy cho diff này.
+3. **Số đo.** Ảnh chụp đầu tiên của 10.000 tệp: 20.440 → 3.302 ms. Heap khi soak ngắn: 131 → 44 MB. Trang nhảy khi bấm "Hiện thêm": 13.745 → 1 px. Dừng trong UI với agent giả: khoảng 205 ms.
+4. **Dữ liệu.** Thử đi v1.4.29 và v1.4.30 → bản hiện tại → quay lại ở mức mã nguồn: đọc được. Bộ cài chưa thử.
+5. **Cách quay lại.** Chép `~/.acm` trước khi cài, cài đè bản cũ. Công tắc tắt từng phần ghi trong README.
+
+| Gate | Kết luận |
+|---|---|
+| G1, G2 | Mã và test đạt; CLI thật đạt 42/43 tình huống sau khi sửa một lỗi, 1 chưa rõ (Codex `outside`) |
+| G3 | Chưa đạt: thiếu soak 8 giờ, 100–200 lượt thật, WebView2, macOS, Linux |
+| G4 | Chưa đạt: ma trận thật còn Gemini và phiên mở từ ứng dụng khác; thiếu trình đọc màn hình thật |
+| G5 | Đạt trên profile thử ở Windows; thiếu Keychain và libsecret thật |
+| G6 | Chờ kiểm chứng thật; công cụ sẵn sàng |
+| G7 | Chưa đạt. Không thấy P0 đang mở. Team thủ công, thử hai cách và đối chứng bài học giữ ở chế độ tự bật |
+
+**Kết luận:** chưa sẵn sàng phát hành 1.6.0. Việc tiếp theo cần chủ dự án cho phép: chạy CI (phải commit và push), chạy `acvx-eval` với tài khoản thật.

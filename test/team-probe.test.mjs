@@ -103,7 +103,7 @@ test('probe: two agents do the marked task in their own worktrees, the reviewer 
     runTurn: async ({ prompt, cwd, settings, profile }) => {
       if (prompt.includes('agent LẬP KẾ HOẠCH')) {
         assert.match(prompt, /TỐI ĐA MỘT task khó/);
-        return { ok: true, vendorSessionId: 'p', text: plan([{ id: 't1', title: 'API', role: 'coder', kind: 'backend', detail: 'sửa api', probe: true }]) };
+        return { ok: true, vendorSessionId: 'p', text: plan([{ id: 't1', title: 'API', role: 'coder', kind: 'backend', detail: 'sửa api', probe: true, probeWhy: 'task rủi ro nhất của lượt' }]) };
       }
       if (prompt.includes('vừa được hai agent làm độc lập')) {
         selector = { prompt, settings, provider: profile.provider };
@@ -150,7 +150,7 @@ test('probe: outside a git repo the task simply runs once', async () => {
   const r = await runTeam(cfg, chat, 'Sửa API', {
     ui: { warn: (w) => warns.push(w) },
     runTurn: async ({ prompt }) => {
-      if (prompt.includes('agent LẬP KẾ HOẠCH')) return { ok: true, vendorSessionId: 'p', text: plan([{ id: 't1', title: 'API', role: 'coder', detail: 'api', probe: true }]) };
+      if (prompt.includes('agent LẬP KẾ HOẠCH')) return { ok: true, vendorSessionId: 'p', text: plan([{ id: 't1', title: 'API', role: 'coder', detail: 'api', probe: true, probeWhy: 'task rủi ro nhất của lượt' }]) };
       if (prompt.includes('agent REVIEW')) return { ok: true, vendorSessionId: 'r', text: json({ ok: true, summary: 'Ổn' }) };
       workers++;
       assert.doesNotMatch(prompt, /CÁCH LÀM [AB]/);
@@ -176,15 +176,15 @@ test('effectiveness: a lesson whose runs do clearly worse than runs without it i
   const e = recordExperience(cfg, cwd, parseExperience(EXPERIENCE));
   const ask = 'API báo lỗi khi dữ liệu đầu vào thiếu trường bắt buộc';
   assert.equal(relevantExperiences(cfg, cwd, ask).length, 1);
-  for (let i = 0; i < 3; i++) recordOutcome(auto, cwd, { applied: [], firstPass: true, fixRounds: 0 });
-  assert.deepEqual(recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, fixRounds: 1 }), []);
-  assert.deepEqual(recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, fixRounds: 1 }), [], 'two runs are not enough');
-  assert.deepEqual(recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, fixRounds: 1 }), [e.id]);
+  const run = (i) => recordOutcome(auto, cwd, { applied: i % 2 ? [e.id] : [], trial: { id: e.id, shown: i % 2 === 1 }, firstPass: i % 2 === 0, fixRounds: i % 2 });
+  for (let i = 0; i < 39; i++) run(i);
+  assert.equal(relevantExperiences(cfg, cwd, ask).length, 1, 'not before the trial is looked at');
+  assert.deepEqual(run(39), [e.id]);
   assert.equal(relevantExperiences(cfg, cwd, ask).length, 0, 'a muted lesson is never shown to a planner');
   const shown = allExperiences(cfg).find((p) => p.key === experienceKey(cwd));
-  assert.equal(shown.runs, 6);
+  assert.equal(shown.runs, 40);
   assert.equal(shown.entries[0].muted.reason, 'worse');
-  assert.deepEqual([shown.entries[0].stats.used, shown.entries[0].stats.firstPass, shown.entries[0].stats.baseFirstPass], [3, 0, 1]);
+  assert.deepEqual([shown.entries[0].stats.used, shown.entries[0].stats.firstPass, shown.entries[0].stats.baseFirstPass], [20, 0, 1]);
   assert.equal(setExperienceMuted(cfg, experienceKey(cwd), e.id, false), true);
   assert.equal(relevantExperiences(cfg, cwd, ask).length, 1);
   assert.equal(setExperienceMuted(cfg, experienceKey(cwd), 'missing', true), false);

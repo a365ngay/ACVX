@@ -36,7 +36,7 @@ function simulate(seed, { hard, easy }, runs = 80) {
     const used = rnd() < (isHard ? 0.8 : 0.15);
     const [without, withIt] = isHard ? hard : easy;
     list.push({ kinds: [isHard ? 'backend' : 'docs'], providers: ['claude'], applied: used ? ['x'] : [], firstPass: rnd() < (used ? withIt : without), fixRounds: 0 });
-    worse ||= lessonStats(list, 'x').verdict === 'worse';
+    worse ||= lessonStats(list, 'x').verdict === 'suspected_worse';
     // the rule before: everything in one heap
     const all = list.filter((o) => o.applied.length); const none = list.filter((o) => !o.applied.length);
     const rate = (l) => l.filter((o) => o.firstPass).length / l.length;
@@ -45,7 +45,7 @@ function simulate(seed, { hard, easy }, runs = 80) {
   return { worse, wouldHave };
 }
 
-test('a good lesson shown for the hard tasks is not muted; a bad one is', () => {
+test('a good lesson shown for the hard tasks is not suspected; a bad one is', () => {
   const count = (rates) => { const r = Array.from({ length: 200 }, (_, i) => simulate(i + 1, rates)); return { worse: r.filter((x) => x.worse).length, before: r.filter((x) => x.wouldHave).length }; };
   const good = count({ hard: [0.25, 0.45], easy: [0.9, 0.95] });
   const bad = count({ hard: [0.7, 0.15], easy: [0.95, 0.4] });
@@ -61,7 +61,7 @@ test('nothing alike to compare with: "not enough evidence", however bad it looks
   list.push(...Array(2).fill(o(false, 'backend', 'codex', true)));
   assert.equal(lessonStats(list, 'x').verdict, 'insufficient');
   list.push(o(false, 'backend', 'codex', true));
-  assert.equal(lessonStats(list, 'x').verdict, 'worse');
+  assert.equal(lessonStats(list, 'x').verdict, 'suspected_worse');
 });
 
 test('a lesson that looks worse is reported once, and not muted by itself', () => {
@@ -80,10 +80,12 @@ test('a lesson you turn on again after it was muted stays on', () => {
   const auto = { ...cfg, learning: { ...cfg.learning, autoMute: true } };
   const cwd = 'D:\\work\\kept';
   const e = recordExperience(cfg, cwd, LESSON);
-  for (let i = 0; i < 4; i++) recordOutcome(cfg, cwd, { applied: [], firstPass: true, ok: true });
+  for (let i = 0; i < 6; i++) recordOutcome(auto, cwd, { applied: i % 2 ? [e.id] : [], firstPass: i % 2 === 0, ok: i % 2 === 0 });
+  assert.equal(listExperiences(cfg, cwd)[0].muted, undefined, 'suspected only: the runs were not left to chance');
   let muted = [];
-  for (let i = 0; i < 4 && !muted.length; i++) muted = recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, ok: false });
+  for (let i = 0; i < 40; i++) muted = recordOutcome(auto, cwd, { applied: i % 2 ? [e.id] : [], trial: { id: e.id, shown: i % 2 === 1 }, firstPass: i % 2 === 0, ok: i % 2 === 0 });
   assert.deepEqual(muted, [e.id]);
+  assert.equal(listExperiences(cfg, cwd)[0].muted.reason, 'worse');
   setExperienceMuted(cfg, experienceKey(cwd), e.id, false);
   assert.deepEqual(recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, ok: false }), []);
   assert.equal(listExperiences(cfg, cwd)[0].muted, undefined);
@@ -216,7 +218,7 @@ test('a planner that asks for more gets no more: tasks, parallel runs and probes
   const run = async () => {
     let active = 0; let most = 0; let workers = 0; let planPrompt = ''; const warns = [];
     await runTeam(cfg, loadChat(cfg, chat.id).team ? loadChat(cfg, chat.id) : chat, 'Làm nhiều việc', { ui: { warn: (w) => warns.push(w) }, runTurn: async ({ prompt }) => {
-      if (prompt.includes('agent LẬP KẾ HOẠCH')) { planPrompt = prompt; return json({ summary: 's', parallel: 99, maxTasks: 99, reviewRounds: 99, tasks: Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, title: `T${i}`, role: 'coder', detail: 'x', probe: true })) }); }
+      if (prompt.includes('agent LẬP KẾ HOẠCH')) { planPrompt = prompt; return json({ summary: 's', parallel: 99, maxTasks: 99, reviewRounds: 99, tasks: Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, title: `T${i}`, role: 'coder', detail: 'x', probe: true, probeWhy: 'task rủi ro nhất của lượt' })) }); }
       if (prompt.includes('agent REVIEW')) return json({ ok: true, summary: 'Ổn' });
       workers++; active++; most = Math.max(most, active);
       await new Promise((r) => setTimeout(r, 15));

@@ -1313,6 +1313,15 @@ function say(text) {
   el.textContent = '';
   setTimeout(() => { el.textContent = String(text).slice(0, 300); }, 50);
 }
+/** What an agent that takes over was given of the chat: one line, opened for the rest. */
+function contextLine(x, profile) {
+  const li = (t) => h('li', {}, t);
+  return h('details', { class: 'relay info' }, h('summary', {}, tf`Ngữ cảnh đã chuyển cho ${profile ?? 'agent'}`, x.missing ? ` · ${tf`thiếu chỗ cho ${x.missing} ràng buộc`}` : ''),
+    h('ul', {}, li(tf`Kèm ${x.given} tin gần nhất, khoảng ${Number(x.tokens).toLocaleString()} token (ước tính)`),
+      x.omitted || x.cut ? li(tf`Lược ${x.omitted} tin cũ hơn, agent vẫn mở được toàn văn`) : null,
+      x.limits ? li(tf`Giữ ${x.limits} ràng buộc của bạn`) : null),
+    h('button', { type: 'button', class: 'linkish', onclick: () => openHandoff(S.chat.id) }, tr('Ràng buộc khi bàn giao…')));
+}
 function renderTranscript() {
   syncComposer();
   let box = $('#messages');
@@ -1367,6 +1376,8 @@ function renderTranscript() {
     }
     if (e.role === 'browser') { box.append(browserLogEl(e)); continue; }
     const next = all[at + 1];
+    if (e.handoff) box.append(contextLine(e.handoff, e.profile));
+    if (e.lessons?.length) box.append(h('details', { class: 'relay info' }, h('summary', {}, tf`Đã nhắc agent ${e.lessons.length} điều học từ chat của bạn`), h('ul', {}, e.lessons.map((t) => h('li', {}, t)))));
     box.append(messageEl(e, { last: at === all.length - 1, reply: next?.role === 'user' ? next : null }));
     for (const cp of cps.get(at) ?? []) box.append(checkpointCard(cp));
     if (e.role === 'assistant') lastAgent = src === 'acm' ? e.profile : 'imported';
@@ -1914,13 +1925,16 @@ function hintSaid(hint, once = null) {
   }
   api('timings', { method: 'POST', body: { hint } }).catch(() => {});
 }
-/** You sent something while one was offered: as it was, changed (most of its words are there), or something else. */
+/** You sent something while one was offered: taken with Tab and sent as it was or changed; typed alike yourself; or something else. */
 function hintOutcome(text) {
   if (!S.nextHint) return;
   const words = (t) => t.toLowerCase().split(/\s+/).filter(Boolean);
   const said = new Set(words(text));
   const hint = words(S.nextHint);
-  hintSaid(text.trim() === S.nextHint.trim() ? 'sent' : hint.filter((w) => said.has(w)).length * 2 > hint.length ? 'edited' : 'dismissed');
+  const alike = hint.filter((w) => said.has(w)).length * 2 > hint.length;
+  const taken = S.hintTaken === S.nextHint;
+  S.hintTaken = null;
+  hintSaid(!alike ? 'dismissed' : !taken ? 'typed' : text.trim() === S.nextHint.trim() ? 'sent' : 'edited');
 }
 let INPUT_PLACEHOLDER = $('#input').placeholder;
 function syncNextHint() {
@@ -1941,7 +1955,8 @@ $('#input').addEventListener('keydown', (e) => {
   if (!S.nextHint || input.value.trim()) return;
   e.preventDefault();
   input.value = S.nextHint;
-  hintSaid('tab');
+  if (S.hintTaken !== S.nextHint) hintSaid('tab');
+  S.hintTaken = S.nextHint;
   input.setSelectionRange(input.value.length, input.value.length);
   autosize();
 });
@@ -2252,6 +2267,8 @@ async function send({ answers = null, attach = false } = {}) {
       live = null;
       box.append(h('div', { class: 'relay' }, ev.text));
       ensureLive(currentProfile);
+    } else if (ev.type === 'context') {
+      if (live && !liveBody.children.length) live.before(contextLine(ev, ev.profile)); else box.append(contextLine(ev, ev.profile));
     } else if (ev.type === 'thinking') {
       ensureLive(currentProfile);
       addThinking(ev.text);
@@ -2555,6 +2572,8 @@ function renderAccounts() {
         // Gemini CLI runs on an API key only (Google stopped personal sign-ins): no login button
         p.apiKey || p.provider === 'gemini' ? null : h('button', { class: `btn small${!p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `login:${p.name}`, disabled: p.loggingIn, onclick: () => loginAccount(p.name) }, p.loggedIn ? tr('Đăng nhập lại') : p.provider === 'agy' ? tr('Đăng nhập Google') : tr('Đăng nhập')),
         p.apiKey || p.provider === 'gemini' ? h('button', { class: `btn small${!p.hasKey || !p.loggedIn || p.needsLogin ? '' : ' ghost'}`, 'data-fk': `key:${p.name}`, onclick: () => setAccountKey(p) }, p.hasKey ? tr('Đổi API key') : tr('Nhập API key')) : null,
+        p.keyState === 'locked' ? h('p', { class: 'hint warn' }, tr('Kho bí mật của máy chưa mở được key này. Mở khoá kho rồi gửi lại, hoặc nhập lại key.'))
+          : p.keyState === 'reentry' ? h('p', { class: 'hint warn' }, tr('Key đã lưu không đọc được trên máy này. Nhập lại API key.')) : null,
         h('button', { class: 'btn small ghost', 'data-fk': `toggle:${p.name}`, 'aria-label': tf`${p.enabled ? tr('Tắt') : tr('Bật')} tài khoản ${p.name}`, onclick: () => toggleAccount(p) }, p.enabled ? tr('Tắt') : tr('Bật')))));
   }
   if (had) [...box.querySelectorAll('[data-fk]')].find((b) => b.dataset.fk === had && !b.disabled)?.focus();
@@ -3371,7 +3390,10 @@ function settingsAccounts(body, tools) {
           h('td', {}, on),
           h('td', {}, p.base ? h('span', { class: 'hint', title: tr('Tài khoản gốc (~/.claude, ~/.codex, ~/.gemini)') }, tr('gốc')) : h('button', {
             class: 'btn small ghost',
-            onclick: () => { if (confirm(tf`Gỡ ${p.name} khỏi ACVX? Lịch sử chung không bị xoá; thư mục đăng nhập vẫn còn ở ~/.acm/profiles/${p.name}.`)) guard(async () => { S.ov = await api(path, { method: 'DELETE' }); await refreshChat(); }); },
+            onclick: () => { if (confirm(tf`Gỡ ${p.name} khỏi ACVX? Lịch sử chung không bị xoá; thư mục đăng nhập vẫn còn ở ~/.acm/profiles/${p.name}.`)) guard(async () => {
+              const key = p.hasKey && confirm(tf`Xoá luôn API key đã lưu của ${p.name}?\n\nOK: xoá key khỏi máy này, không lấy lại được. Huỷ: chỉ gỡ tài khoản, key vẫn còn.`);
+              S.ov = await api(key ? `${path}?key=delete` : path, { method: 'DELETE' }); await refreshChat();
+            }); },
           }, tr('Gỡ'))));
       }))));
 }

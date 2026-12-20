@@ -50,7 +50,7 @@ test('a later decision comes after the one it replaces, and the brief says which
 test('more limits than there is room for: the latest stay, you and the agent hear about the rest', () => {
   const entries = [{ role: 'user', text: 'Dọn mã nguồn' }, { role: 'user', text: Array.from({ length: 200 }, (_, i) => `- Không được sửa module số ${i}, vì nhóm khác đang giữ nó`).join('\n') }, ...later];
   let heard = null;
-  const prompt = buildPrompt({ hub: makeSandbox().root }, { id: 'c', cwd: '/p', vendors: {}, overrides: { saver: 'maximum' } }, entries, 'codex', 'tiếp', { onMissing: (m) => { heard = m; } });
+  const prompt = buildPrompt({ hub: makeSandbox().root }, { id: 'c', cwd: '/p', vendors: {}, overrides: { saver: 'maximum' } }, entries, 'codex', 'tiếp', { onContext: (x) => { heard = x.missing; } });
   assert.ok(heard.length > 0 && heard.length < 200);
   for (let i = 0; i < 200; i += 1) assert.equal(prompt.includes(`module số ${i},`), !heard.some((x) => x.includes(`module số ${i},`)), `module ${i}`);
   assert.ok(prompt.includes(`thiếu ${heard.length} ràng buộc`) && prompt.includes('module số 199,'));

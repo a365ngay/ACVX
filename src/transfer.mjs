@@ -23,7 +23,7 @@ import { listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { geminiFiles } from './history/indexer.mjs';
-import { addProfile } from './profiles.mjs';
+import { addProfile, keyState } from './profiles.mjs';
 import { readTarGz, StopTar, writeTarGz } from './tar.mjs';
 import { SECRET } from './web/files.mjs';
 
@@ -454,6 +454,11 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
     }
   }
   const acct = (n) => rename[n] ?? n;
+  // a key never travels: these have to be given one here; the others sign in with their own CLI
+  report.profiles.needsKey = (manifest.profiles ?? []).map((p) => acct(p?.name)).filter((n) => {
+    const p = cfg.profiles[n];
+    return p && (p.backend || p.provider === 'gemini') && ['absent', 'reentry'].includes(keyState({ name: n, ...p }));
+  });
   if (!cfg.pool.order.length && manifest.poolOrder?.length) {
     cfg.pool.order = [...new Set(manifest.poolOrder.map(acct))].filter((n) => cfg.profiles[n]);
   }

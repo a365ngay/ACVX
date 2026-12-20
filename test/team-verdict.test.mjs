@@ -96,7 +96,7 @@ test('a failed re-ask is unverified, a stopped one stops the run', async () => {
   assert.equal(stopped.r.aborted, true);
 });
 
-const probeTask = [{ ...one[0], probe: true }];
+const probeTask = [{ ...one[0], probe: true, probeWhy: 'task rủi ro nhất của lượt' }];
 const twoWays = (id, prompt, cwd) => { writeFileSync(join(cwd, 'app.js'), prompt.includes('CÁCH LÀM A') ? 'A\n' : prompt.includes('CÁCH LÀM B') ? 'B\n' : 'fix\n'); return ok('xong'); };
 
 test('probe: no valid choice between two finished versions merges nothing and keeps both worktrees', async () => {

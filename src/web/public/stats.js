@@ -22,10 +22,38 @@ function speedSection({ providers, keepDays, counts = {}, on = true, again }) {
       h('thead', {}, h('tr', {}, h('th', {}, 'Agent'), h('th', { class: 'num' }, tr('Lượt')), ...heads.map(([, t]) => h('th', { class: 'num' }, t)), h('th', { class: 'num' }, tr('Dùng lại phiên giữ sẵn')))),
       h('tbody', {}, providers.map((r) => h('tr', { title: r.skipped ? tf`Không tính vào tốc độ: ${r.skipped.failed} lỗi, ${r.skipped.stopped} bị dừng, ${r.skipped.switched} đổi tài khoản` : '' }, h('td', {}, h('i', { class: `dot ${r.provider}` }), ' ', S.ov?.providers?.[r.provider]?.label ?? r.provider), h('td', { class: 'num' }, String(r.turns)), ...heads.map(([k]) => cell(r.parts[k])), kept(r.warm)))))) : h('p', { class: 'hint' }, tr('Chưa có lượt nào trong khoảng này.')),
     h('p', { class: 'hint' }, tf`Mỗi ô: một nửa số lượt nhanh hơn số đầu, 95% nhanh hơn số sau. Chỉ đo lượt một agent, chỉ lưu trên máy này trong ${keepDays} ngày, không kèm nội dung, dự án hay tài khoản.`),
-    counts['hint-shown'] ? h('p', { class: 'hint' }, tf`Gợi ý tin tiếp theo: hiện ${counts['hint-shown']}, gửi nguyên ${counts['hint-sent'] ?? 0}, sửa rồi gửi ${counts['hint-edited'] ?? 0}, gửi tin khác ${counts['hint-dismissed'] ?? 0}.`) : null,
+    counts['hint-shown'] ? h('p', { class: 'hint' }, tf`Gợi ý tin tiếp theo: hiện ${counts['hint-shown']}, bấm dùng ${counts['hint-tab'] ?? 0}, rồi gửi nguyên ${counts['hint-sent'] ?? 0}, sửa rồi gửi ${counts['hint-edited'] ?? 0}. Không bấm dùng: tự gõ gần giống ${counts['hint-typed'] ?? 0}, gửi tin khác ${counts['hint-dismissed'] ?? 0}.`) : null,
     h('div', { class: 'dialog-actions' },
       h('button', { type: 'button', class: 'btn small', onclick: () => guard(async () => { await api('timings', { method: 'POST', body: { measure: !on } }); again(); }) }, on ? tr('Ngừng đo') : tr('Bật đo')),
       h('button', { type: 'button', class: 'btn small', onclick: () => guard(async () => { await api('timings', { method: 'DELETE' }); again(); }) }, tr('Xoá số đo'))));
+}
+
+/** Counts and versions for finding a fault: shown before anything is saved, and only saved by you. */
+function diagnosticsSection() {
+  const body = h('div', { hidden: true });
+  const open = h('button', { type: 'button', class: 'btn small', 'aria-expanded': 'false', onclick: () => guard(async () => {
+    if (body.hidden) {
+      const d = await api('diagnostics');
+      const text = JSON.stringify(d, null, 2);
+      const { todo } = d;
+      const keys = todo.keys.reentry + todo.keys.locked;
+      const save = () => {
+        const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: 'acvx-diagnostics.json' });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      };
+      body.replaceChildren(...[
+        todo.unconfirmed ? h('p', { class: 'hint warn' }, tf`${todo.unconfirmed} tin chưa rõ agent đã nhận: mở chat đó rồi chọn gửi lại hoặc bỏ.`) : null,
+        keys ? h('p', { class: 'hint warn' }, tf`${keys} tài khoản cần nhập lại API key ở mục Tài khoản.`) : null,
+        todo.copies ? h('p', { class: 'hint warn' }, tf`${todo.copies} bản sao nhóm agent để lại ở Nâng cao → Nhóm agent.`) : null,
+        h('pre', { class: 'tool-output', tabindex: '0', 'aria-label': tr('Bản chẩn đoán') }, text),
+        h('button', { type: 'button', class: 'btn small', onclick: save }, tr('Lưu thành tệp'))].filter(Boolean));
+    }
+    body.hidden = !body.hidden;
+    open.setAttribute('aria-expanded', String(!body.hidden));
+  }) }, tr('Xem bản chẩn đoán'));
+  return h('section', { class: 'stats-sec' }, h('h3', {}, tr('Chẩn đoán')),
+    h('p', { class: 'hint' }, tr('Chỉ gồm số đếm và phiên bản, không có tin nhắn, key, đường dẫn hay tên tài khoản. Không tự gửi đi đâu.')), open, body);
 }
 
 export async function renderStats(box, days = 30) {
@@ -61,12 +89,14 @@ export async function renderStats(box, days = 30) {
     h('div', { class: 'stat-tiles' }, tile(tr('Lượt chạy'), String(st.totals.turns)), tile(tr('Thời gian agent làm'), hours(st.totals.ms)), tile(tr('Token đã dùng'), tok(st.totals.tokens), tokTitle(st.totals.tokens)), tile(tr('Chi phí quy đổi'), money(st.totals.cost)),
       tile(tr('Trung bình mỗi ngày'), tf`${(st.totals.turns / days).toFixed(1)} lượt`)),
     st.totals.tokens?.total ? h('p', { class: 'hint stat-split' }, tf`Token: ${tokNum(st.totals.tokens.input)} vào · ${tokNum(st.totals.tokens.cached)} đọc từ cache · ${tokNum(st.totals.tokens.output)} ra`) : null,
+    st.totals.noTokens || st.totals.noCost ? h('p', { class: 'hint stat-split' }, tf`Tổng trên chỉ gồm số đã biết: ${st.totals.noTokens}/${st.totals.runs} lần chạy không có số token, ${st.totals.noCost}/${st.totals.runs} không có chi phí.`) : null,
     h('section', { class: 'stats-sec' }, h('h3', {}, tf`Số lượt mỗi ngày (${Math.min(days, 60)} ngày gần nhất)`), bars, axis),
     h('div', { class: 'stats-pair' },
       table(tr('Theo tài khoản'), st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), tr('Tài khoản')),
       table(tr('Theo dự án'), st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), tr('Dự án'))),
     speed ? speedSection({ ...speed, again: () => renderStats(box, days) }) : null,
+    diagnosticsSection(),
     st.team?.runs ? h('p', { class: 'hint' }, tf`Nhóm agent: ${st.team.runs} lượt, ${st.team.passed} đạt, ${st.team.failed} còn điểm cần sửa, ${st.team.unverified} chưa kiểm chứng (${Math.round((100 * st.team.unverified) / st.team.runs)}%).`) : null,
-    st.hints?.shown ? h('p', { class: 'hint' }, tf`Gợi ý tin nhắn tiếp theo: dùng ${st.hints.used}/${st.hints.shown} (${Math.round((100 * st.hints.used) / st.hints.shown)}%).`) : null,
-    h('p', { class: 'hint' }, tr('Chỉ tính các lượt chạy qua acm. Token là số CLI báo mỗi lượt (vào, đọc từ cache, ra); lượt chạy trước khi acm ghi token tính là 0. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex và Gemini không báo chi phí nên hiện $0. Lượt của nhóm agent tính theo từng tài khoản đã chạy.'))));
+    st.hints?.shown ? h('p', { class: 'hint' }, tf`Tin bạn gửi giống gợi ý: ${st.hints.used}/${st.hints.shown} (${Math.round((100 * st.hints.used) / st.hints.shown)}%), gồm cả khi bạn tự gõ.`) : null,
+    h('p', { class: 'hint' }, tr('Chỉ tính các lượt chạy qua acm. Token là số CLI báo mỗi lượt (vào, đọc từ cache, ra); lượt lỗi, bị dừng và chạy lại ở tài khoản khác cũng được tính. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex và Gemini không báo chi phí nên không có trong tổng. Lượt của nhóm agent tính theo từng tài khoản đã chạy.'))));
 }

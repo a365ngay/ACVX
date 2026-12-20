@@ -70,19 +70,30 @@ const writeStore = (cfg, cwd, entries) => {
 /*
  * Is a lesson worth its prompt space? Runs that showed it are compared with runs of the same project
  * that showed none, and only like with like: the same kinds of tasks, done by the same platforms.
- * Otherwise a lesson that is shown for hard tasks looks bad because the tasks are hard. A lesson is
- * called worse only when its runs do clearly worse, by more than chance would explain; with fewer than
- * MIN_RUNS of each to compare, the answer is "not enough evidence" and nothing happens.
- * You are told once. It is muted by itself only with cfg.learning.autoMute: runs are not assigned
- * by chance, so the numbers alone do not prove that the lesson is what did it.
+ * Otherwise a lesson that is shown for hard tasks looks bad because the tasks are hard. Alike is decided
+ * by what was known before the work: kinds, platforms, models, how much was planned. Never by how it
+ * went (fix rounds): that is what is being measured.
+ *
+ *   insufficient     fewer than MIN_RUNS of each to compare
+ *   confounded       it was mostly shown together with other lessons: no telling which one did it
+ *   suspected_worse  its runs do clearly worse. You are told once; which tasks it was shown for was not
+ *                    left to chance, so how hard they were can still be the reason
+ *   confirmed_worse  a trial says so (below). Only this can mute a lesson, and only with cfg.learning.autoMute
+ *
+ * Trial (cfg.learning.holdout, off): one matching lesson at a time, a coin decides whether the planner
+ * sees it. The runs are looked at after LOOKS of them and at no other time, so looking often does not
+ * find a difference that is not there. Your own instructions, rules and limits are never held back.
  */
+const LOOKS = [40, 80, 120];
+const TRIAL_SURE = 3; // for three looks together: under 1 in 100 for a lesson that changes nothing
+const TRIAL_ARM = 10; // runs on each side
 const MIN_RUNS = 3;
 const WORSE_PASS = 0.25;
 const WORSE_ROUNDS = 1;
 const SURE = 2.3; // standard errors: it is looked at again after every run, so more than the usual 2
-const MAX_OUTCOMES = 200;
+const MAX_OUTCOMES = 400;
 
-const alike = (o) => [o.kinds, o.providers].map((l) => [...new Set(l ?? [])].sort().join('+')).join('|');
+const alike = (o) => [o.kinds, o.providers, o.models, o.size ? [o.size] : []].map((l) => [...new Set(l ?? [])].sort().join('+')).join('|');
 const mean = (l) => l.reduce((s, x) => s + x, 0) / l.length;
 
 /** Runs with and without, group by group; groups count by how many runs showed the lesson. */
@@ -99,27 +110,55 @@ function compare(groups, value) {
   return { used, base, z: variance ? (used - base) / Math.sqrt(variance) : 0 };
 }
 
-/** { used, compared, baseRuns, firstPass, baseFirstPass, rounds, baseRounds, verdict: insufficient | worse | better | similar } */
+/** The trial of one lesson: { runs, shown, held, firstPass, baseFirstPass, next, verdict }, as of the last look; null without one. */
+export function trialStats(outcomes, id) {
+  const mine = outcomes.filter((o) => o.trial?.id === id);
+  if (!mine.length) return null;
+  const rate = (l) => (l.length ? l.filter((o) => o.firstPass).length / l.length : null);
+  const at = (n) => {
+    const shown = mine.slice(0, n).filter((o) => o.trial.shown); const held = mine.slice(0, n).filter((o) => !o.trial.shown);
+    const r = { runs: n, shown: shown.length, held: held.length, firstPass: rate(shown), baseFirstPass: rate(held), verdict: null };
+    if (shown.length < TRIAL_ARM || held.length < TRIAL_ARM) return r;
+    const all = rate(mine.slice(0, n));
+    const se = Math.sqrt(all * (1 - all) * (1 / shown.length + 1 / held.length));
+    const z = se ? (r.firstPass - r.baseFirstPass) / se : 0;
+    return { ...r, verdict: z <= -TRIAL_SURE ? 'confirmed_worse' : z >= TRIAL_SURE ? 'confirmed_better' : null };
+  };
+  const looks = LOOKS.filter((n) => n <= mine.length).map(at);
+  const said = looks.find((l) => l.verdict); // what an earlier look found stays found
+  return { ...(said ?? at(mine.length)), runs: mine.length, verdict: said?.verdict ?? null, next: said ? null : LOOKS.find((n) => n > mine.length) ?? null };
+}
+
+/** { used, compared, baseRuns, firstPass, baseFirstPass, rounds, baseRounds, trial, verdict } */
 export function lessonStats(outcomes, id) {
-  const used = outcomes.filter((o) => o.applied?.includes(id));
+  const trial = trialStats(outcomes, id);
+  const s = observed(outcomes, id);
+  return { ...s, ...(trial ? { trial } : {}), verdict: trial?.verdict ?? s.verdict };
+}
+
+function observed(outcomes, id) {
+  const every = outcomes.filter((o) => o.applied?.includes(id));
+  const used = every.filter((o) => o.applied.length === 1);
+  const mixed = every.length - used.length;
   const none = outcomes.filter((o) => !o.applied?.length);
   const groups = [...new Set(used.map(alike))].map((k) => ({ used: used.filter((o) => alike(o) === k), base: none.filter((o) => alike(o) === k) })).filter((g) => g.base.length);
   const compared = groups.reduce((s, g) => s + g.used.length, 0);
   const baseRuns = groups.reduce((s, g) => s + g.base.length, 0);
   const passed = (o) => (o.firstPass ? 1 : 0);
   const rounds = (o) => o.fixRounds ?? 0;
-  if (!compared) return { used: used.length, compared, baseRuns, firstPass: used.length ? mean(used.map(passed)) : null, rounds: used.length ? mean(used.map(rounds)) : null, baseFirstPass: null, baseRounds: null, verdict: 'insufficient' };
+  const few = mixed >= MIN_RUNS && mixed > used.length ? 'confounded' : 'insufficient';
+  if (!compared) return { used: every.length, compared, baseRuns, firstPass: every.length ? mean(every.map(passed)) : null, rounds: every.length ? mean(every.map(rounds)) : null, baseFirstPass: null, baseRounds: null, verdict: few };
   const p = compare(groups, passed);
   const r = compare(groups, rounds);
   const worse = (p.base - p.used > WORSE_PASS && p.z <= -SURE) || (r.used - r.base >= WORSE_ROUNDS && r.z >= SURE);
   const better = p.used - p.base > WORSE_PASS && p.z >= SURE;
   return {
-    used: used.length, compared, baseRuns, firstPass: p.used, baseFirstPass: p.base, rounds: r.used, baseRounds: r.base,
-    verdict: compared < MIN_RUNS || baseRuns < MIN_RUNS ? 'insufficient' : worse ? 'worse' : better ? 'better' : 'similar',
+    used: every.length, compared, baseRuns, firstPass: p.used, baseFirstPass: p.base, rounds: r.used, baseRounds: r.base,
+    verdict: compared < MIN_RUNS || baseRuns < MIN_RUNS ? few : worse ? 'suspected_worse' : better ? 'better' : 'similar',
   };
 }
 
-/** Store one team run's outcome; returns the ids of lessons that turned out worse (and are muted, with autoMute). */
+/** Store one team run's outcome; returns the ids of lessons you should hear about: they look worse, or a trial says so (muted then, with autoMute). */
 export function recordOutcome(cfg, cwd, outcome) {
   if (!cwd) return [];
   const file = experienceFile(cfg, cwd);
@@ -132,10 +171,12 @@ export function recordOutcome(cfg, cwd, outcome) {
   const end = judge(outcome.checks, outcome.ok);
   store.outcomes = [...store.outcomes, {
     at: Date.now(), applied, firstPass: first.ok, by: first.by, fixRounds: Math.max(0, Number(outcome.fixRounds) || 0),
-    ok: end.ok, okBy: end.by, kinds: names(outcome.kinds), providers: names(outcome.providers),
+    ok: end.ok, okBy: end.by, kinds: names(outcome.kinds), providers: names(outcome.providers), models: names(outcome.models),
+    ...(typeof outcome.size === 'string' ? { size: outcome.size } : {}),
+    ...(typeof outcome.trial?.id === 'string' ? { trial: { id: outcome.trial.id, shown: Boolean(outcome.trial.shown) } } : {}),
     evidence: { ...outcome.checks, review: Boolean(outcome.ok) }, ...(typeof outcome.chat === 'string' ? { chat: outcome.chat } : {}),
   }].slice(-MAX_OUTCOMES);
-  const worse = findWorse(cfg, store, applied);
+  const worse = findWorse(cfg, store, [...new Set([...applied, ...(outcome.trial?.id ? [outcome.trial.id] : [])])]);
   saveStore(file, store);
   return worse;
 }
@@ -147,10 +188,13 @@ function findWorse(cfg, store, ids) {
   for (const id of ids) {
     const e = store.entries.find((x) => x.id === id);
     // one you turned on again yourself is yours to judge
-    if (!e || e.muted || e.kept || (e.warned && !autoMute(cfg))) continue;
+    if (!e || e.muted || e.kept) continue;
     const s = lessonStats(store.outcomes, id);
-    if (s.verdict !== 'worse') continue;
-    if (autoMute(cfg)) e.muted = { at: Date.now(), reason: 'worse', stats: s }; else e.warned = Date.now();
+    const sure = s.verdict === 'confirmed_worse';
+    if (!sure && s.verdict !== 'suspected_worse') continue;
+    if (sure && autoMute(cfg)) e.muted = { at: Date.now(), reason: 'worse', stats: s };
+    else if (sure ? e.confirmed : e.warned) continue; // said before
+    else e[sure ? 'confirmed' : 'warned'] = Date.now();
     worse.push(id);
   }
   return worse;
@@ -164,7 +208,7 @@ export function recordUndone(cfg, cwd, { chat, after = 0, until = Date.now() }) 
   const o = store.outcomes.findLast((x) => x.chat === chat && x.at > after && x.at <= until);
   if (!o || o.evidence?.undone) return false;
   Object.assign(o, { firstPass: false, by: 'undone', ok: false, okBy: 'undone', evidence: { ...o.evidence, undone: true } });
-  findWorse(cfg, store, o.applied ?? []);
+  findWorse(cfg, store, [...(o.applied ?? []), ...(o.trial ? [o.trial.id] : [])]);
   saveStore(file, store);
   return true;
 }
@@ -256,6 +300,23 @@ export function forgetExperienceByKey(cfg, key, id) {
   return store.entries.length - kept.length;
 }
 
+/** Put a lesson in your own words. null: not found; throws when the text may not reach a prompt. */
+export function editExperience(cfg, key, id, text) {
+  if (!KEY.test(String(key)) || typeof id !== 'string') return null;
+  const file = join(storeDir(cfg), `${key}.json`);
+  const store = readStore(file);
+  const e = store.entries.find((x) => x.id === id);
+  if (!e?.lesson) return null;
+  const lesson = clean(text, 220);
+  if (!lesson) throw new Error('Bài học cần 8 đến 220 ký tự, không có đường dẫn, khoá bí mật, lệnh hay quyền');
+  // judged runs were about the old words
+  store.outcomes = store.outcomes.map((o) => ({ ...o, applied: (o.applied ?? []).map((x) => (x === id ? `${id}:v${e.version ?? 1}` : x)), ...(o.trial?.id === id ? { trial: { ...o.trial, id: `${id}:v${e.version ?? 1}` } } : {}) }));
+  Object.assign(e, { lesson: { ...e.lesson, lesson }, version: (e.version ?? 1) + 1, edited: Date.now() });
+  delete e.warned; delete e.confirmed;
+  saveStore(file, store);
+  return e;
+}
+
 /** Mute or unmute one lesson (muted lessons are kept but never shown to a planner). */
 export function setExperienceMuted(cfg, key, id, muted) {
   if (!KEY.test(String(key)) || typeof id !== 'string') return false;
@@ -286,6 +347,20 @@ export function relevantExperiences(cfg, cwd, text, limit = 3) {
     .map((x) => x.e)
     .filter((e) => { const k = plain(e.lesson.lesson); if (seen.has(k)) return false; seen.add(k); return true; })
     .slice(0, limit);
+}
+
+/**
+ * The lessons this run gets: { used, trial }. In a trial the one with the fewest trial runs so far is
+ * shown or held back by a coin that the run's own seed decides, so a run can be traced.
+ */
+export function lessonsFor(cfg, cwd, text, seed = randomUUID()) {
+  const found = relevantExperiences(cfg, cwd, text);
+  if (cfg.learning?.holdout !== true || !found.length) return { used: found, trial: null };
+  const { outcomes } = readStore(experienceFile(cfg, cwd));
+  const runs = (e) => outcomes.filter((o) => o.trial?.id === e.id).length;
+  const e = found.reduce((a, b) => (runs(b) < runs(a) ? b : a));
+  const shown = createHash('sha256').update(`${seed}:${e.id}:${outcomes.length}`).digest()[0] % 2 === 0;
+  return { used: shown ? [e] : [], trial: { id: e.id, shown } };
 }
 
 export function experienceNote(list) {

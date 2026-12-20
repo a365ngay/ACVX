@@ -27,7 +27,28 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
     };
     const states = { active:t('Đang áp dụng','Active'),candidate:t('Đề xuất','Proposed'),later:t('Đã hoãn','Deferred'),
       trial:t('Đang thử','Trial'),rejected:t('Đã bỏ qua','Rejected'),suspended:t('Đã tạm ngưng','Suspended') };
-    const decide = (rows,action) => load('decisions',{requestId:crypto.randomUUID(),items:rows.map(({id,version})=>({id,version,action}))});
+    const decide = (rows,action,more={}) => load('decisions',{requestId:crypto.randomUUID(),items:rows.map(({id,version})=>({id,version,action,...more}))});
+    /** Your own words for a lesson; nothing happens when you leave it as it was. */
+    const reword = (now,min,max,save) => {
+      const why = h('p',{class:'warn-ink',role:'alert'});
+      const box = h('textarea',{rows:4,maxlength:max,'aria-labelledby':'lesson-edit-title'});
+      box.value = now;
+      const close = () => dlg.close();
+      // a refused text stays in the box, with the reason shown
+      const dlg = h('dialog',{class:'small-dialog','aria-labelledby':'lesson-edit-title'},
+        h('form',{class:'dialog-form',onsubmit:e=>{e.preventDefault();const text=box.value.trim();
+          (text===now?Promise.resolve():save(text)).then(close,()=>{why.textContent=t(
+            `Chưa lưu được. Bài học cần ${min} đến ${max} ký tự, không có đường dẫn, khoá bí mật, lệnh hay quyền. Nếu bài học vừa đổi ở nơi khác, hãy đóng và làm mới.`,
+            `Not saved. A lesson needs ${min} to ${max} characters, with no paths, secrets, commands or permissions. If it was just changed elsewhere, close this and refresh.`);});}},
+          h('div',{class:'dialog-head'},h('h2',{id:'lesson-edit-title'},t('Sửa nội dung bài học','Edit this lesson'))),
+          h('label',{class:'field'},box),why,
+          h('div',{class:'dialog-actions'},h('button',{type:'button',class:'btn',onclick:close},t('Huỷ','Cancel')),
+            h('button',{type:'submit',class:'btn primary'},t('Lưu','Save')))));
+      dlg.addEventListener('close',()=>dlg.remove());
+      document.body.append(dlg);
+      dlg.showModal();
+      box.focus();
+    };
     const card = r => {
       const active = ['active','trial'].includes(r.state);
       return h('article',{},h('span',{class:'learn-kind'},t('Từ chat của bạn','From your chats')),r.kind?hint(t('AI · Khi nhắc đến “','AI · Trigger “')+r.trigger+'”'):null,
@@ -35,6 +56,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
         hint([states[r.state],r.scope==='*'?t('Mọi dự án','All projects'):r.scope,r.signals+' '+t('tín hiệu','signals')].join(' · ')),
         row(active?button(t('Tạm tắt','Pause'),()=>decide([r],'suspend')):
           button(r.state==='suspended'?t('Bật lại','Turn on'):t('Duyệt','Approve'),()=>decide([r],'approve')),
+          r.content?button(t('Sửa','Edit'),()=>reword(r.content,12,180,text=>decide([r],'edit',{text}))):null,
           r.state==='candidate'?button(t('Hoãn 7 ngày','Defer 7 days'),()=>decide([r],'later')):null,
           r.state!=='rejected'?button(t('Bỏ qua','Reject'),()=>decide([r],'reject')):null,
           button(t('Xoá','Delete'),()=>window.confirm(t('Xoá bài học này và bằng chứng của nó? Chat gốc vẫn được giữ.','Delete this lesson and its evidence? Chats are kept.'))&&decide([r],'delete'))),
@@ -192,7 +214,11 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
         ' ('+s.compared+' / '+s.baseRuns+t(' lần so được)',' comparable runs)');
       if (!s.verdict || s.verdict==='insufficient') return t('Chưa đủ bằng chứng · đã dùng ','Not enough evidence · used ')+s.used+t(' lần, so được ',' times, comparable ')+
         (s.compared??0)+' / '+s.baseRuns+t(' lần không dùng, cần ít nhất 3 / 3.',' without it, needs at least 3 / 3.')+alike;
-      return ({better:t('Giúp ích · ','Helps · '),worse:t('Kém hơn · ','Worse · '),similar:t('Không khác rõ · ','No clear difference · ')})[s.verdict]+rates+'.'+alike;
+      const tr = s.trial;
+      if (s.verdict.startsWith('confirmed')) return (s.verdict==='confirmed_worse'?t('Thử có đối chứng: làm kém đi · ','Controlled trial: makes it worse · '):t('Thử có đối chứng: giúp ích · ','Controlled trial: helps · '))+
+        t('đạt ngay lần đầu ','first-pass ')+pct(tr.firstPass)+t(', không dùng thì ',', without it ')+pct(tr.baseFirstPass)+' ('+tr.shown+' / '+tr.held+t(' lần)',' runs)')+'.';
+      if (s.verdict==='confounded') return t('Chưa tách được nguyên nhân: phần lớn các lần dùng kèm bài học khác.','Cannot tell the cause: mostly used together with other lessons.')+alike;
+      return ({better:t('Có vẻ giúp ích · ','Seems to help · '),suspected_worse:t('Nghi là kém hơn, chưa chứng minh · ','Suspected worse, not proven · '),similar:t('Không khác rõ · ','No clear difference · ')})[s.verdict]+rates+'.'+alike;
     };
     const drawXp = projects => {
       const remove = (key,id,ask) => guard(async () => {
@@ -220,6 +246,11 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
           ...e.edits.map(x=>hint((verdicts[x.verdict]??x.verdict)+' · '+x.change+' → '+x.observed)),
           e.lesson?hint(t('Căn cứ · ','Basis · ')+e.lesson.evidence):null),
         row(e.lesson?button(e.muted?t('Bật lại','Turn on'):t('Tạm tắt','Pause'),()=>mute(p.key,e.id,!e.muted)):null,
+          e.lesson?button(t('Sửa','Edit'),()=>reword(e.lesson.lesson,8,220,async text=>{
+            const projects=(await api('team-experience/'+encodeURIComponent(p.key)+'/'+encodeURIComponent(e.id),{method:'PATCH',body:{lesson:text}})).projects??[];
+            xpData=Promise.resolve(projects);
+            drawXp(projects);
+          })):null,
           button(t('Xoá','Delete'),()=>remove(p.key,e.id,t('Xoá kinh nghiệm này? Agent lập kế hoạch sẽ không thấy nó nữa.',
           'Delete this experience? Planners will no longer see it.')))));
       const team = projects.flatMap(p=>p.entries.map(e=>({at:e.at,here:p.project===project,on:!e.muted,lesson:!!e.lesson,node:()=>entry(p,e)})));

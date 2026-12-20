@@ -427,14 +427,19 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
 - **Lesson effectiveness**: every run records which lessons it used, whether it passed first time and how many fix rounds
   it took (200 runs per project). Tests and builds the agents ran decide first, the reviewer's opinion after that, and a
   run you undo counts as failed. Runs are compared only with the same kind of task on the same platform, at least three
-  on each side; otherwise it says "not enough evidence". A lesson that does clearly worse than chance explains is muted.
-  Turn it on again and it stays on.
+  on each side; otherwise it says "not enough evidence". A lesson whose runs do clearly worse is called *suspected* and you are told; it is not
+  muted, because harder work may be the reason. For proof, `acm config set learning.holdout true` runs a trial: one
+  matching lesson at a time is shown or held back by a coin, and looked at after 40, 80 and 120 runs. Only a lesson that
+  fails such a trial can be muted by itself, and only with `learning.autoMute true`. Both are off by default.
+- **Limits for a team run** (optional): most agent calls, minutes and new tokens. The last call is kept for the review. The
+  number of calls is never exceeded; minutes and tokens are only known after each call, so ACVX says by how much they
+  went over. Work that was cut short or not reviewed is reported as not verified.
 - **Budget ceiling**: ACVX decides from the quota left, and the planner cannot raise it. With every account at 85% or
   more, tasks run one at a time and nothing is tried twice. With one roomy account left at 70% or more, two at a time.
 - **Try two approaches** (off by default): the planner may mark at most one hard task. It runs twice in parallel in its
   own git worktrees, one lane told to follow a careful process and one to lean on domain knowledge, on a second worker
-  agent when the team has one. The reviewer compares both diffs read-only, picks one and may list ideas to borrow;
-  only the picked patch is merged. Without git, or with uncommitted conflicts, the task runs once as usual.
+  agent when the team has one. The reviewer compares both diffs read-only, picks one (or neither, when both are
+  bad: then nothing is merged and both copies are kept) and may list ideas to borrow; only the picked patch is merged. Without git, or with uncommitted conflicts, the task runs once as usual.
 - **Strategy switch**: when review returns the same task a second time, the fix prompt asks the worker to state why
   the previous approach failed and try a different one.
 - **Task kinds**: bugfix, ui, backend, docs, media or other. Bug fixes are asked to reproduce with a test first, UI to
@@ -474,8 +479,9 @@ accounts with plenty of weekly quota left that reset soon go first, so nothing i
   run while ACVX is open (an enabled schedule keeps the app from idling out). A run missed while ACVX was closed
   runs once on start; a busy chat runs it right after the current turn. Scheduled turns use the chat's permission mode.
 - **Statistics** (gauge button in the top bar): turns, agent time and equivalent cost over 7/30/90 days, by day,
-  account and project. Cost is the API price Claude reports (subscriptions aren't charged extra); Codex doesn't
-  report cost, so it shows $0.
+  account and project. Cost is the API price Claude reports (subscriptions aren't charged extra); Codex and
+  Gemini report none, so they are left out. Failed, stopped and repeated runs count, and the report says for how many
+  runs the numbers are unknown.
 
 ### Skill & MCP library: reuse what is already installed
 
@@ -687,6 +693,36 @@ latest screenshot, so the agent screenshots before it clicks. Safety notes:
 
 ACVX only adds/removes the servers it manages (`.acm-mcp.json` in each home, a `# >>> acm managed mcp` block in
 `config.toml`) and never touches servers you declared yourself.
+
+## When something goes wrong
+
+**Report → Diagnostics → Show the diagnostics report** lists versions, how long turns wait, Stop, account switches,
+messages that may not have arrived, keys to enter again and copies left by teams. It holds counts only: no message,
+key, path or account name. You see it before you save it, and it is never sent anywhere.
+
+| What you see | What to do |
+|---|---|
+| "Not sure the agent got this" on a message | Open the chat and look at the agent's last reply, then choose send again or drop. ACVX never sends it twice by itself |
+| "The computer's key store could not open this key" | Unlock the store (Keychain, or the Linux login keyring) and send again |
+| "The saved key cannot be read on this computer" | Enter the API key again: keys are sealed to one computer and user and are never exported |
+| A team says **not verified** | Nobody confirmed the result: the review gave no verdict, or a limit was reached. The changes are kept; read the diff, or ask for a review |
+| "Neither version is good enough", or two copies are left | Settings → Advanced → Agent teams: see each copy's changes, take what you need, then delete it |
+| A copy could not be merged | Commit or undo your own change to the same file, then merge the copy by hand |
+| Codex can only read, on Windows | Codex needs a `[windows]` section with `sandbox = "unelevated"` in its `config.toml`; without it Codex falls back to read-only |
+| Codex does not ask although you chose "ask" | That version cannot ask in this mode. ACVX stops before sending and offers the choices; it never continues with more access |
+| All accounts are out of quota | The message names the first one to come back. A project bound to certain accounts does not use others |
+| The app closed in the middle of a turn | Open the chat: what was done is kept. Continue or undo the turn |
+
+Switch a part off without losing anything: next message suggestions, question cards (Settings), `keepWarm` (0: no process
+kept between turns), `providers.codex.appServer false`, team "try two approaches", Learning. `acm config set ui.measure false`
+stops the time measurements (kept on this computer for 30 days, without content).
+
+**Updating and going back.** Close ACVX, copy `~/.acm` somewhere safe, then install the new version. To go back, install
+the older version over it: chats, projects and accounts stay readable, and fields the older version does not know are
+ignored. A key that was moved into the key store has to be entered again in versions that have no key store.
+
+**Checking the CLIs.** `node tools/cli-matrix.mjs --probe` (from source) checks that the installed Claude and Codex still
+speak the way ACVX expects. It calls no model and uses no login.
 
 ## Notes
 

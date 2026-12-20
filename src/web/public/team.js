@@ -118,6 +118,7 @@ export function teamEditor(team, onChange) {
       })));
   }
   const num = (key, min, max) => h('input', { type: 'number', min, max, value: team[key], class: 'num', onchange: (e) => commit({ [key]: Number(e.target.value) }) });
+  const cap = (key, min, max) => h('input', { type: 'number', min, max, value: team.limits?.[key] || '', class: 'num', onchange: (e) => commit({ limits: { ...team.limits, [key]: Number(e.target.value) } }) });
   const addWorker = () => {
     roles.splice(roles.findIndex((r) => r.kind === 'reviewer'), 0, { id: `worker${Date.now() % 100000}`, label: tr('Agent làm việc'), kind: 'worker', agent: 'auto', instructions: '' });
     save();
@@ -130,6 +131,11 @@ export function teamEditor(team, onChange) {
       h('label', { class: 'field' }, tr('Chạy song song'), num('parallel', 1, 4)),
       h('label', { class: 'field' }, tr('Tối đa task'), num('maxTasks', 1, 8)),
       h('label', { class: 'field' }, tr('Vòng sửa'), num('reviewRounds', 0, 3))),
+    h('div', { class: 'grid3' },
+      h('label', { class: 'field' }, tr('Tối đa lượt gọi agent'), cap('calls', 3, 200)),
+      h('label', { class: 'field' }, tr('Tối đa phút'), cap('minutes', 1, 600)),
+      h('label', { class: 'field' }, tr('Tối đa token mới'), cap('tokens', 1000, 1e9))),
+    h('p', { class: 'hint' }, tr('Để trống: không giới hạn. Hết mức thì nhóm không giao thêm việc, giữ phần đã làm và báo chưa kiểm chứng nếu chưa kịp review. Phút và token chỉ biết sau mỗi lượt nên có thể vượt một ít.')),
     h('label', { class: 'check', title: tr('Mỗi task song song chạy trong một bản sao riêng của dự án (git worktree) rồi gộp lại, nên các agent không giẫm lên file của nhau. Cần thư mục là repo git có ít nhất một commit.') },
       h('input', { type: 'checkbox', checked: Boolean(team.isolate), onchange: (e) => commit({ isolate: e.target.checked }) }),
       tr('Mỗi task một worktree riêng (git), gộp lại khi xong')),

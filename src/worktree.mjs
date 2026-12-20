@@ -144,9 +144,9 @@ export async function worktreeChanges(path, base = null, { env = process.env } =
 }
 
 /** The team is done with this copy but it stays: from now on you may delete it (team-copies.mjs). */
-export function keepWorktree(path) {
+export function keepWorktree(path, why = null) {
   const { pid, ...note } = readJson(copyNote(path), null) ?? {};
-  try { writeJsonAtomic(copyNote(path), note); } catch { /* it then counts as in use until ACVX closes */ }
+  try { writeJsonAtomic(copyNote(path), { ...note, ...(why ? { why } : {}) }); } catch { /* it then counts as in use until ACVX closes */ }
 }
 
 /** Take the project's linked folders out of a copy. false: one is left, so the copy must not be removed. */
