@@ -142,14 +142,14 @@ const STOPPABLE = new Set(['commandExecution', 'fileChange', 'reasoning', 'agent
  * nothing that started since its first command may be left (its MCP servers started before). Returns
  * false when that cannot be shown; then the whole process goes, with everything below it.
  */
-async function stopTurn(proc, turnId, completed) {
+async function stopTurn(proc, turnId, completed, limit = STOP_MS) {
   try {
     const before = proc.commandAt ? processesBelow(proc.child.pid) : null;
     before?.catch(() => {});
     let timer;
     const ended = await Promise.race([
       Promise.all([proc.call('turn/interrupt', { threadId: proc.threadId, turnId }).catch(() => {}), completed, before]).then(() => true),
-      new Promise((ok) => { timer = setTimeout(ok, STOP_MS, false); }),
+      new Promise((ok) => { timer = setTimeout(ok, limit, false); }),
     ]);
     clearTimeout(timer);
     if (!ended || proc.closed) return false;
@@ -235,7 +235,7 @@ export async function appServerTurn(opts) {
     if (canWarm && submitted && turnId && !proc.others && signal.reason?.name === 'AbortError' && [...doing.values()].every((t) => STOPPABLE.has(t))) {
       tools.finish('stopped'); // by you: not the failure Codex reports when its command is ended
       halting.add(proc);
-      halt = stopTurn(proc, turnId, completed).then((clean) => { halting.delete(proc); if (!clean) dispose(proc); return clean; });
+      halt = stopTurn(proc, turnId, completed, config.keepWarm?.stopMs).then((clean) => { halting.delete(proc); if (!clean) dispose(proc); return clean; });
     } else dispose(proc);
   };
   try {
