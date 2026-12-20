@@ -168,7 +168,9 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **Sau khi sửa:** trần 8 MiB mỗi lượt (5 sự kiện mới, 2 phần cũ cần giữ, 1 bản nháp). Phần cũ hơn nằm trong `~/.acm/turn-log/` và đọc lại khi cần; file bị xoá khi lượt kết thúc.
 - **Đo (4 lượt, 3 trang mỗi lượt, 100.000 sự kiện mỗi lượt, Windows, Node 24):** heap giữ sau GC 131 → 44 MB; RSS đỉnh gần như không đổi (407 → 405 MB, chủ yếu là rác chưa thu); RSS tăng 0,5% qua 33 vòng (khoảng 42 giây).
 - **Test:** `turn-log-limits` 2/2, `turn-log` 5/5, `slow-page` 5/5, `stream-resume` 4/4.
-- **Đang chạy:** soak 8 giờ từ 17:13 ngày 2026-12-20, kết quả ghi ở `outputs/soak-1.5.1/soak.jsonl`. Lệnh: `node --expose-gc tools/stream-soak.mjs --minutes 480`. Điều kiện đạt: dòng cuối có `rssGrowthPercent` dưới 10 và mọi vòng có `replyWhole` đúng.
+- **Soak 8 giờ lần 1 (2026-12-20 17:13 → 21 01:14): KHÔNG ĐẠT.** 18.602 vòng, 0 vòng thiếu chữ, nhưng `rssGrowthPercent` 12,2 trong khi điều kiện đặt trước là dưới 10 (360,7 → 404,6 MB, tính từ vòng 1). Mã `turn-log.mjs` và `follower.mjs` của bài này giống bản 1.5.1.
+- **Tìm nguồn:** công cụ giữ kết quả mọi vòng (khoảng 270 byte mỗi vòng), giải thích 4,9 MB heap. Không giữ nữa thì 18.737 vòng lượt 2.000 sự kiện trong 10 phút có heap 4,8 → 4,8 MB, RSS theo từng phần mười 117,4 → 121,6 MB; 2.172 vòng lượt 20.000 sự kiện có RSS 257,5 → 258,7 MB. Không thấy rò rỉ theo lượt. Các bậc RSS ở giờ 2,7, 3,3 và 7,7 của bài 8 giờ chưa rõ nguồn; nhiều khả năng là Node giữ bộ nhớ đã cấp, chưa chứng minh. So phần mười đầu với phần mười cuối, bài 8 giờ tăng khoảng 6%.
+- **Công cụ:** nay không giữ kết quả, báo thêm `rssGrowthTenthsPercent` (trung vị phần mười đầu so với phần mười cuối). **Lần 2, điều kiện ghi trước khi chạy:** `rssGrowthTenthsPercent` dưới 10 và `broken` bằng 0; kết quả ở `outputs/soak-1.5.1-b/soak.jsonl`. Việc thay điều kiện cần người dùng chấp nhận.
 - **Rủi ro và rollback:** không ghi được đĩa thì phần cũ bị lược và có báo.
 - **Tiếp theo:** PR-11.
 

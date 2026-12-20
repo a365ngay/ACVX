@@ -60,14 +60,26 @@ async function round(no) {
   return { round: no, seconds: Math.round((performance.now() - started) / 100) / 10, peakRssMB: MB(peak), heapHeldMB: MB(held), poolsMB: Object.fromEntries(Object.entries(pools).map(([k, v]) => [k, MB(v)])), replyWhole: whole };
 }
 
-const rows = [];
+// Only numbers, in room taken beforehand: a list of results that grows for eight hours would itself be the growth measured
+const rss = new Float64Array(200_000);
+let rounds = 0;
+let broken = 0;
 try {
   do {
-    rows.push(await round(rows.length));
+    const row = await round(rounds);
     globalThis.gc?.();
-    rows.at(-1).heapAfterMB = MB(process.memoryUsage().heapUsed); rows.at(-1).rssAfterMB = MB(process.memoryUsage().rss);
-    console.log(JSON.stringify(rows.at(-1)));
-  } while (Date.now() < until);
+    row.heapAfterMB = MB(process.memoryUsage().heapUsed); row.rssAfterMB = MB(process.memoryUsage().rss);
+    if (!row.replyWhole) broken += 1;
+    rss[rounds] = row.rssAfterMB; rounds += 1;
+    console.log(JSON.stringify(row));
+  } while (Date.now() < until && rounds < rss.length);
 } finally { rmSync(dir, { recursive: true, force: true }); }
-const warm = rows.slice(1);
-console.log(JSON.stringify({ rounds: rows.length, turns: 4, pages: 3, events: N, node: process.version, platform: process.platform, ...(warm.length > 1 ? { rssGrowthPercent: Math.round((warm.at(-1).rssAfterMB / warm[0].rssAfterMB - 1) * 1000) / 10 } : {}) }));
+const percent = (from, to) => Math.round((to / from - 1) * 1000) / 10;
+const middle = (from, to) => rss.slice(from, to).sort()[(to - from) >> 1];
+const tenth = Math.floor(rounds / 10);
+console.log(JSON.stringify({
+  rounds, broken, turns: 4, pages: 3, events: N, node: process.version, platform: process.platform,
+  // from the second round, which is mostly Node still warming up, and from the first tenth of the run to the last
+  ...(rounds > 2 ? { rssGrowthPercent: percent(rss[1], rss[rounds - 1]) } : {}),
+  ...(tenth ? { rssGrowthTenthsPercent: percent(middle(0, tenth), middle(rounds - tenth, rounds)) } : {}),
+}));
