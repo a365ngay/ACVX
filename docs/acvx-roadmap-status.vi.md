@@ -134,7 +134,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **Sau khi sửa:** chỉ tự tiếp tục khi agent chưa nhận việc hoặc mọi bước có thể thay đổi dữ liệu đã xong. Ngược lại chờ bạn và nói lý do. Đổi tài khoản giữ mức quyền của tài khoản đầu.
 - **Lỗi do chính PR này gây ra, đã sửa:** bản đầu bỏ mất việc chạy tiếp sau cập nhật; `test/web.test.mjs` phát hiện.
 - **Test:** `test/crash-points.test.mjs` 3/3 (11 điểm, khởi động lại hai lần), `web` 20/20, `resume` 5/5.
-- **Bổ sung trên nhánh `next-1.5.2` (2026-12-20):** viết hai bài còn thiếu thì lộ một lỗi thật. Agent đã sửa tệp, ACVX bị tắt giữa lượt, mở lại thì không có thẻ thay đổi và không hoàn tác được phần đã sửa. Nay `recover.mjs:recoverInterrupted` giữ mốc đầu lượt và `server.mjs:recordCutChanges` tạo thẻ khi mở lại. Thẻ gồm cả những gì bạn tự sửa trước khi mở lại, nên thẻ và hộp xác nhận đều nói rõ. Hai chat cùng thư mục bị tắt cùng lúc: cả hai lượt được giữ, hoàn tác bị khoá như hai lượt chạy song song. Hai bài này hỏng trước khi sửa, đạt sau khi sửa; `crash-points`, `checkpoint`, `resume` 23/23 (agent giả lập, tiến trình server bị kill thật).
+- **Bổ sung, vào 1.5.1 theo quyết định của chủ dự án (2026-12-20):** viết hai bài còn thiếu thì lộ một lỗi thật. Agent đã sửa tệp, ACVX bị tắt giữa lượt, mở lại thì không có thẻ thay đổi và không hoàn tác được phần đã sửa. Nay `recover.mjs:recoverInterrupted` giữ mốc đầu lượt và `server.mjs:recordCutChanges` tạo thẻ khi mở lại. Thẻ gồm cả những gì bạn tự sửa trước khi mở lại, nên thẻ và hộp xác nhận đều nói rõ. Hai chat cùng thư mục bị tắt cùng lúc: cả hai lượt được giữ, hoàn tác bị khoá như hai lượt chạy song song. Hai bài này hỏng trước khi sửa, đạt sau khi sửa; `crash-points`, `checkpoint`, `resume` 23/23 (agent giả lập, tiến trình server bị kill thật).
 - **Chưa kiểm chứng:** CLI thật bị tắt giữa lệnh.
 - **Rủi ro và rollback:** nhiều lượt chờ bạn hơn. Tắt tự tiếp tục bằng `resumeInterrupted: false`.
 - **Tiếp theo:** PR-08.
@@ -393,7 +393,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 ### Lỗi ngoài roadmap
 
 - `src/web/server.mjs`: Node đóng kết nối nhàn rỗi sau 5 giây, đúng lúc trang gửi yêu cầu kế tiếp, gây `ECONNRESET`. Đã đặt `keepAliveTimeout` 10 phút và thêm test trong `test/delivery.test.mjs`. Đây là nguyên nhân thật của lỗi `delivery` mà báo cáo mốc G2 ghi là do tải máy.
-- Nhánh `next-1.5.2`: 20 chuỗi giao diện còn sót đã dịch đủ 10 ngôn ngữ. Lỗi và thông báo của máy chủ hiện bằng tiếng Anh ở 9 ngôn ngữ ngoài tiếng Việt (`src/web/public/server-text.js`), hoặc bằng đúng ngôn ngữ đó nếu danh mục đã có câu ấy. `tools/i18n-scan.mjs` quét mã nguồn, `test/i18n.test.mjs` hỏng khi có chuỗi mới chưa dịch. Còn giới hạn: trang Tự học chỉ có tiếng Việt và tiếng Anh; báo cáo và lý do do nhóm agent viết trong bài trả lời vẫn là tiếng Việt; trang điện thoại chưa dùng bảng lỗi máy chủ.
+- Bản 1.5.1: 20 chuỗi giao diện còn sót đã dịch đủ 10 ngôn ngữ. Lỗi và thông báo của máy chủ hiện bằng tiếng Anh ở 9 ngôn ngữ ngoài tiếng Việt (`src/web/public/server-text.js`), hoặc bằng đúng ngôn ngữ đó nếu danh mục đã có câu ấy. `tools/i18n-scan.mjs` quét mã nguồn, `test/i18n.test.mjs` hỏng khi có chuỗi mới chưa dịch. Còn giới hạn: trang Tự học chỉ có tiếng Việt và tiếng Anh; báo cáo và lý do do nhóm agent viết trong bài trả lời vẫn là tiếng Việt; trang điện thoại chưa dùng bảng lỗi máy chủ.
 - `prompt()` của trình duyệt đã được thay hết ở 1.5.1 (xem PR-13).
 
 ### PR-28 · Nghiệm thu 1.6.0 (chưa phát hành)
