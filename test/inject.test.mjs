@@ -212,7 +212,7 @@ test('claude: background tasks are reported to the chat as they start and end', 
   const events = [];
   const res = await runClaudeTurn({ ...baseOpts(), prompt: 'build [bg]', inject: { fn: null }, onEvent: (ev) => events.push(ev) });
   assert.equal(res.ok, true, res.error?.message);
-  const bg = events.filter((e) => e.type === 'background');
+  const bg = events.filter((e) => e.type === 'background').map((e) => ({ ...e, tasks: e.tasks.map(({ stop, ...t }) => { assert.ok(stop); return t; }) }));
   assert.deepEqual(bg, [
     { type: 'background', tasks: [{ id: 'b1', kind: 'command', label: '' }] },
     { type: 'background', tasks: [] },

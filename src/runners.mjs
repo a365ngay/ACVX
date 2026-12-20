@@ -11,6 +11,7 @@ import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
 import { hasApiKey, profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
+import { stopDesk } from './task-stop.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
 import { noteFirsts, noteGone, turnTiming, whyGone } from './turn-timing.mjs';
@@ -174,6 +175,8 @@ const interruptLine = () => `${JSON.stringify({ type: 'control_request', request
 const INJECT_GRACE_MS = 30_000;
 // background work just ended with claude idle: how long to wait for claude to start on its report
 const BG_DONE_GRACE_MS = 15_000;
+// how long claude may take to say whether it stopped a task
+const STOP_TASK_MS = 5000;
 /*
  * A resumed session can hold a note claude queued about background work of a turn you stopped
  * ("<task-notification> ... stopped"). Claude reads it together with your next message and may take
@@ -364,6 +367,19 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   let lastUsage = null; // the last model call: how full the context window is
   const errorTexts = [];
   const tools = toolTracker(onEvent);
+  const stops = stopDesk();
+  const stopped = new Set(); // steps you stopped: claude reports them as failed
+  const asked = new Map(); // control requests waiting for claude's answer
+  /** End one task of claude's (a command or subagent, in the background or not); claude goes on. */
+  const stopOne = (taskId, step = null) => stops.offer(taskId, () => new Promise((resolve) => {
+    if (child?.exitCode !== null || !child.stdin.writable) { resolve(false); return; }
+    const id = `acm-stop-${++interrupts}`;
+    const timer = setTimeout(() => answer(false), STOP_TASK_MS);
+    const answer = (ok) => { clearTimeout(timer); asked.delete(id); if (!ok) stopped.delete(step); resolve(ok); };
+    asked.set(id, answer);
+    if (step) stopped.add(step);
+    child.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: id, request: { subtype: 'stop_task', task_id: taskId } })}\n`);
+  }));
   let child = null;
   let open = true; // stdin still takes messages
   let replays = 0; // your messages claude has taken in (the first is the turn's own prompt)
@@ -404,10 +420,16 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
         // claude is working again
         if (idle) { idle = false; clearTimeout(graceTimer); }
       }
+      if (ev.type === 'control_response') { asked.get(ev.response?.request_id)?.(ev.response.subtype === 'success'); return; }
+      if (ev.type === 'system' && ev.subtype === 'task_started' && ev.task_id && ev.tool_use_id && !ev.is_backgrounded) {
+        // a step that takes a while; the ones in the background come with the list below
+        tools.stoppable(ev.tool_use_id, stopOne(ev.task_id, ev.tool_use_id));
+        return;
+      }
       if (ev.type === 'system' && ev.subtype === 'background_tasks_changed' && Array.isArray(ev.tasks)) {
         background = ev.tasks.length;
         // shown in the chat: what claude left running (a command, an agent), so a long wait is not a mystery
-        onEvent?.({ type: 'background', tasks: ev.tasks.slice(0, 20).map(backgroundTask) });
+        onEvent?.({ type: 'background', tasks: ev.tasks.slice(0, 20).map((t) => ({ ...backgroundTask(t), ...(t?.task_id ? { stop: stopOne(t.task_id) } : {}) })) });
         // the last one ended: claude wakes to report it; end the turn if it does not
         if (!background && idle && !waiting.length) { clearTimeout(graceTimer); graceTimer = setTimeout(close, BG_DONE_GRACE_MS); }
         return;
@@ -432,7 +454,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
           if (c?.type !== 'tool_result') continue;
           const said = typeof c.content === 'string' ? c.content : c.content?.find?.((x) => x?.type === 'text')?.text ?? '';
           const exit = c.is_error ? /^\s*Exit code (\d+)/.exec(said)?.[1] : null;
-          tools.end(c.tool_use_id, { status: c.is_error ? 'error' : 'ok', ...(exit ? { exit: Number(exit) } : {}) });
+          tools.end(c.tool_use_id, { status: stopped.has(c.tool_use_id) ? 'stopped' : c.is_error ? 'error' : 'ok', ...(exit ? { exit: Number(exit) } : {}) });
         }
         return;
       }
@@ -533,6 +555,8 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   signal?.addEventListener('abort', abort, { once: true });
   return Promise.race([proc.done, parked]).then(({ code, stderr, parked: kept }) => {
     close();
+    stops.end();
+    for (const answer of [...asked.values()]) answer(false);
     signal?.removeEventListener('abort', abort);
     if (kept) {
       // the session id claude reports is the one the next turn resumes

@@ -3,6 +3,7 @@
  *
  *   { type: 'tool', id, name, detail, sub? }       the step starts
  *   { type: 'tool-output', id, text }              it printed this (only what a page can follow)
+ *   { type: 'tool-stop', id, stop }               it can be stopped on its own (task-stop.mjs)
  *   { type: 'tool-end', id, status, ms?, exit?,    the same step is over
  *     output?, cut?, cutAt?, files? }              what it printed and changed (tool-output.mjs)
  *
@@ -88,6 +89,8 @@ export function toolTracker(onEvent) {
   return {
     start,
     has: (key) => seen.has(key),
+    /** This running step can be stopped on its own: `stop` is its id in task-stop.mjs. */
+    stoppable(key, stop) { if (open.has(key)) onEvent?.({ type: 'tool-stop', id: open.get(key).id, stop }); },
     output,
     /**
      * The step is over. `ms`: how long it took when the CLI says so, else it is measured here.

@@ -56,6 +56,7 @@ import { resolveBin } from '../spawnx.mjs';
 import { importSession, indexPath, openHubIndex } from '../sessions.mjs';
 import { fixClaudeCosts } from '../cost-fix.mjs';
 import { startMemoryTrim } from '../memtrim.mjs';
+import { stopTask } from '../task-stop.mjs';
 import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
 import { localPackageBin } from '../npx-local.mjs';
 import { BRAND } from '../brand.mjs';
@@ -1325,6 +1326,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         running.get(chat.id)?.abort();
         return sendJson(res, 200, { ok: true });
       }
+      // one command or subagent of the running turn; the turn goes on
+      if (c2 === 'task-stop' && method === 'POST') {
+        const id = str((await readBody(req)).stop, 60);
+        if (!id || !turns.get(chat.id)?.stops.has(id)) throw new HttpError(404, 'Tác vụ này không còn chạy');
+        return sendJson(res, 200, { ok: await stopTask(id) });
+      }
       if (c2 === 'send' && method === 'POST') return streamTurn(req, res, c, chat);
       // Sent while a turn runs: wait in the queue, go out as the next turn when this one ends.
       if (c2 === 'queue' && method === 'POST') {
@@ -1466,6 +1473,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     for (const other of turns.values()) {
       if (other.cwd === turn.cwd) other.concurrent = turn.concurrent = true;
     }
+    turn.stops = new Set(); // ids of the tasks of this turn that can be stopped
     turn.timing = createTiming();
     unpainted.get(chat.id)?.(null); // the turn before
     turns.set(chat.id, turn);
@@ -1473,7 +1481,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     // Keep one draft for reconnects. Only completed blocks belong in the replay log.
     const emit = (ev) => {
       if (turn.draft.text && ['text', 'inject', 'status', 'done', 'tool', 'ask'].includes(ev.type)) turn.draft = { no: turn.draft.no + 1, text: '' };
-      turn.log.add(ev);
+      if (ev.type === 'tool-stop') turn.stops.add(ev.stop);
+      if (ev.type === 'background') for (const t of ev.tasks ?? []) if (t.stop) turn.stops.add(t.stop);
+      // when it began: a page that opens later shows how long it has been running
+      turn.log.add(ev.type === 'tool' || ev.type === 'background' ? { ...ev, at: Date.now() } : ev);
       pump();
     };
     turn.emit = emit;
