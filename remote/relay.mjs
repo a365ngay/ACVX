@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 
 const files = {
-  '/i18n.js': 'text/javascript', '/catalog.js': 'text/javascript',
+  '/i18n.js': 'text/javascript', '/catalog.js': 'text/javascript', '/server-text.js': 'text/javascript',
   '/actions.js': 'text/javascript', '/view.js': 'text/javascript', '/controls.js': 'text/javascript',
   '/markdown.js': 'text/javascript', '/highlight.js': 'text/javascript',
   '/': 'text/html; charset=utf-8', '/mobile.js': 'text/javascript', '/wire.js': 'text/javascript',

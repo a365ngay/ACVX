@@ -231,7 +231,7 @@ test('private relay rejects anonymous PCs, keeps its token private and reconnect
 
 test('relay serves only the PWA and the desktop API requires local authentication', async t => {
   const { origin, base, api, chat } = await setup(t);
-  for (const path of ['/', '/mobile.js', '/wire.js', '/actions.js', '/view.js', '/markdown.js', '/highlight.js', '/sw.js', '/manifest.webmanifest', '/192.png', '/512.png']) {
+  for (const path of ['/', '/i18n.js', '/catalog.js', '/server-text.js', '/mobile.js', '/wire.js', '/actions.js', '/view.js', '/markdown.js', '/highlight.js', '/sw.js', '/manifest.webmanifest', '/192.png', '/512.png']) {
     const res = await fetch(origin + path);
     assert.equal(res.status, 200);
     assert.ok(res.headers.get('content-security-policy'));

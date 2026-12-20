@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 const SERVICE = 'ACVX';
-const ASYNC_MS = 20_000;
+const ASYNC_MS = 60_000; // PowerShell on a computer that has just started can need over 20 s; a locked keychain asks you first
 const SYNC_MS = 8000; // this one holds up everything else: see openSecret
 
 const dpapi = (verb) => ({

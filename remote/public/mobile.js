@@ -1,4 +1,5 @@
 import { tr, tf, localizeTemplate } from './i18n.js';
+import { serverText } from './server-text.js';
 import { agree, endpoint, identity, importKey, inviteRoom, nonce, open, seal } from './wire.js';
 import { actions } from './actions.js';
 import { createView } from './view.js';
@@ -28,7 +29,7 @@ async function device(value) {
   });
 }
 function notice(message = '') {
-  $('notice').textContent = message;
+  $('notice').textContent = serverText(message);
   $('notice').hidden = !message;
 }
 function status(text, live = false) {
@@ -109,7 +110,7 @@ function render(data) {
   $('newchat').hidden = !data.control;
   $('stop').hidden = !turn;
   panel.render(data);
-  const live = data.live?.background?.length ? tr('Chờ ') + data.live.background.length + tr(' tác vụ chạy ngầm') : data.live?.status;
+  const live = data.live?.background?.length ? tr('Chờ ') + data.live.background.length + tr(' tác vụ chạy ngầm') : serverText(data.live?.status);
   $('activity').textContent = [data.agent, turn ? live || tr('Đang chạy') : tr('Sẵn sàng'), data.control ? '' : data.canApprove ? tr('Xem và duyệt') : tr('Chỉ xem'),
     data.queued ? data.queued + tr(' tin chờ') : ''].filter(Boolean).join(' · ');
   const thread = $('thread');
