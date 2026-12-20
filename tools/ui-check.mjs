@@ -119,6 +119,8 @@ const waiting = () => document.querySelectorAll('.appr-card.waiting').length;
 const three = () => document.querySelectorAll('.appr-card.waiting').length === 3;
 const running = () => { const b = document.querySelector('#btn-stop'); return Boolean(b && !b.hidden); };
 const idle = () => document.querySelector('#btn-stop').hidden;
+// Safari's own Tab skips buttons unless its setting says otherwise; Option+Tab goes to them. The app's window needs no Option (desktop-check.mjs).
+const TAB = process.argv.includes('--safari') ? 'alt+Tab' : 'Tab';
 const gap = () => { const b = document.querySelector('#messages'); return Math.round(b.scrollHeight - b.scrollTop - b.clientHeight); };
 
 /** Text with too little contrast: 4.5, or 3 when it is large (WCAG 1.4.3). Only what is drawn on plain colours. */
@@ -314,7 +316,7 @@ async function main() {
   });
   await check('4. Tab rồi Enter chỉ duyệt đúng thẻ đang đứng, rồi sang thẻ kế', async () => {
     const { detail } = await p.run(focus);
-    await p.key('Tab');
+    await p.key(TAB);
     await p.key('Enter');
     await p.until(() => document.querySelectorAll('.appr-card.waiting').length === 2, 'còn hai thẻ');
     const f = await p.run(focus);
@@ -327,7 +329,7 @@ async function main() {
   });
   await check('6. Từ chối bằng Tab, Tab, Enter; thẻ cuối xong thì về ô nhập', async () => {
     for (let left = 1; left >= 0; left -= 1) {
-      await p.key('alt+a'); await p.key('Tab'); await p.key('Tab'); await p.key('Enter');
+      await p.key('alt+a'); await p.key(TAB); await p.key(TAB); await p.key('Enter');
       await p.until(left ? () => document.querySelectorAll('.appr-card.waiting').length === 1 : () => !document.querySelector('.appr-card.waiting'), `còn ${left} thẻ`);
     }
     await over();
@@ -343,7 +345,7 @@ async function main() {
     must((await p.run(focus)).id === 'input', 'focus bị lấy mất');
     must(await p.run(() => document.querySelector('#input').value) === 'đang gõ dở', 'mất chữ đang gõ');
     await p.run(() => { const i = document.querySelector('#input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); });
-    await p.key('alt+a'); await p.key('Tab'); await p.key('Enter');
+    await p.key('alt+a'); await p.key(TAB); await p.key('Enter');
     await over();
   });
   await check('8. Escape ở ô nhập dừng lượt đang chạy', async () => {
@@ -360,7 +362,7 @@ async function main() {
     await toInput();
     await p.key('ctrl+,');
     await p.until(() => document.querySelector('dialog[open]'), 'cửa sổ cài đặt');
-    for (let i = 0; i < 25; i += 1) { await p.key('Tab'); must(await p.run(() => document.activeElement === document.body || Boolean(document.activeElement.closest('dialog[open]'))), 'Tab ra ngoài cửa sổ'); }
+    for (let i = 0; i < 25; i += 1) { await p.key(TAB); must(await p.run(() => document.activeElement === document.body || Boolean(document.activeElement.closest('dialog[open]'))), 'Tab ra ngoài cửa sổ'); }
     await p.key('Escape');
     await p.until(() => !document.querySelector('dialog[open]'), 'đóng');
     must((await p.run(focus)).id === 'input', await p.run(focus));
@@ -409,7 +411,7 @@ async function main() {
       await sleep(400);
       const r = await p.run(contrast);
       await shot(`mau-${mode}`);
-      for (let i = 0; i < 3; i += 1) { await p.key('alt+a'); await p.key('Tab'); await p.key('Enter'); await sleep(250); }
+      for (let i = 0; i < 3; i += 1) { await p.key('alt+a'); await p.key(TAB); await p.key('Enter'); await sleep(250); }
       await over();
       must(!r.bad.length, `${r.bad.length} chỗ dưới mức: ${r.bad.join(' | ')}`);
       return `${r.seen} đoạn chữ`;
@@ -427,7 +429,7 @@ async function main() {
     await p.key('alt+a');
     await sleep(1600); // longer than a tick of the turn's clock
     const r = await p.run(() => { const c = document.querySelector('.appr-card.waiting').getBoundingClientRect(); const b = document.querySelector('#messages').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, top: c.top - b.top, bottom: b.bottom - c.bottom }; });
-    await p.key('Tab'); await p.key('Enter');
+    await p.key(TAB); await p.key('Enter');
     await over();
     await size(1280, 800);
     must(r.over <= 0 && r.top > -8 && r.bottom > -8, r);
