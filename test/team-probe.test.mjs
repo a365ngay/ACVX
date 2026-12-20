@@ -172,13 +172,14 @@ test('selection is validated: only an offered version can be picked, borrow poin
 
 test('effectiveness: a lesson whose runs do clearly worse than runs without it is muted, and can be unmuted', () => {
   const cwd = 'D:\\work\\outcomes';
+  const auto = { ...cfg, learning: { ...cfg.learning, autoMute: true } }; // off unless asked for
   const e = recordExperience(cfg, cwd, parseExperience(EXPERIENCE));
   const ask = 'API báo lỗi khi dữ liệu đầu vào thiếu trường bắt buộc';
   assert.equal(relevantExperiences(cfg, cwd, ask).length, 1);
-  for (let i = 0; i < 3; i++) recordOutcome(cfg, cwd, { applied: [], firstPass: true, fixRounds: 0 });
-  assert.deepEqual(recordOutcome(cfg, cwd, { applied: [e.id], firstPass: false, fixRounds: 1 }), []);
-  assert.deepEqual(recordOutcome(cfg, cwd, { applied: [e.id], firstPass: false, fixRounds: 1 }), [], 'two runs are not enough');
-  assert.deepEqual(recordOutcome(cfg, cwd, { applied: [e.id], firstPass: false, fixRounds: 1 }), [e.id]);
+  for (let i = 0; i < 3; i++) recordOutcome(auto, cwd, { applied: [], firstPass: true, fixRounds: 0 });
+  assert.deepEqual(recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, fixRounds: 1 }), []);
+  assert.deepEqual(recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, fixRounds: 1 }), [], 'two runs are not enough');
+  assert.deepEqual(recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, fixRounds: 1 }), [e.id]);
   assert.equal(relevantExperiences(cfg, cwd, ask).length, 0, 'a muted lesson is never shown to a planner');
   const shown = allExperiences(cfg).find((p) => p.key === experienceKey(cwd));
   assert.equal(shown.runs, 6);

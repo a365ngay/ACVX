@@ -1,12 +1,57 @@
 /* A turn cut off when ACVX stopped: what it had said is kept, and recent ones can go on. */
 
-import { appendChatTranscript, listChats, loadChat, readChatTail, saveChat } from '../chats.mjs';
+import { rmSync } from 'node:fs';
+
+import { readJson, writeJsonAtomic } from '../fsx.mjs';
+import { appendChatTranscript, chatPaths, listChats, loadChat, readChatTail, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
+import { isSending, settleSending } from '../delivery.mjs';
 import { readTranscript } from '../history/parse.mjs';
 import { titleFrom } from '../orchestrator.mjs';
 import { resolveAttachments } from '../attachments.mjs';
 import { locateTranscript } from '../sessions.mjs';
 
 export const RESUME_SHOWN = '↻ Tiếp tục lượt bị ngắt';
+
+/*
+ * What a turn is doing, in its own small file, so a restart can tell whether going on by itself is
+ * safe: `prepare` (the agent has nothing yet), `run`, and the steps that may change something and are
+ * not over. Written before the agent goes on, only when that changes.
+ */
+const READS = /^(read|grep|glob|ls|notebookread|todowrite|websearch|webfetch|read_file|read_many_files|list_directory|search_file_content|grep_search|view_file|list_dir|update_plan)$/i;
+
+export function followRun(c, chatId, turnId) {
+  const { run } = chatPaths(c, chatId);
+  const open = new Map();
+  let phase = 'prepare';
+  const save = () => { try { writeJsonAtomic(run, { turn: turnId, phase, open: [...new Set(open.values())].slice(0, 10) }); } catch { /* then it is not known: you are asked */ } };
+  save();
+  return {
+    started() { if (phase === 'prepare') { phase = 'run'; save(); } },
+    /** `cut`: the turn is being stopped, so a step that ends now may have been cut off halfway. */
+    event(ev, cut = false) {
+      if (ev?.type === 'tool' && !READS.test(ev.name ?? '')) { open.set(`${ev.task ?? ''}/${ev.id}`, String(ev.name).slice(0, 80)); save(); }
+      else if (ev?.type === 'tool-end' && !(cut && ev.status !== 'ok') && open.delete(`${ev.task ?? ''}/${ev.id}`)) save();
+      else if (ev?.type === 'background') {
+        if (ev.tasks?.length) open.set('background', 'background'); else if (!open.delete('background')) return;
+        save();
+      }
+    },
+    over() { rmSync(run, { force: true }); },
+  };
+}
+
+/** May a turn that was cut off go on by itself? The reason when not. */
+function whyAsk(c, chat, p) {
+  if (!p.turn) return null; // kept by an older ACVX, which did not note this
+  const run = readJson(chatPaths(c, chat.id).run);
+  if (run?.turn !== p.turn) return 'unknown';
+  if (run.phase === 'prepare') return null;
+  if (p.team) return 'team'; // it would start again from the plan
+  return run.open?.length ? 'step' : null;
+}
+
+/** What you asked in a turn that was cut off, with the messages the agent took in meanwhile. */
+export const requestOf = (it) => [it.text, ...(it.added ?? []).map((m) => m.text)].join('\n\n');
 
 /**
  * What the agent wrote during a turn cut off by acm stopping, read back from the native session
@@ -39,21 +84,43 @@ async function cutTurnReplies(c, chat, p) {
 export async function recoverInterrupted(c, now = Date.now()) {
   const out = [];
   for (const chat of listChats(c)) {
+    try { await recoverQueue(c, chat); } catch { /* the queue stays as it is */ }
     if (!chat.turnAt && !chat.pendingTurn) continue;
     const full = loadChat(c, chat.id);
     delete full.turnAt;
     const p = full.pendingTurn;
+    let ask = null;
     if (p) {
-      try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
-      const { session, ...rest } = p;
-      full.interrupted = { ...rest, stoppedAt: now };
+      // ACVX ended after the turn was in the history: it is over
+      const told = p.turn ? readChatTranscript(c, chat.id).slice(-60) : [];
+      const at = told.findIndex((e) => e.turn === p.turn);
+      // the updater stopped it: the history has it as far as it got, and it goes on after the update
+      const toGoOn = at >= 0 && !p.stopped && told.slice(at).some((e) => e.cut === 'stopped' || (p.update && e.cut));
+      if (at < 0 || toGoOn) {
+        ask = whyAsk(c, chat, p);
+        if (!toGoOn) try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
+        const { session, turn, queueIds, update, ...rest } = p;
+        if (!p.stopped) full.interrupted = { ...rest, stoppedAt: now, ...(ask ? { ask } : {}) };
+      }
       delete full.pendingTurn;
     }
     saveChat(c, full);
+    rmSync(chatPaths(c, chat.id).run, { force: true });
     const it = full.interrupted;
-    if (it && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000) out.push(full.id);
+    if (it && !ask && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000) out.push(full.id);
   }
   return out;
+}
+
+/** Messages the turn had already: not sent a second time. Those on their way to the agent: settled. */
+async function recoverQueue(c, chat) {
+  const queue = readQueue(c, chat.id);
+  if (!queue.length) return;
+  const p = chat.pendingTurn;
+  const had = new Set([...(p?.queueIds ?? []), ...(p?.added ?? []).map((m) => m.id)]);
+  if (had.size && queue.some((x) => had.has(x.id))) writeQueue(c, chat.id, queue.filter((x) => !had.has(x.id)));
+  // the agent's program may still be running: only what its session has is sure
+  if (queue.some((x) => isSending(x) || x.state)) await settleSending(c, chat.id, { session: p?.session });
 }
 
 async function keepCutTurn(c, chat, p) {
@@ -66,7 +133,16 @@ async function keepCutTurn(c, chat, p) {
   // a resumed turn's request is in the history already, from the turn it continues
   if (!p.auto) entries.push({ ts, role: 'user', text: String(p.text ?? ''), ...who, ...(files.length ? { attachments: files } : {}) });
   else entries.push({ ts, role: 'user', text: RESUME_SHOWN, ...who, resumed: true });
-  entries.push({ ts: got.replies.at(-1)?.ts ?? ts, role: 'assistant', text: got.replies.map((m) => m.text).join('\n\n'), ...who, cut: 'crashed' });
+  // your messages added meanwhile, where they came in
+  const added = [...(p.added ?? [])].sort((a, b) => a.at - b.at);
+  const said = [[], ...added.map(() => [])];
+  for (const m of got.replies) said[added.filter((x) => x.at <= Date.parse(m.ts)).length].push(m);
+  said.forEach((replies, i) => {
+    const x = added[i - 1];
+    if (x) entries.push({ ts: new Date(x.at).toISOString(), role: 'user', text: x.text, ...who, injected: true });
+    const last = i === added.length;
+    if (last || replies.length) entries.push({ ts: replies.at(-1)?.ts ?? ts, role: 'assistant', text: replies.map((m) => m.text).join('\n\n'), ...who, ...(last ? { cut: p.stopped ? 'stopped' : 'crashed' } : {}) });
+  });
   appendChatTranscript(c, chat.id, entries);
   chat.title ??= titleFrom(String(p.text ?? ''));
   if (got.id && got.provider) {

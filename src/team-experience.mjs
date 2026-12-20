@@ -71,8 +71,10 @@ const writeStore = (cfg, cwd, entries) => {
  * Is a lesson worth its prompt space? Runs that showed it are compared with runs of the same project
  * that showed none, and only like with like: the same kinds of tasks, done by the same platforms.
  * Otherwise a lesson that is shown for hard tasks looks bad because the tasks are hard. A lesson is
- * muted only when its runs do clearly worse, by more than chance would explain; with fewer than
+ * called worse only when its runs do clearly worse, by more than chance would explain; with fewer than
  * MIN_RUNS of each to compare, the answer is "not enough evidence" and nothing happens.
+ * You are told once. It is muted by itself only with cfg.learning.autoMute: runs are not assigned
+ * by chance, so the numbers alone do not prove that the lesson is what did it.
  */
 const MIN_RUNS = 3;
 const WORSE_PASS = 0.25;
@@ -117,7 +119,7 @@ export function lessonStats(outcomes, id) {
   };
 }
 
-/** Store one team run's outcome; returns the ids of lessons muted because of it. */
+/** Store one team run's outcome; returns the ids of lessons that turned out worse (and are muted, with autoMute). */
 export function recordOutcome(cfg, cwd, outcome) {
   if (!cwd) return [];
   const file = experienceFile(cfg, cwd);
@@ -133,21 +135,25 @@ export function recordOutcome(cfg, cwd, outcome) {
     ok: end.ok, okBy: end.by, kinds: names(outcome.kinds), providers: names(outcome.providers),
     evidence: { ...outcome.checks, review: Boolean(outcome.ok) }, ...(typeof outcome.chat === 'string' ? { chat: outcome.chat } : {}),
   }].slice(-MAX_OUTCOMES);
-  const muted = muteWorse(store, applied);
+  const worse = findWorse(cfg, store, applied);
   saveStore(file, store);
-  return muted;
+  return worse;
 }
 
-function muteWorse(store, ids) {
-  const muted = [];
+export const autoMute = (cfg) => cfg.learning?.autoMute === true;
+
+function findWorse(cfg, store, ids) {
+  const worse = [];
   for (const id of ids) {
     const e = store.entries.find((x) => x.id === id);
     // one you turned on again yourself is yours to judge
-    if (!e || e.muted || e.kept) continue;
+    if (!e || e.muted || e.kept || (e.warned && !autoMute(cfg))) continue;
     const s = lessonStats(store.outcomes, id);
-    if (s.verdict === 'worse') { e.muted = { at: Date.now(), reason: 'worse', stats: s }; muted.push(id); }
+    if (s.verdict !== 'worse') continue;
+    if (autoMute(cfg)) e.muted = { at: Date.now(), reason: 'worse', stats: s }; else e.warned = Date.now();
+    worse.push(id);
   }
-  return muted;
+  return worse;
 }
 
 /** You undid everything a team run changed: it did not do what you wanted, whatever was said of it. */
@@ -158,7 +164,7 @@ export function recordUndone(cfg, cwd, { chat, after = 0, until = Date.now() }) 
   const o = store.outcomes.findLast((x) => x.chat === chat && x.at > after && x.at <= until);
   if (!o || o.evidence?.undone) return false;
   Object.assign(o, { firstPass: false, by: 'undone', ok: false, okBy: 'undone', evidence: { ...o.evidence, undone: true } });
-  muteWorse(store, o.applied ?? []);
+  findWorse(cfg, store, o.applied ?? []);
   saveStore(file, store);
   return true;
 }
@@ -210,6 +216,8 @@ export function recordExperience(cfg, cwd, experience, meta = {}) {
     source: meta.source === 'probe' ? 'probe' : 'fix',
     ...experience,
   };
+  // nobody confirmed the run it comes from: kept to look at, not given to planners (see confidence below)
+  if (meta.verified === false && entry.lesson) entry.lesson = { ...entry.lesson, confidence: 'low' };
   const entries = [...listExperiences(cfg, cwd), entry].slice(-MAX_ENTRIES);
   writeStore(cfg, cwd, entries);
   return entry;

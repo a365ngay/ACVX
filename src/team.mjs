@@ -1,12 +1,12 @@
 import { learningTurn } from './learning/client.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat } from './chats.mjs';
-import { loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
+import { keepWithin, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
 import { saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
-import { earliestRecovery, fmtTime, handoffEntries, markLimited, projectPool, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
+import { earliestRecovery, fmtTime, handoffEntries, markLimited, missingNote, projectPool, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
 import { BACKENDS, PROVIDERS, kindOf } from './providers.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
-import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, parseExperience, recordExperience, recordOutcome, relevantExperiences } from './team-experience.mjs';
+import { autoMute, EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, parseExperience, recordExperience, recordOutcome, relevantExperiences } from './team-experience.mjs';
 import { budgetNote, teamBudget } from './team-budget.mjs';
 import { checkWatcher } from './team-evidence.mjs';
 import { KIND_CHECKS, PROBE_PLAN_NOTE, PROBE_VARIANTS, STRATEGY_SWITCH, TASK_KINDS, needsPreview, normalizeKind, parseSelection, selectorPrompt } from './team-probe.mjs';
@@ -335,6 +335,8 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
   const { cfg, chat, state, busy, runTurn, signal, ui } = ctx;
   const tried = new Set();
   let interrupted = false;
+  let first = null; // another account may not be allowed more than the first
+  let acted = false;
   for (;;) {
     if (signal?.aborted) return { ok: false, aborted: true };
     const preferred = session?.profile && cfg.profiles[session.profile] && !tried.has(session.profile) && projectPool(cfg, chat.cwd).some((p) => p.name === session.profile) && !unavailableReason(cfg, state, { name: session.profile })
@@ -344,7 +346,11 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
       const rec = earliestRecovery(cfg, state);
       return { ok: false, error: { kind: 'exhausted', message: `Không còn tài khoản rảnh cho ${label}.${rec ? ` Sớm nhất: ${rec.profile} lúc ${fmtTime(rec.at)}.` : ''}` } };
     }
-    const settings = resolveRunSettings(cfg, profile, chat.overrides);
+    let settings = resolveRunSettings(cfg, profile, chat.overrides);
+    first ??= { provider: profile.provider, settings };
+    const within = keepWithin(first, { provider: profile.provider, settings }, chat.overrides?.permission);
+    settings = within.settings;
+    if (within.kept) ui.warn?.(`${label}: ${profile.name} được đặt quyền rộng hơn tài khoản trước, vẫn giữ mức quyền cũ`);
     const experience = learningTurn(cfg, chat, ctx.request, profile.name, ctx.learning && !ctx.attachments.length);
     ctx.experience ??= experience;
     const note = experience?.note ?? '';
@@ -369,7 +375,7 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
       res = await runTurn({
         cfg, profile, settings, vendorSessionId: resume,
         prompt: interrupted ? `(Lần chạy trước bị ngắt vì tài khoản hết quota. Kiểm tra phần đã làm dở rồi làm tiếp.)\n${task}` : task,
-        cwd: cwd ?? chat.cwd, signal, onEvent: ownSession(cfg, chat, onEvent), attachments: ctx.attachments ?? [],
+        cwd: cwd ?? chat.cwd, signal, onEvent: ownSession(cfg, chat, (ev) => { if (ev?.type === 'tool') acted = true; onEvent?.(ev); }), attachments: ctx.attachments ?? [],
         // edits and commands outside the role's list are asked on acm's card (never for read-only roles)
         ...(readOnly || !ctx.approval ? {} : { approval: ctx.approval }),
       });
@@ -389,7 +395,7 @@ async function runAgent(ctx, { agent, prompt, session, readOnly, label, onEvent,
       markLimited(cfg, state, profile.name, res.error);
       saveState(state, ctx.env);
       tried.add(profile.name);
-      if (res.text) interrupted = true;
+      if (res.text || acted) interrupted = true;
       if (session?.profile === profile.name) session = { ...session, profile: null };
       ui.warn?.(`${label}: ${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'}, chuyển tài khoản khác`);
       continue;
@@ -415,17 +421,18 @@ function roleLine(r) {
   return `- ${r.id} (${r.label})${r.instructions ? `: ${r.instructions}` : ''}`;
 }
 
-function contextBlock(cfg, chat) {
+function contextBlock(cfg, chat, ui = null) {
   const transcript = readChatTranscript(cfg, chat.id);
   if (!transcript.length) return '';
-  const { text, omitted } = handoffEntries(cfg, chat, transcript, 12000);
+  const { text, omitted, missing } = handoffEntries(cfg, chat, transcript, 12000);
+  if (missing.length) ui?.warn?.(missingNote(missing));
   return `Lịch sử cuộc trò chuyện trước đó${omitted ? ` (lược ${omitted} lượt cũ; toàn văn: ${chatPaths(cfg, chat.id).transcript})` : ''}:\n${text}`;
 }
 
 /** A task line the planner writes as soon as it settles one task (stream mode). */
 export const TASK_LINE = /^@@task\s+(\{.*\})\s*$/gm;
 
-function plannerPrompt(cfg, chat, team, request, { auto = false, experience = '', probe = team.probe } = {}) {
+function plannerPrompt(cfg, chat, team, request, { ui = null, auto = false, experience = '', probe = team.probe } = {}) {
   const workers = team.roles.filter((r) => r.kind === 'worker');
   const planner = team.roles.find((r) => r.kind === 'planner');
   const example = `{"id":"t1","title":"...","role":"${workers[0].id}","kind":"bugfix","detail":"...","files":["..."],"after":[]}`;
@@ -435,7 +442,7 @@ function plannerPrompt(cfg, chat, team, request, { auto = false, experience = ''
     'Chỉ đọc và phân tích, KHÔNG sửa file. Đọc mã nguồn cần thiết để chia việc chính xác.',
     auto ? 'TRƯỚC HẾT quyết định có cần cả nhóm không. Nếu yêu cầu chỉ là câu hỏi, giải thích, trò chuyện, hoặc một thay đổi nhỏ mà một agent làm nhanh được, thì KHÔNG đọc dự án, KHÔNG lập kế hoạch: trả lời ngay đúng một khối ```json\n{"simple":true}\n``` và dừng. Một agent sẽ làm việc đó.' : '',
     `Vai làm việc có thể giao:\n${workers.map(roleLine).join('\n')}`,
-    contextBlock(cfg, chat),
+    contextBlock(cfg, chat, ui),
     experience,
     `Yêu cầu của người dùng:\n${request}`,
     `Chia thành tối đa ${team.maxTasks} task. Các task chạy song song phải sửa các file KHÁC NHAU; task nào cần kết quả task khác thì ghi "after". Việc nhỏ thì chỉ cần 1 task. Mỗi "detail" phải đủ để một agent khác làm mà không cần hỏi lại (file, hàm, tiêu chí xong). Mỗi task ghi "kind" là một trong: ${TASK_KINDS.join(' | ')}.`,
@@ -484,15 +491,28 @@ function reviewerPrompt(chat, team, request, plan, results, round, askExperience
 
 /**
  * The reviewer's JSON as { ok, fixes, suggestions, summary, experience }, or null when it gives no
- * clear verdict: an unreadable review is unknown, never a pass. Listed fixes without "ok" still
- * say that something required is missing.
+ * clear verdict: an unreadable review is unknown, neither a pass nor a fail (listed fixes without
+ * "ok" included: that is asked for once more, see looseFixes).
  */
 export function parseReview(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const fixes = (Array.isArray(raw.fixes) ? raw.fixes : []).filter((f) => f && f.detail);
-  const ok = typeof raw.ok === 'boolean' ? raw.ok : raw.ok === undefined && fixes.length ? false : null;
-  if (ok === null) return null;
-  return { ok, fixes, suggestions: Array.isArray(raw.suggestions) ? raw.suggestions.filter(Boolean) : [], summary: raw.summary, experience: raw.experience };
+  if (typeof raw.ok !== 'boolean') return null;
+  return { ok: raw.ok, fixes: fixesOf(raw), suggestions: Array.isArray(raw.suggestions) ? raw.suggestions.filter(Boolean) : [], summary: raw.summary, experience: raw.experience };
+}
+
+const fixesOf = (raw) => (Array.isArray(raw?.fixes) ? raw.fixes : []).filter((f) => f && f.detail);
+
+/** What a review without a verdict listed: worth reading, but nothing is decided or learned by it. */
+const looseFixes = (...texts) => texts.filter(Boolean).map((t) => fixesOf(extractJson(t))).find((f) => f.length)
+  ?.slice(0, 10).map((f) => `${f.task ? `[${f.task}] ` : ''}${String(f.detail).slice(0, 1000)}`) ?? [];
+
+/**
+ * How a team run ended, the one conclusion everything shows and keeps: `passed` needs every task
+ * done and a readable review that says so; `unverified`: the work ran, nobody could confirm it.
+ */
+export function teamOutcome(results, review) {
+  if (!results?.length || results.some((r) => !r.ok) || review?.ok === false) return 'failed';
+  return review?.ok === true ? 'passed' : 'unverified';
 }
 
 /** Asked once when a review ended without a verdict acm can read. */
@@ -507,7 +527,8 @@ function verdictPrompt(text) {
 
 /** What the tests and builds that were run said, next to the reviewer's word. */
 const checkLine = (c) => {
-  const parts = [['tests', 'test'], ['build', 'build/lint']].filter(([k]) => k in c).map(([k, label]) => `${label} ${c[k] ? 'đạt' : 'HỎNG'}`);
+  const parts = [['tests', 'test'], ['build', 'build/lint']].filter(([k]) => k in c).map(([k, label]) => `${label} ${!c[k] ? 'HỎNG' : c.partial?.includes(k) ? 'đạt, nhưng chỉ chạy một phần' : 'đạt'}`)
+    .concat([['tests', 'test'], ['build', 'build/lint']].filter(([k]) => c.stale?.includes(k)).map(([, label]) => `${label} đã đạt trước lần sửa cuối, chưa chạy lại`));
   return parts.length ? `**Kiểm tra đã chạy:** ${parts.join(', ')}` : '';
 };
 
@@ -652,7 +673,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     const other = workers.find((w) => w.id !== role.id && w.agent !== role.agent);
     const lanes = [{ label: 'A', agent: role.agent }, { label: 'B', agent: other?.agent ?? role.agent }];
     for (const l of lanes) {
-      try { l.wt = await lock(() => createWorktree(cfg, chat.cwd, `${task.id}-${l.label.toLowerCase()}`, { env, task: `${task.title} · ${l.label}`, chat: chat.id })); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), làm một cách như thường.`); break; }
+      try { l.wt = await lock(() => createWorktree(cfg, chat.cwd, `${task.id}-${l.label.toLowerCase()}`, { env, task: `${task.title} · ${l.label}`, chat: chat.id })); checks.alone(`${task.id}${l.label}`); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), làm một cách như thường.`); break; }
     }
     if (lanes.some((l) => !l.wt)) {
       for (const l of lanes) if (l.wt) await removeWorktree(chat.cwd, l.wt.path, { env }).catch(() => {});
@@ -718,6 +739,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       borrow.length && loser ? `Điểm nên lấy thêm từ bản ${loser.label} (review quyết định có giao sửa không):\n- ${borrow.join('\n- ')}` : '',
       merge && !merge.applied ? `Thay đổi CHƯA được gộp vào dự án vì xung đột: ${merge.error}. Worktree: ${pick.wt.path}${merge.patchFile ? `; bản vá: ${merge.patchFile}` : ''}.` : '',
     ].filter(Boolean).join('\n');
+    if (pick && merge?.applied) checks.merged(`${task.id}${pick.label}`);
     for (const l of lanes) checks.move(`${task.id}${l.label}`, l === pick ? task.id : null); // the other version is gone
     const info = { task: task.id, pick: pick?.label ?? null, why: selection?.why ?? '', borrow, agents: lanes.map((l) => l.r.profile ?? null) };
     probeInfo.push(info);
@@ -749,7 +771,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     const fresh = !keepSession || (fixText && !sessions.has(task.id));
     let wt = null;
     if (iso && !fixText) {
-      try { wt = await iso.lock(() => createWorktree(cfg, chat.cwd, task.id, { env, task: task.title, chat: chat.id })); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), chạy chung thư mục.`); }
+      try { wt = await iso.lock(() => createWorktree(cfg, chat.cwd, task.id, { env, task: task.title, chat: chat.id })); checks.alone(task.id); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), chạy chung thư mục.`); }
     }
     // a fix after isolated work: the task's own session lived in a worktree that is gone now,
     // so a fresh agent gets the task again with what review asked for
@@ -764,7 +786,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     if (wt) {
       if (r.ok) {
         merge = await iso.lock(() => applyWorktree(chat.cwd, wt.path, wt.base, { env })).catch((e) => ({ applied: false, error: e.message }));
-        if (merge.applied) await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {});
+        if (merge.applied) { checks.merged(task.id); await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {}); }
         else {
           keepWorktree(wt.path);
           ui.warn?.(`${task.id}: thay đổi không gộp được vào dự án (${merge.error}). Giữ nguyên worktree ${wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
@@ -804,7 +826,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   if (xpMode === 'apply' && chat.cwd) {
     try { xpUsed = relevantExperiences(cfg, chat.cwd, request); } catch { /* unreadable store: plan without it */ }
   }
-  const p = track(await runAgent(ctx, { agent: planner.agent, prompt: plannerPrompt(cfg, chat, team, request, { auto, experience: experienceNote(xpUsed), probe: budget().probe }), readOnly: true, label: planner.label, onEvent: onPlanEvent }));
+  const p = track(await runAgent(ctx, { agent: planner.agent, prompt: plannerPrompt(cfg, chat, team, request, { ui, auto, experience: experienceNote(xpUsed), probe: budget().probe }), readOnly: true, label: planner.label, onEvent: onPlanEvent }));
   if (p.aborted || signal?.aborted) { planClosed = true; sched.close(); return finish({ ok: false, aborted: true }); }
   if (!p.ok && !plan.tasks.length) { emit({ phase: 'plan', status: 'failed', error: p.error?.message }); return finish({ ok: false, error: p.error }); }
   if (p.ok) cost += p.cost;
@@ -849,15 +871,16 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     cost += rv.cost;
     sessions.set('review', rv.session);
     let parsed = parseReview(extractJson(rv.text));
+    let asked = null;
     if (!parsed) {
       ui.status?.(`Nhóm agent · hỏi lại kết luận của ${reviewer.label}`);
       const again = track(await runAgent(ctx, { agent: reviewer.agent, prompt: verdictPrompt(rv.text), session: rv.session, readOnly: true, label: reviewer.label, onEvent: tagged('review') }));
       if (again.aborted) return finish({ ok: false, aborted: true });
-      if (again.ok) { cost += again.cost; parsed = parseReview(extractJson(again.text)); }
+      if (again.ok) { cost += again.cost; asked = again.text; parsed = parseReview(extractJson(again.text)); }
     }
     if (!parsed) {
       const error = 'Review không đưa ra kết luận đọc được, kể cả khi hỏi lại. Hãy tự kiểm tra kết quả.';
-      review = { ok: null, summary: `${error}\n\nReview đã viết:\n${rv.text.slice(-1500)}`, fixes: [], profile: rv.profile };
+      review = { ok: null, summary: `${error}\n\nReview đã viết:\n${rv.text.slice(-1500)}`, fixes: [], suggestions: looseFixes(asked, rv.text), profile: rv.profile };
       emit({ phase: 'review', status: 'unverified', round, summary: rv.text.slice(-1500), error, profile: rv.profile });
       break;
     }
@@ -873,7 +896,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     ].slice(0, 10);
     review = { ok: passed, summary: String(parsed.summary ?? rv.text.slice(-1500)), fixes, suggestions, profile: rv.profile };
     emit({ phase: 'review', status: 'done', round, ok: review.ok, summary: review.summary, fixes, suggestions, profile: rv.profile });
-    if (round === 0) { firstPass = review.ok; checksFirst = checks.state(); }
+    if (round === 0) { firstPass = teamOutcome([...results.values()], review) === 'passed'; checksFirst = checks.state(); }
     if (review.ok || round >= team.reviewRounds) break;
     fixRounds++;
     const byTask = new Map();
@@ -903,21 +926,22 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   }
 
   // 4. report into the chat
+  const outcome = teamOutcome([...results.values()], review);
   let xpSaved = null;
   // a re-review after a fix wins; otherwise the probe's A/B comparison is the contrast
   const xpBest = xpFound ?? probeXp;
   const kinds = [...new Set(plan.tasks.map((t) => t.kind))];
   if (xpBest && chat.cwd) {
-    try { xpSaved = recordExperience(cfg, chat.cwd, xpBest, { chat: chat.id, preset: team.preset, request, kinds, source: xpFound ? 'fix' : 'probe' }); } catch (e) { ui.warn?.(`Không lưu được kinh nghiệm của nhóm: ${e.message}`); }
+    try { xpSaved = recordExperience(cfg, chat.cwd, xpBest, { chat: chat.id, preset: team.preset, request, kinds, source: xpFound ? 'fix' : 'probe', verified: outcome !== 'unverified' }); } catch (e) { ui.warn?.(`Không lưu được kinh nghiệm của nhóm: ${e.message}`); }
   }
   // outcome of this run, so lessons can be judged against runs without them (team-experience.mjs)
   let muted = [];
   if (xpMode !== 'off' && chat.cwd && firstPass !== null && review?.ok !== null) {
-    try { muted = recordOutcome(cfg, chat.cwd, { applied: xpUsed.map((e) => e.id), firstPass, fixRounds, ok: review?.ok === true, checksFirst, checks: checks.state(), kinds, providers: [...new Set([...results.values()].map((r) => cfg.profiles[r.profile]?.provider).filter(Boolean))], chat: chat.id }); } catch { /* outcome stats are best effort */ }
+    try { muted = recordOutcome(cfg, chat.cwd, { applied: xpUsed.map((e) => e.id), firstPass, fixRounds, ok: outcome === 'passed', checksFirst, checks: checks.state(), kinds, providers: [...new Set([...results.values()].map((r) => cfg.profiles[r.profile]?.provider).filter(Boolean))], chat: chat.id }); } catch { /* outcome stats are best effort */ }
   }
   const xpLines = [
     probeInfo.length ? probeInfo.map((p) => `**Thử hai cách làm (${p.task}):** ${p.pick ? `giữ bản ${p.pick}${p.why ? ` — ${p.why}` : ''}` : p.kept ? `chưa chọn được, giữ cả hai bản — ${p.kept.map((k) => `${k.label}: ${k.path}`).join(' · ')}` : 'không bản nào hoàn tất'}`).join('\n') : '',
-    muted.length ? `**Tự tắt ${muted.length} kinh nghiệm cũ** vì các lần dùng nó kết quả kém hơn các lần không dùng. Bật lại trong Cài đặt → Nâng cao → Tự học nếu muốn.` : '',
+    muted.length && !autoMute(cfg) ? `**${muted.length} kinh nghiệm cũ đi kèm kết quả kém hơn** so với các lần không dùng. Chưa đủ để kết luận nó là nguyên nhân nên ACVX không tự tắt; bạn có thể tạm tắt trong Cài đặt → Nâng cao → Tự học.` : muted.length ? `**Tự tắt ${muted.length} kinh nghiệm cũ** vì các lần dùng nó kết quả kém hơn các lần không dùng. Bật lại trong Cài đặt → Nâng cao → Tự học nếu muốn.` : '',
     checkLine(checks.state()),
     xpUsed.length ? `**Đã dùng kinh nghiệm cũ của dự án:**\n${xpUsed.map((e) => `- Khi ${e.lesson.cue}: ${e.lesson.lesson}`).join('\n')}` : '',
     xpSaved?.lesson ? `**Kinh nghiệm rút ra${xpMode === 'apply' ? '' : ' (chỉ ghi nhận, chưa áp dụng)'}:** Khi ${xpSaved.lesson.cue}: ${xpSaved.lesson.lesson} (tin cậy: ${xpSaved.lesson.confidence})` : '',
@@ -936,12 +960,14 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   const now = new Date().toISOString();
   const details = [...results.values()].map((r) => `### ${r.id} · ${r.title} (${r.profile ?? '?'})\n${String(r.text ?? r.error ?? '').slice(-3000)}`).join('\n\n');
   appendChatTranscript(cfg, chat.id, [
-    { ts: now, role: 'user', text: request, team: true },
-    { ts: now, role: 'assistant', text: `${summary}\n\n---\n**Chi tiết từng agent**\n\n${details}`, profile: 'nhóm agent', provider: 'team', cost, tokens, ms: Date.now() - startedAt, usage: [...usage.values()], team: { plan, review, results: [...results.values()].map(({ text, ...r }) => r) } },
+    { ts: now, role: 'user', text: request, team: true, ...(chat.pendingTurn?.turn ? { turn: chat.pendingTurn.turn } : {}) },
+    { ts: now, role: 'assistant', text: `${summary}\n\n---\n**Chi tiết từng agent**\n\n${details}`, profile: 'nhóm agent', provider: 'team', cost, tokens, ms: Date.now() - startedAt, usage: [...usage.values()], team: { outcome, plan, review, results: [...results.values()].map(({ text, ...r }) => r) } },
   ], ctx.experience);
   chat.title ??= titleFrom(request);
   saveChat(cfg, chat);
-  const allOk = [...results.values()].every((r) => r.ok);
-  return finish({ ok: allOk, team: true, text: summary, profile: 'nhóm agent', review, error: allOk ? undefined : { kind: 'team', message: 'Có task chưa hoàn tất' } });
+  // not passed is a conclusion, not a reason to run the work again
+  const executionOk = [...results.values()].every((r) => r.ok);
+  const why = !executionOk ? 'Có task chưa hoàn tất' : outcome === 'failed' ? `Review: còn ${review.fixes.length} điểm cần sửa` : 'Chưa kiểm chứng: review không có kết luận';
+  return finish({ ok: outcome === 'passed', outcome, executionOk, team: true, text: summary, profile: 'nhóm agent', review, error: outcome === 'passed' ? undefined : { kind: 'team', message: why } });
 }
 

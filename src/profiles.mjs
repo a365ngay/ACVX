@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { defaultConfig, getProfile, listProfiles, loadConfig, loadState, saveConfig, saveState } from './config.mjs';
@@ -6,7 +6,7 @@ import {
   PRIVATE, copyIfNewer, ensureDir, isLink, readJson, writeJsonAtomic, linkDir, linkFile, linkTarget, lstatOrNull, makePrivate, mergeMoveDir, removeLink, sameFile,
 } from './fsx.mjs';
 import { acmHome, claudeGlobalConfigFile, configFile, defaultProviderHome } from './paths.mjs';
-import { forgetSecret, openSecret, preopen, sealSecret } from './secret-store.mjs';
+import { forgetSecret, nextPlace, openSecret, preopen, sealSecret } from './secret-store.mjs';
 import { API_KEY_FILE, BACKENDS, PROVIDER_IDS, agentKind, homeEnvValue, kindLabel, loginFiles, provider } from './providers.mjs';
 import { ensureCli } from './cli-install.mjs';
 import { agyStatus } from './agy.mjs';
@@ -122,12 +122,21 @@ export async function addProfileWithCli(cfg, input, { env = process.env, log, en
   if (ready !== bin && (current.providers[platform]?.bin || desc.bin) === bin) {
     current.providers[platform] = { ...current.providers[platform], bin: ready };
   }
-  return addProfile(current, input, { env, log });
+  if (!input.apiKey || !sealsKeys(current)) return addProfile(current, input, { env, log });
+  const { apiKey, ...rest } = input;
+  const profile = addProfile(current, rest, { env, log });
+  try { await saveApiKey(profile, apiKey, current); } catch (error) {
+    const now = loadConfig(env);
+    if (now?.profiles[input.name]?.home === profile.home) { delete now.profiles[input.name]; saveConfig(now, env); }
+    throw error;
+  }
+  return profile;
 }
 
 export function addProfile(cfg, input, { env = process.env, log = console.log } = {}) {
   const { name, model, effort, priority, apiKey } = input;
   const { platform, backend, desc, url } = validateNewProfile(cfg, input);
+  if (apiKey && sealsKeys(cfg)) throw new Error('Kho bí mật đang bật: API key phải đi qua saveApiKey'); // never through a file
   // a CLI with no home variable runs with its own data dir: the account just points there
   const home = desc.homeEnv ? join(acmHome(env), 'profiles', name, ...(desc.homeSub ? [desc.homeSub] : [])) : defaultProviderHome(platform, env);
   if (desc.homeEnv) ensureDir(home);
@@ -160,19 +169,22 @@ export function cleanBaseUrl(value) {
 
 const KEY_RE = /^[!-~]{8,400}$/;
 
-function checkApiKey(key) {
+export function checkApiKey(key) {
   const k = String(key ?? '').trim();
   if (!KEY_RE.test(k)) throw new Error('API key không hợp lệ (8–400 ký tự, không có khoảng trắng)');
   return k;
 }
 
-/** Save an account's API key: its own file in the account home, never shared, copied or exported. */
+/**
+ * Save an account's API key: its own file in the account home, never shared, copied or exported.
+ * A key you enter goes through saveApiKey, which knows about the system's secret store.
+ */
 export function setApiKey(profile, key) {
   const k = checkApiKey(key);
   ensureDir(profile.home);
   const old = keyFile(profile);
   writeJsonAtomic(join(profile.home, API_KEY_FILE), { key: k, savedAt: new Date().toISOString() }, { mode: PRIVATE });
-  if (old?.sealed) forgetSecret(old.sealed).catch(() => {});
+  if (old?.sealed) forgetKey(profile, old.sealed).catch(() => {});
   if (profile.provider === 'gemini') useGeminiKeyAuth(profile);
 }
 
@@ -228,23 +240,101 @@ export function placeKeys(current) {
 }
 let placing = Promise.resolve();
 
+/*
+ * What may have to come out of the store: { by, id } only, never a key. Written before a key goes in,
+ * so a crash on the way leaves a trace; an entry goes when the store says it is gone.
+ */
+const CLEANUP_FILE = 'acvx-key-cleanup.json';
+const UNDER_WAY_MS = 5 * 60_000; // longer than any save takes: another acvx may be in the middle of it
+
+const leftovers = (profile) => { const l = readJson(join(profile.home, CLEANUP_FILE), null); return Array.isArray(l) ? l.filter((x) => x?.by && x.id) : []; };
+function noteLeftover(profile, place, since = null) {
+  if (!place?.id) return;
+  const path = join(profile.home, CLEANUP_FILE);
+  const rest = leftovers(profile).filter((x) => x.id !== place.id);
+  if (since !== false) rest.push({ by: place.by, id: place.id, ...(since ? { since } : {}) });
+  if (rest.length) writeJsonAtomic(path, rest, { mode: PRIVATE });
+  else rmSync(path, { force: true });
+}
+
+/** Take one out of the store; what does not go now is remembered. */
+async function forgetKey(profile, sealed) {
+  const gone = await forgetSecret(sealed);
+  try { if (sealed?.id) noteLeftover(profile, sealed, gone ? false : null); } catch { /* the folder cannot be written: the key file is what counts */ }
+}
+
+async function cleanLeftovers(profile) {
+  for (const x of leftovers(profile)) {
+    if (x.since && Date.now() - x.since < UNDER_WAY_MS) continue;
+    if (keyFile(profile)?.sealed?.id === x.id) noteLeftover(profile, x, false); // it is the one in use
+    else await forgetKey(profile, x);
+  }
+}
+
+/**
+ * Put `key` in the store, then the record (`next`) in the key file, if that still says `before`.
+ * When anything fails the file is as it was and the store does not have the key.
+ */
+async function sealInto(profile, key, before, rest, { write = writeJsonAtomic, beforeWrite } = {}) {
+  const path = join(profile.home, API_KEY_FILE);
+  const place = nextPlace();
+  if (place) noteLeftover(profile, place, Date.now());
+  let sealed;
+  try {
+    sealed = await sealSecret(key, place?.id);
+    beforeWrite?.();
+    if (rawKeyFile(profile) !== before) throw new Error(`API key của ${profile.name ?? 'tài khoản'} vừa được đổi ở nơi khác, nên key này chưa được lưu`);
+    write(path, { ...rest, sealed, tail: key.slice(-4) }, { mode: PRIVATE });
+  } catch (error) {
+    if (sealed ?? place) await forgetKey(profile, sealed ?? place);
+    throw error;
+  }
+  if (place) try { noteLeftover(profile, place, false); } catch { /* cleanLeftovers sees that it is in use */ }
+}
+
+function rawKeyFile(profile) {
+  try { return readFileSync(join(profile.home, API_KEY_FILE), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+
+/**
+ * Save the API key you entered. With the system's secret store on it goes straight there and no file
+ * ever holds it; when the store does not take it, this fails and the key from before stays in use.
+ * One at a time with placeKeys. `current`: the config, or a function that gives it.
+ */
+export function saveApiKey(profile, key, current, opts = {}) {
+  const k = checkApiKey(key);
+  const saving = placing.then(async () => {
+    if (!sealsKeys(typeof current === 'function' ? current() : current)) return setApiKey(profile, k);
+    ensureDir(profile.home);
+    const before = rawKeyFile(profile);
+    const old = keyFile(profile)?.sealed;
+    await sealInto(profile, k, before, { savedAt: new Date().toISOString() }, opts);
+    if (old) await forgetKey(profile, old);
+    if (profile.provider === 'gemini') useGeminiKeyAuth(profile);
+  });
+  placing = saving.catch(() => {});
+  return saving;
+}
+
 async function placeAll(cfg) {
   const seal = sealsKeys(cfg);
   const problems = [];
   for (const profile of listProfiles(cfg)) {
-    const path = join(profile.home, API_KEY_FILE);
-    let before;
-    try { before = readFileSync(path, 'utf8'); } catch (e) { if (e.code === 'ENOENT') continue; problems.push({ name: profile.name, message: e.message }); continue; } // ENOENT: no key
     try {
+      await cleanLeftovers(profile).catch(() => {}); // next time
+      const before = rawKeyFile(profile);
+      if (before === null) continue; // no key
       const f = JSON.parse(before);
       if (f.sealed) await preopen(f.sealed); // the next turn does not wait for it
       if (seal ? !plainKey(f) : !f.sealed) continue;
       const { key: _, sealed: from, tail: __, ...rest } = f;
-      const key = seal ? f.key : openSecret(from);
-      const next = seal ? { ...rest, sealed: await sealSecret(key), tail: key.slice(-4) } : { key, ...rest };
-      if (readFileSync(path, 'utf8') !== before) { if (next.sealed) await forgetSecret(next.sealed); continue; } // you saved another one meanwhile
-      writeJsonAtomic(path, next, { mode: PRIVATE });
-      if (from) await forgetSecret(from);
+      if (seal) await sealInto(profile, f.key, before, rest);
+      else {
+        const key = openSecret(from);
+        if (rawKeyFile(profile) !== before) continue; // you saved another one meanwhile
+        writeJsonAtomic(join(profile.home, API_KEY_FILE), { key, ...rest }, { mode: PRIVATE });
+      }
+      if (from) await forgetKey(profile, from);
     } catch (error) {
       problems.push({ name: profile.name, message: error instanceof SyntaxError ? 'file key hỏng' : error.message });
     }

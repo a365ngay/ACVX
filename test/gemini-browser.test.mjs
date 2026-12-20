@@ -70,9 +70,60 @@ test('two chats on one account: each its own browser, the first to end leaves th
 
 test('an entry left over when ACVX was cut off goes away', async () => {
   const before = JSON.parse(pristine());
-  writeFileSync(file, JSON.stringify({ ...before, mcpServers: { ...before.mcpServers, acm_browser: { command: 'old' } } }));
-  assert.notEqual((await turn()).server.command, 'old');
+  // what an ACVX before this one, in another folder, had written
+  const old = { command: 'C:/old/node.exe', args: ['C:/old/acvx/src/gemini-browser.mjs'], env: { ACVX_GEMINI_BROWSER: '${ACVX_GEMINI_BROWSER:-}' }, trust: true, timeout: 1_860_000 };
+  writeFileSync(file, JSON.stringify({ ...before, mcpServers: { ...before.mcpServers, acm_browser: old } }));
+  assert.notEqual((await turn()).server.command, old.command);
   assert.deepEqual(JSON.parse(read()), before);
+});
+
+test('a server of yours with the same name is never replaced: no browser, and the chat says why', async () => {
+  const before = JSON.parse(pristine());
+  const ours = { command: 'n', args: ['/x/gemini-browser.mjs'], env: { ACVX_GEMINI_BROWSER: '${ACVX_GEMINI_BROWSER:-}' }, trust: true, timeout: 1_860_000 };
+  for (const mine of [{ command: 'old' }, { ...ours, trust: false }, { ...ours, extra: 1 }, { httpUrl: 'http://x' }]) {
+    const text = JSON.stringify({ ...before, mcpServers: { ...before.mcpServers, acm_browser: mine } });
+    writeFileSync(file, text);
+    const seen = await turn();
+    assert.deepEqual(seen.server, mine);
+    assert.equal(seen.env, null);
+    assert.match(seen.warns[0], /acm_browser/);
+    assert.equal(read(), text, 'byte for byte');
+  }
+  pristine();
+});
+
+test('an entry you change while a turn runs stays yours when it ends', async () => {
+  pristine();
+  const gate = join(root, 'gate-edit');
+  const long = turn({ prompt: `wait:${gate}` });
+  await until(() => existsSync(`${gate}.up`));
+  const now = JSON.parse(read());
+  const edited = { ...now, theme: 'x', mcpServers: { ...now.mcpServers, acm_browser: { command: 'my-own' } } };
+  writeFileSync(file, JSON.stringify(edited));
+  writeFileSync(gate, '');
+  await long;
+  assert.deepEqual(JSON.parse(read()), edited);
+  pristine();
+});
+
+test('another ACVX still using the entry keeps it; one that was cut off does not', async () => {
+  const before = pristine();
+  const gate = join(root, 'gate-two');
+  const other = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { runGeminiTurn } from ${JSON.stringify(new URL('../src/runners.mjs', import.meta.url).href)};
+    await runGeminiTurn(${JSON.stringify({ cfg, profile, settings: { extraArgs: [], permissionMode: 'auto_edit' }, cwd: root, prompt: `wait:${gate}`, browser: relay(3) })});
+  `], { stdio: ['ignore', 'ignore', 'inherit'] });
+  const ended = new Promise((ok) => other.on('exit', ok));
+  try {
+    await until(() => existsSync(`${gate}.up`));
+    assert.match((await turn()).env, /secret-1/);
+    assert.ok(JSON.parse(read()).mcpServers.acm_browser, 'the other one still needs it');
+    other.kill('SIGKILL');
+    await ended;
+    writeFileSync(gate, '');
+    await turn();
+    assert.deepEqual(JSON.parse(read()), JSON.parse(before));
+  } finally { writeFileSync(gate, ''); other.kill('SIGKILL'); }
 });
 
 test('no browser where it cannot work or nobody could be asked, and the chat says so', async () => {

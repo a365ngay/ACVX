@@ -1,9 +1,9 @@
 import { learningTurn } from './learning/client.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
-import { listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
-import { handoffBrief } from './handoff.mjs';
-import { compactNotes, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
+import { keepWithin, listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
+import { allLimits, handoffBrief } from './handoff.mjs';
+import { compactNotes, cutMiddle, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { dropDuplicateChats, projectAccounts } from './projects.mjs';
 import { kindLabel } from './providers.mjs';
@@ -162,9 +162,8 @@ export async function refreshQuotas(cfg, state, { names, fetchImpl, now = Date.n
 /* ---------------- catching an agent up ---------------- */
 
 const SEPARATOR = '\n\n';
-const CUT_MARK = ' …';
 
-/** The latest entries that fit in `maxChars`, all of it counted; one too long for that alone is cut short. */
+/** The latest entries that fit in `maxChars`, all of it counted; one too long for that alone keeps its start and end (`cut`). */
 export function renderEntries(entries, maxChars) {
   const blocks = entries.map((e) => {
     const who = e.role === 'user' ? 'Người dùng' : e.role === 'browser' ? `Người dùng tự thao tác trình duyệt${e.browser ? ` ${e.browser}` : ''}` : `Assistant${e.profile ? ` (${e.profile})` : ''}`;
@@ -173,36 +172,44 @@ export function renderEntries(entries, maxChars) {
   });
   const kept = [];
   let size = 0;
+  let cut = false;
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     let block = blocks[i];
     const gap = kept.length ? SEPARATOR.length : 0;
     if (size + gap + block.length > maxChars) {
       if (kept.length) break;
-      block = cutText(block, maxChars - CUT_MARK.length);
+      block = cutMiddle(block, maxChars);
       if (!block) break;
-      block += CUT_MARK;
+      cut = true;
     }
     kept.unshift(block);
     size += gap + block.length;
   }
-  return { text: kept.join(SEPARATOR), omitted: blocks.length - kept.length };
+  return { text: kept.join(SEPARATOR), omitted: blocks.length - kept.length, cut };
 }
+
+/** You are told which of your limits the next agent does not get. */
+export const missingNote = (missing) => `Bản bàn giao không đủ chỗ cho ${missing.length} ràng buộc bạn đã đặt: ${missing.slice(0, 3).map((x) => `“${x.length > 120 ? `${cutText(x, 120)}…` : x}”`).join(', ')}${missing.length > 3 ? '…' : ''}. Nhắc lại nếu còn cần, hoặc sửa trong menu agent → Ràng buộc khi bàn giao.`;
 
 // The latest exchanges as they were, and before them what must not be lost with the older ones
 // (handoff.mjs). Everything counts towards the limit.
 export function handoffEntries(cfg, chat, entries, upperBound = Infinity) {
   const max = Math.min(handoffLimit(cfg, chat), upperBound);
   const recent = renderEntries(entries, max);
-  if (max < 1500 || !entries.length) return recent;
-  let best = recent;
-  let { omitted } = recent;
-  for (let i = 0; i < 4; i += 1) {
-    const brief = handoffBrief(entries, { max: Math.floor(max * 0.35), omitted, checkpoints: chat.checkpoints, cwd: chat.cwd });
-    if (!brief) return recent;
-    const tail = renderEntries(entries, max - brief.length - SEPARATOR.length);
-    best = { ...tail, text: [brief, tail.text].filter(Boolean).join(SEPARATOR) };
-    if (tail.omitted <= omitted) break;
-    omitted = tail.omitted; // the brief pushed more out: it has to cover that too
+  // entries the agent does not get whole: the ones left out, and the one that was cut
+  const partly = (r) => r.omitted + (r.cut ? 1 : 0);
+  if (max < 1500 || !entries.length) return { ...recent, missing: allLimits(entries.slice(0, partly(recent)), chat.keep) };
+  let best = { ...recent, missing: [] };
+  let omitted = partly(recent);
+  for (let i = 0; i < 6; i += 1) {
+    const make = (share) => handoffBrief(entries, { max: Math.floor(max * share), omitted, checkpoints: chat.checkpoints, cwd: chat.cwd, keep: chat.keep });
+    let brief = make(0.35);
+    if (brief.missing.length) brief = make(0.6); // your limits come before older talk
+    if (!brief.text) return best;
+    const tail = renderEntries(entries, max - brief.text.length - SEPARATOR.length);
+    best = { ...tail, text: [brief.text, tail.text].filter(Boolean).join(SEPARATOR), missing: brief.missing };
+    if (partly(tail) <= omitted) break;
+    omitted = partly(tail); // the brief pushed more out: it has to cover that too
   }
   return best;
 }
@@ -238,7 +245,7 @@ export const browserNote = (b) => (b.real
 // the chat has a browser but this turn could not connect to it: say so, so the agent tells the user why
 export const browserIssueNote = (x) => `[acm] Chat này được gắn trình duyệt ${x.name} nhưng ACVX không nối được ở lượt này (${String(x.reason ?? '').slice(0, 300)}), nên lượt này không có công cụ trình duyệt. Nếu việc cần trình duyệt, nói rõ cho người dùng lý do trên và cách khắc phục rồi dừng; đừng tự mở trình duyệt khác.`;
 
-export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [], tailOnly = false } = {}) {
+export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [], tailOnly = false, onMissing = null } = {}) {
   const vendor = chat.vendors[providerId];
   const file = chatPaths(cfg, chat.id).transcript;
   const compact = saverMode(cfg, chat) === 'maximum' || (vendor && saverMode(cfg, chat) === 'balanced');
@@ -255,7 +262,8 @@ export function buildPrompt(cfg, chat, transcript, providerId, userText, { inter
   if (vendor) {
     const missed = tailOnly ? transcript : transcript.slice(vendor.synced ?? transcript.length);
     if (missed.length === 0) return body;
-    const { text, omitted } = handoffEntries(cfg, chat, missed);
+    const { text, omitted, missing } = handoffEntries(cfg, chat, missed);
+    if (missing.length) onMissing?.(missing);
     const onlyBrowser = missed.every((e) => e.role === 'browser');
     return [
       onlyBrowser
@@ -268,7 +276,8 @@ export function buildPrompt(cfg, chat, transcript, providerId, userText, { inter
     ].filter(Boolean).join('\n\n');
   }
   if (transcript.length === 0) return body;
-  const { text, omitted } = handoffEntries(cfg, chat, transcript);
+  const { text, omitted, missing } = handoffEntries(cfg, chat, transcript);
+  if (missing.length) onMissing?.(missing);
   const others = [...new Set(transcript.map((e) => e.provider).filter(Boolean))].join(', ') || 'agent khác';
   return [
     `[acm] Bạn đang tiếp nối một cuộc trò chuyện đã làm với ${others}. Thư mục làm việc: ${chat.cwd}.`,
@@ -306,7 +315,7 @@ export function recordFlow() {
       const row = running.get(ev.id);
       if (!row) return false;
       running.delete(ev.id);
-      if (['error', 'refused', 'stopped'].includes(ev.status)) row.status = ev.status;
+      if (['error', 'refused', 'stopped', 'unknown'].includes(ev.status)) row.status = ev.status;
       if (Number.isFinite(ev.ms)) row.ms = ev.ms;
       if (Number.isInteger(ev.exit)) row.exit = ev.exit;
       // what it printed and changed, already cut to size (tool-output.mjs)
@@ -418,24 +427,38 @@ export async function sendMessage(cfg, chat, userText, opts = {}) {
   }
 }
 
+/** A turn that failed for good stays in the history: your messages, what the agent did, and why it ended. */
+function keepFailed(cfg, chat, { entries, message }, userText) {
+  Object.assign(entries.at(-1), { cut: 'failed', error: String(message ?? '').slice(0, 500) });
+  appendChatTranscript(cfg, chat.id, entries);
+  chat.title ??= titleFrom(userText);
+  saveTurnChat(cfg, chat);
+}
+
 async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true } = {}) {
   const state = loadState(env);
   const tried = new Set();
   let interrupted = false;
   let resumeRetried = false;
+  let first = null; // what the turn began with: another account may not be allowed more
+  let failed = null; // the last try that did not work: { entries, message }
   let profile = pickProfile(cfg, state, chat, { exclude: tried });
   const startedAt = Date.now();
   while (profile) {
     const vendor = chat.vendors[profile.provider];
     const { entries: transcript, total } = readChatTail(cfg, chat.id, vendor ? vendor.synced ?? Infinity : 0);
-    const settings = resolveRunSettings(cfg, profile, chat.overrides);
+    let settings = resolveRunSettings(cfg, profile, chat.overrides);
+    first ??= { provider: profile.provider, settings };
+    const within = keepWithin(first, { provider: profile.provider, settings }, chat.overrides?.permission);
+    settings = within.settings;
+    if (within.kept) ui.warn?.(`${profile.name} được đặt quyền rộng hơn tài khoản đầu của lượt này: lượt này vẫn giữ mức quyền cũ.`);
     const light = !attachments.length && !browser && !interrupted && economyModel(cfg, chat, profile, userText);
     if (light) {
       settings.model = light;
       settings.effort = null;
     }
     const experience = learningTurn(cfg, chat, userText, profile.name, learning && !shownText);
-    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true }) + (experience?.note ?? '');
+    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true, onMissing: (missing) => ui.warn?.(missingNote(missing)) }) + (experience?.note ?? '');
     try {
       prepareProfile(cfg, profile, { forTurn: true });
     } catch (error) {
@@ -488,7 +511,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       const now = new Date().toISOString();
       const who = { profile: profile.name, provider: profile.provider, ...(profile.backend ? { kind: profile.backend } : {}) };
       const entries = [
-        { ts: now, role: 'user', text: shownText ?? userText, ...who, ...(shownText ? { resumed: true } : {}), ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path, folder, files, linked }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files } : {}), ...(linked ? { linked } : {}) })) } : {}) },
+        { ts: now, role: 'user', text: shownText ?? userText, ...(chat.pendingTurn?.turn ? { turn: chat.pendingTurn.turn } : {}), ...who, ...(shownText ? { resumed: true } : {}), ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path, folder, files, linked }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files } : {}), ...(linked ? { linked } : {}) })) } : {}) },
       ];
       segs.forEach((seg, i) => {
         if (i > 0) entries.push({ ts: seg.ts, role: 'user', text: seg.user, ...who, injected: true, ...(seg.attachments ? { attachments: seg.attachments } : {}) });
@@ -520,8 +543,6 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     }
 
     const { kind, message, resetAt } = res.error;
-    // messages you added mid-turn go with the request when it is sent again (next account)
-    if (segs.length > 1) userText = [userText, ...segs.slice(1).map((x) => (x.attachments ? `${x.user}\n\n${attachmentNote(x.attachments)}` : x.user))].join('\n\n');
     if (kind === 'aborted') {
       // Stopped by you: keep your message and what the agent did so far, so the chat does not lose them.
       const entries = turnEntries(res.text || null);
@@ -535,6 +556,9 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       saveState(state, env);
       return { ok: false, aborted: true, profile: profile.name };
     }
+    failed = { entries: turnEntries(res.text || null), message };
+    // messages you added mid-turn go with the request when it is sent again (next account)
+    if (segs.length > 1) userText = [userText, ...segs.slice(1).map((x) => (x.attachments ? `${x.user}\n\n${attachmentNote(x.attachments)}` : x.user))].join('\n\n');
     if (kind === 'resume-missing' && (vendor || segs.length > 1) && !resumeRetried) {
       ui.warn?.(`${profile.name}: không mở lại được phiên ${vendor?.id ?? res.vendorSessionId} của ${profile.provider}, tạo phiên mới kèm ngữ cảnh.`);
       delete chat.vendors[profile.provider];
@@ -546,7 +570,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       markLimited(cfg, state, profile.name, res.error);
       saveState(state, env);
       tried.add(profile.name);
-      if (res.text) interrupted = true;
+      if (res.text || segs.some((s) => s.flow.entry(0).flow?.length)) interrupted = true; // it may have done something without a word
       const next = pickProfile(cfg, state, { ...chat, current: chat.current ?? profile.name }, { exclude: tried });
       const why = kind === 'auth' ? 'mất đăng nhập' : `hết quota${resetAt ? ` (reset ${fmtTime(resetAt)})` : ''}`;
       ui.warn?.(`${profile.name} ${why}${next ? ` → chuyển sang ${next.name}` : ''}`);
@@ -556,9 +580,11 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       continue;
     }
     saveState(state, env);
+    keepFailed(cfg, chat, failed, userText);
     return { ok: false, profile: profile.name, error: res.error };
   }
   saveState(state, env);
+  if (failed) keepFailed(cfg, chat, failed, userText);
   const rec = earliestRecovery(cfg, state);
   return {
     ok: false,

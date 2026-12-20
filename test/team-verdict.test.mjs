@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { createChat, readChatTranscript } from '../src/chats.mjs';
+import { appendChatTranscript, createChat, readChatTranscript } from '../src/chats.mjs';
 import { readJson } from '../src/fsx.mjs';
 import { initAcm } from '../src/profiles.mjs';
+import { usageStats } from '../src/stats.mjs';
 import { normalizeTeam, parseReview, runTeam } from '../src/team.mjs';
 import { experienceFile } from '../src/team-experience.mjs';
 
@@ -59,7 +60,7 @@ test('parseReview: only a clear verdict counts', () => {
   assert.equal(parseReview({ ok: null, fixes: [] }), null);
   assert.equal(parseReview({ ok: true }).ok, true);
   assert.equal(parseReview({ ok: false }).ok, false);
-  assert.equal(parseReview({ fixes: [{ task: 't1', detail: 'sửa' }] }).ok, false, 'required fixes listed: not passed');
+  assert.equal(parseReview({ fixes: [{ task: 't1', detail: 'sửa' }] }), null, 'fixes without a verdict are no verdict: it is asked for');
 });
 
 test('review without a readable verdict is asked once more, then stays unverified', async () => {
@@ -159,4 +160,48 @@ test('a fix that fails again leaves the blocked tasks blocked', async () => {
   const { r, log } = await run({ tasks: chain, worker: fails((id) => id === 't1'), review: () => ok(json({ ok: false, summary: 'Lỗi', fixes: [{ task: 't1', detail: 'làm lại' }] })) });
   assert.equal(r.ok, false);
   assert.ok(!log.work.some((w) => ['t2', 't3'].includes(w.id)));
+});
+
+test('the run ends passed only when every task is done and a readable review says so', async () => {
+  const boom = () => ({ ok: false, error: { kind: 'error', message: 'hỏng' } });
+  const reviews = {
+    true: json({ ok: true, summary: 'Ổn' }),
+    false: json({ ok: false, summary: 'Thiếu', fixes: [{ task: 't1', detail: 'sửa' }] }),
+    null: 'không có kết luận',
+    'wrong type': json({ ok: 'true' }),
+    'fixes without ok': json({ fixes: [{ task: 't1', detail: 'thiếu phân trang' }] }),
+  };
+  const expected = { true: 'passed', false: 'failed', null: 'unverified', 'wrong type': 'unverified', 'fixes without ok': 'unverified' };
+  for (const [name, text] of Object.entries(reviews)) {
+    for (const [how, tasks, worker] of [['done', one, undefined], ['failed', one, boom], ['blocked', chain, fails((id) => id === 't1')]]) {
+      const { r, log, reply, outcomes } = await run({ team: { reviewRounds: 0 }, tasks, ...(worker ? { worker } : {}), review: () => ok(text) });
+      const want = how === 'done' ? expected[name] : 'failed';
+      assert.equal(r.outcome, want, `${how} × ${name}`);
+      assert.equal(r.ok, want === 'passed', `${how} × ${name}`);
+      assert.equal(r.executionOk, how === 'done');
+      assert.equal(Boolean(r.error), want !== 'passed', 'why it did not pass is said');
+      assert.equal(log.repair.length, ['null', 'wrong type', 'fixes without ok'].includes(name) ? 1 : 0);
+      assert.equal(log.work.length, how === 'blocked' ? 2 : 1, 'no task is run again because the review gave no verdict');
+      if (expected[name] === 'unverified') assert.equal(outcomes.length, 0, 'nothing learned from an unknown result');
+      else assert.equal(outcomes.at(-1).ok, want === 'passed', 'learning gets the same conclusion');
+      if (name === 'fixes without ok') assert.match(reply, /thiếu phân trang/, 'what it listed is still shown');
+    }
+  }
+});
+
+test('reports count a run by the same conclusion, older history included', () => {
+  const chat = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-verdict-')) });
+  const before = usageStats(cfg).team;
+  const done = { id: 't1', ok: true };
+  const bad = { id: 't1', ok: false };
+  const entry = (team) => ({ ts: new Date().toISOString(), role: 'assistant', text: 'x', provider: 'team', profile: 'nhóm agent', team });
+  appendChatTranscript(cfg, chat.id, [
+    entry({ outcome: 'passed', review: { ok: true }, results: [done] }),
+    entry({ outcome: 'unverified', review: { ok: null }, results: [done] }),
+    entry({ review: { ok: true }, results: [done] }), // 1.4.31 and older: no outcome kept
+    entry({ review: { ok: true }, results: [bad] }),
+    entry({ results: [done] }),
+  ]);
+  const t = usageStats(cfg).team;
+  assert.deepEqual([t.runs - before.runs, t.passed - before.passed, t.failed - before.failed, t.unverified - before.unverified], [5, 2, 1, 2]);
 });

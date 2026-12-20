@@ -36,6 +36,7 @@ function dispose(proc, why = 'ended') {
   if (idle.get(proc.threadId) === proc) { idle.delete(proc.threadId); noteGone(proc.threadId, why); }
   if (proc.closed) return;
   proc.closed = true;
+  proc.quiet?.(); // nothing will answer any more
   proc.child.stdin.end();
   if (proc.child.pid && proc.child.exitCode === null && proc.child.signalCode === null) killTree(proc.child);
 }
@@ -78,7 +79,7 @@ function launch(bin, env, cwd) {
     },
   });
   const send = msg => child.stdin.write(JSON.stringify(msg) + '\n');
-  const proc = { seen: new Set(), child, done, send, call(method, params) {
+  const proc = { seen: new Set(), child, done, send, quiet: () => { for (const r of pending.values()) clearTimeout(r.timer); }, call(method, params) {
     if (proc.closed || !child.stdin.writable) throw new Error('Codex app-server closed');
     return new Promise((resolve, reject) => {
       const id = ++seq;
@@ -133,37 +134,54 @@ export function codexSummary(env) {
   return /^\s*(model_reasoning_summary|model_provider|openai_base_url)\s*=/m.test(own) ? null : 'detailed';
 }
 
-const STOP_MS = 2000; // for Codex to end its turn, and for the process list (Windows may need longer the first time)
+const STOP_MS = 2000; // for everything stopTurn does; after that Codex itself is ended
+const GONE_MS = 5000; // for an ended Codex to be gone
 /** Steps that end with the turn, or whose processes stopTurn can end. With any other, Codex itself is ended. */
 const STOPPABLE = new Set(['commandExecution', 'fileChange', 'reasoning', 'agentMessage', 'userMessage', 'plan', 'webSearch', 'contextCompaction']);
 
 /**
  * You pressed Stop: end the turn but keep the process, which makes your next message start sooner.
  * turn/interrupt leaves commands running, so they are ended here, and the process list must agree:
- * nothing that started since its first command may be left (its MCP servers started before). Returns
- * false when that cannot be shown; then the whole process goes, with everything below it.
+ * nothing that started since its first command may be left (its MCP servers started before). One
+ * deadline covers all of it. Returns false when that cannot be shown in time; then the whole process
+ * goes, with everything below it.
  */
 async function stopTurn(proc, turnId, completed, limit = STOP_MS) {
+  // every process seen below Codex, kept once its parent is gone: that is the only way to find it again
+  const seen = new Map();
+  const look = async () => {
+    const now = await processesBelow(proc.child.pid, seen);
+    for (const [pid, p] of now) seen.set(pid, p);
+    return [...now].filter(([, p]) => p.at >= proc.commandAt - START_SLACK_MS).map(([pid]) => pid);
+  };
+  const before = proc.commandAt ? look() : null;
+  before?.catch(() => {});
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(no, limit, new Error('late')); });
+  late.catch(() => {});
+  const inTime = (step) => Promise.race([step, late]);
   try {
-    const before = proc.commandAt ? processesBelow(proc.child.pid) : null;
-    before?.catch(() => {});
-    let timer;
-    const ended = await Promise.race([
-      Promise.all([proc.call('turn/interrupt', { threadId: proc.threadId, turnId }).catch(() => {}), completed, before]).then(() => true),
-      new Promise((ok) => { timer = setTimeout(ok, limit, false); }),
-    ]);
-    clearTimeout(timer);
-    if (!ended || proc.closed) return false;
-    if (!before) return true; // it never ran a command
-    const known = await before;
-    await proc.call('thread/backgroundTerminals/clean', { threadId: proc.threadId });
+    await inTime(Promise.all([proc.call('turn/interrupt', { threadId: proc.threadId, turnId }).catch(() => {}), completed, before]));
+    if (!before) return !proc.closed; // it never ran a command
+    await inTime(proc.call('thread/backgroundTerminals/clean', { threadId: proc.threadId }));
     for (const wait of [0, 300, 700]) {
-      if (wait) await new Promise((ok) => setTimeout(ok, wait));
-      const left = [...await processesBelow(proc.child.pid, known)].filter(([, p]) => p.at >= proc.commandAt - START_SLACK_MS);
-      if (!left.length) return !proc.closed;
-      if (wait === 700) endNow(left.map(([pid]) => pid));
+      if (wait) await inTime(new Promise((ok) => setTimeout(ok, wait)));
+      if (!(await inTime(look())).length) return !proc.closed;
     }
-  } catch { /* an older Codex, or no process list */ }
+  } catch { /* too late, an older Codex, or no process list */ } finally { clearTimeout(timer); }
+  // ending Codex takes what is below it; a command whose own parent is gone is no longer found that way
+  if (before) {
+    (async () => {
+      await before.catch(() => {});
+      // again when the list could not be read (a busy computer), or one had just started another
+      for (const wait of [500, 500, 1500]) {
+        await new Promise((ok) => setTimeout(ok, wait));
+        const left = await look().catch(() => null);
+        if (left && !left.length) return;
+        endNow(left ?? []);
+      }
+    })();
+  }
   return false;
 }
 
@@ -240,6 +258,16 @@ export async function appServerTurn(opts) {
       halting.add(proc);
       halt = stopTurn(proc, turnId, completed, config.keepWarm?.stopMs).then((clean) => { halting.delete(proc); if (!clean) dispose(proc); return clean; });
     } else dispose(proc);
+    const { done } = proc;
+    (halt ?? Promise.resolve(false)).then(async (clean) => {
+      if (clean) return;
+      let timer;
+      const gone = await Promise.race([done.then(() => true), new Promise((ok) => { timer = setTimeout(ok, GONE_MS, false); })]);
+      clearTimeout(timer);
+      if (gone) return;
+      onEvent?.({ type: 'warn', text: 'Đã dừng lượt, nhưng chưa xác nhận được tiến trình Codex đã kết thúc.' });
+      proc.failed?.(new Error('Codex did not end'));
+    });
   };
   try {
     signal?.throwIfAborted();
@@ -249,6 +277,7 @@ export async function appServerTurn(opts) {
     signal?.throwIfAborted();
     desk = approvalDesk({ ask: opts.approval?.ask, cwd: opts.cwd, policy: codexPolicy(opts), seen: proc.seen,
       current: () => ({ threadId: proc.threadId, turnId }),
+      refused: (text) => onEvent?.({ type: 'warn', text }),
       send: (msg) => { if (!proc.closed && proc.child.stdin.writable) proc.send(msg); } });
     proc.request = (msg) => { desk.handle(msg); };
     let began;
@@ -308,8 +337,8 @@ export async function appServerTurn(opts) {
     // a message you add goes into this turn; throws when Codex says no (`refused`) or is gone
     if (live) {
       live.steer = async (item) => {
-        await Promise.race([started, completed]);
-        if (proc.closed) throw new Error('Codex app-server closed');
+        try { await Promise.race([started, completed]); } catch (e) { throw Object.assign(new Error(e.message), { unsent: true }); }
+        if (proc.closed) throw Object.assign(new Error('Codex app-server closed'), { unsent: true });
         await proc.call('turn/steer', { threadId: proc.threadId, expectedTurnId: turnId ?? '', clientUserMessageId: String(item.id), input: [{ type: 'text', text: item.text, text_elements: [] }] });
       };
     }

@@ -45,13 +45,13 @@ test('the parts add up, and what is missing stays empty', () => {
   clock = 3000;
   t.warm('expired');
   t.warm('hit'); // the same turn going on: how it began counts
-  assert.deepEqual(t.result({ ok: true, painted: 1565 }), { provider: 'claude', ok: true, warm: 'expired', prepare: 40, start: 500, wait: 1000, show: 25, total: 3000 });
+  assert.deepEqual(t.result({ ok: true, painted: 1565 }), { provider: 'claude', ok: true, outcome: 'ok', warm: 'expired', prepare: 40, start: 500, wait: 1000, show: 25, total: 3000 });
   t.mark('over');
   clock = 9000;
   assert.equal(t.result({ ok: true }).total, 3000);
   assert.equal(t.result({ ok: true }).show, null);
   t.call('codex');
-  assert.equal(t.result({ ok: true }), null, 'went on with another account');
+  assert.deepEqual(t.result({ ok: true }), { provider: 'codex', tries: 2, ok: true, outcome: 'ok', total: 3000 }, 'went on with another account: no parts');
   assert.equal(createTiming().result({ ok: true }), null, 'no CLI ran');
 });
 
@@ -83,7 +83,7 @@ test('p50, p95 and the share of kept processes; old lines go away', () => {
   for (let i = 1; i <= 100; i += 1) saveTiming({ provider: 'codex', ok: i !== 100, warm: i <= 80 ? 'hit' : i <= 90 ? 'expired' : 'new', prepare: i, start: null, total: i * 10 }, { now });
   saveTiming(null);
   const [codex] = timingStats({ now }).providers;
-  assert.deepEqual(codex, { provider: 'codex', turns: 100, parts: { prepare: { n: 99, p50: 50, p95: 95 }, start: null, wait: null, show: null, total: { n: 99, p50: 500, p95: 950 } }, warm: { hits: 80, could: 90, cold: { expired: 10, new: 10 } } });
+  assert.deepEqual(codex, { provider: 'codex', turns: 100, skipped: { failed: 1, stopped: 0, switched: 0, unpainted: 99 }, before: 100, stop: null, parts: { prepare: { n: 99, p50: 50, p95: 95 }, start: null, wait: null, show: null, total: { n: 99, p50: 500, p95: 950 } }, warm: { hits: 80, could: 90, cold: { expired: 10, new: 10 } } });
   assert.equal(rows().length, 100);
   writeFileSync(timingsFile(), 'not json\n{"at":"x"}\n');
   assert.deepEqual(timingStats({ now }).providers, []);
@@ -100,14 +100,75 @@ test('a chat turn is kept with its time on screen, and nothing that tells what i
     const token = /name="acm-token" content="([^"]+)"/.exec(await (await fetch(base)).text())[1];
     const call = async (path, body) => fetch(`${base}/api/${path}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-acm-token': token }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const chat = await (await call('chats', { cwd, profile: 'c2' })).json();
-    await (await call(`chats/${chat.id}/send`, { text: 'secret prompt' })).text();
-    assert.equal((await call(`chats/${chat.id}/painted`, { ms: 60_000 })).status, 200);
+    const sent = await call(`chats/${chat.id}/send`, { text: 'secret prompt' });
+    await sent.text();
+    assert.equal((await call(`chats/${chat.id}/painted`, { ms: 5, turn: 'another' })).status, 200);
+    assert.equal((await call(`chats/${chat.id}/painted`, { ms: 60_000, turn: sent.headers.get('x-acm-turn') })).status, 200);
     assert.equal((await call(`chats/${chat.id}/painted`, { ms: 'x' })).status, 400);
     const [row] = rows();
     assert.equal(rows().length, 1);
-    assert.deepEqual(Object.keys(row).sort(), ['at', 'ok', 'prepare', 'provider', 'show', 'start', 'total', 'wait', 'warm']);
+    assert.deepEqual(Object.keys(row).sort(), ['at', 'ok', 'outcome', 'prepare', 'provider', 'show', 'start', 'total', 'wait', 'warm']);
     assert.ok(row.show > 0);
     assert.doesNotMatch(readFileSync(timingsFile(), 'utf8'), /secret|c2/);
     assert.equal((await (await call('timings?days=7')).json()).providers[0].turns, 1);
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+test('each time goes to its own turn: two close together, a late page, another account, Stop, a team', async () => {
+  writeFileSync(timingsFile(), '');
+  const CANARY = 'CANARY-7f3a';
+  const cwd = mkdtempSync(join(root, `${CANARY}-`));
+  const json = (o) => `\`\`\`json\n${JSON.stringify(o)}\n\`\`\``;
+  let gate = null;
+  let spent = false;
+  const { turnTiming } = await import('../src/turn-timing.mjs');
+  const fake = async ({ prompt, profile: p, signal, onEvent }) => {
+    const timing = turnTiming();
+    timing.call(p.provider);
+    const done = (text) => { timing.mark('ready'); timing.mark('first'); onEvent?.({ type: 'text', text }); return { ok: true, text, vendorSessionId: 's' }; };
+    if (prompt.includes('agent LẬP KẾ HOẠCH')) return done(json({ summary: CANARY, tasks: [{ id: 't1', title: CANARY, role: 'coder', detail: 'x' }] }));
+    if (prompt.includes('agent REVIEW')) return done(json({ ok: false, summary: CANARY, fixes: [] }));
+    if (/hết quota CANARY/.test(prompt) && !spent) { spent = true; return { ok: false, text: '', error: { kind: 'quota', message: CANARY, resetAt: Date.now() + 1000 } }; }
+    if (/chờ/.test(prompt)) { gate?.(); await new Promise((ok) => signal.addEventListener('abort', ok, { once: true })); return { ok: false, text: '', error: { kind: 'aborted', message: CANARY } }; }
+    return done(CANARY);
+  };
+  const { server, token } = createAcmServer({ token: 't', runTurn: fake, spawnLogin() {}, ensure: async (_, b) => b });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const call = (path, body, method = body ? 'POST' : 'GET') => fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, { method, headers: { 'content-type': 'application/json', 'x-acm-token': token }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  try {
+    const chat = await (await call('chats', { cwd, profile: 'c2' })).json();
+    const send = async (text) => { const r = await call(`chats/${chat.id}/send`, { text: `${text} ${CANARY}` }); return { turn: r.headers.get('x-acm-turn'), over: r.text() }; };
+    const a = await send('một'); await a.over;
+    const b = await send('hai'); await b.over;
+    // the first page is late: its word comes after the second turn's
+    await call(`chats/${chat.id}/painted`, { ms: 70_000, turn: b.turn });
+    await call(`chats/${chat.id}/painted`, { ms: 30_000, turn: a.turn });
+    assert.deepEqual(rows().map((r) => Math.round(r.show / 10_000)), [7, 3], 'each its own, in the order they came');
+    const waiting = new Promise((ok) => { gate = ok; });
+    const c = await send('chờ'); await waiting;
+    await call(`chats/${chat.id}/abort`, {}); await c.over;
+    await (await send('hết quota')).over;
+    await (await send('/team')).over;
+    await new Promise((ok) => setTimeout(ok, 3200)); // nobody says they were seen
+    const kept = rows().slice(2);
+    assert.deepEqual(kept.map((r) => [r.outcome, r.tries ?? 1, Boolean(r.team), Number.isFinite(r.stop)]).sort(), [['failed', 1, true, false], ['ok', 2, false, false], ['stopped', 1, false, true]]);
+    for (const hint of ['shown', 'shown', 'tab', 'edited', 'dismissed']) assert.equal((await call('timings', { hint })).status, 200);
+    assert.equal((await call('timings', { hint: CANARY })).status, 400);
+    const st = await (await call('timings')).json();
+    assert.deepEqual(st.counts, { 'hint-shown': 2, 'hint-tab': 1, 'hint-edited': 1, 'hint-dismissed': 1 });
+    assert.deepEqual(st.team, { turns: 1, passed: 0, failed: 1, unverified: 0, stopped: 0 });
+    const n = st.providers.reduce((x, p) => x + p.turns, 0);
+    const counted = st.providers.reduce((x, p) => x + (p.parts.total?.n ?? 0) + p.skipped.failed + p.skipped.stopped + p.skipped.switched, 0);
+    assert.deepEqual([n, counted], [4, 4], 'every turn is counted or left out for a reason');
+    assert.doesNotMatch(readFileSync(timingsFile(), 'utf8'), /CANARY|c2|sonnet|127\.0/);
+
+    await call('timings', { measure: false });
+    const before = rows().length;
+    await (await send('ba')).over; await call('timings', { hint: 'shown' });
+    await new Promise((ok) => setTimeout(ok, 3200));
+    assert.equal(rows().length, before, 'switched off');
+    assert.equal((await (await call('timings')).json()).on, false);
+    assert.equal((await call('timings', null, 'DELETE')).status, 200);
+    assert.throws(rows, /ENOENT/);
   } finally { server.closeAllConnections(); server.close(); }
 });

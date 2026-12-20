@@ -25,6 +25,18 @@ export function cutText(text, max) {
   return text.slice(0, end);
 }
 
+/** The start and the end of `text`, at most `max` long: what you ask for is often said last. */
+export function cutMiddle(text, max, mark = '\n… (lược phần giữa) …\n') {
+  if (text.length <= max) return text;
+  if (max < 200 + mark.length) return `${cutText(text, Math.max(0, max - 2))}${max > 2 ? ' …' : ''}`;
+  const head = cutText(text, Math.ceil((max - mark.length) / 2));
+  const at = text.length - Math.floor((max - mark.length) / 2);
+  const from = Math.max(0, at - 64);
+  let start = text.length;
+  for (const { index } of graphemes.segment(text.slice(from, at + 64))) if (from + index >= at) { start = from + index; break; }
+  return head + mark + text.slice(start);
+}
+
 export function saverNote(cfg, chat) {
   const mode = saverMode(cfg, chat);
   if (mode === 'normal') return '';

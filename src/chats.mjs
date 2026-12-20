@@ -16,7 +16,7 @@ export function chatsDir(cfg) {
 
 export function chatPaths(cfg, id) {
   const dir = chatsDir(cfg);
-  return { meta: join(dir, `${id}.json`), transcript: join(dir, `${id}.jsonl`), queue: join(dir, `${id}.queue`) };
+  return { meta: join(dir, `${id}.json`), transcript: join(dir, `${id}.jsonl`), queue: join(dir, `${id}.queue`), run: join(dir, `${id}.run`) };
 }
 
 /*
@@ -88,6 +88,7 @@ export function deleteChat(cfg, id) {
   for (const f of [p.meta, p.transcript]) {
     if (existsSync(f)) renameSync(f, join(trash, `${stamp}-${f.split(/[\\/]/).pop()}`));
   }
+  rmSync(p.run, { force: true });
   rmSync(p.queue, { force: true }); // unsent messages are not kept with a deleted chat
   return { id: chat.id, trash };
 }

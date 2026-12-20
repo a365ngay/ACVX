@@ -25,20 +25,22 @@ export function followPage(res, turn, { from = 0, stalledMs = STALLED_MS } = {})
   /** The next piece to send, up to about CHUNK; '' when the page has everything. */
   function next() {
     let out = '';
+    const before = cursor;
     const add = (ev) => { out += `${JSON.stringify(ev)}\n`; };
     const { log, draft } = turn;
     if (shown && shown.no !== draft.no) { add({ type: 'preview-end' }); shown = null; }
-    for (const ev of log.replay(cursor, whole)) {
+    for (const ev of log.read(cursor, whole, CHUNK)) {
       add(ev);
       cursor = Math.max(cursor, ev.seq ?? ev.upTo);
       if (cursor >= log.condensedTo) whole = false;
-      if (out.length >= CHUNK) return out;
     }
-    // what was typed while the page was busy goes out in one piece
+    if (cursor < log.count && cursor > before) return out; // there is more
+    // what was typed while the page was busy goes out together
     const sent = shown?.length ?? 0;
     if (draft.text.length > sent) {
-      add({ type: 'preview', text: draft.text.slice(sent) });
-      shown = { no: draft.no, length: draft.text.length };
+      const text = draft.text.slice(sent, sent + CHUNK);
+      add({ type: 'preview', text });
+      shown = { no: draft.no, length: sent + text.length };
     }
     return out;
   }

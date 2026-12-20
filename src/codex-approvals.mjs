@@ -6,6 +6,7 @@
  *   "edits" / none     'on-request': only what has to leave its sandbox; the rest runs inside it
  *   "plan" / "full"    never, as before
  *
+ * A run of Codex that cannot ask although you chose "ask" is not started before you agree (sandboxInstead).
  * Everything here fails closed: a request that is not understood, belongs to another thread or turn,
  * comes twice, or that nobody answers, is refused.
  */
@@ -20,6 +21,23 @@ const ASK_DIFF = { file: 40_000, all: 100_000 }; // characters of a change shown
 export function codexPolicy({ settings, approval }) {
   const wants = settings?.approvals;
   return ['untrusted', 'on-request'].includes(wants) && settings.sandbox === 'workspace-write' && typeof approval?.ask === 'function' ? wants : 'never';
+}
+
+const agreed = new WeakSet(); // the turns (their approval object) where you agreed
+
+/** You chose to be asked first, and this run could only work without asking. */
+export const mustAsk = ({ settings }) => settings?.approvals === 'untrusted' && settings.sandbox === 'workspace-write';
+
+/** Asks whether this turn may run in the sandbox without asking. Nothing was sent to Codex yet. Resolves to true or why not. */
+export async function sandboxInstead({ approval, signal, cwd }, why) {
+  const text = `Codex không hỏi trước từng lệnh được ở lượt này (${why}).`;
+  if (typeof approval?.ask !== 'function') return `${text} Chưa gửi gì cho Codex. Chọn chế độ quyền khác cho chat này rồi gửi lại.`;
+  if (agreed.has(approval)) return true;
+  const detail = `${text}\nCho phép thì riêng lượt này Codex tự chạy lệnh và sửa file mà không hỏi, chỉ ghi được trong thư mục dự án và thư mục tạm:\n${cwd}`;
+  let allow = false;
+  try { allow = (await approval.ask({ tool: 'codex-sandbox', detail, input: { cwd, why }, reason: null }, signal))?.allow === true; } catch { /* no */ }
+  if (allow) agreed.add(approval);
+  return allow || `${text} Bạn chưa đồng ý chạy không hỏi, nên chưa gửi gì cho Codex.`;
 }
 
 /** The path with its links followed, as far as it exists. */
@@ -40,13 +58,48 @@ function inside(cwd, path) {
   return rel !== '' && !/^\.\.([\\/]|$)/.test(rel) && !isAbsolute(rel) && !/(^|[\\/])(\.(git|codex|agents)[ .]*|[^\\/]*~\d+[^\\/]*)([\\/:]|$)/i.test(rel);
 }
 
+/* What a request may carry (Codex 0.177). With anything else in it the card says so: you allow what you see. */
+const KNOWN = {
+  'item/commandExecution/requestApproval': ['kind', 'threadId', 'turnId', 'itemId', 'startedAtMs', 'approvalId', 'environmentId', 'reason', 'networkApprovalContext', 'command', 'cwd', 'commandActions', 'additionalPermissions', 'proposedExecpolicyAmendment', 'proposedNetworkPolicyAmendments', 'availableDecisions'],
+  'item/fileChange/requestApproval': ['threadId', 'turnId', 'itemId', 'startedAtMs', 'reason', 'grantRoot', 'availableDecisions'],
+};
+
+/** What is asked for on top of the command or the files, in words; null when nothing. */
+function extras(method, p) {
+  const out = [];
+  const more = p.additionalPermissions;
+  if (more) {
+    const fs = more.fileSystem ?? {};
+    if (more.network) out.push('quyền mạng');
+    if (fs.write?.length) out.push(`ghi: ${fs.write.join(', ')}`);
+    if (fs.read?.length) out.push(`đọc: ${fs.read.join(', ')}`);
+    const rest = { ...more, network: undefined, fileSystem: fs.entries?.length ? { entries: fs.entries } : undefined };
+    const left = JSON.stringify(rest);
+    if (left !== '{}' || !out.length) out.push(left);
+  }
+  if (p.grantRoot) out.push(`ghi trong ${p.grantRoot}`);
+  const unknown = Object.keys(p).filter((k) => p[k] != null && !KNOWN[method].includes(k));
+  if (unknown.length) out.push(`mục ACVX chưa hiểu: ${unknown.join(', ')}`);
+  return out.length ? `[Xin thêm ${out.join('; ')}]`.slice(0, 2000) : null;
+}
+
+/** The answers Codex takes to this request: { once, no }; null when it does not say it in a way acm knows. */
+function offered(p) {
+  const list = p.availableDecisions;
+  if (list == null) return { once: true, no: 'decline' }; // an older Codex takes all of them
+  if (!Array.isArray(list)) return null;
+  const no = ['decline', 'cancel'].find((d) => list.includes(d));
+  return no ? { once: list.includes('accept'), no } : null;
+}
+
 /**
  * What a request of Codex asks for, as acm's card shows it, or null when it is not one of these.
  * There is no "always allow" here: Codex may ask to run a command outside its sandbox in any mode, and
  * only its own words (`reason`) say so. `unsure`: it did not, but that does not prove it stays inside.
  */
 export function describeRequest(method, p, { cwd, policy, edits }) {
-  const reason = typeof p.reason === 'string' && p.reason.trim() ? p.reason.trim().slice(0, 1000) : null;
+  const extra = KNOWN[method] ? extras(method, p) : null;
+  const reason = [extra, typeof p.reason === 'string' && p.reason.trim() ? p.reason.trim().slice(0, 1000) : null].filter(Boolean).join('\n') || null;
   if (method === 'item/commandExecution/requestApproval') {
     const net = p.networkApprovalContext;
     if (net) return { tool: 'shell', detail: `${net.protocol}://${net.host}`, input: { network: `${net.protocol}://${net.host}`, command: p.command ?? null }, reason, outside: true };
@@ -77,8 +130,11 @@ export function describeRequest(method, p, { cwd, policy, edits }) {
   return null;
 }
 
-/** Answers the approval requests of one turn. `current()`: its { threadId, turnId }. `seen`: ids this process used. */
-export function approvalDesk({ ask, cwd, policy, current, send, seen }) {
+/**
+ * Answers the approval requests of one turn. `current()`: its { threadId, turnId }. `seen`: ids this
+ * process used. `refused(text)`: something was refused without asking you.
+ */
+export function approvalDesk({ ask, cwd, policy, current, send, seen, refused }) {
   const waiting = new Map(); // request id -> AbortController
   const edits = new Map(); // item id -> the changes it will make
   let over = false;
@@ -94,7 +150,14 @@ export function approvalDesk({ ask, cwd, policy, current, send, seen }) {
     if (over || policy === 'never') { refuse('No one to ask'); return; }
     if (!turnId || p.threadId !== threadId || p.turnId !== turnId) { refuse('Not the current turn'); return; }
     const what = describeRequest(msg.method, p, { cwd, policy, edits });
-    if (!what) { refuse('Unsupported client request'); return; }
+    const answers = offered(p);
+    if (!what || !answers) { refuse('Unsupported client request'); return; }
+    if (!answers.once) {
+      // only "for the whole session" or a change of Codex's rules: more than acm lets one click give
+      refused?.(`Đã từ chối một yêu cầu của Codex vì không cho phép riêng một lần được: ${what.detail.slice(0, 300)}`);
+      send({ id: msg.id, result: { decision: answers.no } });
+      return;
+    }
     const stop = new AbortController();
     waiting.set(key, stop);
     let allow = false;
@@ -102,7 +165,7 @@ export function approvalDesk({ ask, cwd, policy, current, send, seen }) {
     if (waiting.get(key) !== stop) return; // Codex took the question back, or the turn is over
     waiting.delete(key);
     // one time only: never "for this session", nor a change of Codex's own rules
-    send({ id: msg.id, result: what.mcp ? { action: allow ? 'accept' : 'decline', content: allow ? {} : null, _meta: null } : { decision: allow ? 'accept' : 'decline' } });
+    send({ id: msg.id, result: what.mcp ? { action: allow ? 'accept' : 'decline', content: allow ? {} : null, _meta: null } : { decision: allow ? 'accept' : answers.no } });
   }
 
   return {

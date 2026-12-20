@@ -8,6 +8,7 @@
  */
 import { listChats, readChatTranscript } from './chats.mjs';
 import { normCwd, projectNames } from './projects.mjs';
+import { teamOutcome } from './team.mjs';
 
 const dayOf = (ts) => {
   const d = new Date(ts);
@@ -41,7 +42,7 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
   const names = projectNames(cfg);
   const totals = { turns: 0, cost: 0, ms: 0, tokens: noTokens() };
   const hints = { shown: 0, used: 0 };
-  // agent-team runs by what the review concluded; unverified: it gave no verdict anyone could read
+  // agent-team runs by their conclusion (teamOutcome); unverified: the review gave no verdict anyone could read
   const team = { runs: 0, passed: 0, failed: 0, unverified: 0 };
   const bump = (map, key, init, add) => {
     const v = map.get(key) ?? { ...init, turns: 0, cost: 0, ms: 0, tokens: noTokens() };
@@ -60,8 +61,9 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
       if (hint !== null) { hints.shown += 1; if (hint) hints.used += 1; }
       if (e.provider === 'team' && e.team) {
         team.runs += 1;
-        const said = e.team.review?.ok;
-        team[said === true ? 'passed' : said === false ? 'failed' : 'unverified'] += 1;
+        // 1.4.31 and older kept no outcome: what they did keep gives the same one
+        const said = e.team.outcome ?? teamOutcome(e.team.results ?? [], e.team.review);
+        team[said in team ? said : 'unverified'] += 1;
       }
       const cost = Number.isFinite(e.cost) ? e.cost : 0;
       const ms = Number.isFinite(e.ms) ? e.ms : 0;

@@ -1,8 +1,8 @@
 import { learningRequest, startLearning, snapshot as learningSnapshot } from '../learning/client.mjs';
 import { spawn } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,10 +11,12 @@ import { chatPaths, chatsDir, createChat, deleteChat, listChats, listTrash, load
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
 import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees } from '../config.mjs';
 import { followPage } from './follower.mjs';
-import { createTurnLog } from './turn-log.mjs';
+import { ensureDir } from '../fsx.mjs';
+import { TURN_BYTES_MAX, createTurnLog } from './turn-log.mjs';
 import { HttpError, nullable, readBody, sendJson, str } from './http.mjs';
 import { pickFolder, pickPackFile } from './pickers.mjs';
-import { RESUME_SHOWN, recoverInterrupted } from './recover.mjs';
+import { RESUME_SHOWN, followRun, recoverInterrupted, requestOf } from './recover.mjs';
+import { isSending, isUnknown, markItem, readyItems, settleSending, turnMessage } from '../delivery.mjs';
 import { createRemote } from './remote-view.mjs';
 import { learnUndone } from './undone.mjs';
 import { copyDiff, copyPath, deleteCopy, listCopies } from '../team-copies.mjs';
@@ -25,7 +27,7 @@ import { deleteTeamPreset, normalizeTeam, runTeam, saveTeamPreset, TEAM_MODES, t
 import { closeWarmCodex, consumeCodexResetCredit } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
 import { usageStats } from '../stats.mjs';
-import { createTiming, saveTiming, timingStats, withTiming } from '../turn-timing.mjs';
+import { clearTimings, countEvent, createTiming, saveTiming, timingStats, withTiming } from '../turn-timing.mjs';
 import { saverModes } from '../token-saver.mjs';
 import { MAX_SCHEDULES, describeSchedule, isDue, nextRun, normalizeSchedule } from '../schedule.mjs';
 import { watchTranscripts } from '../history/watch.mjs';
@@ -36,8 +38,9 @@ import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
 import { addProject, chatForSession, createFolder, deleteFolder, dropDuplicateChats, listFolders, listProjects, originalOf, normCwd, projectAccounts, projectItems, setFolderOrder, setHidden, setProjectAccounts, setProjectFolder, setProjectName, setProjectOrder, updateFolder } from '../projects.mjs';
 import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
-import { earliestRecovery, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, unavailableReason } from '../orchestrator.mjs';
-import { accountIdentity, addProfileWithCli, cleanBaseUrl, hasApiKey, homeHasLogin, keysLeftInFiles, placeKeys, removeProfile, renameProfile, sealsKeys, securePrivateFiles, setApiKey, usesApiKey, validProfileName } from '../profiles.mjs';
+import { allLimits } from '../handoff.mjs';
+import { earliestRecovery, handoffEntries, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, unavailableReason } from '../orchestrator.mjs';
+import { accountIdentity, addProfileWithCli, checkApiKey, cleanBaseUrl, hasApiKey, homeHasLogin, keysLeftInFiles, placeKeys, removeProfile, renameProfile, saveApiKey, sealsKeys, securePrivateFiles, usesApiKey, validProfileName } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
 import { attachmentNote, attachmentPath, linkAttachments, resolveAttachments, saveAttachmentStream, saveFolderFileStream, startFolder } from '../attachments.mjs';
@@ -109,6 +112,14 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!a || a.at <= (turnEndedAt.get(chatId) ?? 0) + 3000) return null;
     return { provider: a.provider, at: new Date(a.at).toISOString() };
   };
+  /** Where the oldest part of a very long turn waits (turn-log.mjs). What a killed ACVX left there goes after a day. */
+  let turnDir = null;
+  const turnFiles = (c) => {
+    if (turnDir) return turnDir;
+    turnDir = ensureDir(join(c.hub, 'turn-log'));
+    try { for (const f of readdirSync(turnDir)) if (f.endsWith('.ndjson') && Date.now() - statSync(join(turnDir, f)).mtimeMs > 86_400_000) rmSync(join(turnDir, f), { force: true }); } catch { /* next time */ }
+    return turnDir;
+  };
   /** `resume`: a page that lost its connection to turn `id` and has its events up to `from`. */
   const attachTurn = (chatId, res, resume = null) => {
     let t = turns.get(chatId);
@@ -117,7 +128,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!t) { res.end(`${JSON.stringify({ type: 'idle' })}\n`); return; }
     const page = followPage(res, t, { from: resume?.from });
     t.pages.add(page);
-    res.on('close', () => t.pages.delete(page));
+    res.on('close', () => { t.pages.delete(page); if (t.over && !t.pages.size) t.log.close(); });
   };
   // profiles of Chrome / Edge with acm's extension (connect to /ext; no port, no prompt)
   const hub = createExtHub({ cfg: () => cfg(), saveCfg: (c) => saveConfig(c, env) });
@@ -409,7 +420,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
   /* ---------- routes ---------- */
 
-  const remote = createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, port: () => server.address().port });
+  const remote = createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, port: () => server.address().port });
 
   async function api(req, res, url) {
     const parts = url.pathname.split('/').filter(Boolean).slice(1) // drop "api"
@@ -535,7 +546,6 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         await addProfileWithCli(c, { name, kind: kindId, apiKey: apiKey || undefined, baseUrl: str(body.baseUrl, 300) || undefined, model: kind.backend ? str(body.model, 100) || undefined : undefined }, { env, ensure, log: () => {} });
         missingBins.delete(c.providers[kind.provider]?.bin || PROVIDERS[kind.provider].bin);
       } catch (error) { throw new HttpError(400, error.message); }
-      if (apiKey && sealsKeys(cfg())) await placeKeys(cfg);
       autoLibrary(cfg(), { env }); // skills + MCP already installed work for the new account at once
       if (wantsLogin) startLogin(name);
       return sendJson(res, 200, overview());
@@ -547,8 +557,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!p) throw new HttpError(404, `Không có tài khoản ${b}`);
       if (!p.backend && p.provider !== 'gemini') throw new HttpError(400, `${b} đăng nhập qua trình duyệt, không dùng API key`);
       const body = await readBody(req);
-      try { setApiKey({ name: b, ...p }, body.apiKey); } catch (error) { throw new HttpError(400, error.message); }
-      if (sealsKeys(c)) await placeKeys(cfg);
+      try { checkApiKey(body.apiKey); } catch (error) { throw new HttpError(400, error.message); }
+      const had = hasApiKey(p);
+      try { await saveApiKey({ name: b, ...p }, body.apiKey, cfg); } catch (error) {
+        throw new HttpError(409, `${error.message}. Chưa lưu key mới${had ? ', key cũ vẫn dùng được' : ''}. Thử lại, hoặc tắt kho bí mật trong Cài đặt rồi lưu.`);
+      }
       const st = loadState(env);
       resetProfiles(st, [b]); // a new key: the old "needs login" / cooldown no longer applies
       saveState(st, env);
@@ -858,7 +871,15 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
     }
 
-    if (a === 'timings' && method === 'GET') return sendJson(res, 200, timingStats({ env, days: Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30)) }));
+    if (a === 'timings' && method === 'DELETE') { clearTimings(env); return sendJson(res, 200, { ok: true }); }
+    if (a === 'timings' && method === 'POST') { // what became of a suggested next message
+      const { hint, measure } = await readBody(req);
+      if (typeof measure === 'boolean') { const c = cfg(); c.ui = { ...(c.ui ?? {}), measure }; saveConfig(c, env); }
+      else if (['shown', 'tab', 'sent', 'edited', 'dismissed'].includes(hint)) { if (cfg().ui?.measure !== false) countEvent(`hint-${hint}`, { env }); }
+      else throw new HttpError(400, 'hint?');
+      return sendJson(res, 200, { ok: true });
+    }
+    if (a === 'timings' && method === 'GET') return sendJson(res, 200, { ...timingStats({ env, days: Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30)) }), on: cfg().ui?.measure !== false });
     if (a === 'stats' && method === 'GET') {
       const days = Number(url.searchParams.get('days')) || 30;
       return sendJson(res, 200, usageStats(cfg(), { days: Math.min(365, Math.max(1, days)) }));
@@ -1056,9 +1077,18 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (!running.has(chat.id)) await syncChatFromNative(c, chat).catch(() => 0); // latest native messages
         return sendJson(res, 200, { chat: chatView(c, chat), transcript: readChatTranscript(c, chat.id) });
       }
+      if (c2 === 'handoff' && method === 'GET') {
+        const all = readChatTranscript(c, chat.id);
+        const { text, missing } = handoffEntries(c, chat, all);
+        return sendJson(res, 200, { text, missing, limits: allLimits(all, chat.keep), own: Boolean(chat.keep) });
+      }
       if (!c2 && method === 'PATCH') {
         const body = await readBody(req);
         if ('title' in body) chat.title = nullable(str(body.title, 120));
+        // your own list of limits for an agent that takes over; null: found in your messages again
+        if ('keep' in body) {
+          if (typeof body.keep === 'string') chat.keep = { text: body.keep.trim().slice(0, 4000), at: Date.now() }; else delete chat.keep;
+        }
         if ('saver' in body) {
           if (body.saver === null) delete chat.overrides.saver;
           else if (saverModes.includes(body.saver)) chat.overrides.saver = body.saver;
@@ -1122,10 +1152,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         return sendJson(res, 200, deleteChat(c, chat.id));
       }
       if (c2 === 'painted' && method === 'POST') {
-        const { ms } = await readBody(req);
+        const { ms, turn: of } = await readBody(req);
         if (!Number.isFinite(ms) || ms < 0 || ms > 86_400_000) throw new HttpError(400, 'ms?');
         const turn = turns.get(chat.id);
-        if (unpainted.has(chat.id)) unpainted.get(chat.id)(ms); else if (turn) turn.painted ??= ms;
+        // only for the very turn the page means: the next one may be running already
+        if (unpainted.has(of)) unpainted.get(of)(ms); else if (turn && turn.id === of) turn.painted ??= ms;
         return sendJson(res, 200, { ok: true });
       }
       if (c2 === 'approval' && method === 'POST') {
@@ -1323,6 +1354,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         return sendJson(res, 200, { ok: true });
       }
       if (c2 === 'abort' && method === 'POST') {
+        if (running.has(chat.id)) turns.get(chat.id)?.emit?.({ type: 'stopping' }); // ending the CLI can take 2 s
         running.get(chat.id)?.abort();
         return sendJson(res, 200, { ok: true });
       }
@@ -1340,7 +1372,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
       if (c2 === 'queue' && method === 'DELETE') {
         const id = str(url.searchParams.get('id'), 40);
-        writeQueue(c, chat.id, id === 'all' ? [] : readQueue(c, chat.id).filter((x) => x.id !== id));
+        // what the running agent has been given cannot be taken back
+        writeQueue(c, chat.id, readQueue(c, chat.id).filter((x) => (running.has(chat.id) && isSending(x)) || (id !== 'all' && x.id !== id)));
         queueChanged(chat.id);
         return sendJson(res, 200, { queued: readQueue(c, chat.id) });
       }
@@ -1354,8 +1387,18 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           running.get(chat.id).abort();
           return sendJson(res, 200, { ok: true, stopping: true });
         }
-        if (!flushQueue(chat.id, String(req.headers.host), req.socket.localPort)) throw new HttpError(404, 'Hàng chờ trống');
+        if (!flushQueue(chat.id, String(req.headers.host), req.socket.localPort)) {
+          if (readQueue(c, chat.id).some(isUnknown)) throw new HttpError(409, 'Có tin chưa rõ agent đã nhận chưa: chọn Gửi lại hoặc Bỏ qua cho tin đó trước');
+          throw new HttpError(404, 'Hàng chờ trống');
+        }
         return sendJson(res, 200, { ok: true });
+      }
+      // a message nobody can say the agent has: you want it sent (again)
+      if (c2 === 'queue-resend' && method === 'POST') {
+        const id = str((await readBody(req)).id, 40);
+        if (!resendItem(chat.id, id)) throw new HttpError(404, 'Tin này không còn chờ xác nhận');
+        const started = flushQueue(chat.id, String(req.headers.host), req.socket.localPort);
+        return sendJson(res, 200, { ok: true, started, queued: readQueue(c, chat.id) });
       }
       if (c2 === 'stream' && method === 'GET') {
         const id = url.searchParams.get('turn');
@@ -1378,10 +1421,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const it = chat.interrupted;
     if (!it?.text || running.has(chatId)) return false;
     const when = new Date(it.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
-    const text = `[acm] Lượt trước (gửi lúc ${when}) bị ngắt giữa chừng vì acm đã tắt. Yêu cầu của lượt đó:\n\n${String(it.text).slice(0, 190_000)}\n\nHãy kiểm tra những gì đã làm xong (file đã sửa, lệnh đã chạy) rồi làm tiếp phần còn lại, đừng làm lại từ đầu.`;
-    let files = it.attachments;
-    try { resolveAttachments(c, chatId, files); } catch { files = undefined; } // attachments gone: go on without them
-    const req = { acmBody: { text, attachments: files }, acmResume: { text: it.text, auto: it.auto ?? 0, shown: RESUME_SHOWN }, headers: { host }, socket: { localPort } };
+    const asked = requestOf(it);
+    const text = `[acm] Lượt trước (gửi lúc ${when}) bị ngắt giữa chừng vì acm đã tắt. Yêu cầu của lượt đó:\n\n${asked.slice(0, 190_000)}\n\nHãy kiểm tra những gì đã làm xong (file đã sửa, lệnh đã chạy) rồi làm tiếp phần còn lại, đừng làm lại từ đầu.`;
+    const files = keptFiles(c, chatId, [...(it.attachments ?? []), ...(it.added ?? []).flatMap((m) => m.attachments ?? [])]).map((f) => f.id).slice(0, 20);
+    const req = { acmBody: { text, attachments: files }, acmResume: { text: asked, auto: it.auto ?? 0, shown: RESUME_SHOWN }, headers: { host }, socket: { localPort } };
     streamTurn(req, null, c, chat).catch(() => {});
     return true;
   }
@@ -1396,7 +1439,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const q = readQueue(c, chat.id);
     if (q.length >= QUEUE_MAX) throw new HttpError(429, `Hàng chờ đã đủ ${QUEUE_MAX} tin, đợi lượt này xong`);
     if (q.reduce((n, x) => n + x.text.length, 0) + text.length > 190_000) throw new HttpError(413, 'Hàng chờ quá dài');
-    const item = { ...(remoteInput ? { remoteInput } : {}), id: randomBytes(4).toString('hex'), text: text || 'Xem các tệp đính kèm.', at: new Date().toISOString(), ...(ids.length ? { attachments: ids } : {}) };
+    const item = { ...(remoteInput ? { remoteInput } : {}), id: randomUUID(), text: text || 'Xem các tệp đính kèm.', at: new Date().toISOString(), ...(ids.length ? { attachments: ids } : {}) };
     writeQueue(c, chat.id, [...q, item]);
     // Hand text to the active runner. It stays in
     // the queue, marked, until the runner takes it in; if it never does, it goes out next turn.
@@ -1408,21 +1451,53 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       t.emit?.({ type: 'status', text: 'Đã đổi agent, model hoặc trình duyệt: dừng bước đang chạy, gửi tin này ở lượt mới với thiết lập mới' });
       sendAfterStop.add(chat.id);
       running.get(chat.id).abort();
-    } else if (t?.inject?.fn) {
-      // files go in as their paths (the agent reads them itself), like at the start of a turn;
-      // the chat shows your text and the files, not that note
-      const shown = files.length ? { text: item.text, attachments: files.map(({ id, name, mime, size, image, path, folder, files: count }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files: count } : {}) })) } : null;
-      try {
-        if (t.inject.fn(files.length ? `${item.text}\n\n${attachmentNote(files)}` : item.text, item.id, shown)) {
-          item.inject = true;
-          writeQueue(c, chat.id, readQueue(c, chat.id).map((x) => (x.id === item.id ? item : x)));
-        }
-      } catch { /* stays queued */ }
-    }
+    } else handOver(c, chat);
     queueChanged(chat.id);
     // the turn ended meanwhile: send it now
     const started = !running.has(chat.id) && flushQueue(chat.id, host, localPort);
-    return { item, started, queued: readQueue(c, chat.id) };
+    const queued = readQueue(c, chat.id);
+    return { item: queued.find((x) => x.id === item.id) ?? { ...item, ...(t?.handed.has(item.id) ? { inject: true } : {}) }, started, queued };
+  }
+
+  /**
+   * Give the running agent what waits, in your order, up to a message that is unknown. The state is
+   * on disk before the agent has it: if ACVX ends in between, the message is unknown, not sent twice.
+   */
+  function handOver(c, chat) {
+    const t = turns.get(chat.id);
+    if (!t?.inject?.fn || !running.has(chat.id)) return;
+    for (const item of readQueue(c, chat.id)) {
+      if (isUnknown(item)) return;
+      if (isSending(item)) continue;
+      // files go in as their paths (the agent reads them itself), like at the start of a turn;
+      // the chat shows your text and the files, not that note
+      const files = keptFiles(c, chat.id, item.attachments);
+      const shown = files.length ? { text: item.text, attachments: files.map(({ id, name, mime, size, image, path, folder, files: count }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files: count } : {}) })) } : null;
+      markItem(c, chat.id, item.id, 'sending');
+      let taken = false;
+      try { taken = t.inject.fn?.(files.length ? `${item.text}\n\n${attachmentNote(files)}` : item.text, item.id, shown); } catch { /* not given */ }
+      if (!taken) { markItem(c, chat.id, item.id, 'queued'); return; } // and the ones after it wait too
+      t.handed.add(item.id);
+    }
+  }
+
+  /** The attachments that are still there. */
+  function keptFiles(c, chatId, ids = []) {
+    return ids.flatMap((id) => { try { return resolveAttachments(c, chatId, [id]); } catch { return []; } });
+  }
+
+  /** You want an unknown message sent again: a new message in the same place. */
+  function resendItem(chatId, id) {
+    const c = cfg();
+    const queue = readQueue(c, chatId);
+    const at = queue.findIndex((x) => x.id === id && isUnknown(x));
+    if (at < 0) return false;
+    const { state: _, ...item } = queue[at];
+    queue[at] = { ...item, id: randomUUID() }; // a new id: what is heard about the old one is not about this
+    writeQueue(c, chatId, queue);
+    handOver(c, loadChat(c, chatId));
+    queueChanged(chatId);
+    return true;
   }
 
   /** Tell the pages following this chat's turn that its queue changed. */
@@ -1441,13 +1516,17 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let chat;
     let items;
     try { chat = loadChat(c, chatId); items = readQueue(c, chatId); } catch { return false; }
+    items = readyItems(items);
+    // one turn takes 20 files: the messages after that go out with the next one
+    let files = 0;
+    const full = items.findIndex((x) => (files += x.attachments?.length ?? 0) > 20);
+    if (full > 0) items = items.slice(0, full);
     if (!items.length) return false;
-    let files = items.flatMap((x) => x.attachments ?? []).slice(0, 20);
-    try { resolveAttachments(c, chatId, files); } catch { files = []; } // attachments gone: send the text
-    writeQueue(c, chatId, []);
+    const ids = items.flatMap((x) => x.attachments ?? []);
+    const kept = keptFiles(c, chatId, ids).map((f) => f.id);
     const text = items.map((x) => x.text).join('\n\n');
-    const req = { localLearning: items.every(x => !x.remoteInput), acmBody: { text, attachments: files }, headers: { host }, socket: { localPort } };
-    streamTurn(req, null, c, chat).catch(() => { writeQueue(c, chatId, items); }); // not started: keep them
+    const req = { localLearning: items.every(x => !x.remoteInput), acmBody: { text, attachments: kept }, queueIds: items.map((x) => x.id), lostFiles: ids.length - kept.length, headers: { host }, socket: { localPort } };
+    streamTurn(req, null, c, chat).catch(() => {}); // not started: they are still in the queue
     return true;
   }
 
@@ -1468,14 +1547,15 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const controller = new AbortController();
     running.set(chat.id, controller);
     const inject = { fn: null }; // set by the active runner while it takes messages mid-turn
-    const turn = { id: randomBytes(6).toString('hex'), inject, runKey: runKey(chat), log: createTurnLog([{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }]), draft: { no: 0, text: '' }, pages: new Set(), startedAt: Date.now() };
+    const turnId = randomBytes(6).toString('hex');
+    const turn = { id: turnId, inject, runKey: runKey(chat), log: createTurnLog([{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], undefined, { file: join(turnFiles(c), `${turnId}.ndjson`) }), draft: { no: 0, text: '' }, pages: new Set(), startedAt: Date.now() };
     turn.cwd = normCwd(chat.cwd);
     for (const other of turns.values()) {
       if (other.cwd === turn.cwd) other.concurrent = turn.concurrent = true;
     }
+    turn.handed = new Set(); // messages the agent was given during this turn
     turn.stops = new Set(); // ids of the tasks of this turn that can be stopped
     turn.timing = createTiming();
-    unpainted.get(chat.id)?.(null); // the turn before
     turns.set(chat.id, turn);
     const pump = () => { for (const page of turn.pages) page.pump(); };
     // Keep one draft for reconnects. Only completed blocks belong in the replay log.
@@ -1492,9 +1572,30 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     chat.pendingTurn = {
       text: req.acmResume?.text ?? text, at: Date.now(), auto: req.acmResume ? (req.acmResume.auto ?? 0) + 1 : 0,
       ...(Array.isArray(body.attachments) && body.attachments.length ? { attachments: body.attachments.slice(0, 20) } : {}),
+      ...(req.queueIds ? { queueIds: req.queueIds } : {}),
+      turn: turn.id,
     };
     delete chat.interrupted;
+    const run = followRun(c, chat.id, turn.id);
     try { saveChat(c, chat); } catch { /* recovery only */ }
+    /** Change what is kept for recovery, on disk and in the copy the turn saves. */
+    const keepPending = (change) => {
+      const fresh = loadChat(c, chat.id);
+      if (fresh.pendingTurn?.turn !== turn.id) return;
+      change(fresh.pendingTurn);
+      saveChat(c, fresh);
+      if (chat.pendingTurn) change(chat.pendingTurn);
+    };
+    // you pressed Stop: should ACVX end before the turn does, it must not go on by itself
+    controller.signal.addEventListener('abort', () => {
+      const why = controller.signal.reason;
+      turn.timing.stop();
+      const mark = why?.name === 'AbortError' ? 'stopped' : why === updateAbort ? 'update' : null;
+      if (mark) try { keepPending((p) => { p[mark] = true; }); } catch { /* chat gone */ }
+    }, { once: true });
+    // out of the queue only now that the turn has them on disk
+    if (req.queueIds) writeQueue(c, chat.id, readQueue(c, chat.id).filter((x) => !req.queueIds.includes(x.id)));
+    if (req.lostFiles) emit({ type: 'warn', text: `${req.lostFiles} tệp đính kèm của tin chờ không còn nữa, nên tin đi mà không có chúng.` });
     if (req.acmResume) emit({ type: 'warn', text: 'ACVX tự tiếp tục lượt bị ngắt lần trước (ACVX đã tắt giữa chừng).' });
     if (res) attachTurn(chat.id, res); // the page that sent it follows like any other (closing it does not abort)
 
@@ -1502,10 +1603,21 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       status: (t) => emit({ type: 'status', text: t }),
       warn: (t) => emit({ type: 'warn', text: t }),
       event: (ev) => {
+        if (ev?.type === 'delivery') {
+          // the runner knows that the agent does not have it: it waits again
+          try { markItem(c, chat.id, ev.id, ev.state); } catch { /* chat gone */ }
+          return queueChanged(chat.id);
+        }
+        run.event(ev, controller.signal.aborted);
         emit(ev);
         if (ev?.type === 'inject') {
-          // The runner took it in: it is part of this turn now, not waiting any more
-          try { writeQueue(c, chat.id, readQueue(c, chat.id).filter((x) => x.id !== ev.id)); } catch { /* chat gone */ }
+          // The runner took it in: it is part of this turn now, not waiting any more. The turn has
+          // it on disk first, so it is not lost if ACVX ends before the history is written.
+          try {
+            const message = turnMessage({ id: ev.id, text: ev.text, attachments: ev.attachments?.map((f) => f.id) });
+            keepPending((p) => { p.added = [...(p.added ?? []), message]; });
+            markItem(c, chat.id, ev.id, null);
+          } catch { /* chat gone */ }
           queueChanged(chat.id);
         }
       },
@@ -1519,7 +1631,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     // Checkpoint: the folder before the turn, so its changes can be shown and undone afterwards.
     let pre = null;
     let finished = false;
-    const recordCheckpoint = async (ok) => {
+    const recordCheckpoint = async (ok, outcome) => { // outcome: a team run's conclusion
       if (!pre) return;
       try {
         const post = await cpSnapshot(c, chat.cwd, `acm: sau lượt ở chat ${chat.id}`);
@@ -1527,7 +1639,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (!files.length) return;
         const fresh = loadChat(c, chat.id);
         const cp = {
-          id: randomBytes(4).toString('hex'), at: new Date().toISOString(), pre, post, ok: Boolean(ok),
+          id: randomBytes(4).toString('hex'), at: new Date().toISOString(), pre, post, ok: Boolean(ok), ...(outcome ? { outcome } : {}),
           idx: readChatTranscript(c, chat.id).length - 1,
           files: files.length, add: files.reduce((n, f) => n + f.add, 0), del: files.reduce((n, f) => n + f.del, 0),
           list: files.slice(0, 200),
@@ -1623,8 +1735,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const opts = { learning: Boolean(res || req.localLearning), ui, signal: controller.signal, env, approval, browser, browserIssue, answers, attachments, inject, ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
       // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
       const how = turnTeamMode(c, chat, text);
+      if (how.mode !== 'solo') keepPending((p) => { p.team = true; });
+      run.started();
       ui.preview = (text) => {
-        turn.draft.text += text;
+        // longer than that, the rest shows when it is done
+        if (turn.draft.text.length < TURN_BYTES_MAX / 16) turn.draft.text += text;
         pump();
       };
       let result;
@@ -1634,15 +1749,18 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         // auto: the planner found it small, so one agent does it like a normal turn
         if (result?.simple && !controller.signal.aborted) {
           ui.status('Việc nhỏ: một agent làm');
-          result = await sendMessage(c, chat, how.text, opts);
+          result = await withTiming(turn.timing, () => sendMessage(c, chat, how.text, opts));
         }
       }
       turn.timing.mark('over');
-      if (!controller.signal.aborted) keepTiming(chat.id, turn, result?.ok);
+      if (controller.signal.reason !== updateAbort) {
+        const ok = !controller.signal.aborted && Boolean(result?.executionOk ?? result?.ok); // how it ran, not what review said
+        keepTiming(turn, { ok, team: how.mode !== 'solo' && !result?.simple && Boolean(result?.team), outcome: controller.signal.aborted ? 'stopped' : result?.team ? result.outcome : ok ? 'ok' : 'failed' });
+      }
       finished = result?.ok || !controller.signal.aborted;
-      await recordCheckpoint(result?.ok);
+      await recordCheckpoint(result?.ok, result?.outcome);
       emit({ type: 'done', result });
-      if (!controller.signal.aborted) remote.notify(chat, result?.ok ? 'done' : 'failed');
+      if (!controller.signal.aborted) remote.notify(chat, result?.ok ? 'done' : result?.outcome === 'unverified' ? 'unverified' : 'failed');
     } catch (error) {
       finished = !controller.signal.aborted;
       await recordCheckpoint(false);
@@ -1659,23 +1777,35 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // Startup recovery needs the saved request only for turns interrupted by the updater.
       if (finished || controller.signal.reason !== updateAbort) {
         try { const fresh = loadChat(c, chat.id); if (fresh.pendingTurn) { delete fresh.pendingTurn; saveChat(c, fresh); } } catch { /* chat deleted */ }
+        run.over();
       }
+      // given to the agent, never confirmed: its saved session may tell, else you decide
+      try {
+        if (await settleSending(c, chat.id, { session: chat.pendingTurn?.session, promptId: inject.promptId, sure: true })) {
+          queueChanged(chat.id);
+          if (cfg().ui?.measure !== false) for (const x of readQueue(c, chat.id)) if (x.state === 'unknown' && x.at >= new Date(turn.startedAt).toISOString()) countEvent('delivery-unknown', { env });
+        }
+      } catch { /* chat deleted */ }
       running.delete(chat.id);
       turns.delete(chat.id);
       turnEndedAt.set(chat.id, Date.now());
       // messages you sent meanwhile go out now (not after Stop: they wait for you to send or drop them)
       if (sendAfterStop.delete(chat.id) || !controller.signal.aborted) flushQueue(chat.id, String(req.headers?.host), req.socket?.localPort);
+      turn.over = true;
       for (const page of turn.pages) page.end(); // a slow one still gets the rest
+      if (!turn.pages.size) turn.log.close();
     }
   }
 
   // The page says when the first words were on screen; in a very short turn that comes after its end.
-  const unpainted = new Map(); // chat id -> save(ms since you sent the message)
-  function keepTiming(id, turn, ok) {
+  const unpainted = new Map(); // turn id -> save(ms since you sent the message)
+  function keepTiming(turn, how) {
+    const { id } = turn;
+    if (cfg().ui?.measure === false) return;
     const save = (painted) => {
       clearTimeout(timer);
       if (unpainted.get(id) === save) unpainted.delete(id);
-      saveTiming(turn.timing.result({ ok, painted }), { env });
+      saveTiming(turn.timing.result({ ...how, painted }), { env });
     };
     const timer = setTimeout(save, 3000, null);
     timer.unref();

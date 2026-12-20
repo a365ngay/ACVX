@@ -243,9 +243,10 @@ export function createView({ send, notice, query }) {
   }
   function checkpointEl(cp, { control, running }) {
     const card = el('details', { className: 'cp' + (cp.undone ? ' undone' : '') });
-    const state = cp.undone ? tr('đã hoàn tác') + (cp.undone.conflicts ? tf`, giữ ${cp.undone.conflicts} tệp đã sửa tiếp` : '') : '';
+    const state = [cp.outcome === 'unverified' ? tr('chưa kiểm chứng') : cp.outcome === 'failed' ? tr('chưa đạt') : '',
+      cp.undone ? tr('đã hoàn tác') + (cp.undone.conflicts ? tf`, giữ ${cp.undone.conflicts} tệp đã sửa tiếp` : '') : ''].filter(Boolean).join(' · ');
     card.append(el('summary', {},
-      el('span', { className: 'cp-title', textContent: tf`${cp.ok ? tr('Đã đổi') : tr('Lượt dừng giữa chừng đã đổi')} ${cp.files} tệp` }),
+      el('span', { className: 'cp-title', textContent: tf`${cp.ok || cp.outcome ? tr('Đã đổi') : tr('Lượt dừng giữa chừng đã đổi')} ${cp.files} tệp` }),
       el('span', { className: 'cp-stat' }, el('b', { className: 'add', textContent: '+' + cp.add }), ' ', el('b', { className: 'del', textContent: '−' + cp.del })),
       state ? el('small', { textContent: state }) : null));
     const list = el('ul', { className: 'cp-files' });

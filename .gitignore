@@ -18,3 +18,28 @@ outputs/theme/shots/
 /src-tauri/gen/
 /src-tauri/runtime/
 .acm-tmp/
+
+# secrets: never commit credentials, keys or cluster access
+.env
+.env.*
+!.env.example
+*kubeconfig*
+.kube/
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.dpapi
+*.certSigningRequest
+id_rsa*
+id_ed25519*
+.credentials.json
+auth.json
+.npmrc
+.netrc
+
+# screenshots taken while working (may show real project and chat names)
+/*.png

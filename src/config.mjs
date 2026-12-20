@@ -150,6 +150,24 @@ export function permissionSettings(providerId, mode, permissionMode, sandbox) {
   return providerId === 'codex' ? { permissionMode, sandbox: m.codex } : { permissionMode: m[providerId] ?? permissionMode, sandbox };
 }
 
+const WIDTH = ['plan', 'ask', 'edits', 'full'];
+/** Which of the chat's modes these settings amount to. Unset is what the CLI does by itself: ask. */
+function modeOf(providerId, { permissionMode, sandbox }) {
+  if (providerId === 'codex') return { 'read-only': 'plan', 'danger-full-access': 'full' }[sandbox] ?? 'edits';
+  return WIDTH.find((m) => PERMISSION_MODES[m][providerId] === permissionMode) ?? (providerId === 'claude' && permissionMode ? 'edits' : 'ask');
+}
+/**
+ * The turn goes on with another account: that account's own settings must not allow more than the
+ * one it began with. Returns the settings, and `kept`: the mode that was kept, when it had to be.
+ */
+export function keepWithin(from, to, mode) {
+  const was = modeOf(from.provider, from.settings);
+  const now = modeOf(to.provider, to.settings);
+  // Codex has no mode that only asks: what it calls workspace-write is the narrowest that can work
+  if (mode || WIDTH.indexOf(now) <= Math.max(WIDTH.indexOf(was), to.provider === 'codex' && was === 'ask' ? 2 : 0)) return { settings: to.settings, kept: null };
+  return { settings: { ...to.settings, ...permissionSettings(to.provider, was, to.settings.permissionMode, to.settings.sandbox) }, kept: was };
+}
+
 /**
  * Model of an account that runs Claude Code on another service (GLM, DeepSeek…). Claude model ids
  * mean nothing there: the chat's or account's choice counts only when it is one of the service's

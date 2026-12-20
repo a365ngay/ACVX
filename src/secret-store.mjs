@@ -39,7 +39,7 @@ const STORES = {
     // `security -i` takes the command itself from the pipe; base64 needs no quoting there
     seal: (secret, id) => ({ cmd: '/usr/bin/security', args: ['-i'], input: `add-generic-password -U -s ${SERVICE} -a ${id} -w ${b64(secret)}\n`, read: () => ({ by: 'keychain', id }) }),
     open: ({ id }) => ({ cmd: '/usr/bin/security', args: ['find-generic-password', '-s', SERVICE, '-a', id, '-w'], read: fromB64 }),
-    forget: ({ id }) => ({ cmd: '/usr/bin/security', args: ['delete-generic-password', '-s', SERVICE, '-a', id] }),
+    forget: ({ id }) => ({ cmd: '/usr/bin/security', args: ['delete-generic-password', '-s', SERVICE, '-a', id], gone: 44 }),
   },
   linux: {
     by: 'secret-service',
@@ -48,7 +48,10 @@ const STORES = {
     forget: ({ id }) => ({ cmd: 'secret-tool', args: ['clear', 'service', SERVICE, 'account', id] }),
   },
 };
-const store = () => STORES[process.platform] ?? null;
+let instead = null;
+const store = () => instead ?? STORES[process.platform] ?? null;
+/** For tests: use this store; null: the system's again. */
+export const useStore = (s) => { instead = s; };
 const ID = /^[0-9a-f-]{36}$/;
 const usable = (sealed) => Boolean(store() && sealed?.by === store().by && (sealed.by === 'dpapi' ? /^[A-Za-z0-9+/=]+$/.test(sealed.data ?? '') : ID.test(sealed.id ?? '')));
 
@@ -65,11 +68,11 @@ function ask(step) {
   return new Promise((ok, no) => {
     const child = spawn(step.cmd, step.args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     let stdout = '';
-    const timer = setTimeout(() => { child.kill(); no(failed('quá lâu')); }, ASYNC_MS);
+    const timer = setTimeout(() => { child.kill(); no(failed('quá lâu')); }, step.timeoutMs ?? ASYNC_MS);
     child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
     child.stdin.on('error', () => {}); // it ended before reading: its exit code says so
     child.on('error', (e) => { clearTimeout(timer); no(failed(e.code ?? 'không chạy được')); });
-    child.on('close', (status) => { clearTimeout(timer); try { ok(result(step, { status, stdout })); } catch (e) { no(e); } });
+    child.on('close', (code) => { clearTimeout(timer); const status = code !== null && code === step.gone ? 0 : code; try { ok(result(step, { status, stdout })); } catch (e) { no(e); } });
     child.stdin.end(step.input ?? '');
   });
 }
@@ -79,11 +82,13 @@ const refused = new Map(); // and what was not: sealed -> { at, error }, so a lo
 const RETRY_MS = 30_000;
 const keyOf = (sealed) => `${sealed.by}:${sealed.data ?? sealed.id}`;
 
+/** Under which name the next secret goes in: { by, id }. null: the store keeps nothing itself (Windows), so nothing can be left in it. */
+export const nextPlace = () => (store()?.forget ? { by: store().by, id: randomUUID() } : null);
+
 /** Put a secret away and make sure it comes back the same. Returns what the key file keeps instead. */
-export async function sealSecret(secret) {
+export async function sealSecret(secret, id = randomUUID()) {
   const s = store();
   if (!s) throw failed('hệ điều hành này không có');
-  const id = randomUUID();
   let sealed;
   // told it failed or took too long, it may still have kept it: nothing is left behind
   try { sealed = await ask(s.seal(secret, id)); } catch (e) { await forgetSecret({ by: s.by, id }); throw e; }
@@ -102,7 +107,7 @@ export function openSecret(sealed) {
     const no = refused.get(key);
     if (no && Date.now() - no.at < RETRY_MS) throw no.error;
     const step = store().open(sealed);
-    const r = spawnSync(step.cmd, step.args, { input: step.input ?? '', windowsHide: true, encoding: 'utf8', timeout: SYNC_MS, stdio: ['pipe', 'pipe', 'ignore'] });
+    const r = spawnSync(step.cmd, step.args, { input: step.input ?? '', windowsHide: true, encoding: 'utf8', timeout: step.timeoutMs ?? SYNC_MS, stdio: ['pipe', 'pipe', 'ignore'] });
     try {
       opened.set(key, result(step, { status: r.status, stdout: r.stdout, why: r.error ? (r.error.code ?? 'không chạy được') : null }));
       refused.delete(key);
@@ -116,12 +121,12 @@ export async function preopen(sealed) {
   if (usable(sealed) && !opened.has(keyOf(sealed))) opened.set(keyOf(sealed), await ask(store().open(sealed)));
 }
 
-/** Take it out of the store. */
+/** Take it out of the store. Returns whether it is gone (false: ask again later). */
 export async function forgetSecret(sealed) {
-  if (!usable(sealed)) return;
+  if (!usable(sealed)) return false;
   opened.delete(keyOf(sealed));
-  const step = store().forget(sealed);
-  if (step) await ask(step).catch(() => {}); // already gone
+  const step = store().forget?.(sealed);
+  return step ? ask(step).then(() => true, () => false) : true;
 }
 
 /** For tests: what this process remembers. */
