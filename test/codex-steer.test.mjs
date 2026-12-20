@@ -83,7 +83,8 @@ function go(prompt, { onTool, reason, keepWarm, ...more } = {}) {
   const events = [];
   const stop = new AbortController();
   const inject = {};
-  const codex = { ...cfg.providers.codex, bin, appServer: true, ...(keepWarm ? { keepWarm } : {}) };
+  // time enough for the process list on a busy machine; what happens without it has a test of its own
+  const codex = { ...cfg.providers.codex, bin, appServer: true, keepWarm: { stopMs: /deaf/.test(prompt) ? 2000 : 15_000, ...keepWarm } };
   const done = runTurn({
     cfg: { ...cfg, providers: { ...cfg.providers, codex } }, profile: { name: 'x', provider: 'codex', home: root },
     settings: { extraArgs: [], sandbox: 'workspace-write' }, cwd: root, prompt, vendorSessionId: null, inject, signal: stop.signal,
@@ -157,6 +158,14 @@ test('what was there before the commands, like an MCP server, stays with the pro
     closeWarmCodex();
     await until(() => !alive(helper));
   } finally { delete process.env.FAKE_HELPER; }
+});
+
+test('a process list that takes too long: Codex is ended itself, with its commands', { timeout: 30_000 }, async () => {
+  const { result } = await stopIt('wait', { keepWarm: { stopMs: 1 } });
+  assert.equal(result.error.kind, 'aborted');
+  assert.equal(warmCodexInfo().length, 0);
+  const [command] = started();
+  await until(() => !alive(command) && !alive(sent('turn/start')[0].pid));
 });
 
 for (const how of ['leaky', 'old']) {
