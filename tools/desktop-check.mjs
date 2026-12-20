@@ -1,6 +1,6 @@
 /*
  * Installs the real packages on a test computer: the older version first, then this one over it while it
- * is open, then the older one again (the way back), then this one, then removes it. After every step the
+ * is open, then the older one again (the way back), then this one, removes it, installs it again and removes it. After every step the
  * app is started as a person starts it and must still have the same chat, account and settings.
  *   node tools/desktop-check.mjs --new <package> --old <package> [--shots folder]
  * It replaces the ACVX installed for this user, so it only runs with ACVX_TEST_COMPUTER=1 and never when
@@ -94,6 +94,11 @@ const same = async (extra) => {
   const glm = (await api('overview')).profiles.find((p) => p.name === 'glm-thu');
   assert.ok(glm, 'mất tài khoản');
   if (extra) assert.ok(list.some((c) => c.title === extra), `mất chat ${extra}`);
+  const o = await api('overview');
+  assert.equal(o.team.mode, 'auto', 'mất cấu hình nhóm agent');
+  assert.equal(o.tokenSaver.mode, 'normal', 'mất chế độ token');
+  assert.equal(o.nextSuggest, false, 'mất lựa chọn gợi ý');
+  assert.ok((await api('projects/folders')).folders.some((f) => f.name === 'Nhóm cũ'), 'mất nhóm dự án');
 };
 let code = 0;
 try {
@@ -105,6 +110,10 @@ try {
       await api('profiles', { name: 'glm-thu', kind: 'glm', apiKey: 'test-key-not-real-000' }).catch((again) => { if (!/đã tồn tại/.test(again.message)) throw again; }); });
     chat = (await api('chats', { cwd: project })).id;
     await api(`chats/${chat}`, { title: 'Chat cũ · giữ nguyên', permission: 'edits' }, 'PATCH');
+    await api('team', { mode: 'auto' }, 'PATCH');
+    await api('token-saver', { mode: 'normal' }, 'PUT');
+    await api('token-saver', { nextSuggest: false }, 'PUT');
+    await api('projects/folders', { name: 'Nhóm cũ' });
     await same();
     return installed();
   });
@@ -165,7 +174,7 @@ try {
       await until(async () => JSON.stringify(await api('projects/folders')).includes('nhom thu'), 'nhóm đặt tên trong hộp hỏi', 15_000).finally(() => shot('mac-nhom'));
     } finally { kid.kill(); replay.kill(); await sleep(1500); }
   }); else await quit(kid);
-  await step('Gỡ: không còn chương trình, dữ liệu của bạn còn', async () => {
+  const remove = async () => {
     const data = () => readdirSync(env.ACM_HOME, { recursive: true }).filter((f) => !/\.(log|tmp)$/.test(f)).sort();
     const before = data();
     assert.ok(before.some((f) => f.includes(chat)), 'không thấy chat trong thư mục dữ liệu');
@@ -175,7 +184,10 @@ try {
     assert.ok(!existsSync(APP));
     assert.deepEqual(data(), before, 'mất dữ liệu');
     assert.equal(decoy.exitCode ?? decoy.signalCode, null, 'chương trình khác bị tắt');
-  });
+  };
+  await step('Gỡ: không còn chương trình, dữ liệu của bạn còn', remove);
+  await step('Cài lại sau khi gỡ: mọi thứ còn đó', async () => { install(flag('new')); kid = await open(); await same('Chat tạo ở bản mới'); await quit(kid); return installed(); });
+  await step('Gỡ lần nữa', remove);
 } catch (e) {
   code = 1; console.error(e.stack, e.cause ?? '');
   console.error(`cửa sổ: thoát ${kid?.exitCode} ${kid?.signalCode}; cổng 4317: ${JSON.stringify(await health())}\n${ours().join('\n')}`);
