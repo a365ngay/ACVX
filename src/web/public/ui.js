@@ -1,6 +1,7 @@
 /* The page's shared state and the small helpers every part of it uses. */
 
 import { tr, tf, locale } from './i18n.js';
+import { serverText } from './server-text.js';
 
 export const TOKEN = document.querySelector('meta[name="acm-token"]').content;
 export const $ = (sel) => document.querySelector(sel);
@@ -56,7 +57,7 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
     return new Promise(() => {});
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(serverText(data.error) ?? `HTTP ${res.status}`);
   sessionStorage.removeItem('acm.reloaded');
   return data;
 }
