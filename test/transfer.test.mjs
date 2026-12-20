@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { gunzipSync } from 'node:zlib';
 
 import { createChat, loadChat, saveChat } from '../src/chats.mjs';
 import { loadConfig } from '../src/config.mjs';
-import { addProfile, initAcm } from '../src/profiles.mjs';
+import { addProfile, initAcm, keyState, profileEnv, setApiKey } from '../src/profiles.mjs';
 import { readMeta, setProjectAccounts, setProjectName } from '../src/projects.mjs';
 import { readTarGz, writeTarGz } from '../src/tar.mjs';
 import { exportPack, importPack, inspectPack, normalizeMap, remapPath, rootOf, suggestMap, textRemapper } from '../src/transfer.mjs';
@@ -97,6 +98,30 @@ test('export on one machine, import on another: chats, projects, accounts and hi
   assert.equal(older.chats.keptAside, 1);
   assert.equal(loadChat(cfgB, chat.id).title, 'sửa trên máy mới');
   assert.ok(existsSync(join(older.conflictsDir, 'chats', `${chat.id}.json`)));
+});
+
+test('an API key stays behind: the pack has none, the new machine says whose is missing, and works once it is entered', async () => {
+  const KEY = 'sk-test-moving-0123456789';
+  const a = makeSandbox();
+  const cfgA = initAcm({ log: silent });
+  addProfile(cfgA, { name: 'glm1', kind: 'glm', apiKey: KEY }, { log: silent });
+  addProfile(cfgA, { name: 'gem1', kind: 'gemini', apiKey: KEY }, { log: silent });
+  const out = await exportPack(loadConfig(), join(a.root, 'keys'), { native: true });
+  const names = [];
+  await readTarGz(out.file, ({ name }) => { names.push(name); return null; });
+  assert.ok(!names.some((n) => /acvx-key|credentials|auth\.json/.test(n)), names.join());
+  const all = gunzipSync(readFileSync(out.file)).toString('latin1');
+  for (const form of [KEY, Buffer.from(KEY).toString('base64')]) assert.ok(!all.includes(form));
+
+  const b = makeSandbox();
+  const rep = await importPack(initAcm({ log: silent, env: b.env }), out.file, { env: b.env });
+  assert.deepEqual([...rep.profiles.needsKey].sort(), ['gem1', 'glm1']);
+  const cfgB = loadConfig(b.env);
+  const glm = { name: 'glm1', ...cfgB.profiles.glm1 };
+  assert.equal(keyState(glm), 'absent');
+  setApiKey(glm, 'sk-entered-again');
+  assert.equal(keyState(glm), 'available');
+  assert.equal(profileEnv(glm).ANTHROPIC_AUTH_TOKEN, 'sk-entered-again');
 });
 
 test('a crafted pack cannot write outside acm\'s folders or plant logins', async () => {

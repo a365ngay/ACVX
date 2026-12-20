@@ -900,6 +900,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     }
     if (a === 'timings' && method === 'GET') return sendJson(res, 200, { ...timingStats({ env, days: Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30)) }), on: cfg().ui?.measure !== false });
     if (a === 'diagnostics' && method === 'GET') return sendJson(res, 200, diagnostics(cfg(), { env }));
+    if (a === 'unconfirmed' && method === 'GET') { // which chats have a message the agent may not have: for you, so not in what diagnostics saves
+      const c = cfg();
+      return sendJson(res, 200, { chats: listChats(c).filter((x) => readQueue(c, x.id).some((q) => q.state === 'unknown')).map((x) => ({ id: x.id, title: x.title || x.id.slice(0, 8) })) });
+    }
     if (a === 'stats' && method === 'GET') {
       const days = Number(url.searchParams.get('days')) || 30;
       return sendJson(res, 200, usageStats(cfg(), { days: Math.min(365, Math.max(1, days)) }));
@@ -911,8 +915,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!copyPath(c, b)) throw new HttpError(404, 'Không còn bản sao này');
       if (c2 === 'diff' && method === 'GET') return sendJson(res, 200, await copyDiff(c, b, { env }));
       if (!c2 && method === 'DELETE') {
-        await deleteCopy(c, b, { env, files: Number(url.searchParams.get('files') ?? 0) }); // none told: only one without changes goes
-        return sendJson(res, 200, { copies: listCopies(c) });
+        const gone = await deleteCopy(c, b, { env, files: Number(url.searchParams.get('files') ?? 0) }); // none told: only one without changes goes
+        return sendJson(res, 200, { copies: listCopies(c), saved: gone.saved ?? null });
       }
       throw new HttpError(404, 'Không có thao tác này');
     }

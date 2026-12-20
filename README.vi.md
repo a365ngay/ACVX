@@ -705,7 +705,7 @@ tin chưa rõ agent đã nhận, key cần nhập lại và bản sao nhóm agen
 | "Kho bí mật của máy chưa mở được key này" | Mở khoá kho (Keychain, hoặc keyring đăng nhập trên Linux) rồi gửi lại |
 | "Key đã lưu không đọc được trên máy này" | Nhập lại API key: key được khoá theo máy và người dùng, không bao giờ nằm trong file chuyển máy |
 | Nhóm agent báo **chưa kiểm chứng** | Chưa ai xác nhận kết quả: review không có kết luận, hoặc đã hết giới hạn. Thay đổi vẫn được giữ; hãy xem diff hoặc yêu cầu review lại |
-| "Cả hai bản đều chưa đạt", hoặc còn hai bản sao | Cài đặt → Nâng cao → Nhóm agent: xem thay đổi từng bản, lấy phần cần dùng rồi xoá |
+| "Cả hai bản đều chưa đạt", hoặc còn hai bản sao | Cài đặt → Nâng cao → Nhóm agent: xem thay đổi từng bản, lấy phần cần dùng rồi xoá. Khi xoá, thay đổi được giữ thành bản vá trong `~/.acm/shared/worktrees/removed`; chạy `git apply <tệp>` trong dự án để lấy lại |
 | Không gộp được một bản sao | Commit hoặc hoàn tác thay đổi của bạn ở cùng tệp, rồi tự gộp bản sao đó |
 | Codex chỉ đọc được, trên Windows | Codex cần mục `[windows]` có `sandbox = "unelevated"` trong `config.toml`; thiếu mục này nó tự lùi về chỉ đọc |
 | Codex không hỏi dù bạn chọn "hỏi trước" | Phiên bản đó không hỏi được ở chế độ này. ACVX dừng trước khi gửi và đưa lựa chọn; không bao giờ chạy tiếp với quyền rộng hơn |

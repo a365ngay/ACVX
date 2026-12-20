@@ -1,9 +1,16 @@
 name: ACVX desktop installers
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Check the packages of this earlier run instead of building (empty = build)
+        default: ''
 permissions:
   contents: read
+  actions: read
 jobs:
   package:
+    if: inputs.run_id == ''
     strategy:
       fail-fast: false
       matrix:
@@ -39,3 +46,68 @@ jobs:
             src-tauri/target/release/bundle/macos/ACVX.app.tar.gz
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
+
+  # the packages on a computer that never had ACVX: install, upgrade, way back, remove, and the real window
+  check:
+    name: check (${{ matrix.os }}, ${{ matrix.part }})
+    needs: package
+    if: always() && (inputs.run_id != '' || needs.package.result == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-24.04]
+        part: [install, window]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      ACVX_TEST_COMPUTER: '1'
+      OLD: 1.4.33
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v5
+        with:
+          name: ACVX-${{ matrix.os }}
+          path: new
+          run-id: ${{ inputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq xvfb webkit2gtk-driver dbus-x11
+      - name: Find the packages
+        run: |
+          case "$RUNNER_OS" in
+            Windows) old="ACVX_${OLD}_x64-setup.exe"; new=$(find new -name '*.exe') ;;
+            macOS) old="ACVX.app.tar.gz"; new=$(find new -name '*.tar.gz') ;;
+            Linux) old="ACVX_${OLD}_amd64.deb"; new=$(find new -name '*.deb') ;;
+          esac
+          mkdir -p old && curl -fsSL --retry 3 -o "old/$old" "https://github.com/a365ngay/ACVX/releases/download/v${OLD}/$old"
+          echo "NEW_PACKAGE=$new" >> "$GITHUB_ENV"; echo "OLD_PACKAGE=old/$old" >> "$GITHUB_ENV"
+      - name: Install, upgrade, way back, remove
+        if: matrix.part == 'install'
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} node tools/desktop-check.mjs --new "$NEW_PACKAGE" --old "$OLD_PACKAGE" --shots shots
+      - name: The app's own window (WebView2)
+        if: matrix.part == 'window' && runner.os == 'Windows'
+        run: |
+          "$NEW_PACKAGE" //S
+          node tools/ui-check.mjs --desktop "$LOCALAPPDATA\\ACVX\\acvx.exe" --shots shots --json shots/result.json
+      - name: The app's own window (WebKitGTK)
+        if: matrix.part == 'window' && runner.os == 'Linux'
+        run: |
+          sudo apt-get install -yq "./$NEW_PACKAGE"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' node tools/ui-check.mjs --desktop /usr/bin/acvx --shots shots --json shots/result.json
+      - name: Safari (the engine of the macOS window)
+        if: matrix.part == 'window' && runner.os == 'macOS'
+        run: sudo safaridriver --enable && node tools/ui-check.mjs --safari --shots shots --json shots/result.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-${{ matrix.os }}-${{ matrix.part }}
+          path: shots
+          if-no-files-found: ignore

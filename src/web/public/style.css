@@ -785,6 +785,7 @@ button.env-main:focus-visible, .env-fold summary:focus-visible { outline: 2px so
 .keys td { padding: 6px 16px; vertical-align: top; }
 .keys td:first-child { white-space: nowrap; }
 kbd { font: 12px/1.4 var(--mono, ui-monospace, monospace); padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--bg, transparent); }
+.todo-chats { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .keys-note { padding: 0 16px 14px; margin: 6px 0 0; }
 
 /* ---------------- attachments ---------------- */

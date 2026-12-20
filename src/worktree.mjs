@@ -110,10 +110,13 @@ export async function createWorktree(cfg, cwd, label, { env = process.env, task 
   }
 }
 
-/** The task's changes as a binary patch (empty when it changed nothing). */
+/** The commit a copy started from, when its note does not tell. */
+const startOf = async (path, env) => (await git(path, ['log', '--format=%H', '-1', '--fixed-strings', `--grep=${BASE}`], { env })).toString().trim() || 'HEAD';
+
+/** The task's changes as a binary patch (empty when it changed nothing). `base` unknown: it is looked up. */
 export async function worktreePatch(path, base, { env = process.env } = {}) {
   await git(path, ['add', '-A'], { env });
-  return git(path, ['diff', '--cached', '--binary', '--no-renames', base], { env });
+  return git(path, ['diff', '--cached', '--binary', '--no-renames', base ?? await startOf(path, env)], { env });
 }
 
 /**
@@ -138,9 +141,9 @@ export async function applyWorktree(cwd, path, base, { env = process.env } = {})
 
 /** The same for reading, as text. `base` unknown: the commit the task started from is looked up. */
 export async function worktreeChanges(path, base = null, { env = process.env } = {}) {
-  const from = base ?? (await git(path, ['log', '--format=%H', '-1', '--fixed-strings', `--grep=${BASE}`], { env })).toString().trim();
+  const from = base ?? await startOf(path, env);
   await git(path, ['add', '-A'], { env });
-  return (await git(path, ['diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', from || 'HEAD'], { env })).toString('utf8');
+  return (await git(path, ['diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', from], { env })).toString('utf8');
 }
 
 /** The team is done with this copy but it stays: from now on you may delete it (team-copies.mjs). */

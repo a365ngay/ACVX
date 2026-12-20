@@ -4,18 +4,28 @@
  * Keys are sent as a keyboard sends them (DevTools protocol), so focus and default actions are real.
  *   node tools/ui-check.mjs [--browser path] [--show] [--slow 4] [--json file]
  * --slow makes the processor that many times slower for the frame measurement.
+ * --desktop <acvx executable>  the installed desktop app's own window instead of a browser: WebView2 on Windows,
+ *   WebKitGTK on Linux (needs WebKitWebDriver). It uses port 4317 and the app's own window data, so it is
+ *   for a test computer: it stops when an ACVX already answers there.
+ * --safari  Safari on macOS (after "sudo safaridriver --enable"). --shots <folder> keeps pictures.
+ * What a web view cannot be told to do is listed as not checked, never as passed.
  */
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { webdriver } from './webdriver-page.mjs';
+
 const flag = (name) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? null : process.argv[i + 1]; };
+const desktop = flag('desktop');
+const safari = process.argv.includes('--safari');
+const win = process.platform === 'win32';
 const BROWSERS = [flag('browser'), 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge'];
 const browser = BROWSERS.find((p) => p && existsSync(p));
-if (!browser) { console.error('Không thấy Edge hoặc Chrome. Dùng --browser <đường dẫn>.'); process.exit(2); }
+if (!browser && !desktop && !safari) { console.error('Không thấy Edge hoặc Chrome. Dùng --browser <đường dẫn>.'); process.exit(2); }
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const profile = mkdtempSync(join(tmpdir(), 'acvx-ui-check-'));
@@ -87,6 +97,9 @@ function page(cdp, session) {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
     },
     type: (text) => send('Input.insertText', { text }),
+    reload: () => send('Page.reload'),
+    size: (width, height, scale = 1) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false }),
+    picture: async () => (await send('Page.captureScreenshot')).data,
     async until(fn, what, ms = 15_000) {
       const end = Date.now() + ms;
       for (;;) {
@@ -156,29 +169,79 @@ const check = async (name, fn) => {
 };
 const must = (ok, why) => { if (!ok) throw new Error(typeof why === 'string' ? why : JSON.stringify(why)); };
 
+const skipped = [];
+const skip = (name, why) => { skipped.push({ name, why }); console.log(`  chưa kiểm  ${name}: ${why}`); };
+
+/** The desktop app's window. Returns its page; started again after it was closed, it must find the same chats. */
+async function openDesktop() {
+  if (win) {
+    const port = 9317;
+    const kid = spawn(desktop, [], { stdio: 'ignore', env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
+    kids.push(kid);
+    for (let i = 0; i < 300; i += 1) {
+      await sleep(200);
+      const list = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json(), () => []);
+      const target = list.find((t) => t.type === 'page' && t.url.startsWith('http://127.0.0.1:4317'));
+      if (!target) continue;
+      const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+      const cdp = await connect(webSocketDebuggerUrl);
+      const { sessionId } = await cdp('Target.attachToTarget', { targetId: target.id, flatten: true });
+      const { product } = await cdp('Browser.getVersion');
+      return { product: `WebView2 ${product}`, kid, quit: async () => { kid.kill(); await sleep(1500); }, ...page(cdp, sessionId) };
+    }
+    throw new Error('cửa sổ ACVX không mở trang');
+  }
+  const driver = spawn('WebKitWebDriver', ['--port=4444'], { stdio: 'inherit', env: { ...process.env, TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true' } });
+  kids.push(driver);
+  const p = await webdriver('http://127.0.0.1:4444', { 'webkitgtk:browserOptions': { binary: desktop, args: [] } });
+  return { ...p, product: `WebKitGTK ${p.product}`, quit: async () => { await p.close().catch(() => {}); driver.kill(); await sleep(1500); } };
+}
+
+/** The first start shows what is new: read it, close it with the keyboard. */
+async function closeNews(p) {
+  for (let i = 0; i < 20; i += 1) { if (await p.run(() => Boolean(document.querySelector('#desktop-release')))) break; await sleep(100); }
+  if (!(await p.run(() => Boolean(document.querySelector('#desktop-release'))))) return false;
+  await p.key('Enter');
+  await p.until(() => !document.querySelector('#desktop-release'), 'đóng phần có gì mới');
+  return true;
+}
+
 async function main() {
+  if (desktop && await fetch('http://127.0.0.1:4317/healthz').then(() => true, () => false)) throw new Error('Một ACVX đang chạy ở cổng 4317. Bài này chỉ dành cho máy thử.');
   const replay = fileURLToPath(new URL('./ui-replay.mjs', import.meta.url));
-  const [[, url], ws] = await Promise.all([
-    start(process.execPath, [replay, '--port', '0', '--chats', '3', '--home', join(profile, 'home')], /(http:\/\/127\.0\.0\.1:\d+\/)/),
-    openBrowser([...(process.argv.includes('--show') ? [] : ['--headless=new']), '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--lang=vi', 'about:blank']),
-  ]);
-  const cdp = await connect(ws);
-  closeBrowser = () => cdp('Browser.close').catch(() => {});
-  const { product } = await cdp('Browser.getVersion');
-  const open = async (to) => {
-    const { targetId } = await cdp('Target.createTarget', { url: to });
-    const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
-    return { targetId, ...page(cdp, sessionId) };
-  };
-  const p = await open(url);
-  const size = (width, height, scale = 1) => p.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+  const serving = start(process.execPath, [replay, '--port', desktop ? '4317' : '0', '--chats', desktop ? '10' : '3', '--home', join(profile, 'home')], /(http:\/\/127\.0\.0\.1:\d+\/)/);
+  let p; let cdp = null; let product; let open = null;
+  if (desktop) { await serving; p = await openDesktop(); product = p.product; closeBrowser = () => p.quit(); } else if (safari) {
+    const [, url] = await serving;
+    kids.push(spawn('safaridriver', ['--port', '4444'], { stdio: 'inherit' }));
+    p = await webdriver('http://127.0.0.1:4444', { browserName: 'safari' });
+    product = p.product; closeBrowser = () => p.close().catch(() => {});
+    await p.open(url);
+  } else {
+    const [[, url], ws] = await Promise.all([serving,
+      openBrowser([...(process.argv.includes('--show') ? [] : ['--headless=new']), '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--lang=vi', 'about:blank']),
+    ]);
+    cdp = await connect(ws);
+    closeBrowser = () => cdp('Browser.close').catch(() => {});
+    ({ product } = await cdp('Browser.getVersion'));
+    open = async (to) => {
+      const { targetId } = await cdp('Target.createTarget', { url: to });
+      const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
+      return { targetId, ...page(cdp, sessionId) };
+    };
+    p = await open(url);
+  }
+  const shot = async (name) => { if (!flag('shots')) return; mkdirSync(flag('shots'), { recursive: true }); try { writeFileSync(join(flag('shots'), `${name}.png`), Buffer.from(await p.picture(), 'base64')); } catch (e) { console.log(`  không chụp được ${name}: ${e.message}`); } };
+  const size = (...a) => p.size(...a);
   const atChat = () => p.until(() => document.querySelector('#input')?.offsetParent && document.querySelectorAll('#messages .msg').length > 5, 'mở chat');
   const toInput = () => p.run(() => document.querySelector('#input').focus()); // where a person is after they sent something
   const ask = async (text) => { await toInput(); await p.type(text); await p.key('Enter'); };
   const over = () => p.until(idle, 'lượt kết thúc', 60_000);
-  await size(1280, 800);
+  await size(1280, 800).catch((e) => skip('Đặt cỡ cửa sổ 1280×800', e.message));
   await atChat();
-  console.log(`${product} · ${process.platform} ${release()} · ${cpus()[0]?.model.trim()}\n`);
+  const asked = desktop ? await closeNews(p) : false;
+  console.log(`${product} · ${process.platform} ${release()} · ${cpus()[0]?.model.trim()}${asked ? ' · đã đọc và đóng “Có gì mới”' : ''}\n`);
+  await shot('mo');
 
   await check('1. Gõ và gửi bằng Enter, focus ở lại ô nhập', async () => {
     await ask('dài 1');
@@ -269,12 +332,13 @@ async function main() {
   for (const mode of ['light', 'dark']) {
     await check(`Giao diện ${mode === 'light' ? 'sáng' : 'tối'}: độ tương phản của chữ đang hiện`, async () => {
       await p.run((m) => { localStorage.setItem('acm.theme', JSON.stringify({ ...JSON.parse(localStorage.getItem('acm.theme') || '{}'), mode: m })); }, mode);
-      await p.send('Page.reload'); await sleep(300); await atChat();
+      await p.reload(); await sleep(300); await atChat();
       const scheme = await p.run(() => document.documentElement.dataset.scheme);
       must(scheme === mode, `đang là ${scheme}`);
       await ask('bước'); await over(); await ask('ba thẻ'); await p.until(three, 'ba thẻ');
       await sleep(400);
       const r = await p.run(contrast);
+      await shot(`mau-${mode}`);
       for (let i = 0; i < 3; i += 1) { await p.key('alt+a'); await p.key('Tab'); await p.key('Enter'); await sleep(250); }
       await over();
       must(!r.bad.length, `${r.bad.length} chỗ dưới mức: ${r.bad.join(' | ')}`);
@@ -283,6 +347,8 @@ async function main() {
   }
   await check('Zoom 200%: không tràn ngang, thẻ chờ duyệt thấy trọn', async () => {
     await size(640, 400, 2);
+    const wide = await p.run(() => innerWidth);
+    if (wide > 700) throw new Error(`cửa sổ không nhỏ được: còn ${wide} px`);
     await sleep(500);
     const tall = await p.run(() => document.querySelector('#input').clientHeight);
     must(tall < 50, `ô nhập trống mà cao ${tall} px`);
@@ -314,7 +380,48 @@ async function main() {
     must(!wrong.length, `thiếu hoặc lặp: ${wrong}`);
     await p.run(() => { const b = document.querySelector('#messages'); b.scrollTop = b.scrollHeight; });
   });
-  await check('Tab nền: lượt chạy xong khi tab bị che, quay lại vẫn đủ chữ và ở cuối', async () => {
+  if (desktop) {
+    await check('10 chat dài: mở lần lượt, mỗi chat đúng nội dung của nó, ở cuối chat', async () => {
+      for (let n = 1; n <= 10; n += 1) {
+        await p.run((k) => { const li = [...document.querySelectorAll('#chat-list li')].find((x) => new RegExp(`Chat dài ${k}(?!\\d)`).test(x.textContent)); (li.querySelector('button,a') ?? li).click(); }, n);
+        await p.run((k) => new Promise((ok, no) => { const end = Date.now() + 15000; const look = () => { if ([...document.querySelectorAll('#messages .msg')].some((m) => m.textContent.includes(`của chat ${k}`) && !m.textContent.includes(`của chat ${k}0`))) ok(); else if (Date.now() > end) no(new Error(`chat ${k} không hiện`)); else setTimeout(look, 50); }; look(); }), n);
+        const mixed = await p.run((k) => [...document.querySelectorAll('#messages .msg')].map((m) => /của chat (\d+)/.exec(m.textContent)?.[1]).filter((x) => x && x !== String(k)), n);
+        must(!mixed.length, `chat ${n} lẫn tin của chat ${mixed}`);
+        await sleep(150);
+        must(await p.run(gap) < 2, `chat ${n} cách cuối ${await p.run(gap)} px`);
+      }
+    });
+    if (win) {
+      await check('Đóng cửa sổ giữa lượt thì về khay, mở lại vẫn đủ chữ và ở cuối', async () => {
+        await stream(40);
+        const pids = () => execFileSync('powershell.exe', ['-NoProfile', '-Command', "@(Get-Process acvx).Count"], { encoding: 'utf8' }).trim();
+        execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-Process acvx | Where-Object MainWindowHandle).CloseMainWindow() | Out-Null']);
+        await sleep(1500);
+        const handle = execFileSync('powershell.exe', ['-NoProfile', '-Command', "@(Get-Process acvx | Where-Object { $_.MainWindowHandle -ne 0 }).Count"], { encoding: 'utf8' }).trim();
+        must(handle === '0' && pids() === '1', `cửa sổ còn ${handle}, tiến trình ${pids()}`);
+        await over();
+        spawn(desktop, [], { stdio: 'ignore' }); // a second start brings the first window back
+        await sleep(2500);
+        must(pids() === '1', `${pids()} tiến trình acvx sau khi mở lại`);
+        const wrong = await whole(40);
+        must(!wrong.length, `thiếu hoặc lặp: ${wrong}`);
+        must(await p.run(gap) < 2, `cách cuối ${await p.run(gap)} px`);
+      });
+    } else skip('Đóng cửa sổ giữa lượt rồi mở lại từ khay', 'trên Linux đóng cửa sổ là thoát');
+    await check('Tắt hẳn rồi mở lại ứng dụng: chat và câu trả lời còn nguyên, không hiện lại “Có gì mới”', async () => {
+      const last = () => [...document.querySelectorAll('#messages .msg')].at(-1).textContent.slice(0, 80);
+      const before = await p.run(last);
+      await p.quit();
+      p = await openDesktop();
+      closeBrowser = () => p.quit();
+      await atChat();
+      must(!(await closeNews(p)), 'hiện lại phần có gì mới');
+      const now = await p.run(last);
+      must(now === before, { before, now });
+      await shot('mo-lai');
+    });
+  }
+  if (!cdp) skip('Tab nền', 'cửa sổ này không có tab'); else await check('Tab nền: lượt chạy xong khi tab bị che, quay lại vẫn đủ chữ và ở cuối', async () => {
     await stream(40);
     const other = await open('about:blank');
     await cdp('Target.activateTarget', { targetId: other.targetId });
@@ -330,12 +437,14 @@ async function main() {
     must(hidden, 'trình duyệt không che tab, nên chưa kiểm được');
   });
   for (const rate of [1, Number(flag('slow') ?? 4)]) {
+    if (rate > 1 && !p.send) { skip(`Khung hình khi bộ xử lý chậm ${rate} lần`, 'WebKit không cho làm chậm bộ xử lý'); continue; }
     await check(`Khung hình trong lượt 60 đoạn, bộ xử lý chậm ${rate} lần`, async () => {
-      await p.send('Emulation.setCPUThrottlingRate', { rate });
+      await p.send?.('Emulation.setCPUThrottlingRate', { rate });
       await p.run(() => {
         const m = window.__m = { frames: [], long: [], on: true };
         m.po = new PerformanceObserver((l) => { for (const e of l.getEntries()) m.long.push(e.duration); });
-        m.po.observe({ type: 'longtask' });
+        m.tasks = PerformanceObserver.supportedEntryTypes.includes('longtask');
+        if (m.tasks) m.po.observe({ type: 'longtask' });
         let last = performance.now();
         const tick = (t) => { m.frames.push(t - last); last = t; if (m.on) requestAnimationFrame(tick); };
         requestAnimationFrame(tick);
@@ -343,17 +452,17 @@ async function main() {
       await ask('dài 60');
       await p.until(running, 'đang chạy');
       await p.until(idle, 'lượt kết thúc', 180_000);
-      const m = await p.run(() => { const x = window.__m; x.on = false; x.po.disconnect(); return { frames: x.frames.slice(1), long: x.long }; });
-      await p.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      const m = await p.run(() => { const x = window.__m; x.on = false; x.po.disconnect(); return { frames: x.frames.slice(1), long: x.long, tasks: x.tasks }; });
+      await p.send?.('Emulation.setCPUThrottlingRate', { rate: 1 });
       const s = m.frames.sort((a, b) => a - b);
       const at = (q) => s[Math.min(s.length - 1, Math.floor(s.length * q))].toFixed(1);
       results.frames = [...(results.frames ?? []), { rate, n: s.length, p50: at(0.5), p95: at(0.95), max: at(1), long: m.long.length, longest: Math.round(Math.max(0, ...m.long)) }];
-      return `n=${s.length}, p50 ${at(0.5)} ms, p95 ${at(0.95)} ms, dài nhất ${at(1)} ms, ${m.long.length} long task (dài nhất ${Math.round(Math.max(0, ...m.long))} ms)`;
+      return `n=${s.length}, p50 ${at(0.5)} ms, p95 ${at(0.95)} ms, dài nhất ${at(1)} ms, ${m.tasks ? `${m.long.length} long task (dài nhất ${Math.round(Math.max(0, ...m.long))} ms)` : 'trình duyệt này không báo long task'}`;
     });
   }
   const bad = results.filter((r) => !r.ok).length;
-  console.log(`\n${results.length - bad}/${results.length} đạt. Trình đọc màn hình thật không nằm trong bài này.`);
-  if (flag('json')) writeFileSync(flag('json'), JSON.stringify({ product, platform: process.platform, release: release(), cpu: cpus()[0]?.model, at: new Date().toISOString(), results: [...results], frames: results.frames }, null, 2));
+  console.log(`\n${results.length - bad}/${results.length} đạt${skipped.length ? `, ${skipped.length} mục chưa kiểm` : ''}. Trình đọc màn hình thật không nằm trong bài này.`);
+  if (flag('json')) writeFileSync(flag('json'), JSON.stringify({ product, platform: process.platform, release: release(), cpu: cpus()[0]?.model, at: new Date().toISOString(), results: [...results], skipped, frames: results.frames }, null, 2));
   return bad ? 1 : 0;
 }
 

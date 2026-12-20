@@ -3757,6 +3757,7 @@ for (const [sel, fn] of [['#btn-new-head', () => newChat(S.chat?.cwd)], ['#btn-s
   const b = $(sel);
   if (b) { b.dataset.wired = '1'; b.addEventListener('click', () => guard(fn)); }
 }
+app.showChat = (id) => { $('#settings').close(); guard(() => openChat(id)); };
 $('#perm-btn').addEventListener('click', (e) => { e.stopPropagation(); const was = $('#perm-menu').hidden; closeMenus(); if (was) openPermMenu(); });
 $('#browser-btn').addEventListener('click', (e) => { e.stopPropagation(); const was = $('#browser-menu').hidden; closeMenus(); if (was) openBrowserMenu(); });
 $('#agent-btn').addEventListener('click', (e) => { e.stopPropagation(); const was = $('#agent-menu').hidden; closeMenus(); if (was) openAgentMenu(); });

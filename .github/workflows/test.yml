@@ -52,12 +52,30 @@ jobs:
       - run: npm test
         working-directory: remote
 
+  # API keys in a real Linux keyring: the unit jobs have none, so they skip these tests
+  keyring:
+    name: Linux keyring (libsecret)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: sudo apt-get update -q && sudo apt-get install -yq gnome-keyring libsecret-tools dbus-x11
+      - run: |
+          dbus-run-session -- bash -c 'printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null && node --test test/secret-store.test.mjs test/diagnostics.test.mjs'
+        env:
+          ACVX_NEED_STORE: '1'
+
   # One stable name to require in branch protection, whatever the matrix looks like.
   all-tests:
     name: All tests
     if: always()
-    needs: [unit, remote]
+    needs: [unit, remote, keyring]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: test "${{ needs.unit.result }}" = success && test "${{ needs.remote.result }}" = success
+      - run: test "${{ needs.unit.result }}" = success && test "${{ needs.remote.result }}" = success && test "${{ needs.keyring.result }}" = success

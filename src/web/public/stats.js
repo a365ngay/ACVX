@@ -1,6 +1,6 @@
 /* Settings → Báo cáo: turns, tokens, cost and speed. */
 
-import { S, $, h, api, guard, baseName } from './ui.js';
+import { S, $, h, api, app, guard, baseName } from './ui.js';
 import { tr, tf, locale } from './i18n.js';
 
 export const money = (n) => (n >= 100 ? `$${n.toFixed(0)}` : n >= 1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toFixed(3)}` : '$0');
@@ -37,6 +37,7 @@ function diagnosticsSection() {
       const text = JSON.stringify(d, null, 2);
       const { todo } = d;
       const keys = todo.keys.reentry + todo.keys.locked;
+      const { chats } = todo.unconfirmed ? await api('unconfirmed') : { chats: [] };
       const save = () => {
         const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: 'acvx-diagnostics.json' });
         a.click();
@@ -44,6 +45,7 @@ function diagnosticsSection() {
       };
       body.replaceChildren(...[
         todo.unconfirmed ? h('p', { class: 'hint warn' }, tf`${todo.unconfirmed} tin chưa rõ agent đã nhận: mở chat đó rồi chọn gửi lại hoặc bỏ.`) : null,
+        chats.length ? h('div', { class: 'todo-chats' }, chats.map((c) => h('button', { type: 'button', class: 'btn small', onclick: () => app.showChat(c.id) }, c.title))) : null,
         keys ? h('p', { class: 'hint warn' }, tf`${keys} tài khoản cần nhập lại API key ở mục Tài khoản.`) : null,
         todo.copies ? h('p', { class: 'hint warn' }, tf`${todo.copies} bản sao nhóm agent để lại ở Nâng cao → Nhóm agent.`) : null,
         h('pre', { class: 'tool-output', tabindex: '0', 'aria-label': tr('Bản chẩn đoán') }, text),

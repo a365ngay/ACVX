@@ -114,6 +114,7 @@ test('diagnostics: the faults are counted, and nothing tells whose they are', as
   const call = (p, method = 'GET') => fetch(`http://127.0.0.1:${server.address().port}/api/${p}`, { method, headers: { 'x-acm-token': token } });
   try {
     assert.match((await (await call('diagnostics')).json()).acvx, /^\d+\.\d+\.\d+$/);
+    assert.deepEqual((await (await call('unconfirmed')).json()).chats, [{ id: chat.id, title: CANARY }], 'which chat, for you only');
     assert.equal((await call('team-copies/task-abcdef?files=0', 'DELETE')).status, 200);
     assert.deepEqual(listCopies(cfg), [], 'taken off the list');
   } finally { server.closeAllConnections(); server.close(); }
