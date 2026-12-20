@@ -46,7 +46,7 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 21 | G6 | đạt | U, I với usage giả lập |
 | 22 | G6 | đã sửa, chờ kiểm chứng | 50 task có đối chứng; C: 87 lần chạy Claude thật, 4 việc khó đã lặp 3 lần; còn Codex, lặp 3 lần cho các việc khác và holdout |
 | 23 | G6 | bị chặn | Mới có số thăm dò từ PR-22; không đổi mặc định nào |
-| 24 | G7 | đã sửa, chờ kiểm chứng | U: 11 bài; UI thật; C: 4 lượt nhóm Claude thật, 3–7 lượt gọi trong trần 16 |
+| 24 | G7 | đạt | U: 15 bài, đủ năm tình huống của nghiệm thu; UI thật; C: 16 lượt nhóm Claude thật, 3–7 lượt gọi trong trần 16 |
 | 25 | G7 | đã sửa, chờ kiểm chứng | U; C: 24 lượt, nhóm và một agent cùng đạt 12/12, nhóm tốn ×2,55 token; chưa đo riêng việc thử hai cách |
 | 26 | G7 | đã sửa, chờ kiểm chứng | Mô phỏng 1.000 và 10.000 seed; chưa có đối chứng thật, auto-mute vẫn tắt |
 | 27 | G7 | đạt | U: 120 dự án, quyền quên, sửa; UI thật |
@@ -411,7 +411,9 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 ### Lỗi ngoài roadmap
 
 - `src/web/server.mjs`: Node đóng kết nối nhàn rỗi sau 5 giây, đúng lúc trang gửi yêu cầu kế tiếp, gây `ECONNRESET`. Đã đặt `keepAliveTimeout` 10 phút và thêm test trong `test/delivery.test.mjs`. Đây là nguyên nhân thật của lỗi `delivery` mà báo cáo mốc G2 ghi là do tải máy.
-- Bản 1.5.1: 20 chuỗi giao diện còn sót đã dịch đủ 10 ngôn ngữ. Lỗi và thông báo của máy chủ hiện bằng tiếng Anh ở 9 ngôn ngữ ngoài tiếng Việt (`src/web/public/server-text.js`), hoặc bằng đúng ngôn ngữ đó nếu danh mục đã có câu ấy. `tools/i18n-scan.mjs` quét mã nguồn, `test/i18n.test.mjs` hỏng khi có chuỗi mới chưa dịch. Còn giới hạn: trang Tự học chỉ có tiếng Việt và tiếng Anh; báo cáo và lý do do nhóm agent viết trong bài trả lời vẫn là tiếng Việt; trang điện thoại chưa dùng bảng lỗi máy chủ.
+- Bản 1.5.1: 20 chuỗi giao diện còn sót đã dịch đủ 10 ngôn ngữ. Lỗi và thông báo của máy chủ hiện bằng tiếng Anh ở 9 ngôn ngữ ngoài tiếng Việt (`src/web/public/server-text.js`), hoặc bằng đúng ngôn ngữ đó nếu danh mục đã có câu ấy. `tools/i18n-scan.mjs` quét mã nguồn, `test/i18n.test.mjs` hỏng khi có chuỗi mới chưa dịch. Còn giới hạn: trang Tự học chỉ có tiếng Việt và tiếng Anh; báo cáo và lý do do nhóm agent viết trong bài trả lời vẫn là tiếng Việt; trang điện thoại chưa dùng bảng lỗi máy chủ (đã làm, xem mục kế).
+- **1.6.0, trang điện thoại (`4cbc453`):** lỗi và trạng thái từ PC hiện bằng tiếng Việt ở mọi ngôn ngữ; nay dùng chung `server-text.js`, câu lỗi chung có đủ 10 ngôn ngữ. Bốn thông báo đẩy bị dịch sai (tiếng Hàn: "công chức đã xong"; tiếng Tây Ban Nha: "lượt đã qua đời") được viết lại. `test/i18n.test.mjs` nay quét cả trang điện thoại. Kiểm: `remote` 18/18, trang mở trong Edge thật ở 4 ngôn ngữ, chưa thử trên điện thoại thật. Bản dịch chưa có người bản ngữ đọc lại. Quay lại: hoàn tác `4cbc453`.
+- **1.6.0, kho key:** máy Windows vừa khởi động cần hơn 20 giây để trả lời (run 50649309731), ACVX báo lỗi và giữ nguyên key. Nay chờ tới 60 giây; cũng đủ để bạn mở khoá Keychain bằng tay.
 - `prompt()` của trình duyệt đã được thay hết ở 1.5.1 (xem PR-13).
 
 ### PR-28 · Nghiệm thu 1.6.0 (chưa phát hành)
