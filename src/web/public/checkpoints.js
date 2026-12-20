@@ -1,0 +1,104 @@
+/* The card of files a turn changed: diffs and undo. */
+
+import { S, app, h, api, toast, guard, baseName } from './ui.js';
+import { tr, tf } from './i18n.js';
+import { icon } from './icons.js';
+import { diffRows } from './changes.js';
+
+const getStatus = () => ({ A: [tr('mới'), 'add'], M: [tr('sửa'), 'mod'], D: [tr('xoá'), 'del'] });
+
+export function diffEl(text, split = false) {
+  const pre = h('pre', { class: split ? 'diff split' : 'diff' });
+  const rows = diffRows(text, split);
+  let index = 0;
+  function more() {
+    for (const row of rows.slice(index, index + 500)) {
+      for (const cell of row) pre.append(h('span', { class: cell?.cls || '', 'data-number': cell?.number ?? '' }, cell?.line ?? ''));
+    }
+    index += 500;
+    if (index < rows.length) pre.append(h('button', { type: 'button', class: 'btn small', onclick: e => { e.currentTarget.remove(); more(); } }, tr('Xem thêm')));
+  }
+  if (rows.length) more(); else pre.textContent = text;
+  return pre;
+}
+
+export function checkpointCard(cp, chatId = S.chat?.id) {
+  const files = cp.list ?? [];
+  const head = h('span', { class: 'cp-title' }, tf`${cp.ok === false ? tr('Lượt dừng giữa chừng đã đổi') : tr('Đã đổi')} ${cp.files} tệp`);
+  const stat = h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${cp.add ?? 0}`), ' ', h('b', { class: 'del' }, `−${cp.del ?? 0}`));
+  const state = h('span', { class: 'cp-state' }, cp.undone ? tf`đã hoàn tác${cp.undone.conflicts?.length ? tf`, giữ ${cp.undone.conflicts.length} tệp đã sửa tiếp` : ''}` : '');
+  const undoBtn = h('button', {
+    type: 'button', class: 'btn ghost small', disabled: Boolean(cp.undone || cp.live || cp.concurrent), title: tr('Đưa các tệp lượt này đã đổi về như trước lượt (tệp đã bị sửa tiếp sau đó được giữ nguyên)'),
+    onclick: (e) => { e.preventDefault(); guard(() => undoCheckpoint(cp, chatId, card)); },
+  }, icon('restore', { size: 13 }), tr('Hoàn tác'));
+  const list = h('ul', { class: 'cp-files' }, files.map((f) => {
+    const [label, cls] = getStatus()[f.status] ?? ['?', ''];
+    const slot = h('div', { class: 'cp-diff', hidden: true });
+    const base = `chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}`;
+    const reverted = cp.reverted?.includes(f.path);
+    const row = h('button', {
+      type: 'button', class: 'cp-file', title: tr('Xem thay đổi'),
+      onclick: () => guard(async () => {
+        if (!slot.hidden) { slot.hidden = true; return; }
+        if (!slot.children.length) {
+          row.disabled = true;
+          let d;
+          try { if (!f.binary) d = await api(`${base}/diff?path=${encodeURIComponent(f.path)}`); }
+          finally { row.disabled = false; }
+          const tools = h('div', { class: 'cp-tools' });
+          const content = h('div');
+          if (d?.text.trim()) {
+            let split = false;
+            const toggle = h('button', { class: 'btn small', type: 'button', onclick: () => {
+              split = !split;
+              toggle.textContent = split ? tr('Từng dòng') : tr('Song song');
+              content.replaceChildren(diffEl(d.text, split));
+            } }, tr('Song song'));
+            tools.append(toggle);
+            content.append(diffEl(d.text));
+          } else content.append(f.binary ? tr('Tệp nhị phân: không hiện diff.') : tr('Không có khác biệt về nội dung.'));
+          if (f.status !== 'D') tools.append(h('button', { class: 'btn small', type: 'button',
+            onclick: () => guard(() => api(base + '/vscode', { method: 'POST', body: { path: f.path } })) }, 'VS Code'));
+          if (!cp.live && !cp.undone && !cp.concurrent && !reverted) tools.append(h('button', {
+            class: 'btn small', type: 'button', onclick: () => guard(async () => {
+              if (!confirm(tr('Hoàn tác') + ' ' + f.path + '?\n' + undoBtn.title)) return;
+              const r = await api(base + '/undo-file', { method: 'POST', body: { path: f.path } });
+              if (r.conflicts.length) return toast(tr('Giữ nguyên tệp đã sửa tiếp'), true);
+              if (S.chat?.id === chatId) app.refreshChanges(r.chat);
+            }) }, tr('Hoàn tác') + ' · ' + baseName(f.path)));
+          slot.append(tools, content);
+        }
+        slot.hidden = false;
+      }),
+    }, h('span', { class: `cp-badge ${cls}` }, label), h('span', { class: 'cp-path mono' }, f.path),
+    f.binary ? h('span', { class: 'hint' }, tr('nhị phân')) : h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${f.add}`), ' ', h('b', { class: 'del' }, `−${f.del}`)));
+    return h('li', { class: reverted ? 'reverted' : '' }, row, slot);
+  }));
+  if (cp.files > files.length) list.append(h('li', {}, h('button', { type: 'button', class: 'btn small',
+    onclick: () => guard(async () => {
+      const full = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/diff`);
+      const expanded = checkpointCard({ ...cp, list: full.files }, chatId);
+      expanded.open = true;
+      card.replaceWith(expanded);
+    }) }, tf`… và ${cp.files - files.length} tệp khác`)));
+  // Closed by default; one you opened stays open when the chat is redrawn.
+  const openKey = `${chatId}:${cp.live ? 'live' : cp.id}`;
+  const card = h('details', { open: S.cpOpen.has(openKey), class: `cp-card${cp.undone ? ' undone' : ''}`,
+    ontoggle: (e) => { if (e.target.dataset.temp) return; if (e.target.open) S.cpOpen.add(openKey); else S.cpOpen.delete(openKey); } },
+    h('summary', {}, icon('chevronRight', { size: 12 }), icon('file', { size: 14 }), head, stat, state, h('span', { class: 'cp-spacer' }), undoBtn),
+    cp.concurrent ? h('p', { class: 'hint' }, tr('Nhiều chat cùng sửa thư mục. Đã khóa hoàn tác.')) : null, list);
+  card.mark = (undone) => { card.classList.add('undone'); undoBtn.disabled = true; state.textContent = undone; };
+  return card;
+}
+
+async function undoCheckpoint(cp, chatId, card) {
+  const later = (S.chat?.checkpoints ?? []).filter((x) => x.at > cp.at && !x.undone).length;
+  const ok = confirm(tf`Hoàn tác ${cp.files} tệp mà lượt này đã đổi?\n\nTệp mới tạo sẽ bị xoá, tệp đã sửa/xoá được đưa về như trước lượt. Tệp nào đã bị sửa tiếp sau đó (bởi bạn hoặc lượt sau) sẽ được giữ nguyên.${later ? tf`\n\nLưu ý: sau lượt này còn ${later} lượt khác cũng đổi tệp.` : ''}\n\nacm chụp lại thư mục trước khi hoàn tác.`);
+  if (!ok) return;
+  const r = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/undo`, { method: 'POST' });
+  if (S.chat?.id === chatId) app.refreshChanges(r.chat);
+  const n = r.restored.length + r.removed.length;
+  card.mark(tf`đã hoàn tác${r.conflicts.length ? tf`, giữ ${r.conflicts.length} tệp đã sửa tiếp` : ''}`);
+  toast(r.conflicts.length ? tf`Đã hoàn tác ${n} tệp; giữ nguyên ${r.conflicts.length} tệp đã bị sửa tiếp: ${r.conflicts.slice(0, 3).join(', ')}${r.conflicts.length > 3 ? '…' : ''}` : tf`Đã hoàn tác ${n} tệp`, Boolean(r.conflicts.length));
+  app.viewer?.refresh();
+}
