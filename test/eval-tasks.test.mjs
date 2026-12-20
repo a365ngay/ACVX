@@ -37,6 +37,18 @@ test('50 tasks, each with a check that can tell right from not done', async () =
   for (let i = 0; i < TASKS.length; i += 4) await Promise.all(TASKS.slice(i, i + 4).map(one));
 });
 
+test('the quote page: an old price is found, a sum that ends like one is not taken for it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acvx-eval-test-'));
+  try {
+    const t = TASKS.find((x) => x.id === 'fo-mind');
+    const page = (more) => writeFiles(dir, { 'bao-gia.html': t.solution['bao-gia.html'].replace('<footer>', `<p>${more}</p><footer>`) });
+    for (const [more, ok] of [['Tổng thanh toán 8.250.000', true], ['Tổng 250.000.000 đ', true], ['Chuẩn: 250.000 đ', false], ['Giá 600.000.', false], ['Gói Cao cấp', false]]) {
+      page(more);
+      assert.equal((await checkTask(dir, t)).ok, ok, more);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('tokens per successful task count what failed runs cost too', () => {
   const run = (mode, task, ok, input, output) => ({ mode, task, ok, tokens: { input, cached: 1000, output }, ms: 10, cost: 0.01 });
   const s = summarize([run('cli', 'a', true, 100, 10), run('cli', 'b', false, 100, 10), run('saver', 'a', true, 50, 10), run('saver', 'b', true, 50, 10)]);
