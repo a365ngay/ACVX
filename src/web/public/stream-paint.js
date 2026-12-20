@@ -68,13 +68,14 @@ export function followBottom(view, near) {
       held = null;
       const grew = view.scrollHeight !== height;
       if (grew) again = 0;
-      if (now < top && on && !dragging && performance.now() - hand > 1000 && (near(view) ? again++ < 2 : grew)) return toEnd();
+      if (now < top && on && !dragging && performance.now() - hand > 1000 && (near(view) ? again < 2 : grew)) { const n = again + 1; toEnd(); again = n; return; }
       if (now < top) on = on && near(view);
       else if (near(view)) on = true;
     }
     remember();
   };
-  const toEnd = () => { on = true; held = null; view.scrollTop = view.scrollHeight; remember(); };
+  // again: how often the browser itself took the end away since the chat last had a reason to go there (WebKit does, by some 18 px)
+  const toEnd = () => { on = true; held = null; again = 0; view.scrollTop = view.scrollHeight; remember(); };
   const resized = () => { if (on) toEnd(); };
   view.addEventListener('scroll', sync, { passive: true });
   const acts = () => { hand = performance.now(); };
