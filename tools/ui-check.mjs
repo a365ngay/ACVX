@@ -164,6 +164,7 @@ const contrast = () => {
 
 const results = [];
 const check = async (name, fn) => {
+  if (flag('only') && !new RegExp(flag('only')).test(name)) return;
   try { const note = await fn(); results.push({ name, ok: true, note }); console.log(`  đạt        ${name}${note ? `: ${note}` : ''}`); }
   catch (e) { results.push({ name, ok: false, note: e.message }); console.log(`  KHÔNG ĐẠT  ${name}: ${e.message}`); }
 };
@@ -214,7 +215,7 @@ async function closeNews(p) {
 async function main() {
   if (desktop && await fetch('http://127.0.0.1:4317/healthz').then(() => true, () => false)) throw new Error('Một ACVX đang chạy ở cổng 4317. Bài này chỉ dành cho máy thử.');
   const replay = fileURLToPath(new URL('./ui-replay.mjs', import.meta.url));
-  const serving = start(process.execPath, [replay, '--port', desktop ? '4317' : '0', '--chats', desktop ? '10' : '3', '--home', join(profile, 'home')], /(http:\/\/127\.0\.0\.1:\d+\/)/);
+  const serving = start(process.execPath, [replay, '--port', desktop ? '4317' : '0', '--chats', desktop ? '10' : flag('chats') ?? '3', '--home', join(profile, 'home')], /(http:\/\/127\.0\.0\.1:\d+\/)/);
   let p; let cdp = null; let product; let open = null;
   if (desktop) { await serving; p = await openDesktop(); product = p.product; closeBrowser = () => p.quit(); } else if (safari) {
     const [, url] = await serving;
@@ -224,7 +225,7 @@ async function main() {
     await p.open(url);
   } else {
     const [[, url], ws] = await Promise.all([serving,
-      openBrowser([...(process.argv.includes('--show') ? [] : ['--headless=new']), '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--lang=vi', 'about:blank']),
+      openBrowser([...(process.argv.includes('--show') ? [] : ['--headless=new']), '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', `--lang=${flag('lang') ?? 'vi'}`, 'about:blank']),
     ]);
     cdp = await connect(ws);
     closeBrowser = () => cdp('Browser.close').catch(() => {});
@@ -236,6 +237,7 @@ async function main() {
     };
     p = await open(url);
   }
+  if (flag('always-slow')) await p.send?.('Emulation.setCPUThrottlingRate', { rate: Number(flag('always-slow')) }); // a slow computer from the start
   const shot = async (name) => { if (!flag('shots')) return; mkdirSync(flag('shots'), { recursive: true }); try { writeFileSync(join(flag('shots'), `${name}.png`), Buffer.from(await p.picture(), 'base64')); } catch (e) { console.log(`  không chụp được ${name}: ${e.message}`); } };
   const size = (...a) => p.size(...a);
   const atChat = () => p.until(() => document.querySelector('#input')?.offsetParent && document.querySelectorAll('#messages .msg').length > 5, 'mở chat');
@@ -254,6 +256,7 @@ async function main() {
     await over();
     must((await p.run(focus)).id === 'input', await p.run(focus));
     const far = await p.run(gap); await sleep(1000);
+    if (far >= 2) console.log(JSON.stringify(await p.run(() => { const b = document.querySelector('#messages'); return { top: b.scrollTop, height: b.scrollHeight, view: b.clientHeight, end: [...b.children].slice(-5).map((x) => [x.className, Math.round(x.getBoundingClientRect().height), x.textContent.slice(0, 40)]), inside: [...(b.lastElementChild?.children ?? [])].map((x) => [x.className, Math.round(x.getBoundingClientRect().height)]) }; })));
     must(far < 2 && await p.run(gap) < 2, `cách cuối chat ${far} px, một giây sau ${await p.run(gap)} px`);
   });
   await check('2. Ba thẻ cùng lúc: focus vào thẻ, Enter khi đó không duyệt gì', async () => {
@@ -389,7 +392,11 @@ async function main() {
   if (desktop) {
     await check('10 chat dài: mở lần lượt, mỗi chat đúng nội dung của nó, ở cuối chat', async () => {
       for (let n = 1; n <= 10; n += 1) {
-        await p.run((k) => { const li = [...document.querySelectorAll('#chat-list li')].find((x) => new RegExp(`Chat dài ${k}(?!\\d)`).test(x.textContent)); (li.querySelector('button,a') ?? li).click(); }, n);
+        await p.run(async (k) => {
+          const find = () => [...document.querySelectorAll('#chat-list *')].find((x) => x.childElementCount === 0 && x.textContent.trim() === `Chat dài ${k}`);
+          if (!find()) { [...document.querySelectorAll('#chat-list button')].find((b) => /\(\d+\)/.test(b.textContent))?.click(); await new Promise((ok) => setTimeout(ok, 300)); }
+          find().click();
+        }, n);
         await p.run((k) => new Promise((ok, no) => { const end = Date.now() + 15000; const look = () => { if ([...document.querySelectorAll('#messages .msg')].some((m) => m.textContent.includes(`của chat ${k}`) && !m.textContent.includes(`của chat ${k}0`))) ok(); else if (Date.now() > end) no(new Error(`chat ${k} không hiện`)); else setTimeout(look, 50); }; look(); }), n);
         const mixed = await p.run((k) => [...document.querySelectorAll('#messages .msg')].map((m) => /của chat (\d+)/.exec(m.textContent)?.[1]).filter((x) => x && x !== String(k)), n);
         must(!mixed.length, `chat ${n} lẫn tin của chat ${mixed}`);
@@ -401,10 +408,8 @@ async function main() {
       await check('Đóng cửa sổ giữa lượt thì về khay, mở lại vẫn đủ chữ và ở cuối', async () => {
         await stream(40);
         const pids = () => execFileSync('powershell.exe', ['-NoProfile', '-Command', "@(Get-Process acvx).Count"], { encoding: 'utf8' }).trim();
-        execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-Process acvx | Where-Object MainWindowHandle).CloseMainWindow() | Out-Null']);
-        await sleep(1500);
-        const handle = execFileSync('powershell.exe', ['-NoProfile', '-Command', "@(Get-Process acvx | Where-Object { $_.MainWindowHandle -ne 0 }).Count"], { encoding: 'utf8' }).trim();
-        must(handle === '0' && pids() === '1', `cửa sổ còn ${handle}, tiến trình ${pids()}`);
+        const seen = execFileSync('powershell.exe', ['-NoProfile', '-Command', "Add-Type -Name W -Namespace A -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr h);'; $p = Get-Process acvx | Where-Object MainWindowHandle; $h = $p.MainWindowHandle; $a = [A.W]::IsWindowVisible($h); $p.CloseMainWindow() | Out-Null; Start-Sleep 2; \"$a \" + [A.W]::IsWindowVisible($h)"], { encoding: 'utf8' }).trim();
+        must(seen === 'True False' && pids() === '1', `cửa sổ hiện trước và sau khi đóng: ${seen}, tiến trình ${pids()}`);
         await over();
         spawn(desktop, [], { stdio: 'ignore' }); // a second start brings the first window back
         await sleep(2500);
@@ -415,7 +420,7 @@ async function main() {
       });
     } else skip('Đóng cửa sổ giữa lượt rồi mở lại từ khay', 'trên Linux đóng cửa sổ là thoát');
     await check('Tắt hẳn rồi mở lại ứng dụng: chat và câu trả lời còn nguyên, không hiện lại “Có gì mới”', async () => {
-      const last = () => [...document.querySelectorAll('#messages .msg')].at(-1).querySelector('.md, .text, .body')?.textContent.slice(-80) ?? [...document.querySelectorAll('#messages .msg')].at(-1).textContent.slice(-80);
+      const last = () => [...[...document.querySelectorAll('#messages .msg')].at(-1).textContent.matchAll(/Đoạn \d+\./g)].join();
       const before = await p.run(last);
       await p.quit();
       p = await openDesktop();
@@ -423,7 +428,7 @@ async function main() {
       await atChat();
       must(!(await closeNews(p)), 'hiện lại phần có gì mới');
       const now = await p.run(last);
-      must(now === before, { before, now });
+      must(before && now === before, { before, now });
       await shot('mo-lai');
     });
   }
