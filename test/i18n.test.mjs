@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { literals, untranslated } from '../tools/i18n-scan.mjs';
 import { languages, messages, resolveLanguage, tr } from '../src/web/public/i18n.js';
 
 test('catalog has a nonempty translation for each supported language', () => {
@@ -44,4 +45,12 @@ test('explicit choice overrides system language and unsupported locales fall bac
   assert.equal(resolveLanguage('auto', ['km']), 'en');
   assert.equal(tr('Cài đặt (Ctrl+,)', 'de'), 'Einstellungen (Ctrl+,)');
   assert.equal(tr('Custom title', 'ja'), 'Custom title');
+});
+
+test('every Vietnamese text on the pages has its translations', () => {
+  assert.deepEqual(literals("// tr('a')\nconst r = /'`/g; tr('một'); tf`hai ${x ? `ba ${y}` : 'bốn'} năm`;").map((s) => [s.text, Boolean(s.call), Boolean(s.tag)]),
+    [['một', true, false], ['ba {}', false, false], ['bốn', false, false], ['hai {} năm', false, true]], 'the scan sees what it should');
+  // learning.js has its own English; two texts are written in both languages, or into a file of yours
+  const known = /^(learning\.js|app\.js:\d+ (Có tổng kết tuần|trong Cài đặt → Tự học|# Hướng dẫn cho))/;
+  assert.deepEqual(untranslated().map((x) => `${x.where} ${x.text.trim()}`).filter((x) => !known.test(x)), []);
 });
