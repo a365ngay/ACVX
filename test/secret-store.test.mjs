@@ -23,6 +23,8 @@ const raw = (p) => readFileSync(file(p), 'utf8');
 let has = process.platform === 'win32';
 if (!has && process.env.CI) has = await sealSecret('probe-value').then((s) => forgetSecret(s).then(() => true), () => false);
 
+if (process.env.ACVX_NEED_STORE) test('this computer has a store, so nothing below is skipped', () => assert.ok(has));
+
 test('into the store and back: the key stays the same, the file no longer tells it', { skip: !has && 'no secret store to try here' }, async () => {
   cfg.secretStore = 'os';
   assert.deepEqual(await placeKeys(cfg), []);

@@ -25,7 +25,7 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 |---|---|---|---|
 | 01 | G1 | đạt | U, H |
 | 02 | G1 | đạt | U, M, C: Codex thật cho phép, từ chối, hết giờ, trả lời hai lần, Dừng, tải lại, đổi quyền |
-| 03 | G1 | đạt | U, M, Windows DPAPI thật (thiếu Keychain, libsecret thật) |
+| 03 | G1 | đạt | U, M, Windows DPAPI thật ; CI: Keychain thật trên macOS (thiếu libsecret thật) |
 | 04 | G1 | đã sửa chờ kiểm chứng | M, đo 102 lượt; C: một lệnh dài mỗi CLI được dừng đúng, chưa đo nhiều lượt thật |
 | 05 | G1 | đạt | U, M |
 | 06 | G2 | đạt | U, H; C: tin gửi giữa lượt đến đúng một lần trên cả hai CLI |
@@ -40,8 +40,8 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 15 | G4 | đạt | U: 30 tình huống; B và C: UI thật với Claude và Codex thật, tải lại giữa lượt |
 | 16 | G4 | đạt | B: `tools/ui-check.mjs` 17/17 trên Edge 159; không tuyên bố đạt WCAG, chưa thử trình đọc màn hình thật |
 | 17 | G4 | đã sửa, chờ kiểm chứng | U: 16 tình huống; UI thật với agent giả; bị chặn phần provider thật không nhận ảnh (Gemini chưa đăng nhập) |
-| 18 | G5 | đã sửa, chờ kiểm chứng | U, DPAPI thật; thiếu Keychain, libsecret thật |
-| 19 | G5 | đạt | U, I trên git thật |
+| 18 | G5 | đã sửa, chờ kiểm chứng | U, DPAPI thật; CI: Keychain thật trên macOS; job libsecret thật đã viết, chưa chạy |
+| 19 | G5 | đạt | U, I trên git thật; B: xem, xoá có giữ bản vá, sau khởi động lại |
 | 20 | G5 | đạt | U, UI thật; README Anh/Việt |
 | 21 | G6 | đạt | U, I với usage giả lập |
 | 22 | G6 | đã sửa, chờ kiểm chứng | 50 task có đối chứng, harness chạy với CLI giả; chưa có lượt thật |
@@ -264,6 +264,8 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 
 ### Kết luận G4 (mốc 1.5.0)
 
+Đã phát hành ngày 2026-12-20: commit `c3b0521`, tag `v1.5.0`. CI đạt cả 10 job; bộ cài build đạt trên ba hệ điều hành, Apple đã công chứng, kênh cập nhật trả về 1.5.0. Chưa cài thử bộ cài.
+
 Đã kiểm với CLI thật và UI thật trên Windows 11: Claude 2.1.336 và Codex 0.177.1. Không có benchmark so với ứng dụng gốc, nên không dùng từ "ngang native".
 
 | Luồng | Claude | Codex |
@@ -277,21 +279,29 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 
 - Chưa tuyên bố: Gemini, macOS, Linux, cửa sổ Tauri, trình đọc màn hình.
 - Không tùy chọn thử nghiệm nào được đổi sang bật mặc định.
-- Test local 2026-12-20: 596 bài, 590 đạt, 0 hỏng, 6 bỏ qua (chỉ dành cho macOS/Linux); `remote` 18/18. Chưa chạy CI cho phần này.
+- Test local 2026-12-20: 596 bài, 590 đạt, 0 hỏng, 6 bỏ qua (chỉ dành cho macOS/Linux); `remote` 18/18.
 
 ### PR-18 · Đổi máy và vòng đời key
 
 - Sửa: `src/secret-store.mjs`, `src/profiles.mjs` (`keyState`, `deleteApiKey`), `src/transfer.mjs`.
-- Test với profile tạm: gói chuyển máy không có key; phân biệt key khoá, từ máy khác và không có; chỉ xoá khi được yêu cầu. DPAPI thật; Keychain và libsecret chỉ giả lập.
+- Test với profile tạm: gói chuyển máy không có key; phân biệt key khoá, từ máy khác và không có; chỉ xoá khi được yêu cầu. DPAPI thật trên Windows; Keychain thật trên máy macOS của CI (ba bài chạy thật, không bị bỏ qua, commit `c3b0521`).
+- **Bổ sung cho 1.5.1:** bài A → B trong `test/transfer.test.mjs`: gói không chứa key ở dạng thường lẫn base64, máy mới nêu đúng tài khoản thiếu key, nhập lại thì dùng được. Không thấy lỗi.
+- Thêm job CI `keyring` chạy trên gnome-keyring thật, bài sẽ hỏng nếu không có kho. **Chưa chạy**, vì cần đẩy lên GitHub.
+- Còn thiếu: kết quả job đó; mở khoá kho bằng tay trên máy có màn hình.
 
 ### PR-19 · Bản sao của nhóm agent
 
-- Sửa: `src/worktree.mjs` (`keepWorktree`), `src/team-copies.mjs`, `src/web/public/team-copies.js`. Không tự gộp, không xoá bản có thay đổi chưa giữ.
+- Sửa: `src/worktree.mjs` (`keepWorktree`), `src/team-copies.mjs`, `src/web/public/team-copies.js`. Không tự gộp.
+- **Lỗi tìm thấy ở 1.5.1:** xoá bản sao có thay đổi là mất hẳn thay đổi đó, kể cả bản vá đã lưu, trái với nghiệm thu "không xoá sửa đổi chưa được bảo toàn". Nếu dự án gốc đã mất thì giao diện không cho xoá được.
+- **Sau khi sửa (`deleteCopy`, `copyDiff`):** thay đổi được ghi thành bản vá ở `worktrees/removed` trước; ghi không được thì không xoá. Dự án gốc đã mất thì chuyển nguyên thư mục sang đó.
+- **Test:** `team-copies` áp lại bản vá vào repo mới và so nội dung. UI thật: xem, xoá cả hai loại, áp lại bản vá đạt.
+- **Rủi ro và rollback:** bản vá tích lại, ACVX không tự xoá. Revert `src/team-copies.mjs` là về cách cũ.
 
 ### PR-20 · Chẩn đoán và hướng dẫn khôi phục
 
 - Mới: `src/diagnostics.mjs`, `test/diagnostics.test.mjs`. README Anh/Việt có mục "Khi có sự cố" với 10 lỗi, nâng cấp, quay lại bản cũ, kiểm tra CLI.
 - UI Chromium thật: bản chẩn đoán chỉ có số đếm và phiên bản.
+- **Bổ sung cho 1.5.1:** trang này chỉ nói có bao nhiêu tin chưa rõ đã nhận, không nói ở chat nào. Nay có nút mở đúng chat (`GET /api/unconfirmed`, không nằm trong tệp chẩn đoán xuất ra). UI thật sau khi khởi động lại server: thấy tin chưa rõ, key cần nhập lại và ba bản sao.
 
 ### PR-21 · Sổ chi phí theo lần chạy
 
@@ -352,7 +362,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 | G1, G2 | Mã và test đạt; CLI thật đạt 42/43 tình huống sau khi sửa một lỗi, 1 chưa rõ (Codex `outside`) |
 | G3 | Chưa đạt: thiếu soak 8 giờ, 100–200 lượt thật, WebView2, macOS, Linux |
 | G4 | Đạt cho Claude và Codex trên Windows, đúng phạm vi ở mục "Kết luận G4". Gemini chưa được tuyên bố |
-| G5 | Đạt trên profile thử ở Windows; thiếu Keychain và libsecret thật |
+| G5 | Đạt trên profile thử ở Windows, Keychain thật trên CI; chờ chạy job libsecret thật |
 | G6 | Chờ kiểm chứng thật; công cụ sẵn sàng |
 | G7 | Chưa đạt. Không thấy P0 đang mở. Team thủ công, thử hai cách và đối chứng bài học giữ ở chế độ tự bật |
 

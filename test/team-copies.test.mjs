@@ -56,7 +56,12 @@ test('a copy in use cannot be deleted; once kept it can, and the project stays a
   assert.match(text, /\+mới/);
   assert.doesNotMatch(text, /dep\.js/);
 
-  assert.equal(await deleteCopy(cfg, c.name), true);
+  const gone = await deleteCopy(cfg, c.name);
+  // what the agent wrote can still be brought into the project by hand
+  const again = repo();
+  git(again, 'apply', gone.saved);
+  assert.equal(readFileSync(join(again, 'app.js'), 'utf8'), 'của agent\n');
+  assert.equal(readFileSync(join(again, 'new.js'), 'utf8'), 'mới\n');
   assert.equal(existsSync(wt.path) || existsSync(copyNote(wt.path)), false);
   assert.equal(readFileSync(join(dir, 'app.js'), 'utf8'), 'base\n');
   assert.equal(readFileSync(join(dir, 'node_modules', 'dep.js'), 'utf8'), 'dep', 'linked in, not deleted with the copy');
@@ -75,8 +80,11 @@ test('one from an older ACVX, without a note, and one whose project is gone', as
   assert.deepEqual([c.task, c.busy, basename(c.project)], [null, false, basename(dir)]);
   assert.match((await copyDiff(cfg, c.name)).text, /\+cũ/, 'also what it committed');
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-  assert.equal(await deleteCopy(cfg, c.name), true);
+  assert.equal((await copyDiff(cfg, c.name)).lost, true);
+  const gone = await deleteCopy(cfg, c.name, { files: 0 });
   assert.equal(existsSync(wt.path), false);
+  assert.equal(readFileSync(join(gone.saved, 'app.js'), 'utf8'), 'cũ\n', 'git cannot read it any more, so it is kept whole');
+  assert.deepEqual(listCopies(cfg), []);
 });
 
 test('a run cut off by ACVX closing is no longer in use', async () => {

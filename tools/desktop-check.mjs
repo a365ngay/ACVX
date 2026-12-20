@@ -1,0 +1,151 @@
+/*
+ * Installs the real packages on a test computer: the older version first, then this one over it while it
+ * is open, then the older one again (the way back), then this one, then removes it. After every step the
+ * app is started as a person starts it and must still have the same chat, account and settings.
+ *   node tools/desktop-check.mjs --new <package> --old <package> [--shots folder]
+ * It replaces the ACVX installed for this user, so it only runs with ACVX_TEST_COMPUTER=1 and never when
+ * an ACVX is installed or answers already. Accounts and CLIs are stand-ins in a throwaway home.
+ */
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, release, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const flag = (name) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? null : process.argv[i + 1]; };
+const OS = process.platform;
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const APP = { win32: join(process.env.LOCALAPPDATA ?? '', 'ACVX', 'acvx.exe'), darwin: '/Applications/ACVX.app/Contents/MacOS/acvx', linux: '/usr/bin/acvx' }[OS];
+const health = () => fetch('http://127.0.0.1:4317/healthz', { signal: AbortSignal.timeout(1500) }).then((r) => r.json(), () => null);
+const until = async (fn, what, ms = 60_000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`chờ quá ${ms / 1000} giây: ${what}`); await sleep(300); } };
+
+if (process.env.ACVX_TEST_COMPUTER !== '1') { console.error('Bài này cài đè và gỡ ACVX. Chỉ chạy trên máy thử, với ACVX_TEST_COMPUTER=1.'); process.exit(2); }
+if (existsSync(APP) || await health()) { console.error(`Máy này đã có ACVX (${APP}). Dừng để không đụng vào nó.`); process.exit(2); }
+
+const root = mkdtempSync(join(tmpdir(), 'acvx-desktop-'));
+const dir = (n) => { const p = join(root, n); mkdirSync(p, { recursive: true }); return p; };
+const env = { ...process.env, ACM_HOME: dir('acm'), ACM_CLAUDE_BASE: dir('claude'), ACM_CODEX_BASE: dir('codex'), ACM_GEMINI_BASE: join(root, 'gemini'), ACM_CLAUDE_GLOBAL_JSON: join(root, 'claude.json') };
+writeFileSync(env.ACM_CLAUDE_GLOBAL_JSON, '{}');
+const project = dir('du an thử');
+
+function install(file) {
+  const f = resolve(file);
+  if (OS === 'win32') execFileSync(f, ['/S'], { stdio: 'inherit', timeout: 240_000 });
+  else if (OS === 'darwin') { spawnSync('rm', ['-rf', '/Applications/ACVX.app']); execFileSync('tar', ['-xzf', f, '-C', '/Applications']); }
+  else execFileSync('sudo', ['apt-get', 'install', '-yq', '--allow-downgrades', f], { stdio: ['ignore', 'ignore', 'inherit'], timeout: 240_000 });
+  assert.ok(existsSync(APP), `không thấy ${APP} sau khi cài`);
+}
+const installed = () => JSON.parse(readFileSync({
+  win32: join(process.env.LOCALAPPDATA ?? '', 'ACVX', 'runtime', 'package.json'), darwin: '/Applications/ACVX.app/Contents/Resources/runtime/package.json', linux: '/usr/lib/ACVX/runtime/package.json',
+}[OS], 'utf8')).version;
+/** Processes of the installed app: the window and its backend. */
+const ours = () => {
+  const folder = { win32: join(process.env.LOCALAPPDATA ?? '', 'ACVX'), darwin: '/Applications/ACVX.app/', linux: '/usr/lib/ACVX/' }[OS];
+  const text = OS === 'win32'
+    ? execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object ExecutablePath | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.ExecutablePath }"], { encoding: 'utf8' })
+    : execFileSync('ps', ['-A', '-o', 'pid=', '-o', 'args='], { encoding: 'utf8', maxBuffer: 1e7 });
+  return text.split('\n').map((l) => l.trim()).filter((l) => (l.includes(folder) || (OS === 'linux' && / \/usr\/bin\/acvx/.test(l))) && !l.includes('uninstall'));
+};
+const page = async () => (await fetch('http://127.0.0.1:4317/')).text();
+async function api(path, body, method = body ? 'POST' : 'GET') {
+  const token = /name="acm-token" content="([^"]+)"/.exec(await page())[1];
+  const r = await fetch(`http://127.0.0.1:4317/api/${path}`, { method, headers: { 'x-acm-token': token, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const text = await r.text();
+  assert.equal(r.status, 200, `${path}: ${r.status} ${text.slice(0, 200)}`);
+  return text ? JSON.parse(text) : null;
+}
+async function open() {
+  const kid = spawn(APP, [], { env, stdio: 'ignore' });
+  await until(health, 'ACVX trả lời ở cổng 4317');
+  await sleep(1500); // the window loads its page
+  assert.equal(kid.exitCode, null, 'cửa sổ đã tắt');
+  return kid;
+}
+async function quit(kid) {
+  await api('app/prepare-update', {}); // what "Quit" in the tray asks the backend
+  await until(async () => !(await health()), 'ACVX dừng', 30_000);
+  kid.kill();
+  await until(() => !ours().length, () => `còn tiến trình: ${ours()}`, 30_000);
+}
+
+const results = [];
+const step = async (name, fn) => {
+  const t = Date.now();
+  try { const note = await fn(); results.push({ name, ok: true, note }); console.log(`  đạt        ${name} (${Math.round((Date.now() - t) / 1000)} giây)${note ? `: ${note}` : ''}`); }
+  catch (e) { results.push({ name, ok: false, note: e.message }); console.log(`  KHÔNG ĐẠT  ${name}: ${e.message}`); throw e; }
+};
+
+console.log(`${OS} ${release()} · Node ${process.version}\n`);
+const decoy = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' }); // a Node program that is not ours
+let kid; let chat;
+const same = async (extra) => {
+  const list = await api('chats');
+  assert.ok(list.some((c) => c.id === chat && c.title === 'Chat cũ · giữ nguyên'), JSON.stringify(list));
+  const view = await api(`chats/${chat}`);
+  assert.equal(view.chat.permission, 'edits');
+  const glm = (await api('overview')).profiles.find((p) => p.name === 'glm-thu');
+  assert.ok(glm, 'mất tài khoản');
+  if (extra) assert.ok(list.some((c) => c.title === extra), `mất chat ${extra}`);
+};
+let code = 0;
+try {
+  await step('Cài sạch bản cũ, mở, tạo dữ liệu', async () => {
+    install(flag('old')); kid = await open();
+    await api('profiles', { name: 'glm-thu', kind: 'glm', apiKey: 'test-key-not-real-000' });
+    chat = (await api('chats', { cwd: project })).chat?.id ?? (await api('chats'))[0].id;
+    await api(`chats/${chat}`, { title: 'Chat cũ · giữ nguyên', permission: 'edits' }, 'PATCH');
+    await same();
+    return installed();
+  });
+  await step('Cài bản mới đè lên khi bản cũ đang mở', async () => {
+    if (OS !== 'win32') await quit(kid); // only the Windows installer has to stop a running app
+    install(flag('new'));
+    kid.kill();
+    await until(async () => !(await health()), 'bản cũ dừng', 30_000);
+    assert.equal(decoy.exitCode ?? decoy.signalCode, null, 'bộ cài đã tắt chương trình không phải của ACVX');
+    kid = await open(); await same();
+    const id = (await api('chats', { cwd: project })).chat.id;
+    await api(`chats/${id}`, { title: 'Chat tạo ở bản mới' }, 'PATCH');
+    return installed();
+  });
+  await step('Mở lần hai chỉ đưa cửa sổ cũ lên', async () => {
+    const before = (await health()).pid;
+    const second = spawn(APP, [], { env, stdio: 'ignore' });
+    await until(() => second.exitCode !== null || second.signalCode, 'lần mở thứ hai tự thoát', 20_000);
+    assert.equal((await health()).pid, before);
+    assert.equal(kid.exitCode, null);
+  });
+  await step('Thoát: không còn tiến trình nào của ACVX', async () => { await quit(kid); });
+  await step('Quay về bản cũ: vẫn đọc được dữ liệu', async () => { install(flag('old')); kid = await open(); await same('Chat tạo ở bản mới'); await quit(kid); return installed(); });
+  await step('Lên lại bản mới', async () => { install(flag('new')); kid = await open(); await same('Chat tạo ở bản mới'); return installed(); });
+  if (OS === 'darwin') await step('Cửa sổ thật trên macOS: gõ bằng bàn phím và gửi, chụp màn hình', async () => {
+    await quit(kid);
+    const replay = spawn(process.execPath, [fileURLToPath(new URL('./ui-replay.mjs', import.meta.url)), '--port', '4317', '--chats', '10', '--home', join(root, 'replay')], { stdio: 'ignore' });
+    try {
+      await until(health, 'agent giả sẵn sàng');
+      kid = spawn(APP, [], { env, stdio: 'ignore' });
+      await sleep(6000);
+      const keys = (script) => execFileSync('osascript', ['-e', `tell application "System Events"\nset frontmost of (first process whose unix id is ${kid.pid}) to true\ndelay 0.5\n${script}\nend tell`], { encoding: 'utf8', timeout: 30_000 });
+      const shot = (n) => { if (flag('shots')) { mkdirSync(flag('shots'), { recursive: true }); spawnSync('screencapture', ['-x', join(flag('shots'), `${n}.png`)]); } };
+      shot('mac-mo');
+      keys('key code 36'); // closes what is new
+      await sleep(1500);
+      keys('keystroke "dai thu ban phim"\ndelay 0.5\nkey code 36');
+      const { id } = (await api('chats'))[0];
+      await until(async () => (await api(`chats/${id}`)).transcript.some((m) => m.role === 'user' && m.text.includes('dai thu ban phim')), 'tin nhắn tới được agent', 30_000).finally(() => shot('mac-gui'));
+      await sleep(6000); shot('mac-tra-loi');
+    } finally { kid.kill(); replay.kill(); await sleep(1500); }
+  }); else await quit(kid);
+  await step('Gỡ: không còn chương trình, dữ liệu của bạn còn', async () => {
+    if (OS === 'win32') { spawnSync(join(process.env.LOCALAPPDATA, 'ACVX', 'uninstall.exe'), ['/S']); await until(() => !existsSync(APP), 'gỡ xong', 60_000); }
+    else if (OS === 'darwin') spawnSync('rm', ['-rf', '/Applications/ACVX.app']);
+    else execFileSync('sudo', ['apt-get', 'remove', '-yq', 'acvx'], { stdio: 'ignore' });
+    assert.ok(!existsSync(APP));
+    assert.ok(existsSync(join(env.ACM_HOME, 'shared')) && existsSync(join(env.ACM_HOME, 'config.json')), 'mất dữ liệu');
+    assert.equal(decoy.exitCode ?? decoy.signalCode, null, 'chương trình khác bị tắt');
+  });
+} catch (e) { code = 1; console.error(e.stack); const log = join(env.ACM_HOME, 'app.log'); if (existsSync(log)) console.error(readFileSync(log, 'utf8').slice(-2000)); kid?.kill(); }
+decoy.kill();
+console.log(`\n${results.filter((r) => r.ok).length}/${results.length} bước đạt${code ? ', dừng ở bước hỏng' : ''}. Thư mục thử: ${root} (${homedir() ? 'không đụng tới ~/.acm' : ''})`);
+process.exit(code);

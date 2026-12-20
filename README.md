@@ -706,7 +706,7 @@ key, path or account name. You see it before you save it, and it is never sent a
 | "The computer's key store could not open this key" | Unlock the store (Keychain, or the Linux login keyring) and send again |
 | "The saved key cannot be read on this computer" | Enter the API key again: keys are sealed to one computer and user and are never exported |
 | A team says **not verified** | Nobody confirmed the result: the review gave no verdict, or a limit was reached. The changes are kept; read the diff, or ask for a review |
-| "Neither version is good enough", or two copies are left | Settings → Advanced → Agent teams: see each copy's changes, take what you need, then delete it |
+| "Neither version is good enough", or two copies are left | Settings → Advanced → Agent teams: see each copy's changes, take what you need, then delete it. Its changes are then kept as a patch in `~/.acm/shared/worktrees/removed`; run `git apply <file>` in the project to get them back |
 | A copy could not be merged | Commit or undo your own change to the same file, then merge the copy by hand |
 | Codex can only read, on Windows | Codex needs a `[windows]` section with `sandbox = "unelevated"` in its `config.toml`; without it Codex falls back to read-only |
 | Codex does not ask although you chose "ask" | That version cannot ask in this mode. ACVX stops before sending and offers the choices; it never continues with more access |

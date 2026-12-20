@@ -28,7 +28,7 @@ function row(box, c) {
       view.disabled = true;
       try {
         const d = await api(`team-copies/${encodeURIComponent(c.name)}/diff`);
-        slot.append(d.text.trim() ? diffEl(d.text) : h('p', { class: 'hint' }, tr('Agent chưa thay đổi gì trong bản sao này.')),
+        slot.append(d.text.trim() ? diffEl(d.text) : h('p', { class: 'hint' }, d.lost ? tr('Không còn dự án gốc nên không xem được thay đổi.') : tr('Agent chưa thay đổi gì trong bản sao này.')),
           d.cut ? h('p', { class: 'hint' }, tr('Thay đổi quá dài, chỉ hiện phần đầu.')) : '');
       } finally { view.disabled = false; }
     }
@@ -37,15 +37,15 @@ function row(box, c) {
   }) }, tr('Xem thay đổi'));
   const why = c.gone ? tr('thư mục không còn') : c.why === 'undecided' ? tr('review không chọn được bản nào') : c.why === 'conflict' ? tr('không gộp được vào dự án') : null;
   const del = h('button', { type: 'button', class: 'btn small danger', disabled: c.busy, 'aria-label': tf`Xoá bản sao ${name}`, onclick: () => guard(async () => {
-    const { files } = await api(`team-copies/${encodeURIComponent(c.name)}/diff`);
-    if (!confirm(!files ? tf`Xoá bản sao ${name}? Trong đó không có thay đổi nào.` : `${tf`${files} tệp đã đổi trong bản sao này.`}\n\n` + tf`Xoá hẳn bản sao "${name}"?\n\nThay đổi trong đó chưa có trong dự án và không khôi phục được. Thư mục dự án không bị đụng tới.`)) return;
+    const { files, lost } = await api(`team-copies/${encodeURIComponent(c.name)}/diff`);
+    if (!confirm(lost ? tf`Không còn dự án gốc nên không xem được thay đổi trong bản sao "${name}". Chuyển cả thư mục sang chỗ lưu riêng?` : !files ? tf`Xoá bản sao ${name}? Trong đó không có thay đổi nào.` : `${tf`${files} tệp đã đổi trong bản sao này.`}\n\n` + tf`Xoá bản sao "${name}"?\n\nThay đổi trong đó chưa có trong dự án. ACVX giữ lại một bản vá để bạn lấy lại khi cần. Thư mục dự án không bị đụng tới.`)) return;
     del.disabled = true;
     try {
       const r = await api(`team-copies/${encodeURIComponent(c.name)}?files=${files}`, { method: 'DELETE' });
       show(box, r.copies);
       box.tabIndex = -1;
       box.focus({ preventScroll: true });
-      toast(tr('Đã xoá bản sao'));
+      toast(r.saved ? tf`Đã xoá bản sao. Thay đổi được giữ ở ${r.saved}` : tr('Đã xoá bản sao'));
     } finally { del.disabled = false; }
   }) }, tr('Xoá'));
   return h('li', {},
