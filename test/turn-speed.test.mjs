@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, appendFileSync } from 'node:fs';
+import { writeFileSync, readFileSync, appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeSandbox, silent } from './helpers.mjs';
 import { initAcm } from '../src/profiles.mjs';
@@ -98,6 +98,26 @@ test('Codex falls back before dispatch only and aborts active requests', async t
   const r=await chat('wait',{signal:ctl.signal,onEvent:e=>{if(e.type==='tool')ctl.abort();}});
   assert.equal(r.error.kind,'aborted');
   assert.equal(pid(),undefined);
+});
+test('a folder Codex notes as trusted by itself does not cost the kept process; your own change does', async () => {
+  const own = { name: 'own', provider: 'codex', home: join(root, 'own') }; // a home this test can write to
+  mkdirSync(own.home);
+  const config = join(own.home, 'config.toml');
+  const was = 'model = "x"\n';
+  writeFileSync(config, was);
+  const trust = (name, level = 'trusted') => `\n[projects.'c:\\${name}']\ntrust_level = "${level}"\n`;
+  const { vendorSessionId } = await chat('trust one', { profile: own });
+  const go = async (text) => { writeFileSync(config, text); await chat('trust again', { profile: own, vendorSessionId }); return pid(); };
+  const kept = pid();
+  assert.ok(kept);
+  assert.equal(await go(was + trust('a')), kept, 'Codex wrote down a new folder');
+  assert.equal(await go(was + trust('a') + trust('b')), kept, 'and another chat one more');
+  const second = await go(was + trust('a', 'untrusted') + trust('b'));
+  assert.notEqual(second, kept, 'you took the trust away');
+  const third = await go(`${was}${trust('a')}approval_policy = "never"\n`);
+  assert.notEqual(third, second, 'a setting next to it is yours');
+  assert.notEqual(await go(`${was}# mine\n`), third);
+  closeWarmCodex();
 });
 test('chat cursor invalidates after rewrite and returns missed entries only',()=>{
   appendChatTranscript(cfg,'test',[{text:'one'}]);
