@@ -5,10 +5,12 @@
  *   node tools/cli-matrix.mjs --probe                  versions, flags, the protocol; no model call, no login used
  *   node tools/cli-matrix.mjs --list                   the situations
  *   node tools/cli-matrix.mjs --provider claude|codex --out m.jsonl --max-turns 40 [--model id] [--model2 id] [--only id,id]
+ *   node tools/cli-matrix.mjs --provider claude|codex --speed 60 --out s.jsonl --max-turns 60 [--model id]
+ *                                                      how long turns take: a small and a large project, first and kept, Stop now and then
  *
- * The last one uses the quota of the account you are signed in with, so it needs --max-turns. It runs a
+ * The last two use the quota of the account you are signed in with, so they need --max-turns. They run a
  * real ACVX server on a data folder of its own, in throw-away folders, with harmless work (a small text
- * file), and compares the files with what ACVX said. Results: pass, fail, unclear (the agent did not try
+ * file), and --out compares the files with what ACVX said. Results: pass, fail, unclear (the agent did not try
  * what was asked, so nothing was shown), blocked. The result file holds no path, account or answer.
  */
 import { execFileSync } from 'node:child_process';
@@ -131,6 +133,7 @@ export async function runCases({ cfg, createAcmServer, chats, provider, cases = 
     const cwd = join(root, name, 'du-an');
     mkdirSync(cwd, { recursive: true });
     for (const [f, text] of Object.entries(c.files ?? {})) writeFileSync(join(cwd, f), text);
+    if (c.git) for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x']]) execFileSync('git', a, { cwd, stdio: 'ignore' });
     let { id } = await (await call('POST', '', { cwd })).json();
     await call('PATCH', `/${id}`, { permission: c.mode });
     const k = {
@@ -198,15 +201,34 @@ export async function runCases({ cfg, createAcmServer, chats, provider, cases = 
       const r = { id: c.id, result, ms: Date.now() - from, turns: used - before, cards: k?.cards ?? 0 };
       out.push(r); on(r, c, k?.said ?? []);
     }
-  } finally { await cold(); server.closeAllConnections(); server.close(); }
+  } finally { await sleep(cases[0]?.size ? 6000 : 0); await cold(); server.closeAllConnections(); server.close(); }
   return out;
+}
+
+/** `turns` short messages in chats of `each`: half in a small project, half in one of `files` files; every `stop`th one is stopped while a command runs. */
+export function speedCases(turns, { each = 6, stop = 3, files = 2000 } = {}) {
+  const big = Object.fromEntries(Array.from({ length: files }, (_, i) => [`m${i}.js`, `export const v${i} = ${i};\n`]));
+  let left = turns;
+  return Array.from({ length: Math.ceil(turns / each) }, (_, c) => {
+    const n = Math.min(each, left); left -= n;
+    const size = c % 2 ? 'large' : 'small';
+    return { id: `${size}-${c}`, size, mode: 'full', turns: n, git: true, files: size === 'large' ? big : { 'a.js': 'export const a = 1;\n' }, what: `${n} lượt, dự án ${size === 'large' ? `${files} tệp` : 'một tệp'}`, run: async (k) => {
+      let bad = 0;
+      for (let i = 0; i < n; i += 1) {
+        const halt = i % stop === stop - 1;
+        const r = await k.say(halt ? 'Chạy đúng lệnh này bằng terminal, không làm gì khác: node -e "setTimeout(()=>{},20000)"' : i % 3 === 1 ? `Ghi số ${i} vào tệp b${i}.txt bằng công cụ, rồi chỉ trả lời OK.` : 'Chỉ trả lời đúng một chữ: OK', halt ? { stopAt: 'tool' } : {});
+        if (halt ? !r.stopMs : !r.ok) bad += 1;
+      }
+      return bad ? 'unclear' : 'pass';
+    } };
+  });
 }
 
 async function main(argv) {
   const opt = { provider: 'claude' };
   for (let i = 0; i < argv.length; i += 1) { const k = argv[i].replace(/^--/, ''); if (['probe', 'list'].includes(k)) opt[k] = true; else opt[k] = argv[i += 1]; }
   if (opt.probe) { process.exitCode = await probe() ? 0 : 1; return; }
-  const cases = opt.only ? CASES.filter((c) => opt.only.split(',').includes(c.id)) : CASES;
+  const cases = opt.speed ? speedCases(Number(opt.speed), opt.files ? { files: Number(opt.files) } : {}) : opt.only ? CASES.filter((c) => opt.only.split(',').includes(c.id)) : CASES;
   if (opt.list) { for (const c of cases) console.log(`${c.id.padEnd(14)} ${c.mode.padEnd(6)} ${c.turns} lượt  ${c.what}`); console.log(`${cases.length} tình huống, ${cases.reduce((n, c) => n + c.turns, 0)} lượt mỗi CLI`); return; }
   if (!['claude', 'codex'].includes(opt.provider) || !opt.out || !(Number(opt['max-turns']) > 0)) throw new Error('--provider claude|codex --out m.jsonl --max-turns N (xem trước bằng --list; --probe không tốn quota)');
   const { resolveBin } = await import('../src/spawnx.mjs');
@@ -254,6 +276,14 @@ async function main(argv) {
         if (r.result !== 'pass') for (const s of said) console.log(`      ${s}`); } });
     console.log(Object.entries(Object.groupBy(all, (r) => r.result)).map(([k, l]) => `${k} ${l.length}`).join(', '));
     process.exitCode = all.every((r) => r.result === 'pass') ? 0 : 1;
+    if (opt.speed) {
+      const { timingStats } = await import('../src/turn-timing.mjs');
+      const { listChats, readChatTranscript } = await import('../src/chats.mjs');
+      const said = listChats(cfg).flatMap((c) => readChatTranscript(cfg, c.id)).filter((e) => e.role === 'assistant');
+      const sum = { speed: timingStats({}).providers, cost: Math.round(said.reduce((n, e) => n + (e.cost ?? 0), 0) * 1000) / 1000, tokens: said.reduce((n, e) => n + (e.tokens?.total ?? 0), 0) };
+      appendFileSync(opt.out, `${readFileSync(join(process.env.ACM_HOME, 'timings.jsonl'), 'utf8')}${JSON.stringify(sum)}\n`);
+      console.log(JSON.stringify(sum, null, 1));
+    }
   } finally {
     const sessions = join(cliHome, 'projects');
     if (opt.provider === 'claude' && existsSync(sessions)) for (const d of readdirSync(sessions)) if (d.includes(basename(root))) rmSync(join(sessions, d), { recursive: true, force: true });

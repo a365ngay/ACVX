@@ -85,4 +85,4 @@ const all = readFileSync(pids, 'utf8').trim().split('\n').map(Number);
 const still = alive(all);
 for (const l of still) console.log(`left: ${l.slice(0, 160)}`);
 console.log(`${process.platform}: ${still.length} of ${all.length} processes left after 5 s`);
-process.exit(0);
+process.exit(still.length ? 1 : 0);

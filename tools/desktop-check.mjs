@@ -93,7 +93,7 @@ try {
   await step('Cài sạch bản cũ, mở, tạo dữ liệu', async () => {
     install(flag('old')); kid = await open();
     await api('profiles', { name: 'glm-thu', kind: 'glm', apiKey: 'test-key-not-real-000' });
-    chat = (await api('chats', { cwd: project })).chat?.id ?? (await api('chats'))[0].id;
+    chat = (await api('chats', { cwd: project })).id;
     await api(`chats/${chat}`, { title: 'Chat cũ · giữ nguyên', permission: 'edits' }, 'PATCH');
     await same();
     return installed();
@@ -105,7 +105,7 @@ try {
     await until(async () => !(await health()), 'bản cũ dừng', 30_000);
     assert.equal(decoy.exitCode ?? decoy.signalCode, null, 'bộ cài đã tắt chương trình không phải của ACVX');
     kid = await open(); await same();
-    const id = (await api('chats', { cwd: project })).chat.id;
+    const id = (await api('chats', { cwd: project })).id;
     await api(`chats/${id}`, { title: 'Chat tạo ở bản mới' }, 'PATCH');
     return installed();
   });
@@ -145,7 +145,13 @@ try {
     assert.ok(existsSync(join(env.ACM_HOME, 'shared')) && existsSync(join(env.ACM_HOME, 'config.json')), 'mất dữ liệu');
     assert.equal(decoy.exitCode ?? decoy.signalCode, null, 'chương trình khác bị tắt');
   });
-} catch (e) { code = 1; console.error(e.stack); const log = join(env.ACM_HOME, 'app.log'); if (existsSync(log)) console.error(readFileSync(log, 'utf8').slice(-2000)); kid?.kill(); }
+} catch (e) {
+  code = 1; console.error(e.stack, e.cause ?? '');
+  console.error(`cửa sổ: thoát ${kid?.exitCode} ${kid?.signalCode}; cổng 4317: ${JSON.stringify(await health())}\n${ours().join('\n')}`);
+  if (OS === 'win32') console.error(spawnSync('powershell.exe', ['-NoProfile', '-Command', "Get-WinEvent -FilterHashtable @{LogName='Application';Level=2} -MaxEvents 4 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message.Substring(0,[Math]::Min(500,$_.Message.Length)) }; Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.Name + ': ' + $_.MainWindowTitle }"], { encoding: 'utf8' }).stdout);
+  const log = join(env.ACM_HOME, 'app.log'); if (existsSync(log)) console.error(readFileSync(log, 'utf8').slice(-2000));
+  kid?.kill();
+}
 decoy.kill();
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} bước đạt${code ? ', dừng ở bước hỏng' : ''}. Thư mục thử: ${root} (${homedir() ? 'không đụng tới ~/.acm' : ''})`);
 process.exit(code);
