@@ -271,8 +271,30 @@ async function main() {
     must(far < 2 && await p.run(gap) < 2, `cách cuối chat ${far} px, một giây sau ${await p.run(gap)} px`);
   });
   await check('2. Ba thẻ cùng lúc: focus vào thẻ, Enter khi đó không duyệt gì', async () => {
+    await p.run(() => { // what the page reads of a turn, and when: printed when the cards do not come
+      const log = window.__reads = []; const start = performance.now(); const proto = ReadableStreamDefaultReader.prototype; const read = proto.read;
+      proto.read = function (...a) { const r = read.apply(this, a); r.then((c) => log.push(`${Math.round(performance.now() - start)}ms:${c.done ? 'hết' : c.value.length} ${c.done ? '' : new TextDecoder().decode(c.value).trim().replace(/"(text|detail|prompt)":"[^"]*"/g, '').slice(0, 60)}`), (e) => log.push(String(e))); return r; };
+      window.addEventListener('error', (e) => log.push(`lỗi ${e.message}`)); window.addEventListener('unhandledrejection', (e) => log.push(`lỗi ${e.reason?.message}`));
+    });
     await ask('ba thẻ');
-    await p.until(three, 'ba thẻ');
+    await p.until(three, 'ba thẻ').catch(async (e) => {
+      const again = await p.run(async () => {
+        const token = document.querySelector('meta[name="acm-token"]').content; const id = JSON.parse(JSON.stringify(localStorage.getItem('acm.chat')));
+        const out = [];
+        for (const cache of ['default', 'no-store']) {
+          const stop = new AbortController(); const at = performance.now();
+          const res = await fetch(`/api/chats/${encodeURIComponent(id)}/stream`, { headers: { 'x-acm-token': token }, cache, signal: stop.signal });
+          out.push(`${cache} ${res.status} ${Math.round(performance.now() - at)}ms`);
+          const reader = res.body.getReader(); let n = 0;
+          const go = async () => { for (;;) { const c = await reader.read(); if (c.done) return; n += c.value.length; out.push(`${Math.round(performance.now() - at)}ms:${c.value.length}`); } };
+          await Promise.race([go().catch(() => {}), new Promise((ok) => setTimeout(ok, 2000))]);
+          stop.abort(); out.push(`tổng ${n}`);
+        }
+        return out.join(' | ');
+      }).catch((x) => x.message);
+      console.log(`  trang đọc: ${JSON.stringify(await p.run(() => [window.__reads, document.querySelectorAll('.appr-card').length, document.visibilityState]))}\n  nối lại: ${again}`);
+      throw e;
+    });
     await sleep(300);
     const f = await p.run(focus);
     must(f.cls.includes('appr-card'), f);

@@ -5,6 +5,9 @@ on:
       run_id:
         description: Check the packages of this earlier run instead of building (empty = build)
         default: ''
+      only:
+        description: Only these checks of the window (a regular expression)
+        default: ''
 permissions:
   contents: read
   actions: read
@@ -62,6 +65,7 @@ jobs:
     env:
       ACVX_TEST_COMPUTER: '1'
       OLD: 1.4.33
+      ONLY: ${{ inputs.only }}
     defaults:
       run:
         shell: bash
@@ -98,15 +102,15 @@ jobs:
           "$NEW_PACKAGE" //S
           # an elevated process does not read the WEBVIEW2_ variables; the policy is read by all
           MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' /v acvx.exe /t REG_SZ /d '--remote-debugging-port=9317' /f
-          node tools/ui-check.mjs --desktop "$LOCALAPPDATA\\ACVX\\acvx.exe" --shots shots --json shots/result.json
+          node tools/ui-check.mjs --desktop "$LOCALAPPDATA\\ACVX\\acvx.exe" --shots shots --json shots/result.json ${ONLY:+--only "$ONLY"}
       - name: The app's own window (WebKitGTK)
         if: matrix.part == 'window' && runner.os == 'Linux'
         run: |
           sudo apt-get install -yq "./$NEW_PACKAGE"
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' node tools/ui-check.mjs --desktop /usr/bin/acvx --shots shots --json shots/result.json
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' node tools/ui-check.mjs --desktop /usr/bin/acvx --shots shots --json shots/result.json ${ONLY:+--only "$ONLY"}
       - name: Safari (the engine of the macOS window)
         if: matrix.part == 'window' && runner.os == 'macOS'
-        run: sudo safaridriver --enable && node tools/ui-check.mjs --safari --shots shots --json shots/result.json
+        run: sudo safaridriver --enable && node tools/ui-check.mjs --safari --shots shots --json shots/result.json ${ONLY:+--only "$ONLY"}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
