@@ -154,7 +154,7 @@ try {
       // a box that asks: the browser's own never shows in this window
       click(241, 269); await sleep(1000); shot('mac-hop-hoi');
       keys('keystroke "nhom thu"\ndelay 0.5\nkey code 36');
-      await until(async () => JSON.stringify(await api('projects')).includes('nhom thu'), 'nhóm đặt tên trong hộp hỏi', 15_000).finally(() => shot('mac-nhom'));
+      await until(async () => JSON.stringify(await api('projects/folders')).includes('nhom thu'), 'nhóm đặt tên trong hộp hỏi', 15_000).finally(() => shot('mac-nhom'));
     } finally { kid.kill(); replay.kill(); await sleep(1500); }
   }); else await quit(kid);
   await step('Gỡ: không còn chương trình, dữ liệu của bạn còn', async () => {

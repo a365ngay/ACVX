@@ -16,14 +16,14 @@ export function nextCard(cards, current) {
   return cards[(cards.indexOf(current) + 1) % cards.length] ?? null;
 }
 
-export function approvalKeys({ doc, input, box, following, jump }) {
+export function approvalKeys({ doc, input, box, following, jump, moving = () => {} }) {
   const cards = () => [...box.querySelectorAll('.appr-card.waiting')];
   const current = () => doc.activeElement?.closest?.('.appr-card.waiting') ?? null;
   const go = (card, scroll = true) => {
     // what does not fit can be scrolled with the keyboard too
     for (const el of card.querySelectorAll('.appr-detail, .appr-files')) if (el.scrollHeight > el.clientHeight) el.tabIndex = 0;
     card.focus({ preventScroll: true });
-    if (scroll) card.scrollIntoView({ block: 'nearest' });
+    if (scroll) { moving(); card.scrollIntoView({ block: 'nearest' }); }
   };
   const sync = () => { const n = cards().length; jump.classList.toggle('needs-you', n > 0); return n; };
   const next = () => { const card = nextCard(cards(), current()); if (card) go(card); return Boolean(card); };

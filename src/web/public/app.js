@@ -1283,7 +1283,7 @@ const LIMIT = 120;
 const OLDER = 200; // more of them each time you ask
 
 const follow = followBottom($('#messages'), nearBottom);
-const approvals = approvalKeys({ doc: document, input: $('#input'), box: $('#messages'), following: follow.following, jump: $('#to-bottom') });
+const approvals = approvalKeys({ doc: document, input: $('#input'), box: $('#messages'), following: follow.following, jump: $('#to-bottom'), moving: follow.acts });
 function renderMessages() {
   renderTranscript();
   // a turn running in this chat: show what it has streamed so far
