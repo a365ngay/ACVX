@@ -11,7 +11,7 @@
  * is taken first, so an undo can itself be looked at.
  */
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, parse, resolve, sep } from 'node:path';
@@ -125,6 +125,17 @@ export async function changes(cfg, cwd, pre, post, { env = process.env } = {}) {
     out.push({ status: status === 'T' ? 'M' : status, path, ...(num.get(path) ?? { add: 0, del: 0, binary: false }) });
   }
   return out;
+}
+
+/** What one turn changed, as it is kept with the chat; null when nothing did. */
+export async function turnChanges(cfg, cwd, pre, post, more) {
+  const files = await changes(cfg, cwd, pre, post);
+  if (!files.length) return null;
+  return {
+    id: randomBytes(4).toString('hex'), at: new Date().toISOString(), pre, post, ...more,
+    files: files.length, add: files.reduce((n, f) => n + f.add, 0), del: files.reduce((n, f) => n + f.del, 0),
+    list: files.slice(0, 200),
+  };
 }
 
 /** Unified diff of one file between two snapshots (cut at a size a page can show). */

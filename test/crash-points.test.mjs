@@ -4,15 +4,16 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { listChats, loadChat, readChatTranscript, readQueue, saveChat } from '../src/chats.mjs';
+import { undo } from '../src/checkpoint.mjs';
 import { keepWithin, loadConfig } from '../src/config.mjs';
 import { addProfile, initAcm } from '../src/profiles.mjs';
 import { sendMessage } from '../src/orchestrator.mjs';
-import { createAcmServer, recoverInterrupted } from '../src/web/server.mjs';
+import { createAcmServer, recordCutChanges, recoverInterrupted } from '../src/web/server.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
@@ -20,7 +21,7 @@ const { root, env } = makeSandbox();
 const src = new URL('../src/', import.meta.url).href;
 const child = join(root, 'child.mjs');
 writeFileSync(child, `
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '${src}config.mjs';
 import { chatPaths, loadChat, readQueue } from '${src}chats.mjs';
@@ -36,6 +37,13 @@ const runTurn = async (o) => {
   calls += 1;
   const step = (name, id = 'x') => o.onEvent({ type: 'tool', id, name, detail: 'd' });
   if (point === 'handed over') return die();
+  if (point === 'files changed' || point === 'two chats') {
+    const mark = /hai/.test(o.prompt) ? 'hai' : 'mot';
+    writeFileSync(join(cwd, 'a.txt'), mark + '\\n'); writeFileSync(join(cwd, mark + '.txt'), 'x');
+    step('Edit'); o.onEvent({ type: 'tool-end', id: 'x', status: 'ok' });
+    if (point === 'files changed' || calls === 2) { await sleep(100); return die(); }
+    await sleep(9e6);
+  }
   if (point === 'reading') { step('Read'); return die(); }
   if (point === 'command') { step('Read'); o.onEvent({ type: 'tool-end', id: 'x', status: 'ok' }); step('Bash', 'y'); return die(); }
   if (point === 'command over') { step('Bash'); o.onEvent({ type: 'tool-end', id: 'x', status: 'ok' }); return die(); }
@@ -56,6 +64,11 @@ const has = (p, text) => { try { return readFileSync(p, 'utf8').includes(text); 
 if (point === 'preparing') { const t = setInterval(() => { if (has(paths.meta, 'pendingTurn')) die(); }, 0); }
 if (point === 'in the history') { const t = setInterval(() => { if (has(paths.transcript, 'xong')) die(); }, 0); }
 call('/' + id + '/send', { text: 'việc chính' }).catch(() => {});
+if (point === 'two chats') {
+  while (!calls) await sleep(5);
+  const second = await (await call('', { cwd })).json();
+  call('/' + second.id + '/send', { text: 'việc hai' }).catch(() => {});
+}
 if (['message taken', 'message given', 'stopped'].includes(point)) {
   while (!calls) await sleep(5);
   await call('/' + id + (point === 'stopped' ? '/abort' : '/queue'), { text: 'thêm nữa' });
@@ -97,6 +110,42 @@ test('killed at 11 points of a turn, started twice: nothing lost, nothing uncert
     await recoverInterrupted(c);
     assert.equal(readChatTranscript(c, id).length, told.length, `${point}: the second start adds nothing`);
     assert.equal(loadChat(c, id).interrupted?.ask ?? null, ask ?? null);
+  }
+});
+
+const killedIn = async (point, home) => {
+  const cwd = join(root, home);
+  mkdirSync(cwd);
+  writeFileSync(join(cwd, 'a.txt'), 'trước\n');
+  const e = { ...env, ACM_HOME: join(root, `${home}-acm`) };
+  await new Promise((ok) => spawn(process.execPath, [child, point, cwd], { env: e, stdio: ['ignore', 'ignore', 'inherit'] }).on('exit', ok));
+  const c = loadConfig(e);
+  for (let i = 0; i < 2; i += 1) { await recoverInterrupted(c); await recordCutChanges(c); } // started, and once more
+  return { c, cwd, chats: listChats(c).map((x) => loadChat(c, x.id)) };
+};
+
+test('what a turn changed before ACVX was killed is shown, and can be undone', { timeout: 60_000 }, async () => {
+  const { c, cwd, chats: [chat] } = await killedIn('files changed', 'cut');
+  assert.equal(chat.checkpoints?.length, 1);
+  const [cp] = chat.checkpoints;
+  assert.deepEqual(cp.list.map((f) => [f.status, f.path]), [['M', 'a.txt'], ['A', 'mot.txt']]);
+  assert.deepEqual([cp.ok, cp.cut, cp.concurrent], [false, true, false]);
+  assert.equal(cp.idx, readChatTranscript(c, chat.id).length - 1, 'under the turn that was cut off');
+  const r = await undo(c, cwd, cp.pre, cp.post);
+  assert.deepEqual([r.restored, r.removed, r.conflicts], [['a.txt'], ['mot.txt'], []]);
+  assert.equal(readFileSync(join(cwd, 'a.txt'), 'utf8'), 'trước\n');
+  assert.equal(existsSync(join(cwd, 'mot.txt')), false);
+});
+
+test('two chats at work in one folder, killed together: both keep their turn, neither can undo the other', { timeout: 60_000 }, async () => {
+  const { c, chats } = await killedIn('two chats', 'both');
+  assert.equal(chats.length, 2);
+  for (const chat of chats) {
+    assert.equal(chat.pendingTurn, undefined);
+    assert.ok(chat.interrupted?.text);
+    assert.equal(readChatTranscript(c, chat.id).filter((e) => e.role === 'user').length, 1);
+    assert.equal(chat.checkpoints?.length, 1);
+    assert.equal(chat.checkpoints[0].concurrent, true, 'whose change it is cannot be told: undo is locked');
   }
 });
 

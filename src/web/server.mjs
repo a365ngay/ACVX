@@ -15,7 +15,7 @@ import { ensureDir } from '../fsx.mjs';
 import { TURN_BYTES_MAX, createTurnLog } from './turn-log.mjs';
 import { HttpError, nullable, readBody, sendJson, str } from './http.mjs';
 import { pickFolder, pickPackFile } from './pickers.mjs';
-import { RESUME_SHOWN, followRun, recoverInterrupted, requestOf } from './recover.mjs';
+import { RESUME_SHOWN, followRun, recordCutChanges, recoverInterrupted, requestOf } from './recover.mjs';
 import { isSending, isUnknown, markItem, readyItems, settleSending, turnMessage } from '../delivery.mjs';
 import { createRemote } from './remote-view.mjs';
 import { learnUndone } from './undone.mjs';
@@ -46,7 +46,7 @@ import { accountIdentity, addProfileWithCli, checkApiKey, cleanBaseUrl, deleteAp
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
 import { attachmentNote, attachmentPath, linkAttachments, resolveAttachments, saveAttachmentStream, saveFolderFileStream, startFolder } from '../attachments.mjs';
-import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, snapshotAllowed, undo as cpUndo } from '../checkpoint.mjs';
+import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, snapshotAllowed, turnChanges, undo as cpUndo } from '../checkpoint.mjs';
 import { officePart, readDocx, readPptx } from '../office.mjs';
 import { cleanUrl, createBrowserLog } from '../browser-log.mjs';
 import { createRelay } from '../cdp-relay.mjs';
@@ -1575,7 +1575,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const turn = { id: turnId, inject, runKey: runKey(chat), log: createTurnLog([{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], undefined, { file: join(turnFiles(c), `${turnId}.ndjson`) }), draft: { no: 0, text: '' }, pages: new Set(), startedAt: Date.now() };
     turn.cwd = normCwd(chat.cwd);
     for (const other of turns.values()) {
-      if (other.cwd === turn.cwd) other.concurrent = turn.concurrent = true;
+      if (other.cwd !== turn.cwd) continue;
+      other.concurrent = turn.concurrent = true;
+      try { other.keepPending?.((p) => { p.concurrent = true; }); } catch { /* chat gone */ }
     }
     turn.handed = new Set(); // messages the agent was given during this turn
     turn.stops = new Set(); // ids of the tasks of this turn that can be stopped
@@ -1597,7 +1599,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       text: req.acmResume?.text ?? text, at: Date.now(), auto: req.acmResume ? (req.acmResume.auto ?? 0) + 1 : 0,
       ...(Array.isArray(body.attachments) && body.attachments.length ? { attachments: body.attachments.slice(0, 20) } : {}),
       ...(req.queueIds ? { queueIds: req.queueIds } : {}),
-      turn: turn.id,
+      turn: turn.id, ...(turn.concurrent ? { concurrent: true } : {}),
     };
     delete chat.interrupted;
     const run = followRun(c, chat.id, turn.id);
@@ -1610,6 +1612,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       saveChat(c, fresh);
       if (chat.pendingTurn) change(chat.pendingTurn);
     };
+    turn.keepPending = keepPending;
     // you pressed Stop: should ACVX end before the turn does, it must not go on by itself
     controller.signal.addEventListener('abort', () => {
       const why = controller.signal.reason;
@@ -1659,16 +1662,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!pre) return;
       try {
         const post = await cpSnapshot(c, chat.cwd, `acm: sau lượt ở chat ${chat.id}`);
-        const files = await cpChanges(c, chat.cwd, pre, post);
-        if (!files.length) return;
+        const cp = await turnChanges(c, chat.cwd, pre, post, {
+          ok: Boolean(ok), ...(outcome ? { outcome } : {}), idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(turn.concurrent),
+        });
+        if (!cp) return;
         const fresh = loadChat(c, chat.id);
-        const cp = {
-          id: randomBytes(4).toString('hex'), at: new Date().toISOString(), pre, post, ok: Boolean(ok), ...(outcome ? { outcome } : {}),
-          idx: readChatTranscript(c, chat.id).length - 1,
-          files: files.length, add: files.reduce((n, f) => n + f.add, 0), del: files.reduce((n, f) => n + f.del, 0),
-          list: files.slice(0, 200),
-          concurrent: Boolean(turn.concurrent),
-        };
         fresh.checkpoints = [...(fresh.checkpoints ?? []), cp].slice(-50);
         saveChat(c, fresh);
         emit({ type: 'checkpoint', checkpoint: cp });
@@ -1682,6 +1680,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           emit({ type: 'note', text: `Không chụp được trạng thái thư mục (sẽ không hoàn tác được lượt này): ${e.message}` });
           return null;
         });
+        // should ACVX end before the turn does, its changes can still be shown and undone
+        if (pre) try { keepPending((p) => { p.pre = pre; }); } catch { /* chat gone */ }
       }
       // The chat's browser: open it if needed and give the agent its tools for this turn.
       let browser = null;
@@ -2096,7 +2096,7 @@ function defaultSpawnLogin(name, env, onExit) {
 
 /** What a resumed turn shows as your message: the request itself is already in the history. */
 
-export { recoverInterrupted };
+export { recordCutChanges, recoverInterrupted };
 
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
@@ -2106,7 +2106,14 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
   // such a turn becomes chat.interrupted; recent ones are resumed once the server listens.
   let toResume = [];
-  try { const c = loadConfig(env); if (c) toResume = await recoverInterrupted(c); } catch { /* nothing to clear */ }
+  let cutShown = Promise.resolve();
+  try {
+    const c = loadConfig(env);
+    if (c) {
+      toResume = await recoverInterrupted(c);
+      cutShown = recordCutChanges(c).catch(() => {}); // a big folder takes a while: the window does not wait for it
+    }
+  } catch { /* nothing to clear */ }
   // Claude turns saved by an older acm with the session's running total as their cost (once; backed up)
   try { const c = loadConfig(env); if (c) fixClaudeCosts(c); } catch { /* stats only */ }
   // chats an older acm made by importing another chat's own session (shown twice): to the trash
@@ -2139,7 +2146,8 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   setInterval(() => tickSchedules(), 30_000).unref();
   // phone access left on before a reboot: bring the relay and its tunnel back (the address changes)
   if (env.ACM_LEARNING_PILOT !== '1') setTimeout(() => { try { remoteAutostart(); } catch { /* shown in Settings */ } }, 3000).unref();
-  if (toResume.length) setTimeout(() => { for (const id of toResume) resumeInterrupted(id, `127.0.0.1:${actual}`, actual); }, 2000).unref();
+  // only once what the cut-off turn changed is told apart from what comes next
+  if (toResume.length) setTimeout(async () => { await cutShown; for (const id of toResume) resumeInterrupted(id, `127.0.0.1:${actual}`, actual); }, 2000).unref();
   // keep an installed extension pointing at this acm (same folder: the browser reloads it)
   try { const c = loadConfig(env); if (c?.extension?.key && existsSync(extensionDir(env))) writeExtension(c, actual, env); } catch { /* shown in Settings */ }
   return { server, token, status, stopAll, onPrepareUpdate, url: `http://127.0.0.1:${actual}/` };

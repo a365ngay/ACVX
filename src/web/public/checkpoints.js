@@ -22,6 +22,8 @@ export function diffEl(text, split = false) {
   return pre;
 }
 
+const CUT = 'ACVX bị tắt giữa lượt này. Thẻ gồm cả những gì bạn tự sửa trước khi ACVX mở lại.';
+
 export function checkpointCard(cp, chatId = S.chat?.id) {
   const files = cp.list ?? [];
   const head = h('span', { class: 'cp-title' }, tf`${cp.ok === false && !cp.outcome ? tr('Lượt dừng giữa chừng đã đổi') : tr('Đã đổi')} ${cp.files} tệp`);
@@ -87,14 +89,15 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
   const card = h('details', { open: S.cpOpen.has(openKey), class: `cp-card${cp.undone ? ' undone' : ''}`,
     ontoggle: (e) => { if (e.target.dataset.temp) return; if (e.target.open) S.cpOpen.add(openKey); else S.cpOpen.delete(openKey); } },
     h('summary', {}, icon('chevronRight', { size: 12 }), icon('file', { size: 14 }), head, stat, state, h('span', { class: 'cp-spacer' }), undoBtn),
-    cp.concurrent ? h('p', { class: 'hint' }, tr('Nhiều chat cùng sửa thư mục. Đã khóa hoàn tác.')) : null, list);
+    cp.concurrent ? h('p', { class: 'hint' }, tr('Nhiều chat cùng sửa thư mục. Đã khóa hoàn tác.')) : null,
+    cp.cut ? h('p', { class: 'hint' }, tr(CUT)) : null, list);
   card.mark = (undone) => { card.classList.add('undone'); undoBtn.disabled = true; state.textContent = undone; };
   return card;
 }
 
 async function undoCheckpoint(cp, chatId, card) {
   const later = (S.chat?.checkpoints ?? []).filter((x) => x.at > cp.at && !x.undone).length;
-  const ok = await askYes(tf`Hoàn tác ${cp.files} tệp mà lượt này đã đổi?\n\nTệp mới tạo sẽ bị xoá, tệp đã sửa/xoá được đưa về như trước lượt. Tệp nào đã bị sửa tiếp sau đó (bởi bạn hoặc lượt sau) sẽ được giữ nguyên.${later ? tf`\n\nLưu ý: sau lượt này còn ${later} lượt khác cũng đổi tệp.` : ''}\n\nacm chụp lại thư mục trước khi hoàn tác.`);
+  const ok = await askYes(tf`Hoàn tác ${cp.files} tệp mà lượt này đã đổi?\n\nTệp mới tạo sẽ bị xoá, tệp đã sửa/xoá được đưa về như trước lượt. Tệp nào đã bị sửa tiếp sau đó (bởi bạn hoặc lượt sau) sẽ được giữ nguyên.${later ? tf`\n\nLưu ý: sau lượt này còn ${later} lượt khác cũng đổi tệp.` : ''}\n\nacm chụp lại thư mục trước khi hoàn tác.` + (cp.cut ? `\n\n${tr(CUT)}` : ''));
   if (!ok) return;
   const r = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/undo`, { method: 'POST' });
   if (S.chat?.id === chatId) app.refreshChanges(r.chat);
