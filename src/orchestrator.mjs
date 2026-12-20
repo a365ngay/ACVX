@@ -224,7 +224,7 @@ export function handoffEntries(cfg, chat, entries, upperBound = Infinity) {
 /**
  * acm runs agents headless, where they cannot pop up a question. This note tells them how to ask
  * you to decide: a fenced acm-ask block that the acm chat shows as a card with buttons.
- * These notes go with every message. They are in English because the same in Vietnamese takes about
+ * The notes here go with every message. They are in English because the same in Vietnamese takes about
  * twice the tokens; history/parse.mjs takes them, and the older Vietnamese ones, out of what you said.
  */
 export const ASK_NOTE = '[acm] If you need the user to choose or decide before you go on: ask, end the turn, and close the reply with a fenced acm-ask block holding JSON {"questions":[{"question":"…","header":"short label","options":[{"label":"…","description":"…"}],"multiSelect":false}]} (2–4 options, the recommended one first). ACVX shows it as buttons.';

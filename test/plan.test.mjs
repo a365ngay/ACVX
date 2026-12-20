@@ -27,7 +27,7 @@ test('plan: only agents without a native task list are asked for acm-plan', () =
 });
 
 test('plan: both notes ask for a last update before the final answer', () => {
-  assert.match(PLAN_NOTE, /always one last time right before your final answer/);
+  assert.match(PLAN_NOTE, /Trước khi viết câu trả lời cuối, luôn gửi lại khối/);
   assert.match(PLAN_NOTE_COMPACT, /repost it one last time right before your final answer/);
   const cfg = { hub: process.cwd(), tokenSaver: { mode: 'maximum' } };
   const chat = { id: 'chat0001', overrides: {}, vendors: {} };
