@@ -1435,6 +1435,8 @@ html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-mo
 .messages > .msg:nth-last-child(-n+6) { content-visibility: visible; }
 .messages.measuring > .msg { content-visibility: visible; }
 .messages { overflow-anchor: auto; }
+/* WebKit does not keep your place when a height above it turns out different: no guessed heights there */
+@supports not (overflow-anchor: auto) { .messages > .msg { content-visibility: visible; } }
 .messages[aria-busy="true"] { opacity: .55; transition: opacity .12s .08s; }
 .messages { transition: opacity .12s; }
 .side, .rail, .viewer { contain: layout paint; }

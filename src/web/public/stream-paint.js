@@ -80,7 +80,8 @@ export function followBottom(view, near) {
   // whatever else grows (a note under a finished list, a card that opens): once a frame, like the stream
   if (typeof MutationObserver === 'function') {
     let due = 0;
-    new MutationObserver(() => { due ||= requestAnimationFrame(() => { due = 0; if (on && end() - view.scrollTop > 1) toEnd(); }); }).observe(view, { childList: true, subtree: true, characterData: true });
+    const look = (again) => { due = requestAnimationFrame(() => { due = 0; if (on && end() - view.scrollTop > 1) toEnd(); if (again) look(false); }); };
+    new MutationObserver(() => { if (!due) look(true); }).observe(view, { childList: true, subtree: true, characterData: true });
   }
   return {
     sync,

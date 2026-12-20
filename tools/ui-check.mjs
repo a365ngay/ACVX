@@ -368,7 +368,7 @@ async function main() {
   await check('Zoom 200%: không tràn ngang, thẻ chờ duyệt thấy trọn', async () => {
     await size(640, 400, 2);
     const wide = await p.run(() => innerWidth);
-    if (wide > 700) throw new Error(`cửa sổ không nhỏ được: còn ${wide} px`);
+    if (wide > 700) { await size(1280, 800); skip('Zoom 200%', `cửa sổ này không nhỏ hơn ${wide} px`); return 'không kiểm ở đây'; }
     await sleep(500);
     const tall = await p.run(() => document.querySelector('#input').clientHeight);
     must(tall < 50, `ô nhập trống mà cao ${tall} px`);
@@ -400,16 +400,22 @@ async function main() {
     must(!wrong.length, `thiếu hoặc lặp: ${wrong}`);
     await p.run(() => { const b = document.querySelector('#messages'); b.scrollTop = b.scrollHeight; });
   });
-  if (desktop) {
+  if (desktop || flag('chats')) {
     await check('10 chat dài: mở lần lượt, mỗi chat đúng nội dung của nó, ở cuối chat', async () => {
+      await p.run(() => { [...document.querySelectorAll('[role="tab"]')].find((t) => /^Chats?$/.test(t.textContent.trim())).click(); }); // the test's project is a temporary folder: not listed under Projects
+      await sleep(800);
+      // whose questions are on the page: the number alone in its text, not with the time after it
+      const owners = () => p.run(() => {
+        const found = new Set();
+        const walk = document.createTreeWalker(document.querySelector('#messages'), NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) { const m = /^Câu hỏi \d+ của chat (\d+)$/.exec(walk.currentNode.data.trim()); if (m) found.add(m[1]); }
+        return [...found];
+      });
       for (let n = 1; n <= 10; n += 1) {
-        await p.run(async (k) => {
-          const find = () => [...document.querySelectorAll('#chat-list *')].find((x) => x.childElementCount === 0 && x.textContent.trim() === `Chat dài ${k}`);
-          if (!find()) { [...document.querySelectorAll('#chat-list button')].find((b) => /\(\d+\)/.test(b.textContent))?.click(); await new Promise((ok) => setTimeout(ok, 300)); }
-          (find() ?? document.createElement('i')).click();
-        }, n);
-        await p.run((k) => new Promise((ok, no) => { const end = Date.now() + 15000; const look = () => { if ([...document.querySelectorAll('#messages .msg')].some((m) => m.textContent.includes(`của chat ${k}`) && !m.textContent.includes(`của chat ${k}0`))) ok(); else if (Date.now() > end) no(new Error(`chat ${k} không hiện`)); else setTimeout(look, 50); }; look(); }), n);
-        const mixed = await p.run((k) => [...document.querySelectorAll('#messages .msg')].map((m) => /của chat (\d+)/.exec(m.textContent)?.[1]).filter((x) => x && x !== String(k)), n);
+        await p.run((k) => { [...document.querySelectorAll('#chat-list .item')].find((x) => x.querySelector('.item-title').textContent.trim().replace(/\D*$/, '') === `Chat dài ${k}`).click(); }, n);
+        const end = Date.now() + 15000;
+        while (!(await owners()).includes(String(n))) { must(Date.now() < end, `chat ${n} không hiện`); await sleep(50); }
+        const mixed = (await owners()).filter((x) => x !== String(n));
         must(!mixed.length, `chat ${n} lẫn tin của chat ${mixed}`);
         await sleep(150);
         must(await p.run(gap) < 2, `chat ${n} cách cuối ${await p.run(gap)} px`);
