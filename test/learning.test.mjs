@@ -12,9 +12,10 @@ import { runTeam } from '../src/team.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
 import { learningTurn, project, root, learningRequest, startLearning } from '../src/learning/client.mjs';
 import { operate } from '../src/learning/store.mjs';
-import { detect, relevant, week } from '../src/learning/policy.mjs';
+import { detect, relevant, rules, week } from '../src/learning/policy.mjs';
 import { conversation,validateLesson } from '../src/learning/ai.mjs';
 import { analyzeAgent,analyzeAny,candidateText,extractDecision,signals } from '../src/learning/agent.mjs';
+import { VIETNAMESE } from '../tools/i18n-scan.mjs';
 
 const { root:dir } = makeSandbox();
 const main = initAcm({log:silent});
@@ -541,7 +542,7 @@ test('progress refresh preserves unsaved form and shows quota, running, completi
   const state={profiles:['test'],settings:config,history,budget:{calls:0},dailyLimit:100,lessons:[],reports:[],blocked:[],audit:[]};
   let last;
   const api=async(path,opts)=>{last={path,opts};return state;};
-  await learningSettings(panel,{h,api,guard:fn=>fn(),vi:true});
+  await learningSettings(panel,{h,api,guard:fn=>fn(),lang:'vi'});
   const first=panel.children[0];
   const nodes=x=>x?.children?[x,...x.children.flatMap(nodes)]:[];
   const button=nodes(panel).find(x=>x.children.includes('Chạy ngay'));
@@ -562,6 +563,43 @@ test('progress refresh preserves unsaved form and shows quota, running, completi
   assert.equal(panel.children[0],form);
   assert.match(JSON.stringify(panel),/5 \/ 5 lượt đã xét/);
   assert.match(JSON.stringify(panel),/Hết hạn mức tài khoản/);
+});
+
+test('the page has no Vietnamese left in another language, and keeps your own words',async t=>{
+  t.mock.method(globalThis,'setTimeout',()=>{}); // no polling after the test
+  const {learningSettings}=await import('../src/web/public/learning.js');
+  const h=(tag,attrs,...children)=>({tag,...attrs,children:children.flat(),dataset:{},isConnected:true,closest:()=>null,
+    querySelector:()=>null,replaceChildren(...items){this.children=items;},append(...items){this.children.push(...items);}});
+  const lesson=(id,state,key,content)=>({id,state,key,content,text:content??rules[key][0],english:content??rules[key][1],
+    scope:'*',signals:2,sources:['c1'],safe:true,version:1,changed:1,kind:content?'ai':undefined,trigger:'report'});
+  const stats=(verdict,more)=>({used:4,compared:3,baseRuns:3,firstPass:1,baseFirstPass:0.5,verdict,...more});
+  const entries=['insufficient','better','confounded','confirmed_worse'].map((verdict,i)=>({id:'e'+i,at:1,source:i?'probe':'fix',request:'r',
+    edits:[{verdict:'helped',change:'x',observed:'y'}],by:{tests:1,undone:1,review:1},muted:i===3?{reason:'worse'}:null,
+    lesson:{cue:'cue',lesson:'words',evidence:'z',confidence:'high'},stats:stats(verdict,{trial:{firstPass:1,baseFirstPass:1,shown:2,held:2}})}));
+  const report=week=>({week,turns:3,chats:2,suggested:1,observed:1,learned:1,repeated:1,topics:[{lesson:'a',chats:2}],changes:[{lesson:'a',action:'active'}]});
+  const state={profiles:['test'],settings:{mode:'balanced',profiles:['test'],ai:true,muted:[],epoch:1,lastBatch:1},dailyLimit:100,budget:{calls:1,input:2,output:3},
+    history:{total:5,pending:1,done:1,failed:2,skipped:1,lessons:1,issues:[{profile:'test',reason:'quota',state:'pending',n:2}]},aiStats:{done:1,pending:1,failed:1},
+    lessons:[lesson('a','active','short'),lesson('b','candidate','bullets'),lesson('c','candidate','git'),lesson('d','rejected','ui'),lesson('e','active','short','My own long words')],
+    reports:[report('2026-12-07'),report('2026-11-30')],blocked:[],audit:[{lesson:'a',action:'active',at:1,version:1}]};
+  const said=async lang=>{
+    const panel=h('main');
+    await learningSettings(panel,{h,api:async path=>path==='team-experience'?{projects:[{key:'k',project:null,entries}]}:state,guard:fn=>fn(),chat:{id:'x',cwd:'/p'},lang});
+    await new Promise(done=>setImmediate(done));
+    const texts=[];
+    const walk=x=>{ if (typeof x==='string') texts.push(x); else if (x?.children) { if (x['aria-label']) texts.push(x['aria-label']); if (x.textContent) texts.push(x.textContent); x.children.forEach(walk); } };
+    walk(panel);
+    return texts;
+  };
+  const vi=await said('vi');
+  assert.ok(vi.length>150);
+  // the other four share letters with Vietnamese; i18n.test.mjs has every row of theirs
+  for (const lang of ['zh','ja','ko','th','en']) {
+    const texts=await said(lang);
+    assert.equal(texts.length,vi.length,lang);
+    assert.deepEqual(texts.filter(x=>VIETNAMESE.test(x)),[],lang);
+    assert.ok(texts.includes('My own long words'),lang);
+    if (lang!=='en') assert.ok(!texts.join().includes('Keep answers concise.'),lang);
+  }
 });
 
 test('history may use another available agent only when any-agent fallback is enabled',()=>{

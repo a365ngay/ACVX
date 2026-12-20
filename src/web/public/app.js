@@ -64,8 +64,7 @@ async function loadOverview({ poll = false } = {}) {
   const week = S.ov.learningWeek;
   if (week && localStorage.getItem('acm-learning-week') !== week) {
     localStorage.setItem('acm-learning-week', week);
-    toast(locale() === 'vi' ? 'Có tổng kết tuần ' + week + ' trong Cài đặt → Tự học' :
-      'Weekly review for ' + week + ' in Settings → Learning');
+    toast(tf`Có tổng kết tuần ${week} trong Cài đặt → Tự học`);
   }
   renderAccounts();
   renderChatHead();
@@ -3213,7 +3212,7 @@ function renderSettings() {
     body.dataset.tab = 'learning';
     const panel = h('div', { class: 'fs-inner fs-learning' });
     body.replaceChildren(panel);
-    guard(() => learningSettings(panel, { h, api, guard, chat: S.chat, vi: locale() === 'vi', askYes }));
+    guard(() => learningSettings(panel, { h, api, guard, chat: S.chat, lang: locale(), askYes }));
     return;
   }
   if (tab.id === 'remote') {
