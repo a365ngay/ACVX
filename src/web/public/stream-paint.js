@@ -48,8 +48,10 @@ export function draftText(painter, node, clean) {
  * WebKit scrolls in another process, against the height it knew: the end it was sent to can be taken back a few pixels
  * a moment later, and again a second after that. Then it is sent there again: eight times at most for less than a
  * line and the same content, twice for more, so it never fights a reader.
+ * @param card where something begins that must stay in sight (the permission card you are in), or null: what is
+ *   written under it does not push it out. Once it is answered the chat goes to its end again.
  */
-export function followBottom(view, near) {
+export function followBottom(view, near, card = () => null) {
   let on = true;
   let held = null; // where the reader was before the content under them went away
   let top = view.scrollTop;
@@ -69,15 +71,16 @@ export function followBottom(view, near) {
       held = null;
       const grew = view.scrollHeight !== height;
       if (grew) again = 0;
-      if (now < top && on && !dragging && performance.now() - hand > 1000 && (near(view) ? again < (top - now <= 24 ? 8 : 2) : grew)) { const n = again + 1; toEnd(); again = n; return; }
+      if (now < top && on && !dragging && performance.now() - hand > 1000 && (near(view) ? again < (top - now <= 24 ? 8 : 2) : grew)) { const n = again + 1; follow(); again = n; return; }
       if (now < top) on = on && near(view);
       else if (near(view)) on = true;
     }
     remember();
   };
   // again: how often the browser itself took the end away since the chat last had a reason to go there (WebKit does, by some 18 px)
-  const toEnd = () => { on = true; held = null; again = 0; view.scrollTop = view.scrollHeight; remember(); };
-  const resized = () => { if (on) toEnd(); };
+  const toEnd = (to = view.scrollHeight) => { on = true; held = null; again = 0; view.scrollTop = to; remember(); };
+  const follow = () => toEnd(Math.min(view.scrollHeight, card() ?? Infinity));
+  const resized = () => { if (on) follow(); };
   view.addEventListener('scroll', sync, { passive: true });
   const acts = () => { hand = performance.now(); };
   for (const type of ['wheel', 'touchmove', 'keydown']) view.addEventListener(type, acts, { passive: true });
@@ -88,19 +91,19 @@ export function followBottom(view, near) {
   // Not for a clock that ticks: who looks a little further up, at a card, would be pulled back every second
   if (typeof MutationObserver === 'function') {
     let due = 0;
-    const look = (again) => { due = requestAnimationFrame(() => { due = 0; if (on && view.scrollHeight !== height) toEnd(); if (again) look(false); }); };
+    const look = (again) => { due = requestAnimationFrame(() => { due = 0; if (on && view.scrollHeight !== height) follow(); if (again) look(false); }); };
     new MutationObserver(() => { if (!due) look(true); }).observe(view, { childList: true, subtree: true, characterData: true });
   }
   return {
     sync,
     /** What follows is meant: a key that goes to a card, for example. */
     acts,
-    toEnd,
+    toEnd: () => toEnd(),
     resized,
     following: () => on,
     /** After content was added. */
     keep() {
-      if (on) return toEnd();
+      if (on) return follow();
       if (held !== null && end() >= held) { view.scrollTop = held; held = null; }
       remember();
     },

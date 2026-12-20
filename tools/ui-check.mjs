@@ -434,7 +434,11 @@ async function main() {
     await p.until(() => document.querySelector('.appr-card.waiting'), 'thẻ');
     await p.key('alt+a');
     await sleep(1600); // longer than a tick of the turn's clock
+    // more is written under the card you are in, as by a second agent: it stays in sight
+    await p.run(() => { const d = document.createElement('div'); d.id = 'them-duoi-the'; d.style.cssText = 'height:300px;flex:none'; document.querySelector('#messages').append(d); });
+    await sleep(400);
     const r = await p.run(() => { const c = document.querySelector('.appr-card.waiting').getBoundingClientRect(); const b = document.querySelector('#messages').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, top: c.top - b.top, bottom: b.bottom - c.bottom }; });
+    await p.run(() => document.querySelector('#them-duoi-the').remove());
     await p.key(TAB); await p.key('Enter');
     await over();
     await size(1280, 800);
