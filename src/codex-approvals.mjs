@@ -158,6 +158,7 @@ export function approvalDesk({ ask, cwd, policy, current, send, seen, refused })
       send({ id: msg.id, result: { decision: answers.no } });
       return;
     }
+    if (answers.no === 'cancel') what.ends = true; // Codex takes no other refusal of this one
     const stop = new AbortController();
     waiting.set(key, stop);
     let allow = false;

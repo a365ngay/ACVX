@@ -13,6 +13,9 @@ test('a run of steps reads as one line; the same file twice is one file', () => 
   const s = (name, detail) => ({ name, detail });
   assert.equal(stepsSummary([s('Bash', 'a'), s('Bash', 'a'), s('Read', 'x'), s('Read', 'x')]), 'Chạy 2 lệnh, đọc một tệp');
   assert.equal(stepsSummary([]), 'Suy nghĩ');
+  const no = { ...s('Bash', 'b'), status: 'refused' };
+  assert.equal(stepsSummary([s('Read', 'x'), no]), 'Đọc một tệp, một bước bị từ chối', 'a refused command was not run');
+  assert.equal(stepsSummary([no, no]), '2 bước bị từ chối');
 });
 
 test('tasks: steps of any agent, team members apart, and background work until it is gone', () => {

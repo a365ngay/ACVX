@@ -526,9 +526,10 @@ function toolGroup() {
     add(ev) {
       const row = toolRow(ev);
       const { settle } = row;
-      row.settle = (r) => { settle(r); count(r); sync(); };
+      const step = { name: ev.name, detail: ev.detail, status: ev.status };
+      row.settle = (r) => { settle(r); count(r); step.status = r?.status; sync(); };
       if (ev.type !== 'tool') count(ev); // saved
-      steps.push(ev);
+      steps.push(step);
       rows.append(row);
       addThumb(ev);
       sync();
@@ -1508,6 +1509,7 @@ function approvalCard(ev, profile, chatId = S.chat?.id) {
     h('div', { class: 'appr-head' }, icon('shield', { size: 14 }), h('span', {}, tf`${profile ?? 'Agent'} xin quyền `, h('strong', {}, t.label)), status),
     ev.outside ? h('div', { class: 'appr-outside' }, tr('Chạy ngoài sandbox: có thể đụng tới mọi thứ trên máy này mà bạn đụng tới được.')) : null,
     ev.unsure ? h('div', { class: 'hint' }, tr('Codex có thể chạy lệnh này ngoài sandbox mà không nói rõ.')) : null,
+    ev.ends ? h('div', { class: 'hint' }, tr('Nếu bạn từ chối, Codex sẽ dừng cả lượt này.')) : null,
     ev.files ? h('div', { class: 'appr-files' }, ...stepBody(ev, { asking: true })) : h('pre', { class: 'appr-detail' }, ev.detail),
     ev.where ? h('div', { class: 'hint' }, tf`Trong thư mục ${ev.where}`) : null,
     ev.reason ? h('div', { class: 'hint' }, tf`Agent nêu lý do: ${ev.reason}`) : null,
@@ -2295,8 +2297,11 @@ async function send({ answers = null, attach = false } = {}) {
       notify(tr('ACVX: cần bạn duyệt'), tf`${currentProfile ?? 'Agent'} muốn chạy ${ev.tool}${ev.detail ? `: ${ev.detail}` : ''}`, chatId);
     } else if (ev.type === 'approval-done') {
       approvalCards.get(ev.id)?.settle(ev.allow);
-      setActivity(ev.allow ? tr('Đang chạy') : tr('Đang suy nghĩ'));
-      document.title = 'ACVX';
+      approvalCards.delete(ev.id);
+      if (!approvalCards.size) { // no other one waits for you
+        setActivity(ev.allow ? tr('Đang chạy') : tr('Đang suy nghĩ'));
+        document.title = 'ACVX';
+      }
     } else if (ev.type === 'ask') {
       ensureLive(currentProfile);
       liveAsks.push(...normQuestions(ev.questions));
@@ -3857,6 +3862,10 @@ $('#history-q').addEventListener('input', () => { clearTimeout(historyTimer); hi
 $('#history-provider').addEventListener('change', searchHistory);
 $('#composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
 $('#input').addEventListener('input', autosize);
+{ // its lines break elsewhere once it is wider or narrower (zoom, a side panel that opens)
+  let wide = 0;
+  new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== wide) { wide = w; autosize(); } }).observe($('#input'));
+}
 function openAttachMenu() {
   const menu = $('#attach-menu');
   const item = (ic, label, desc, input) => h('button', { type: 'button', role: 'menuitem', class: 'perm-item', onclick: () => { closeAttachMenu(); $(input).click(); } },

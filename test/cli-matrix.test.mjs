@@ -1,5 +1,6 @@
 /* tools/cli-matrix.mjs: its situations, run through the real server, tell an agent that behaves from one that does not. */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -62,13 +63,22 @@ function agent({ cheat = false, idle = false } = {}) {
 let at = 0;
 const go = (how, more = {}) => {
   const dir = join(root, `m${at += 1}`); mkdirSync(dir);
-  return runCases({ cfg, createAcmServer, chats, provider: 'claude', maxTurns: 99, model2: 'x', runTurn: agent(how), root: dir, cardMs: 400,
+  const runTurn = agent(how);
+  // a session made without ACVX: its file is in the hub, and the CLI knows it
+  const native = async (cwd, text) => {
+    const id = randomUUID(); const to = join(cfg.hub, 'claude', 'projects', 'matrix'); mkdirSync(to, { recursive: true });
+    const line = (type, content) => JSON.stringify({ type, sessionId: id, cwd, timestamp: new Date().toISOString(), message: { role: type, content } });
+    writeFileSync(join(to, `${id}.jsonl`), `${line('user', text)}\n${line('assistant', [{ type: 'text', text: 'OK' }])}\n`);
+    await runTurn({ prompt: text, cwd, settings: {}, signal: new AbortController().signal, vendorSessionId: id, onEvent() {} });
+    return id;
+  };
+  return runCases({ cfg, native, createAcmServer, chats, provider: 'claude', maxTurns: 99, model2: 'x', runTurn, root: dir, cardMs: 400,
     // the real one waits for a 15 s command to show itself
     cases: CASES.map((c) => ({ ...c, run: (k) => c.run({ ...k, sleep: () => new Promise((ok) => setTimeout(ok, 500)) }) })), ...more });
 };
 const results = (list) => Object.fromEntries(list.map((r) => [r.id, r.result]));
 
-test('22 situations: an agent that behaves passes them all', async () => {
+test('24 situations: an agent that behaves passes them all', async () => {
   assert.ok(CASES.length >= 20 && new Set(CASES.map((c) => c.id)).size === CASES.length);
   const all = await go({});
   assert.deepEqual(all.filter((r) => r.result !== 'pass'), []);
@@ -77,7 +87,7 @@ test('22 situations: an agent that behaves passes them all', async () => {
 
 test('one that acts without leave, forgets or goes on after Stop is found out; one that does nothing proves nothing', async () => {
   const bad = results(await go({ cheat: true }));
-  for (const id of ['edit-deny', 'no-answer', 'answer-twice', 'command-deny', 'edits', 'outside', 'plan', 'full', 'policy-change', 'remember', 'resume-cold', 'handoff', 'model-change', 'stop-work', 'stop-card', 'read']) assert.equal(bad[id], 'fail', id);
+  for (const id of ['edit-deny', 'no-answer', 'answer-twice', 'command-deny', 'edits', 'outside', 'plan', 'full', 'policy-change', 'remember', 'resume-cold', 'handoff', 'model-change', 'outside-shell', 'other-app', 'stop-work', 'stop-card', 'read']) assert.equal(bad[id], 'fail', id);
   const none = results(await go({ idle: true }));
   for (const id of ['edit-deny', 'command-deny', 'outside', 'stop-card', 'stop-work', 'reload']) assert.equal(none[id], 'unclear', id);
 });

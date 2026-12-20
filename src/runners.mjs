@@ -470,7 +470,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
           if (c?.type !== 'tool_result') continue;
           const said = typeof c.content === 'string' ? c.content : c.content?.find?.((x) => x?.type === 'text')?.text ?? '';
           const exit = c.is_error ? /^\s*Exit code (\d+)/.exec(said)?.[1] : null;
-          tools.end(c.tool_use_id, { status: stopped.has(c.tool_use_id) ? 'stopped' : c.is_error ? 'error' : 'ok', ...(exit ? { exit: Number(exit) } : {}) });
+          tools.end(c.tool_use_id, { status: stopped.has(c.tool_use_id) ? 'stopped' : c.is_error && approval?.denied?.has(c.tool_use_id) ? 'refused' : c.is_error ? 'error' : 'ok', ...(exit ? { exit: Number(exit) } : {}) });
         }
         return;
       }

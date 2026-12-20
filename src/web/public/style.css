@@ -584,7 +584,7 @@ table.t input, table.t select { width: 100%; }
 .appr-outside { font-size: 12.5px; color: var(--warn); }
 .appr-files { display: grid; gap: 8px; min-width: 0; max-height: 420px; overflow: auto; }
 .appr-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.appr-keys { margin-left: auto; opacity: .75; }
+.appr-keys { margin-left: auto; color: var(--ink-soft); }
 @media (pointer: coarse) { .appr-keys, .needs-you-text kbd { display: none; } }
 .appr-card.allowed { border-color: var(--ok-line); background: color-mix(in srgb, var(--accent-ink) 5%, transparent); }
 .appr-card.allowed .appr-status { color: var(--ok); }

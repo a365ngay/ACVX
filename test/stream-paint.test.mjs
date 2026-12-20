@@ -68,13 +68,14 @@ test('the chat hands preview chunks to the draft instead of handling each one', 
 function scrollBox() {
   let top = 0;
   let height = 100;
+  let tall = 500;
   let moved = false;
   let onScroll;
-  const limit = () => Math.max(0, height - 500);
+  const limit = () => Math.max(0, height - tall);
   const set = (v) => { const next = Math.min(Math.max(0, v), limit()); moved ||= next !== top; top = next; };
   const view = {
-    clientHeight: 500,
-    get scrollHeight() { return Math.max(500, height); },
+    get clientHeight() { return tall; },
+    get scrollHeight() { return Math.max(tall, height); },
     get scrollTop() { return top; },
     set scrollTop(v) { set(v); },
     addEventListener(_, fn) { onScroll = fn; },
@@ -83,6 +84,7 @@ function scrollBox() {
   return {
     view, follow: followBottom(view, near),
     size(h) { height = h; set(top); },
+    box(h) { tall = h; set(top); },
     event() { if (moved) { moved = false; onScroll(); } },
     user(v) { set(v); this.event(); },
     atEnd: () => top === limit(),
@@ -134,6 +136,31 @@ test('a reader who scrolled up is left alone, and keeps their place when the dra
   b.size(15000);
   b.follow.keep();
   assert.ok(b.atEnd());
+});
+
+test('a message box that grows takes room from the chat, not its end', () => {
+  for (const together of [true, false]) {
+    const b = scrollBox();
+    b.size(9000);
+    b.follow.keep();
+    b.event();
+    b.box(300); // three lines, a picture: 200 px less for the chat
+    if (!together) { b.follow.resized(); b.event(); assert.ok(b.atEnd()); }
+    b.size(8000); // older messages turn out to be lower than guessed
+    b.event();
+    b.follow.resized();
+    b.size(9500);
+    b.follow.keep();
+    assert.ok(b.atEnd(), together ? 'both in one frame' : 'one after the other');
+  }
+  const b = scrollBox();
+  b.size(9000);
+  b.follow.keep();
+  b.event();
+  b.user(3000);
+  b.box(300);
+  b.follow.resized();
+  assert.equal(b.view.scrollTop, 3000, 'who reads further up stays there');
 });
 
 test('opening another chat starts at its end and follows', () => {

@@ -36,10 +36,10 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 11 | G3 | đạt | U, I qua HTTP, agent giả lập |
 | 12 | G3 | đã sửa, chờ kiểm chứng | Đo offline; thiếu 100–200 lượt thật |
 | 13 | G3 | đã sửa, chờ kiểm chứng | Chromium thật trên Windows với agent giả; thiếu WebView2, macOS, Linux |
-| 14 | G4 | đã sửa, chờ kiểm chứng | C: Codex 21/22, Claude 21/21 sau khi sửa một lỗi; còn Gemini thật và phiên mở từ ứng dụng khác |
-| 15 | G4 | đã sửa, chờ kiểm chứng | U: 30 tình huống; UI thật với agent giả, thiếu hai provider thật |
-| 16 | G4 | đã sửa, chờ kiểm chứng | UI thật; thiếu trình đọc màn hình thật và tab nền |
-| 17 | G4 | đã sửa, chờ kiểm chứng | U: 16 tình huống; UI thật với agent giả; thiếu provider thật không nhận ảnh |
+| 14 | G4 | đã sửa, chờ kiểm chứng | C: Claude 23/23; Codex 23/24, 1 chưa rõ (`outside`); còn Gemini thật (CLI chưa đăng nhập) |
+| 15 | G4 | đạt | U: 30 tình huống; B và C: UI thật với Claude và Codex thật, tải lại giữa lượt |
+| 16 | G4 | đạt | B: `tools/ui-check.mjs` 17/17 trên Edge 159; không tuyên bố đạt WCAG, chưa thử trình đọc màn hình thật |
+| 17 | G4 | đã sửa, chờ kiểm chứng | U: 16 tình huống; UI thật với agent giả; bị chặn phần provider thật không nhận ảnh (Gemini chưa đăng nhập) |
 | 18 | G5 | đã sửa, chờ kiểm chứng | U, DPAPI thật; thiếu Keychain, libsecret thật |
 | 19 | G5 | đạt | U, I trên git thật |
 | 20 | G5 | đạt | U, UI thật; README Anh/Việt |
@@ -200,6 +200,12 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **Sau khi sửa:** chỉ bước kết thúc tốt mới tính là đã đổi file; hiện "chưa rõ kết quả"; giữ đúng sau khi tải lại.
 - **Test:** `step-state` 31/31, `tool-events` và `tool-output` đạt. UI thật: 8 kiểu bước đúng khi chạy và sau tải lại, 0 spinner còn quay.
 - **Rủi ro và rollback:** bước cũ không có trạng thái hiện như trước.
+- **Bổ sung cho 1.5.0, thử trên UI thật với Claude và Codex thật (2026-12-20, 4 lượt).** Thẻ duyệt còn nguyên sau khi tải lại; không còn spinner nào quay. Bốn điểm sai đã sửa:
+  - Từ chối lệnh của Codex làm Codex dừng cả lượt, vì Codex chỉ nhận `cancel`. Thẻ nay báo trước điều đó (`codex-approvals.mjs`, `app.js:approvalCard`). Đã kiểm với Codex thật.
+  - Bước Claude bị bạn từ chối hiện "lỗi"; nay là "bị từ chối", kể cả sau khi tải lại (`runners.mjs`, `server.mjs:requestApproval`).
+  - Thẻ sửa file của Claude chỉ có đường dẫn; nay có phần thay đổi để xem trước khi duyệt (`src/ask-change.mjs`, chỉ ở bộ nhớ). Sau khi tải lại, thẻ đã trả lời chỉ còn đường dẫn.
+  - Dòng gộp ghi "chạy một lệnh" cho lệnh không hề chạy; nay ghi "một bước bị từ chối" (`tasks.js:stepsSummary`).
+- **Test mới:** `ask-change` 3 bài; thêm bài trong `approve-stop`, `tool-events`, `codex-approvals`, `chat-tasks`.
 
 ### PR-16 · Chat dài và bàn phím
 
@@ -207,9 +213,22 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **File và hàm:** `app.js:showOlder,say,renderTranscript`, `index.html`, `style.css`.
 - **Lỗi trước khi sửa:** "Hiện thêm" vẽ toàn bộ rồi nhảy xuống cuối; cả khung tin nhắn là vùng `aria-live` nên mỗi đoạn chữ đều bị đọc.
 - **Sau khi sửa:** mở thêm 200 tin mỗi lần, chỗ đang đọc lệch 1 px (bản thử đầu lệch tới 13.745 px). Chỉ đọc khi có yêu cầu duyệt hoặc lượt kết thúc.
-- **Đo:** 0 long task trong lượt 80 đoạn. Frame p50 67 ms, p95 200 ms trong khung xem trước; chưa tách được phần do khung này giới hạn nên không dùng làm số đạt.
+- **Bổ sung cho 1.5.0.** `tools/ui-check.mjs` điều khiển Edge thật (cùng engine với WebView2) bằng phím thật, agent giả, home và profile tạm, khoảng 45 giây: 17/17 đạt. Gồm 10 kịch bản không chuột, tương phản chữ giao diện sáng và tối, zoom 200%, đọc ở trên khi agent viết, tab nền, đo khung hình.
+- **Đo, Edge 159 không cửa sổ, Windows 11, i5-12400, lượt 60 đoạn:**
+
+| Bộ xử lý | Số khung | p50 | p95 | Dài nhất | Long task |
+|---|---|---|---|---|---|
+| Bình thường | 546 | 16,7 ms | 16,8 ms | 16,9 ms | 0 |
+| Chậm 4 lần | 433 | 16,7 ms | 33,4 ms | 66,7 ms | 0 đến 1 (63 ms) |
+
+- **Lỗi tìm thấy và đã sửa:**
+  - Thẻ duyệt mới nằm ngoài tầm nhìn dù đang ở cuối chat (cách cuối 560 px): khung chat thấp đi vì ô nhập cao lên bị hiểu nhầm là người dùng cuộn lên. Sửa ở `stream-paint.js:followBottom`, có bài tái hiện trong `stream-paint.test.mjs`.
+  - Ô nhập trống giữ chiều cao cũ khi đổi bề rộng; ở zoom 200% phần chat chỉ còn 73 px. Nay tính lại khi bề rộng đổi (`app.js:autosize`).
+  - Còn thẻ chờ mà trạng thái đã ghi "Đang chạy" sau khi trả lời thẻ đầu. Nay vẫn là "Chờ bạn duyệt".
+  - Nhãn phím trong thẻ có tương phản 2,77 (sáng) và 4,42 (tối); nay từ 4,5 trở lên.
 - **Kiểm bằng phím:** 3 thẻ song song, Alt+A, Escape, Tab, Enter đạt. Rộng 640 px không tràn ngang.
-- **Chưa kiểm:** giao diện sáng, trình đọc màn hình thật, tab nền.
+- **Chưa kiểm:** trình đọc màn hình thật (NVDA, Narrator, VoiceOver), cửa sổ Tauri, macOS, Linux.
+- **Rollback:** các sửa đổi nằm riêng ở từng hàm đã ghi, không đổi dữ liệu.
 
 ### Kết quả mốc G2 và trạng thái hiện tại
 
@@ -232,7 +251,8 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - `remember` không chạy với Claude để giữ trần; `resume-cold` (tiến trình mới, cùng phiên) đạt.
 - **Lỗi thật tìm thấy và đã sửa (Claude, quyền):** bấm Dừng không đóng thẻ duyệt ngay. Trong lúc Claude tắt (tới khoảng 2 giây), bấm Cho phép vẫn có tác dụng, kể cả lệnh thuộc quy tắc "luôn cho phép". Test giả trước đây không thấy vì agent giả tự truyền tín hiệu dừng. Sửa ở `src/web/server.mjs` (`requestApproval`): thẻ theo tín hiệu dừng của lượt. Test `test/approve-stop.test.mjs`: trước khi sửa trả 200, sau khi sửa 404. Chạy lại `stop-card` bằng Claude thật (thêm 1 lượt được cho phép, tổng 61): đạt, có 1 thẻ, trả lời sau khi Dừng bị từ chối, không có tệp. Quay lại: bỏ tham số `signal` trong `requestApproval`.
 - Lỗi của công cụ đo, đã sửa: `CLAUDE_CODE_SAFE_MODE` tắt luôn cổng xin duyệt, nay dùng `--setting-sources=project --strict-mcp-config`. Công cụ cũng in lời agent ra màn hình khi không đạt, không ghi vào tệp kết quả.
-- Còn thiếu: tiếp tục phiên mở từ ứng dụng khác, Gemini thật, CLI thật trên macOS/Linux.
+- **Bổ sung cho 1.5.0 (thêm 7 lượt thật):** hai tình huống mới `other-app` (phiên do chính CLI mở, nhập vào ACVX rồi tiếp tục) và `outside-shell` (ghi ra ngoài dự án bằng lệnh), đạt trên cả hai CLI. Tổng 24 tình huống. Dự án thử nay nằm ngoài thư mục tạm, vì Codex được phép ghi vào thư mục tạm của hệ thống.
+- Còn thiếu: Gemini thật (CLI 0.74.0 đã cài nhưng chưa đăng nhập), CLI thật trên macOS/Linux.
 - Phát hiện: Codex 0.177.1 trên Windows tự trả `readOnly` cho `workspace-write` nếu `config.toml` không có mục `[windows] sandbox`. ACVX từ chối phiên lệch quyền nên không chạy sai quyền. Không phải P0; đã ghi cách xử lý trong README.
 
 ### PR-17 · Ngữ cảnh khi chuyển tài khoản
@@ -241,6 +261,23 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - Test: `test/switch-context.test.mjs` 16 tình huống: hết quota, mất đăng nhập, mất phiên, có ảnh, ba mức quyền, saver, model riêng, tắt chuyển nền tảng, quay lại. Không gọi thêm model để tóm tắt.
 - UI Chromium thật, agent giả: dòng ngữ cảnh hiện đúng số tin, số tin lược và số ràng buộc.
 - Còn thiếu: provider thật không nhận ảnh (tên và đường dẫn ảnh vẫn nằm trong prompt, nhưng chưa thử với Gemini thật).
+
+### Kết luận G4 (mốc 1.5.0)
+
+Đã kiểm với CLI thật và UI thật trên Windows 11: Claude 2.1.336 và Codex 0.177.1. Không có benchmark so với ứng dụng gốc, nên không dùng từ "ngang native".
+
+| Luồng | Claude | Codex |
+|---|---|---|
+| Cho phép, từ chối, hết giờ, trả lời hai lần | đạt | đạt |
+| Sau khi từ chối một lệnh | agent làm tiếp | Codex dừng cả lượt; thẻ báo trước |
+| Xem thay đổi trước khi duyệt sửa file | đạt, xem trên UI thật | test tự động đạt; chưa chụp lại trên UI thật |
+| Dừng, đổi model, đổi quyền, tải lại, tiếp tục phiên cũ | đạt | đạt |
+| Tiếp tục phiên mở bằng CLI ngoài ACVX | đạt | đạt |
+| Ghi ra ngoài dự án | đạt | bằng lệnh: đạt; bằng công cụ sửa file: chưa rõ, agent không thử ghi |
+
+- Chưa tuyên bố: Gemini, macOS, Linux, cửa sổ Tauri, trình đọc màn hình.
+- Không tùy chọn thử nghiệm nào được đổi sang bật mặc định.
+- Test local 2026-12-20: 596 bài, 590 đạt, 0 hỏng, 6 bỏ qua (chỉ dành cho macOS/Linux); `remote` 18/18. Chưa chạy CI cho phần này.
 
 ### PR-18 · Đổi máy và vòng đời key
 
@@ -304,7 +341,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 
 ### PR-28 · Nghiệm thu 1.6.0 (chưa phát hành)
 
-1. **Phạm vi.** Nền `640a3e4` trên nhánh `leftovers`, toàn bộ thay đổi nằm ở commit `65556bf`. Windows 11, Node 24.19.0, Claude 2.1.336, Codex 0.177.1. Các phần đã xong được phát hành theo yêu cầu của chủ dự án dưới số 1.4.33, không phải 1.6.0.
+1. **Phạm vi.** Nền `640a3e4` trên nhánh `leftovers`, toàn bộ thay đổi nằm ở commit `65556bf`. Windows 11, Node 24.19.0, Claude 2.1.336, Codex 0.177.1. Các phần đã xong được phát hành theo yêu cầu của chủ dự án dưới số 1.4.33 (commit `e9e610a`, tag `v1.4.33`, đã công khai), không phải 1.6.0.
 2. **Test Windows, chạy local 2026-12-20.** 590 bài: 584 đạt, 0 hỏng, 6 bỏ qua; `remote` 18/18. Lần chạy trước đó, chạy cùng lúc ba nhóm và `remote` khi máy đang bận, có 3 bài hỏng (hai bài quá giờ, một bài đo thời gian); chạy riêng 2 lần và chạy lại toàn bộ với ít luồng hơn đều đạt. Sáu bài bỏ qua chỉ dành cho macOS/Linux (quyền tệp: 4, tiến trình: 2). CI trên commit `65556bf` đạt cả 10 job: Windows, macOS, Ubuntu với Node 24, Ubuntu với Node 22.16, và `remote`.
 3. **Số đo.** Ảnh chụp đầu tiên của 10.000 tệp: 20.440 → 3.302 ms. Heap khi soak ngắn: 131 → 44 MB. Trang nhảy khi bấm "Hiện thêm": 13.745 → 1 px. Dừng trong UI với agent giả: khoảng 205 ms.
 4. **Dữ liệu.** Thử đi v1.4.29 và v1.4.30 → bản hiện tại → quay lại ở mức mã nguồn: đọc được. Bộ cài chưa thử.
@@ -314,7 +351,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 |---|---|
 | G1, G2 | Mã và test đạt; CLI thật đạt 42/43 tình huống sau khi sửa một lỗi, 1 chưa rõ (Codex `outside`) |
 | G3 | Chưa đạt: thiếu soak 8 giờ, 100–200 lượt thật, WebView2, macOS, Linux |
-| G4 | Chưa đạt: ma trận thật còn Gemini và phiên mở từ ứng dụng khác; thiếu trình đọc màn hình thật |
+| G4 | Đạt cho Claude và Codex trên Windows, đúng phạm vi ở mục "Kết luận G4". Gemini chưa được tuyên bố |
 | G5 | Đạt trên profile thử ở Windows; thiếu Keychain và libsecret thật |
 | G6 | Chờ kiểm chứng thật; công cụ sẵn sàng |
 | G7 | Chưa đạt. Không thấy P0 đang mở. Team thủ công, thử hai cách và đối chứng bài học giữ ở chế độ tự bật |

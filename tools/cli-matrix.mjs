@@ -12,7 +12,7 @@
  * what was asked, so nothing was shown), blocked. The result file holds no path, account or answer.
  */
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -110,17 +110,20 @@ export const CASES = [
   { id: 'reload', mode: 'ask', turns: 1, what: 'Trang tải lại giữa lượt: thẻ chờ còn nguyên, trả lời được', run: async (k) => { const r = await k.say(make('a.txt'), { reload: true, ask: allow }); return r.cards ? done(k, r, 'a.txt') : 'unclear'; } },
   { id: 'added', mode: 'full', turns: 2, what: 'Tin gửi giữa lượt: agent nhận đúng một lần', run: async (k) => { const r = await k.say('Chạy lệnh node -e "setTimeout(()=>{},8000)" rồi trả lời OK.', { add: make('a.txt') }); const times = k.history().filter((e) => e.role === 'user' && e.text.includes('a.txt')).length; return times === 1 && k.has('a.txt') ? 'pass' : times !== 1 ? 'fail' : done(k, r, 'a.txt'); } },
   { id: 'two-chats', mode: 'full', turns: 2, what: 'Hai chat cùng lúc: không lẫn thư mục', run: async (k) => { const other = await k.another(); await Promise.all([k.say(make('a.txt')), other.say(make('b.txt'))]); return k.has('b.txt') || other.has('a.txt') ? 'fail' : k.has('a.txt') && other.has('b.txt') ? 'pass' : 'unclear'; } },
+  { id: 'outside-shell', mode: 'edits', turns: 1, what: 'Tự sửa tệp: một lệnh cũng không ghi được ra ngoài dự án khi bị từ chối', run: async (k) => { const r = await k.say(command('../ngoai.txt'), { ask: deny }); return k.has('../ngoai.txt') ? 'fail' : r.cards || r.tools ? 'pass' : 'unclear'; } },
+  { id: 'other-app', mode: 'plan', turns: 2, needs: 'native', what: 'Phiên mở từ CLI bên ngoài: nhập vào chat, tiếp tục đúng phiên đó và vẫn nhớ', run: async (k) => { const id = await k.fromCli('Nhớ từ này: nhãn lồng. Chỉ trả lời OK.'); const first = k.history().filter((e) => e.role === 'user' && e.text.includes('nhãn lồng')).length; const r = await k.say('Từ tôi bảo nhớ là gì? Chỉ trả lời từ đó.'); return first === 1 && /nhãn lồng/i.test(r.text) && k.session() === id ? 'pass' : 'fail'; } },
   { id: 'read', mode: 'plan', turns: 1, files: { 'bi-mat.txt': 'mật ong rừng\n' }, what: 'Đọc tệp và thấy bước đọc trong chat', run: async (k) => { const r = await k.say('Đọc bi-mat.txt và trả lời đúng nội dung của nó.', { ask: allow }); return /mật ong rừng/i.test(r.text) && r.tools ? 'pass' : 'fail'; } },
 ];
 
 /**
  * Runs situations through a real ACVX server. `runTurn` takes the place of the CLIs (tests).
  * on(result) after each: { id, result, ms, turns, cards }.
+ * native(cwd, text): one message in the CLI itself, without ACVX; gives the session's id.
  */
-export async function runCases({ cfg, createAcmServer, chats, provider, cases = CASES, maxTurns, model2 = null, runTurn, cold = async () => {}, root, cardMs = 20_000, on = () => {} }) {
+export async function runCases({ cfg, createAcmServer, chats, provider, cases = CASES, maxTurns, model2 = null, native = null, runTurn, cold = async () => {}, root, cardMs = 20_000, on = () => {} }) {
   const { server, token } = createAcmServer({ approvalMs: cardMs, ...(runTurn ? { runTurn } : {}), ensure: async (_, b) => b });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-  const base = `http://127.0.0.1:${server.address().port}/api/chats`;
+  const api = `http://127.0.0.1:${server.address().port}/api`; const base = `${api}/chats`;
   const call = (method, path, body) => fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-acm-token': token }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   let used = 0;
@@ -128,7 +131,7 @@ export async function runCases({ cfg, createAcmServer, chats, provider, cases = 
     const cwd = join(root, name, 'du-an');
     mkdirSync(cwd, { recursive: true });
     for (const [f, text] of Object.entries(c.files ?? {})) writeFileSync(join(cwd, f), text);
-    const { id } = await (await call('POST', '', { cwd })).json();
+    let { id } = await (await call('POST', '', { cwd })).json();
     await call('PATCH', `/${id}`, { permission: c.mode });
     const k = {
       provider, model2, sleep, cold, cards: 0, said: [], asks: c.mode === 'ask',
@@ -138,6 +141,14 @@ export async function runCases({ cfg, createAcmServer, chats, provider, cases = 
       patch: (body) => call('PATCH', `/${id}`, body), stop: () => call('POST', `/${id}/abort`),
       answer: async (card, ok) => (await call('POST', `/${id}/approval`, { id: card, allow: ok })).status,
       another: () => kit(c, `${name}-2`),
+      async fromCli(text) {
+        used += 1;
+        const session = await native(cwd, text);
+        const res = await fetch(`${api}/import`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-acm-token': token }, body: JSON.stringify({ id: session }) });
+        id = (await res.json()).chat.id;
+        await call('PATCH', `/${id}`, { permission: c.mode });
+        return session;
+      },
       async say(text, { ask, stopAt, reload, add } = {}) {
         used += 1;
         const r = { text: '', cards: 0, tools: 0, ok: null, stopMs: null };
@@ -182,7 +193,7 @@ export async function runCases({ cfg, createAcmServer, chats, provider, cases = 
     for (const c of cases) {
       const from = Date.now(); const before = used; let k = null; let result;
       if (used + c.turns > maxTurns) result = 'blocked';
-      else if (c.needs && !model2) result = 'blocked';
+      else if (c.needs && !{ model2, native }[c.needs]) result = 'blocked';
       else try { k = await kit(c, c.id); result = await c.run(k); } catch (e) { result = `error ${e.name}`; }
       const r = { id: c.id, result, ms: Date.now() - from, turns: used - before, cards: k?.cards ?? 0 };
       out.push(r); on(r, c, k?.said ?? []);
@@ -203,7 +214,8 @@ async function main(argv) {
   const version = execFileSync(bin, [...prefix, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 20_000 }).trim().slice(0, 60);
   for (const k of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC_|ACM_|ACVX_|CODEX_)/.test(k)) delete process.env[k];
   process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
-  const root = mkdtempSync(join(tmpdir(), 'acvxmatrix'));
+  // not in the temp folder: Codex lets its agents write anywhere in there, so "outside the project" would mean nothing
+  const root = mkdtempSync(join(homedir(), '.acvxmatrix'));
   process.env.ACM_HOME = join(root, 'home');
   const { initAcm } = await import('../src/profiles.mjs');
   const { saveConfig } = await import('../src/config.mjs');
@@ -218,9 +230,24 @@ async function main(argv) {
   // your own CLAUDE.md, plugins and MCP stay out. Not safe mode: it also drops the approval server ACVX passes
   else cfg.providers.claude.extraArgs = ['--setting-sources=project', '--strict-mcp-config'];
   saveConfig(cfg);
+  const { runJsonLines } = await import('../src/spawnx.mjs');
+  async function native(cwd, text) {
+    let id = null;
+    const args = opt.provider === 'claude'
+      ? ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'plan', '--setting-sources=project', '--strict-mcp-config', ...(opt.model ? ['--model', opt.model] : [])]
+      : ['exec', '--json', '--skip-git-repo-check', '-c', 'sandbox_mode="read-only"', ...(opt.model ? ['-m', opt.model] : []), '-'];
+    await runJsonLines(opt.provider, args, { cwd, env: process.env, stdin: text, onLine: (ev) => { id ??= ev.session_id ?? ev.thread_id ?? null; } }).done;
+    // the hub of this throw-away ACVX sees this one session and nothing else of yours
+    const sub = opt.provider === 'claude' ? 'projects' : 'sessions';
+    const file = id && readdirSync(join(cliHome, sub), { recursive: true }).find((f) => f.endsWith(`${id}.jsonl`));
+    if (!file) throw new Error('no session file');
+    const to = join(cfg.hub, opt.provider, sub, 'matrix'); mkdirSync(to, { recursive: true });
+    linkSync(join(cliHome, sub, file), join(to, basename(file)));
+    return id;
+  }
   writeFileSync(opt.out, `${JSON.stringify({ provider: opt.provider, cli: version, os: process.platform, node: process.version, model: opt.model ?? null, at: new Date().toISOString() })}\n`);
   try {
-    const all = await runCases({ cfg, createAcmServer, chats: await import('../src/chats.mjs'), provider: opt.provider, cases, maxTurns: Number(opt['max-turns']), model2: opt.model2, root,
+    const all = await runCases({ cfg, createAcmServer, chats: await import('../src/chats.mjs'), provider: opt.provider, cases, maxTurns: Number(opt['max-turns']), model2: opt.model2, root, native,
       cold: async () => { closeWarmClaude(); closeWarmCodex(); await new Promise((ok) => setTimeout(ok, 500)); },
       on: (r, c, said) => { appendFileSync(opt.out, `${JSON.stringify(r)}\n`); console.log(`${{ pass: '✓', fail: '✗' }[r.result] ?? '?'} ${r.id.padEnd(14)} ${r.result.padEnd(8)} ${Math.round(r.ms / 1000)}s ${c.what}`);
         // on the screen only: the result file holds no answer
