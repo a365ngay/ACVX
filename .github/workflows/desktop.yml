@@ -59,12 +59,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-24.04]
-        part: [install, window]
+        part: [install, install from 1.4.30, window]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
       ACVX_TEST_COMPUTER: '1'
-      OLD: 1.4.33
+      OLD: ${{ matrix.part == 'install from 1.4.30' && '1.4.30' || '1.5.0' }}
       ONLY: ${{ inputs.only }}
     defaults:
       run:
@@ -83,7 +83,7 @@ jobs:
           run-id: ${{ inputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq xvfb webkit2gtk-driver dbus-x11
+        run: sudo apt-get update -q && sudo apt-get install -yq xvfb webkit2gtk-driver dbus-x11 gnome-keyring libsecret-tools
       - name: Find the packages
         run: |
           case "$RUNNER_OS" in
@@ -94,8 +94,12 @@ jobs:
           mkdir -p old && curl -fsSL --retry 3 -o "old/$old" "https://github.com/a365ngay/ACVX/releases/download/v${OLD}/$old"
           echo "NEW_PACKAGE=$new" >> "$GITHUB_ENV"; echo "OLD_PACKAGE=old/$old" >> "$GITHUB_ENV"
       - name: Install, upgrade, way back, remove
-        if: matrix.part == 'install'
-        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} node tools/desktop-check.mjs --new "$NEW_PACKAGE" --old "$OLD_PACKAGE" --shots shots
+        if: startsWith(matrix.part, 'install')
+        run: |
+          check=(node tools/desktop-check.mjs --new "$NEW_PACKAGE" --old "$OLD_PACKAGE" --shots shots)
+          if [ "$RUNNER_OS" = Linux ]; then
+            dbus-run-session -- bash -c 'printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null && xvfb-run -a "$@"' _ "${check[@]}"
+          else "${check[@]}"; fi
       - name: The app's own window (WebView2)
         if: matrix.part == 'window' && runner.os == 'Windows'
         run: |
