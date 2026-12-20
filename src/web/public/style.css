@@ -546,6 +546,8 @@ table.t input, table.t select { width: 100%; }
 .field-row { display: flex; gap: 8px; }
 .field-row input { flex: 1; }
 .field input { font-size: 13.5px; color: var(--ink); }
+.ask-text { margin: 18px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; line-height: 1.5; }
+.ask-field { width: 100%; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 #add-project-error:empty { display: none; }
 

@@ -143,12 +143,17 @@ try {
       shot('mac-mo');
       keys('key code 36'); // closes what is new
       await sleep(1500);
-      execFileSync('osascript', ['-l', 'JavaScript', '-e', "ObjC.import('CoreGraphics'); for (const t of [1, 2]) { $.CGEventPost(0, $.CGEventCreateMouseEvent(null, t, { x: 520, y: 560 }, 0)); delay(0.1); }"], { timeout: 20_000 }); // the message box, with the mouse
+      const click = (x, y) => execFileSync('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('CoreGraphics'); for (const t of [1, 2]) { $.CGEventPost(0, $.CGEventCreateMouseEvent(null, t, { x: ${x}, y: ${y} }, 0)); delay(0.1); }`], { timeout: 20_000 });
+      click(520, 560); // the message box, with the mouse
       await sleep(800);
       keys('keystroke "dai thu ban phim"\ndelay 0.5\nkey code 36');
       const { id } = (await api('chats'))[0];
       await until(async () => (await api(`chats/${id}`)).transcript.some((m) => m.role === 'user' && m.text.includes('dai thu ban phim')), 'tin nhắn tới được agent', 30_000).finally(() => shot('mac-gui'));
       await sleep(6000); shot('mac-tra-loi');
+      // a box that asks: the browser's own never shows in this window
+      click(241, 269); await sleep(1000); shot('mac-hop-hoi');
+      keys('keystroke "nhom thu"\ndelay 0.5\nkey code 36');
+      await until(async () => JSON.stringify(await api('projects')).includes('nhom thu'), 'nhóm đặt tên trong hộp hỏi', 15_000).finally(() => shot('mac-nhom'));
     } finally { kid.kill(); replay.kill(); await sleep(1500); }
   }); else await quit(kid);
   await step('Gỡ: không còn chương trình, dữ liệu của bạn còn', async () => {

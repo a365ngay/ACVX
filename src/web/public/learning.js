@@ -1,4 +1,4 @@
-export async function learningSettings(panel, { h, api, guard, chat, vi }) {
+export async function learningSettings(panel, { h, api, guard, chat, vi, askYes }) {
   const t = (a,b) => vi ? a : b;
   let xpData = Promise.resolve([]);
   let kind = 'all'; // which experience the list shows: all | mine | team
@@ -59,7 +59,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
           r.content?button(t('Sửa','Edit'),()=>reword(r.content,12,180,text=>decide([r],'edit',{text}))):null,
           r.state==='candidate'?button(t('Hoãn 7 ngày','Defer 7 days'),()=>decide([r],'later')):null,
           r.state!=='rejected'?button(t('Bỏ qua','Reject'),()=>decide([r],'reject')):null,
-          button(t('Xoá','Delete'),()=>window.confirm(t('Xoá bài học này và bằng chứng của nó? Chat gốc vẫn được giữ.','Delete this lesson and its evidence? Chats are kept.'))&&decide([r],'delete'))),
+          button(t('Xoá','Delete'),async()=>await askYes(t('Xoá bài học này và bằng chứng của nó? Chat gốc vẫn được giữ.','Delete this lesson and its evidence? Chats are kept.'))&&decide([r],'delete'))),
         h('details',{},h('summary',{},t('Bằng chứng','Evidence')),
           hint('Chat · '+r.sources.join(', ')),...audit.filter(a=>a.lesson===r.id).map(a=>hint(
             new Date(a.at).toLocaleString()+' · v'+a.version+' · '+states[a.action]))));
@@ -133,7 +133,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
       if (stats?.pending && enabled) buttons.push(button(config.historyPaused?t('Tiếp tục','Resume'):t('Tạm dừng','Pause'),
         ()=>control(config.historyPaused?'resume':'pause')));
       if (stats?.failed && enabled) buttons.push(button(t('Thử lại lượt lỗi','Retry failed'),()=>control('retry')));
-      if (stats?.total) buttons.push(button(t('Quên phần đã nhập','Forget imported history'),()=>window.confirm(t(
+      if (stats?.total) buttons.push(button(t('Quên phần đã nhập','Forget imported history'),async()=>await askYes(t(
         'Xóa hàng đợi và bài học chỉ dựa trên lịch sử đã nhập? Chat gốc vẫn được giữ.',
         'Remove the queue and lessons relying only on imported history? Original chats will be kept.'))&&control('clear')));
       controls.replaceChildren(...buttons);
@@ -222,7 +222,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
     };
     const drawXp = projects => {
       const remove = (key,id,ask) => guard(async () => {
-        if (!window.confirm(ask)) return;
+        if (!await askYes(ask)) return;
         const projects = (await api('team-experience/'+encodeURIComponent(key)+'/'+encodeURIComponent(id),{method:'DELETE'})).projects ?? [];
         xpData = Promise.resolve(projects);
         drawXp(projects);
@@ -287,7 +287,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
     // fetched on open and on Refresh only; other re-renders (settings, decisions) reuse it
     if (path==='status' && !body) xpData = Promise.resolve().then(()=>api('team-experience')).then(r=>r?.projects??[]);
     xpData.then(drawXp,()=>{ drawXp([]); xpBox.append(hint(t('Không đọc được kinh nghiệm nhóm agent.','Could not load agent-team experience.'))); });
-    const confirmForget = () => window.confirm(t('Xóa dữ liệu học liên quan? Lịch sử chat vẫn được giữ.','Forget related learning data? Chat history is kept.'));
+    const confirmForget = async () => await askYes(t('Xóa dữ liệu học liên quan? Lịch sử chat vẫn được giữ.','Forget related learning data? Chat history is kept.'));
     panel.replaceChildren(
       xpSection,
       section(t('Học từ những lượt chat mới','Learn from new turns'),
@@ -316,13 +316,13 @@ export async function learningSettings(panel, { h, api, guard, chat, vi }) {
         reports.length>1?h('details',{},h('summary',{},t('Các tuần trước','Previous weeks')),...reports.slice(1).map(report)):null),
       section(t('Quyền riêng tư','Privacy'),
         chat?hint(chat.cwd+' · '+chat.id):null,
-        row(chat?button(blockedChat?t('Cho học lại từ chat này','Resume this chat'):t('Quên và loại trừ chat','Forget and exclude chat'),()=>{
-          if (blockedChat||confirmForget()) return load(blockedChat?'restore':'forget',{chat:chat.id});
+        row(chat?button(blockedChat?t('Cho học lại từ chat này','Resume this chat'):t('Quên và loại trừ chat','Forget and exclude chat'),async()=>{
+          if (blockedChat||await confirmForget()) return load(blockedChat?'restore':'forget',{chat:chat.id});
         }):null,
         project?button(muted?t('Cho phép dự án','Include project'):t('Tạm ngưng dự án','Pause project'),
           ()=>load('settings',{mode:s.mode,profiles:s.profiles,epoch:s.epoch,trial:s.trial,reports:s.reports,
             muted:muted?s.muted.filter(p=>p!==project):[...s.muted,project]})):null,
-        button(t('Quên tất cả và tắt','Forget all and disable'),()=>confirmForget()&&load('forget',{all:true,epoch:s.epoch})))));
+        button(t('Quên tất cả và tắt','Forget all and disable'),async()=>await confirmForget()&&load('forget',{all:true,epoch:s.epoch})))));
     const poll=async()=>{
       if (!live.isConnected || panel.closest('dialog')?.open===false) return;
       if (!document.hidden) {

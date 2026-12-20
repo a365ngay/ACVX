@@ -1,6 +1,6 @@
 /* The card of files a turn changed: diffs and undo. */
 
-import { S, app, h, api, toast, guard, baseName } from './ui.js';
+import { S, app, h, api, toast, guard, baseName, askYes } from './ui.js';
 import { tr, tf } from './i18n.js';
 import { icon } from './icons.js';
 import { diffRows } from './changes.js';
@@ -62,7 +62,7 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
             onclick: () => guard(() => api(base + '/vscode', { method: 'POST', body: { path: f.path } })) }, 'VS Code'));
           if (!cp.live && !cp.undone && !cp.concurrent && !reverted) tools.append(h('button', {
             class: 'btn small', type: 'button', onclick: () => guard(async () => {
-              if (!confirm(tr('Hoàn tác') + ' ' + f.path + '?\n' + undoBtn.title)) return;
+              if (!await askYes(tr('Hoàn tác') + ' ' + f.path + '?\n' + undoBtn.title)) return;
               const r = await api(base + '/undo-file', { method: 'POST', body: { path: f.path } });
               if (r.conflicts.length) return toast(tr('Giữ nguyên tệp đã sửa tiếp'), true);
               if (S.chat?.id === chatId) app.refreshChanges(r.chat);
@@ -94,7 +94,7 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
 
 async function undoCheckpoint(cp, chatId, card) {
   const later = (S.chat?.checkpoints ?? []).filter((x) => x.at > cp.at && !x.undone).length;
-  const ok = confirm(tf`Hoàn tác ${cp.files} tệp mà lượt này đã đổi?\n\nTệp mới tạo sẽ bị xoá, tệp đã sửa/xoá được đưa về như trước lượt. Tệp nào đã bị sửa tiếp sau đó (bởi bạn hoặc lượt sau) sẽ được giữ nguyên.${later ? tf`\n\nLưu ý: sau lượt này còn ${later} lượt khác cũng đổi tệp.` : ''}\n\nacm chụp lại thư mục trước khi hoàn tác.`);
+  const ok = await askYes(tf`Hoàn tác ${cp.files} tệp mà lượt này đã đổi?\n\nTệp mới tạo sẽ bị xoá, tệp đã sửa/xoá được đưa về như trước lượt. Tệp nào đã bị sửa tiếp sau đó (bởi bạn hoặc lượt sau) sẽ được giữ nguyên.${later ? tf`\n\nLưu ý: sau lượt này còn ${later} lượt khác cũng đổi tệp.` : ''}\n\nacm chụp lại thư mục trước khi hoàn tác.`);
   if (!ok) return;
   const r = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/undo`, { method: 'POST' });
   if (S.chat?.id === chatId) app.refreshChanges(r.chat);

@@ -1,6 +1,6 @@
 /* Settings → Trình duyệt: the browsers agents may use. */
 
-import { S, h, api, toast, guard } from './ui.js';
+import { S, h, api, toast, guard, askYes, askText } from './ui.js';
 import { tr, tf } from './i18n.js';
 import { icon } from './icons.js';
 
@@ -37,9 +37,9 @@ export async function renderBrowserSettings(box) {
       return btn;
     };
     const cutIt = (b) => guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}/disconnect`, { method: 'POST' }); toast(tf`Đã ngắt ${b.name}. Lần dùng sau sẽ hỏi cho phép lại.`); reload(); });
-    const drop = (b) => { if (confirm(b.real ? tf`Bỏ tên "${b.name}"? Profile trong trình duyệt không bị đụng tới.` : tf`Bỏ ${b.name} khỏi ACVX? Hồ sơ (đăng nhập) vẫn giữ trên máy.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); };
+    const drop = async (b) => { if (await askYes(b.real ? tf`Bỏ tên "${b.name}"? Profile trong trình duyệt không bị đụng tới.` : tf`Bỏ ${b.name} khỏi ACVX? Hồ sơ (đăng nhập) vẫn giữ trên máy.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); };
     const nameTd = (b) => h('td', { class: 'bname' }, icon('globe', { size: 14 }), ' ', h('strong', {}, b.name));
-    const renameExt = (b) => { const n = prompt(tr('Tên cho profile này (VD: Chrome công việc)'), b.name); if (n != null) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'PATCH', body: { name: n } }); reload(); }); };
+    const renameExt = async (b) => { const n = await askText(tr('Tên cho profile này (VD: Chrome công việc)'), b.name); if (n != null) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'PATCH', body: { name: n } }); reload(); }); };
     const install = (k) => guard(async () => {
       const r = await api('extension', { method: 'POST', body: { kind: k } });
       toast(tf`Đã mở thư mục extension và trang tiện ích của ${k === 'edge' ? 'Edge' : 'Chrome'}`);
@@ -53,7 +53,7 @@ export async function renderBrowserSettings(box) {
     const extRows = browsers.filter((b) => b.ext).map((b) => h('tr', {}, nameTd(b), h('td', { class: 'hint' }, tf`${kinds[b.kind] ?? b.kind} · có extension ACVX`),
       h('td', { class: b.enabled ? 'ok' : 'hint' }, b.enabled ? tr('Đang nối') : tr('Chưa mở')),
       h('td', { class: 'bactions' }, checkBtn(b), ' ', h('button', { class: 'btn small ghost', onclick: () => renameExt(b) }, tr('Đổi tên')), ' ',
-        h('button', { class: 'btn small ghost', onclick: () => { if (confirm(tf`Bỏ "${b.name}" khỏi ACVX? Gỡ cả extension trong profile đó để nó không nối lại.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); } }, tr('Bỏ')))));
+        h('button', { class: 'btn small ghost', onclick: async () => { if (await askYes(tf`Bỏ "${b.name}" khỏi ACVX? Gỡ cả extension trong profile đó để nó không nối lại.`)) guard(async () => { await api(`browsers/${encodeURIComponent(b.id)}`, { method: 'DELETE' }); reload(); }); } }, tr('Bỏ')))));
     const extBox = h('div', { class: 'ext-box' },
       h('p', {}, h('strong', {}, tr('Cách khuyên dùng: extension acm.')), tr(' Cài một lần ở mỗi profile Chrome/Edge; sau đó không phải bật Remote debugging và không bị hỏi cho phép. Agent chỉ thấy tab của chat, không thấy các tab khác của bạn.')),
       h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => install('chrome') }, tr('Cài cho Chrome')), ' ', h('button', { class: 'btn small', onclick: () => install('edge') }, tr('Cài cho Edge'))),

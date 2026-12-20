@@ -1,4 +1,5 @@
 import { tr, locale } from './i18n.js';
+import { askYes, askNote } from './ui.js';
 export function remoteSettings(body, { h, api, guard, chat }) {
   const origin = h('input', { type: 'url', required: true, placeholder: 'https://remote.example.com',
     'aria-label': tr('Địa chỉ Relay'), value: localStorage.getItem('acvx.remote.origin') || '' });
@@ -45,8 +46,8 @@ export function remoteSettings(body, { h, api, guard, chat }) {
     if (!visible.length) list.append(tr('Không có chat phù hợp.'));
     count();
   }
-  function confirmSelection(message) {
-    return confirm(message + '\n' + rows.filter(r => selected.has(r.id)).map(r => '• ' + (r.title || r.id)).join('\n'));
+  async function confirmSelection(message) {
+    return await askYes(message + '\n' + rows.filter(r => selected.has(r.id)).map(r => '• ' + (r.title || r.id)).join('\n'));
   }
   const token = h('input', { type: 'password', autocomplete: 'off', maxlength: 128, placeholder: 'ACVX_RELAY_TOKEN' });
   let localOrigin, edited = false;
@@ -68,8 +69,8 @@ export function remoteSettings(body, { h, api, guard, chat }) {
   const domainToken = h('input', { type: 'password', autocomplete: 'off', maxlength: 4096,
     placeholder: tr('Tunnel token từ Cloudflare'), 'aria-label': 'Tunnel token', onkeydown: noEnter });
   const domainHint = h('p', { class: 'hint' });
-  const domainRemove = h('button', { type: 'button', class: 'btn small', onclick: () => {
-    if (confirm(tr('Bỏ tên miền riêng và quay về địa chỉ trycloudflare.com tạm thời?'))) command('tunnel-domain', { origin: '' });
+  const domainRemove = h('button', { type: 'button', class: 'btn small', onclick: async () => {
+    if (await askYes(tr('Bỏ tên miền riêng và quay về địa chỉ trycloudflare.com tạm thời?'))) command('tunnel-domain', { origin: '' });
   } }, tr('Bỏ tên miền riêng'));
   const domainBox = h('details', { class: 'remote-domain' },
     h('summary', {}, tr('Tên miền riêng (tuỳ chọn)')),
@@ -91,8 +92,8 @@ export function remoteSettings(body, { h, api, guard, chat }) {
       : t.starting ? (steps[t.phase] || tr('Đang bật…'))
       : domain ? tr('ACVX chạy Relay trên máy này qua tunnel Cloudflare với tên miền riêng. Địa chỉ cố định, không cần ghép lại khi bật lại.')
       : tr('ACVX tự chạy Relay trên máy này qua Cloudflare, không cần máy chủ riêng. Địa chỉ đổi mỗi lần bật lại, khi đó cần quét mã QR mới.');
-    const toggle = h('button', { type: 'button', class: t.running ? 'btn small' : 'btn primary small', disabled: starting, onclick: () => {
-      if (t.running && !confirm(tr('Tắt truy cập điện thoại? Các điện thoại đã ghép qua địa chỉ này sẽ mất kết nối.'))) return;
+    const toggle = h('button', { type: 'button', class: t.running ? 'btn small' : 'btn primary small', disabled: starting, onclick: async () => {
+      if (t.running && !await askYes(tr('Tắt truy cập điện thoại? Các điện thoại đã ghép qua địa chỉ này sẽ mất kết nối.'))) return;
       command(t.running ? 'tunnel-stop' : 'tunnel-start');
     } }, t.running ? tr('Tắt truy cập') : t.starting ? tr('Đang bật…') : t.error ? tr('Thử lại') : tr('Bật truy cập điện thoại'));
     domainHint.textContent = domain
@@ -109,10 +110,10 @@ export function remoteSettings(body, { h, api, guard, chat }) {
   }
   const pair = h('section', { class: 'remote-pair' });
   const devices = h('section', { class: 'remote-list' });
-  const form = h('form', { class: 'remote-form', onsubmit: event => {
+  const form = h('form', { class: 'remote-form', onsubmit: async event => {
     event.preventDefault();
-    if (!selected.size || !confirmSelection(tr("Chia sẻ các chat sau với điện thoại?"))) return;
-    if ((control.checked || approval.checked) && !confirm(tr('Quyền đã chọn áp dụng cho tất cả chat được chia sẻ. Điện thoại có thể cho phép agent chạy lệnh và sửa tệp. Chỉ cấp cho thiết bị bạn tin cậy.'))) return;
+    if (!selected.size || !(await confirmSelection(tr("Chia sẻ các chat sau với điện thoại?")))) return;
+    if ((control.checked || approval.checked) && !await askYes(tr('Quyền đã chọn áp dụng cho tất cả chat được chia sẻ. Điện thoại có thể cho phép agent chạy lệnh và sửa tệp. Chỉ cấp cho thiết bị bạn tin cậy.'))) return;
     localStorage.setItem('acvx.remote.origin', origin.value.trim());
     command('pair', { origin: origin.value, token: token.value, useLocal: useLocal(), chat: selected.has(chat?.id) ? chat.id : selected.values().next().value, chats: [...selected], control: control.checked, approval: approval.checked });
   } },
@@ -171,12 +172,12 @@ export function remoteSettings(body, { h, api, guard, chat }) {
         h('div', {}, h('strong', {}, d.titles.join(' · ')),
           h('p', { class: 'hint' }, (d.online ? tr('Đang kết nối') : tr('Ngoại tuyến')) + ' · ' + rights(d) + (d.subscribed ? tr(' · Đã bật thông báo') : '') +
             ' · ' + new Date(d.at).toLocaleString(locale()) + ' · ' + d.origin)),
-        h('button', { type: 'button', class: 'btn small', onclick: () => {
-          if (!selected.size) return alert(tr('Chọn chat ở trên trước.'));
-          if (confirmSelection(tr('Thêm các chat sau vào thiết bị này với quyền ') + rights(d) + '?')) command('extend', { id: d.id, chats: [...selected] });
+        h('button', { type: 'button', class: 'btn small', onclick: async () => {
+          if (!selected.size) return await askNote(tr('Chọn chat ở trên trước.'));
+          if (await confirmSelection(tr('Thêm các chat sau vào thiết bị này với quyền ') + rights(d) + '?')) command('extend', { id: d.id, chats: [...selected] });
         } }, tr('Thêm chat đã chọn')),
-        h('button', { class: 'btn small', onclick: () => {
-          if (confirm(tr('Thu hồi tất cả chat đã cấp cho kết nối này?'))) command('revoke', { id: d.id });
+        h('button', { class: 'btn small', onclick: async () => {
+          if (await askYes(tr('Thu hồi tất cả chat đã cấp cho kết nối này?'))) command('revoke', { id: d.id });
         } }, tr('Thu hồi'))));
     }
     if (invite) pair.querySelector('[data-countdown]').textContent = tr('Mã hết hạn sau ') + Math.max(0, Math.ceil((invite.until - Date.now()) / 1000)) + tr(' giây');
