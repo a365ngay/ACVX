@@ -29,7 +29,7 @@ const ACM_NEXT_NOTE = /\s*\[acm\] Gợi ý bước tiếp:[^\n]*/;
 const ACM_UI_PREVIEW_NOTE = /\s*\[acm\] (?:Xem trước trong chat:|Khi sửa giao diện và có thể mở bản đang chạy,)[^\n]*/;
 export function stripAcmNotes(text) {
   return String(text).replace(ACM_BROWSER_NOTE, '\n').replace(ACM_ASK_NOTE, '\n').replace(ACM_NEXT_NOTE, '\n').replace(ACM_UI_PREVIEW_NOTE, '\n')
-    .replace(/^\[acm\] (?:Token saver:|If blocked on a decision,|Otherwise optionally end|For visual changes capture|Danh sách bước:|For 3\+ step work,)[^\n]*/gm, '').trim();
+    .replace(/^\[acm\] (?:If you need the user to choose|Next message:|Step list:|Preview in chat:|Token saver:|If blocked on a decision,|Otherwise optionally end|For visual changes capture|Danh sách bước:|For 3\+ step work,)[^\n]*/gm, '').trim();
 }
 
 /** Wrapper messages the CLI injects that are noise when reading a conversation. */

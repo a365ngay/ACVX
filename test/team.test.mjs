@@ -26,7 +26,7 @@ function fakeRunTurn(log, { quotaOnce = null, reviewFails = 1 } = {}) {
       return { ok: true, vendorSessionId: sid, text: 'Kế hoạch:\n```json\n{"summary":"hai phần độc lập","tasks":[{"id":"t1","title":"API","role":"coder","detail":"làm api","files":["api.js"]},{"id":"t2","title":"UI","role":"coder","detail":"làm ui","files":["ui.js"]},{"id":"t3","title":"Nối","role":"coder","detail":"nối api và ui","after":["t1","t2"]}]}\n```' };
     }
     if (prompt.includes('agent REVIEW')) {
-      assert.match(prompt, /Xem trước trong chat:.*video ngắn MP4\/WebM/);
+      assert.match(prompt, /Preview in chat:.*short MP4\/WebM video/);
       reviews++;
       const ok = reviews > reviewFails;
       return { ok: true, vendorSessionId: sid, text: `\`\`\`json\n${JSON.stringify(ok ? { ok: true, summary: 'Ổn\n\n![Demo](outputs/demo.webm)' } : { ok: false, summary: 'Thiếu kiểm tra lỗi', fixes: [{ task: 't1', detail: 'bắt lỗi 500' }] })}\n\`\`\`` };
