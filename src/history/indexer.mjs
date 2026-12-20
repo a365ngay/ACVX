@@ -46,12 +46,22 @@ export function fold(text) {
   return String(text).replace(/đ/g, 'd').replace(/Đ/g, 'D');
 }
 
-export function openIndex(dbPath) {
-  const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
-  db.exec(SCHEMA);
-  migrate(db);
-  return db;
+export function openIndex(dbPath, { waitMs = 5000 } = {}) {
+  const end = Date.now() + waitMs;
+  for (;;) {
+    const db = new DatabaseSync(dbPath, { timeout: waitMs });
+    try {
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+      db.exec(SCHEMA);
+      migrate(db);
+      return db;
+    } catch (error) {
+      db.close();
+      // on the first start the app and the indexer make it together; SQLite does not wait for some of these steps
+      if (!/locked|busy/i.test(error.message) || Date.now() > end) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
 }
 
 /** Columns added after the first release; rows indexed before them are re-read once. */

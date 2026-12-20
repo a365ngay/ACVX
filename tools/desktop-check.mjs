@@ -99,7 +99,8 @@ let code = 0;
 try {
   await step('Cài sạch bản cũ, mở, tạo dữ liệu', async () => {
     install(flag('old')); kid = await open();
-    await api('profiles', { name: 'glm-thu', kind: 'glm', apiKey: 'test-key-not-real-000' });
+    // the old version can say its database is locked while it makes it (fixed in 1.5.1): a person would press the button again
+    await api('profiles', { name: 'glm-thu', kind: 'glm', apiKey: 'test-key-not-real-000' }).catch(async (e) => { if (!/database is locked/.test(e.message)) throw e; console.log('  bản cũ báo "database is locked" ở lần mở đầu, thử lại'); await sleep(2000); await api('profiles', { name: 'glm-thu', kind: 'glm', apiKey: 'test-key-not-real-000' }); });
     chat = (await api('chats', { cwd: project })).id;
     await api(`chats/${chat}`, { title: 'Chat cũ · giữ nguyên', permission: 'edits' }, 'PATCH');
     await same();
