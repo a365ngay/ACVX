@@ -35,7 +35,7 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 10 | G3 | đang làm | U, I, soak ngắn; soak 8 giờ đang chạy, xong khoảng 01:14 ngày 2026-12-21 |
 | 11 | G3 | đạt | U, I qua HTTP, agent giả lập |
 | 12 | G3 | đạt | C: 132 lượt thật; tìm và sửa một lỗi làm mất tiến trình giữ sẵn của Codex |
-| 13 | G3 | đã sửa, chờ kiểm chứng | T trên CI: bộ cài và cửa sổ thật ở ba hệ; kết quả cuối ở mục PR-13 |
+| 13 | G3 | đạt | T trên CI: bộ cài 1.5.1 và cửa sổ thật ở ba hệ, 79/79 mục; macOS dùng Safari cho bài dài. Chưa kiểm: ngủ/thức, trình đọc màn hình |
 | 14 | G4 | đã sửa, chờ kiểm chứng | C: Claude 23/23; Codex 23/24, 1 chưa rõ (`outside`); còn Gemini thật (CLI chưa đăng nhập) |
 | 15 | G4 | đạt | U: 30 tình huống; B và C: UI thật với Claude và Codex thật, tải lại giữa lượt |
 | 16 | G4 | đạt | B: `tools/ui-check.mjs` 17/17 trên Edge 159; không tuyên bố đạt WCAG, chưa thử trình đọc màn hình thật |
@@ -207,11 +207,14 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **Nâng cấp:** dữ liệu ghi bởi mã 1.4.29 và 1.4.30 mở được bằng mã hiện tại: lịch sử, quyền, lịch hẹn, tài khoản có key thử, hàng chờ, lượt bị cắt, undo. Mã cũ mở lại được sau đó. Đây là kiểm tra mã nguồn, chưa kiểm tra bộ cài.
 - **Giao diện (Chromium 156, Windows):** 10 chat × 200 tin, streaming, cuộn lên không bị kéo xuống, tải lại không lặp chữ, duyệt và từ chối bằng phím, Dừng, gợi ý bằng Tab: đạt.
 - **Bộ cài và cửa sổ thật (1.5.1, CI):** `tools/desktop-check.mjs` cài 1.4.33, nâng cấp khi ứng dụng đang mở, mở lần hai, thoát, quay lại bản cũ, lên lại, thêm tài khoản khi chưa có CLI, gỡ mà còn dữ liệu. `tools/ui-check.mjs --desktop` bấm phím trong cửa sổ WebView2 và WebKitGTK; trên macOS dùng Safari thật và gõ bàn phím thật trong cửa sổ ACVX.
-- **Kết quả:** đang chờ lượt kiểm trên bộ cài dựng từ commit `176455f` (run 50618607096). Trước đó, ở commit `b5b72e7`: WebView2 đạt, WebKitGTK 17/18, bài cài đặt đạt trên Windows và Linux. Safari chưa có kết quả sau khi sửa.
+- **Kết quả (run 50621846038, commit `037e574`):** cả sáu bài đạt. Bài cài đặt: Windows, Linux, macOS. Bài bàn phím: WebView2 20/20, WebKitGTK đạt, Safari đạt. Trong cửa sổ ACVX thật trên macOS, ba thẻ xin quyền và hộp đặt tên được trả lời bằng bàn phím thật (có ảnh chụp). Bộ cài 1.5.1 cuối: dựng từ commit `2d9f600` (run 50625227902), cả sáu bài đạt: cài đặt Windows 8/8, Linux 8/8, macOS 9/9; cửa sổ WebView2 20/20, WebKitGTK 18/18, Safari 16/16. Toàn bộ test trên ba hệ đạt (run 50625230927).
+- **Không kiểm được trong bài này:** zoom 200% ở cửa sổ Linux (không nhỏ hơn 780 px), khay trên Linux (đóng là thoát), tab nền trong cửa sổ ứng dụng, làm chậm bộ xử lý trên WebKit.
+- **Khung hình của lượt 60 đoạn, p95:** WebView2 15.7 ms, Safari 17 ms, WebKitGTK trên CI 100–149 ms vì máy đó vẽ bằng phần mềm, không có card đồ hoạ.
+- **Mở lại trên Linux:** bài kiểm từng báo treo. Đóng cửa sổ 48 lần đúng cách thì 48 lần thoát sạch; chỗ hỏng là bài kiểm tắt trình điều khiển trước khi nó đóng ứng dụng. Đã sửa bài kiểm.
 - **Lỗi thật tìm ra nhờ cửa sổ thật, đều có trong 1.5.0 và trước đó:**
   - macOS, Linux: thẻ xin quyền có thể không hiện. WebKit giữ lại phần cuối của dữ liệu tới khi có thêm (đo trên WebKitGTK 2.52 và Safari 27). Sửa ở `src/web/follower.mjs:holdsBack`.
   - macOS: `confirm()` và `prompt()` không làm gì trong cửa sổ ứng dụng, nên xoá, hoàn tác, đổi tên, đổi key bấm không có tác dụng. Thay bằng hộp của ACVX (`ui.js:askYes, askText`); `test/page-dialogs.test.mjs` chặn dùng lại.
-  - Cả ba hệ: chat không đứng ở cuối sau khi lượt xong (Windows 262–287 px, WebKit 18 px). Sửa ở `stream-paint.js:followBottom`.
+  - Cả ba hệ: chat không đứng ở cuối sau khi lượt xong (Windows 262–287 px, WebKit 18 px). WebKit còn tự lùi 18–19 px sau khi trang đã đặt về cuối; mỗi lần có nội dung mới, trang đưa về lại, tối đa hai lần để không giằng co với người đọc. Sửa ở `stream-paint.js:followBottom`.
   - Windows: thêm tài khoản đầu tiên khi máy chưa có CLI thì treo mãi. Sửa ở `src/cli-install.mjs:runVisible`.
   - Windows: bản mới thay bản cũ đang chạy có thể bỏ dở. Sửa ở `src/app.mjs:replaceStale`.
   - macOS, Windows: lần mở đầu có thể báo "database is locked" khi thêm tài khoản sớm. Sửa ở `src/history/indexer.mjs:openIndex`.
