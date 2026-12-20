@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { appendChatTranscript, createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
+import { PLAN_NOTE } from '../src/plan.mjs';
 import { ASK_NOTE, NEXT_NOTE, UI_PREVIEW_NOTE, recordFlow, renderEntries, sendMessage } from '../src/orchestrator.mjs';
 import { initAcm } from '../src/profiles.mjs';
 
@@ -102,7 +103,16 @@ test("a chat that only copies another chat's own session goes to the trash; one 
 
 test('acm notes sent to the agent are not read back as your words', async () => {
   const { parseClaudeLine, parseCodexLine } = await import('../src/history/parse.mjs');
-  const sent = `tạo file excel danh sách tính năng\n\n${ASK_NOTE}\n\n${NEXT_NOTE}\n\n${UI_PREVIEW_NOTE}`;
+  const before = [
+    '[acm] Khi cần người dùng chọn hoặc quyết định trước khi làm tiếp, hãy hỏi rồi kết thúc lượt, và thêm ở cuối câu trả lời một khối ```acm-ask chứa JSON {"questions":[{"question":"…","header":"nhãn ngắn","options":[{"label":"…","description":"…"}],"multiSelect":false}]} (2–4 lựa chọn, lựa chọn nên dùng để đầu tiên). Giao diện ACVX hiện các nút để người dùng bấm chọn.',
+    '[acm] Gợi ý bước tiếp: cuối câu trả lời (trừ khi đã hỏi bằng acm-ask), thêm một khối ```acm-next chứa đúng một câu người dùng nhiều khả năng sẽ nhắn tiếp, viết như chính họ gõ, ngắn (dưới 15 từ), cùng ngôn ngữ với họ; không đoán được thì bỏ qua. Giao diện acm ẩn khối này và cho người dùng bấm Tab để dùng.',
+    '[acm] Danh sách bước: với việc từ 3 bước trở lên, ngay đầu lượt gửi một khối ```acm-plan, dòng đầu là một câu tóm tắt việc sẽ làm, mỗi dòng sau là một bước dạng `[ ] bước` (ngắn, dưới 12 từ); mỗi khi bắt đầu hoặc xong một bước thì gửi lại cả khối, đánh `[>]` bước đang làm và `[x]` bước đã xong. Trước khi viết câu trả lời cuối, luôn gửi lại khối lần chót theo đúng thực tế: chỉ đánh `[x]` bước đã xong thật, bước chưa làm để `[ ]`; không gửi lại thì checklist đứng yên ở trạng thái cũ. ACVX hiện khối này thành checklist và ẩn nó khỏi câu trả lời; đừng nhắc lại các bước bằng chữ.',
+    '[acm] Xem trước trong chat: Tự quyết định theo kết quả của lượt này. Khi hình ảnh giúp người dùng duyệt thay đổi, dùng công cụ kiểm tra ứng dụng thật và chụp đúng vùng cần xem. Dùng ảnh cho bố cục hoặc trạng thái tĩnh, cặp ảnh trước/sau khi cần so sánh, video ngắn MP4/WebM cho luồng thao tác, chuyển động hoặc thay đổi theo thời gian. Nếu đã tạo ảnh hoặc video theo yêu cầu, chủ động đưa bản đó vào câu trả lời. Bỏ qua việc chụp cho câu hỏi hoặc thay đổi không có kết quả trực quan cần duyệt. Lưu tệp trong thư mục dự án của chat và đặt ![Mô tả](đường-dẫn-tương-đối) trên một dòng riêng cho mỗi tệp. Chỉ gửi tệp có thật và phần nội dung liên quan. Nếu bản xem trước cần thiết nhưng không thể tạo, nêu lý do.',
+  ].join('\n\n'); // as ACVX up to 1.5.1 wrote them: those chats are still read
+  assert.equal(parseClaudeLine(JSON.stringify({ type: 'user', message: { role: 'user', content: `việc cũ\n\n${before}` }, timestamp: 't' })).text, 'việc cũ');
+  const notes = [ASK_NOTE, NEXT_NOTE, PLAN_NOTE, UI_PREVIEW_NOTE].join('\n\n');
+  assert.ok(notes.length < 1800, `${notes.length} characters go with every message`);
+  const sent = `tạo file excel danh sách tính năng\n\n${notes}`;
   const c = parseClaudeLine(JSON.stringify({ type: 'user', message: { role: 'user', content: sent }, timestamp: 't' }));
   assert.equal(c.text, 'tạo file excel danh sách tính năng');
   const x = parseCodexLine(JSON.stringify({ type: 'response_item', timestamp: 't', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: sent }] } }));

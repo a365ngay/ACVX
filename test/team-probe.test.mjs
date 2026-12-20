@@ -61,7 +61,7 @@ test('task kinds: workers get one check for their kind; reviewers only get previ
     const worker = prompts.find((p) => p.includes('TASK CỦA BẠN'));
     assert.match(worker, kind === 'backend' ? /Loại task: backend\/API/ : /Loại task: giao diện/);
     const review = prompts.find((p) => p.includes('agent REVIEW'));
-    assert.equal(/Xem trước trong chat:/.test(review), preview, kind);
+    assert.equal(/Preview in chat:/.test(review), preview, kind);
   }
 });
 

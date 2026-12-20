@@ -224,17 +224,19 @@ export function handoffEntries(cfg, chat, entries, upperBound = Infinity) {
 /**
  * acm runs agents headless, where they cannot pop up a question. This note tells them how to ask
  * you to decide: a fenced acm-ask block that the acm chat shows as a card with buttons.
+ * These notes go with every message. They are in English because the same in Vietnamese takes about
+ * twice the tokens; history/parse.mjs takes them, and the older Vietnamese ones, out of what you said.
  */
-export const ASK_NOTE = '[acm] Khi cần người dùng chọn hoặc quyết định trước khi làm tiếp, hãy hỏi rồi kết thúc lượt, và thêm ở cuối câu trả lời một khối ```acm-ask chứa JSON {"questions":[{"question":"…","header":"nhãn ngắn","options":[{"label":"…","description":"…"}],"multiSelect":false}]} (2–4 lựa chọn, lựa chọn nên dùng để đầu tiên). Giao diện ACVX hiện các nút để người dùng bấm chọn.';
+export const ASK_NOTE = '[acm] If you need the user to choose or decide before you go on: ask, end the turn, and close the reply with a fenced acm-ask block holding JSON {"questions":[{"question":"…","header":"short label","options":[{"label":"…","description":"…"}],"multiSelect":false}]} (2–4 options, the recommended one first). ACVX shows it as buttons.';
 
 /**
  * Like the next-prompt suggestion of the Claude / Codex apps: the agent ends its reply with what you
  * will likely send next (a fenced acm-next block); the acm chat hides it and offers it in the
  * message box, Tab to take it.
  */
-export const NEXT_NOTE = '[acm] Gợi ý bước tiếp: cuối câu trả lời (trừ khi đã hỏi bằng acm-ask), thêm một khối ```acm-next chứa đúng một câu người dùng nhiều khả năng sẽ nhắn tiếp, viết như chính họ gõ, ngắn (dưới 15 từ), cùng ngôn ngữ với họ; không đoán được thì bỏ qua. Giao diện acm ẩn khối này và cho người dùng bấm Tab để dùng.';
+export const NEXT_NOTE = '[acm] Next message: unless you asked with acm-ask, close the reply with a fenced acm-next block holding the one message the user would most likely send next, as they would type it, in their language, under 15 words. Leave it out if you cannot guess. ACVX hides the block.';
 
-export const UI_PREVIEW_NOTE = '[acm] Xem trước trong chat: Tự quyết định theo kết quả của lượt này. Khi hình ảnh giúp người dùng duyệt thay đổi, dùng công cụ kiểm tra ứng dụng thật và chụp đúng vùng cần xem. Dùng ảnh cho bố cục hoặc trạng thái tĩnh, cặp ảnh trước/sau khi cần so sánh, video ngắn MP4/WebM cho luồng thao tác, chuyển động hoặc thay đổi theo thời gian. Nếu đã tạo ảnh hoặc video theo yêu cầu, chủ động đưa bản đó vào câu trả lời. Bỏ qua việc chụp cho câu hỏi hoặc thay đổi không có kết quả trực quan cần duyệt. Lưu tệp trong thư mục dự án của chat và đặt ![Mô tả](đường-dẫn-tương-đối) trên một dòng riêng cho mỗi tệp. Chỉ gửi tệp có thật và phần nội dung liên quan. Nếu bản xem trước cần thiết nhưng không thể tạo, nêu lý do.';
+export const UI_PREVIEW_NOTE = '[acm] Preview in chat: when a picture helps the user judge a change, check the real app and capture only the part that matters: an image for layout or a still state, before/after to compare, a short MP4/WebM video for a flow or motion. Save it in the project folder of this chat and put ![description](relative/path) on a line of its own, real files only. Include any image or video the user asked you to make. Skip this when nothing visual changed; if a needed preview cannot be made, say why.';
 
 export const browserNote = (b) => (b.real
   ? `[acm] Trình duyệt của chat này: ${b.name}, trình duyệt hằng ngày của người dùng (đã đăng nhập sẵn các trang). Khi cần dùng web, điều khiển nó bằng các công cụ MCP "${b.mcpName}"; ${b.workTab
