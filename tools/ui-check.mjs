@@ -432,11 +432,19 @@ async function main() {
     must(tall < 50, `ô nhập trống mà cao ${tall} px`);
     await ask('hỏi');
     await p.until(() => document.querySelector('.appr-card.waiting'), 'thẻ');
+    // the card is the last thing in the chat when you go to it; the list of tasks comes under it afterwards
+    await p.run(() => {
+      for (let el = document.querySelector('.appr-card.waiting'); el.id !== 'messages'; el = el.parentElement) for (let n = el.nextElementSibling; n; n = n.nextElementSibling) { n.dataset.later = n.style.display; n.style.display = 'none'; }
+      const b = document.querySelector('#messages'); b.scrollTop = b.scrollHeight;
+    });
+    await sleep(300);
     await p.key('alt+a');
+    await sleep(300);
+    await p.run(() => {
+      for (const n of document.querySelectorAll('[data-later]')) { n.style.display = n.dataset.later; delete n.dataset.later; }
+      const d = document.createElement('div'); d.id = 'them-duoi-the'; d.style.cssText = 'height:200px;flex:none'; document.querySelector('#messages').append(d);
+    });
     await sleep(1600); // longer than a tick of the turn's clock
-    // more is written under the card you are in, as by a second agent: it stays in sight
-    await p.run(() => { const d = document.createElement('div'); d.id = 'them-duoi-the'; d.style.cssText = 'height:300px;flex:none'; document.querySelector('#messages').append(d); });
-    await sleep(400);
     const r = await p.run(() => { const c = document.querySelector('.appr-card.waiting').getBoundingClientRect(); const b = document.querySelector('#messages').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, top: c.top - b.top, bottom: b.bottom - c.bottom }; });
     await p.run(() => document.querySelector('#them-duoi-the').remove());
     await p.key(TAB); await p.key('Enter');
