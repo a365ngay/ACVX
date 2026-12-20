@@ -44,9 +44,9 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 19 | G5 | đạt | U, I trên git thật; B: xem, xoá có giữ bản vá, sau khởi động lại |
 | 20 | G5 | đạt | U, UI thật; README Anh/Việt |
 | 21 | G6 | đạt | U, I với usage giả lập |
-| 22 | G6 | đã sửa, chờ kiểm chứng | 50 task có đối chứng; C: 18 lượt Claude thật (thăm dò), còn chat dài, đổi tài khoản, Saver và Codex |
+| 22 | G6 | đã sửa, chờ kiểm chứng | 50 task có đối chứng; C: 47 lần chạy Claude thật (thăm dò, một lần mỗi task); còn Codex, lặp 3 lần và holdout |
 | 23 | G6 | bị chặn | Mới có số thăm dò từ PR-22; không đổi mặc định nào |
-| 24 | G7 | đã sửa, chờ kiểm chứng | U: 11 bài; UI thật; chưa chạy với agent thật |
+| 24 | G7 | đã sửa, chờ kiểm chứng | U: 11 bài; UI thật; C: 4 lượt nhóm Claude thật, 3–7 lượt gọi trong trần 16 |
 | 25 | G7 | đã sửa, chờ kiểm chứng | U; chưa đo lợi ích với agent thật |
 | 26 | G7 | đã sửa, chờ kiểm chứng | Mô phỏng 1.000 và 10.000 seed; chưa có đối chứng thật, auto-mute vẫn tắt |
 | 27 | G7 | đạt | U: 120 dự án, quyền quên, sửa; UI thật |
@@ -349,8 +349,14 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 | ACVX | 9/9 | 9.337 | 1.460 | 118.443 | 17 |
 
 - Đọc kết quả: token mới ×1,13, KTC 95 % [1,10; 1,16]. Cả hai bên đạt hết nên nhóm task này quá dễ để so chất lượng. Mỗi task mới chạy một lần: chỉ là thăm dò, **không mặc định nào được đổi**.
-- Token vào mới tăng 876–1.459 mỗi lượt, trung bình khoảng 1.090. Chặn nội dung gửi bằng CLI giả: phần ACVX thêm là 5 ghi chú (câu hỏi, gợi ý tiếp, danh sách bước, xem trước, token saver), khoảng 2.100 ký tự, đa số tiếng Việt. Ước tính 450 token trước đây (không kể danh sách bước) là thấp. Việc nên làm: rút gọn ghi chú, rồi đo lại cùng seed.
-- Chưa đo: chat dài, đổi tài khoản, token saver, nhóm agent, Codex.
+- Token vào mới tăng 876–1.459 mỗi lượt, trung bình khoảng 1.090. Chặn nội dung gửi bằng CLI giả: phần ACVX thêm là 5 ghi chú (câu hỏi, gợi ý tiếp, danh sách bước, xem trước, token saver), khoảng 2.100 ký tự, đa số tiếng Việt. Ước tính 450 token trước đây (không kể danh sách bước) là thấp.
+- **Đợt hai, cùng ngày, đã được duyệt** (29 lần chạy, trần 1.500.000 token mới, dùng 600.261; cùng CLI, model, seed):
+  - *Ghi chú rút gọn, đo lại 9 task cũ:* 9/9 đạt. Phần token vào thêm so với CLI gốc giảm từ khoảng 1.090 xuống khoảng 530 mỗi lượt. Token ra dao động giữa các lần chạy nên tổng token mới chưa kết luận được.
+  - *Chat dài và đổi tài khoản, ACVX thường so với Saver tối đa, 6 task × 2:* 6/6 và 5/6. Lượt "hỏng" là lỗi bộ chấm: trang có tổng mẫu `8.250.000`, bộ chấm tìm chuỗi con `250.000`. Agent đã giữ đúng mọi ràng buộc sau khi đổi phiên. Cộng token mới của 6 task: 136.200 và 117.546; một lần mỗi task, chưa đủ để nói Saver tiết kiệm.
+  - *Việc khó, một agent so với nhóm agent, 4 task × 2:* 4/4 và 3/4; nhóm dùng khoảng 2,7 lần token mới mỗi lần chạy và chậm hơn khoảng 2 lần. Lượt hỏng do đề `hard-router` không nói `handle` trả về gì mà bộ chấm lại đòi; nhóm chọn cách khác và có nói rõ. Không thấy lợi ích của nhóm ở 4 task này: Team tự động vẫn tắt.
+- Sửa sau hai đợt đo: ba ghi chú (hỏi, gợi ý tiếp, xem trước) viết gọn bằng tiếng Anh; gợi ý tiếp vẫn có ở 89/106 câu trả lời và vẫn đúng tiếng Việt. Ghi chú danh sách bước cũng từng được rút gọn nhưng **đã trả lại nguyên văn**: 0/8 lượt dài có danh sách bước, so với 4/9 lượt dài trên máy này với ghi chú cũ. Mẫu nhỏ và việc khác nhau, nên cần đo đối chứng trước khi rút gọn. Vì vậy con số 530 ở trên thấp hơn bản hiện tại một chút.
+- Bộ đo lên `VERSION` 3: bộ chấm so nguyên số, đề `hard-router` rõ hơn; công cụ không còn để lại thư mục tạm khi tệp kết quả không khớp. Kết quả phiên bản 2 và 3 không trộn chung.
+- Chưa đo: Codex, lặp 3 lần mỗi chế độ, nhóm holdout, lựa chọn mặc định của Saver.
 
 ### PR-24 · Giới hạn một lượt nhóm agent
 
@@ -402,7 +408,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 | G3 | Đã có lượt thật và cửa sổ thật ở ba hệ; chờ soak 8 giờ xong |
 | G4 | Đạt cho Claude và Codex trên Windows, đúng phạm vi ở mục "Kết luận G4". Gemini chưa được tuyên bố |
 | G5 | Đạt: DPAPI thật trên Windows, Keychain thật và gnome-keyring thật trên CI |
-| G6 | Chờ kiểm chứng thật: đã có 18 lượt thăm dò, chưa đủ để kết luận |
+| G6 | Chờ kiểm chứng thật: đã có 47 lần chạy thăm dò, chưa đủ để kết luận |
 | G7 | Chưa đạt. Không thấy P0 đang mở. Team thủ công, thử hai cách và đối chứng bài học giữ ở chế độ tự bật |
 
 **Kết luận:** chưa sẵn sàng phát hành 1.6.0. Việc tiếp theo cần chủ dự án cho phép: chạy `acvx-eval` với tài khoản thật.
