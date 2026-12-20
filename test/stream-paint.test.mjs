@@ -136,6 +136,23 @@ test('an end taken back a few pixels with nobody touching it is gone to again, b
   assert.ok(b.follow.following(), 'that close to the end it still follows');
 });
 
+test('WebKit takes 18 px of the end away after every new piece: each time it is given back, however often', () => {
+  const b = scrollBox();
+  for (let n = 1; n <= 6; n += 1) {
+    b.size(5000 + (n > 3 ? 0 : n)); // the last ones: another chat of the same height
+    b.follow.toEnd(); b.event();
+    const end = b.view.scrollTop;
+    b.view.scrollTop = end - 18; b.event();
+    assert.equal(b.view.scrollTop, end, `piece ${n}`);
+  }
+  // without anything new it gives up after two: it never fights whoever is scrolling
+  const end = b.view.scrollTop;
+  b.view.scrollTop = end - 18; b.event();
+  assert.equal(b.view.scrollTop, end);
+  b.view.scrollTop = end - 18; b.event();
+  assert.equal(b.view.scrollTop, end - 18);
+});
+
 test('a clock that ticks does not pull back who looks a little further up; a note that is added does', (t) => {
   let changed;
   globalThis.MutationObserver = class { constructor(fn) { changed = fn; } observe() {} };
