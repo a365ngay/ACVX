@@ -46,8 +46,9 @@ process.stdin.on('end', () => { if (!stream) answer(buf); process.exitCode = 0; 
 if (process.platform === 'win32') writeFileSync(join(bin, 'claude.cmd'), '@ECHO off\r\n"%dp0%\\fake.mjs" %*\r\n');
 else { writeFileSync(join(bin, 'claude'), readFileSync(join(bin, 'fake.mjs'))); chmodSync(join(bin, 'claude'), 0o755); }
 
+const temp = join(root, 'temp'); mkdirSync(temp);
 const go = (...args) => new Promise((done) => {
-  const env = { ...process.env, USERPROFILE: home, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH ?? process.env.Path}` };
+  const env = { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp, USERPROFILE: home, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH ?? process.env.Path}` };
   if (process.platform === 'win32') delete env.Path;
   execFile(process.execPath, [join(import.meta.dirname, '..', 'tools', 'acvx-eval.mjs'), ...args], { env, timeout: 90_000 }, (error, stdout, stderr) => done({ code: error?.code ?? 0, stdout, stderr }));
 });
@@ -78,9 +79,10 @@ test('a run: ceiling kept, sessions dropped where asked, lessons given only in t
   const kept = readFileSync(out, 'utf8');
   for (const s of [root, 'someone', 'acvxeval', 'Tách lib.js']) assert.ok(!kept.includes(s), s);
   assert.ok(!existsSync(join(home, '.acm')));
-  assert.equal(readdirSync(tmpdir()).filter((d) => d.startsWith('acvxeval') && existsSync(join(tmpdir(), d, 'slot1', 'x'))).length, 0);
+  assert.equal(readdirSync(temp).filter((d) => d.startsWith('acvxeval')).length, 0);
   const other = await go(...args, '--max-runs', '5', '--seed', '2');
   assert.match(other.stderr, /seed khác/);
+  assert.deepEqual(readdirSync(temp).filter((d) => d.startsWith('acvxeval')), [], 'nor does one that could not go on leave its folder');
   const report = await go('--report', out);
   assert.match(report.stdout, /ACVX so với CLI gốc \(2 task, ít nhất 1 lần mỗi bên, chỉ để thăm dò\)/);
 });

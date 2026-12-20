@@ -332,7 +332,10 @@ async function main(argv) {
     policy: opt.provider === 'claude' ? 'acceptEdits' : 'workspace-write', transport: opt.provider === 'claude' ? 'stream-json' : 'cli: exec, acvx: app-server',
   };
   const old = existsSync(opt.out) ? readResult(opt.out) : null;
-  if (old) for (const k of ['version', 'provider', 'model', 'effort', 'seed', 'holdout', 'cli']) if (old.head[k] !== head[k]) throw new Error(`${opt.out}: ${k} khác (${old.head[k]}, ${head[k]}), dùng tệp khác`);
+  if (old) for (const k of ['version', 'provider', 'model', 'effort', 'seed', 'holdout', 'cli']) if (old.head[k] !== head[k]) {
+    rmSync(root, { recursive: true, force: true });
+    throw new Error(`${opt.out}: ${k} khác (${old.head[k]}, ${head[k]}), dùng tệp khác`);
+  }
   if (!old) writeFileSync(opt.out, `${JSON.stringify(head)}\n`);
   const runs = old?.runs ?? [];
   const key = (r) => `${r.mode} ${r.task} ${r.n}`;
