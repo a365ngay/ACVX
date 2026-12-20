@@ -203,7 +203,13 @@ async function openDesktop() {
   const driver = spawn('WebKitWebDriver', ['--port=4444'], { stdio: 'inherit', env: { ...process.env, TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true' } });
   kids.push(driver);
   const p = await webdriver('http://127.0.0.1:4444', { 'webkitgtk:browserOptions': { binary: desktop, args: [] } });
-  return { ...p, product: `WebKitGTK ${p.product}`, quit: async () => { await p.close().catch(() => {}); driver.kill(); await sleep(1500); } };
+  return { ...p, product: `WebKitGTK ${p.product}`, quit: async () => { await p.close().catch(() => {});
+    // the driver closes the app: stopped before that, it leaves the window open, and the next start only goes to that window
+    const alive = () => { try { execFileSync('pgrep', ['-x', 'acvx']); return true; } catch { return false; } };
+    for (let i = 0; i < 100 && alive(); i += 1) await sleep(100);
+    if (alive()) throw new Error('đã đóng mà ACVX còn chạy sau 10 giây');
+    driver.kill(); await sleep(500);
+  } };
 }
 
 /** The first start shows what is new: read it, close it with the keyboard. */
@@ -491,6 +497,7 @@ async function main() {
       });
     } else skip('Đóng cửa sổ giữa lượt rồi mở lại từ khay', 'trên Linux đóng cửa sổ là thoát');
     await check('Tắt hẳn rồi mở lại ứng dụng: chat và câu trả lời còn nguyên, không hiện lại “Có gì mới”', async () => {
+      await stream(12); await over(); // in the chat that is open now, whichever that is
       const last = () => [...[...document.querySelectorAll('#messages .msg')].at(-1).textContent.matchAll(/Đoạn \d+\./g)].join();
       const before = await p.run(last);
       await p.quit();
