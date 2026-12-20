@@ -43,7 +43,8 @@ export function draftText(painter, node, clean) {
  * be remembered from how they scrolled: once a long reply is in, its end is far away for everyone.
  * Content that goes away for a moment (the draft, before its final text) makes the browser pull the
  * view up; that is not the reader's doing, and their place is given back when the text is there.
- * Neither is a view that gets lower because the message box under it grew.
+ * Neither is a view that gets lower because the message box under it grew, nor one the browser moves while
+ * messages are taken out and put back: up without a hand on it, and with other content than before, is not the reader.
  */
 export function followBottom(view, near) {
   let on = true;
@@ -51,6 +52,8 @@ export function followBottom(view, near) {
   let top = view.scrollTop;
   let height = view.scrollHeight;
   let tall = view.clientHeight;
+  let hand = -Infinity; // when the reader last did something that scrolls
+  let dragging = false;
   const end = () => view.scrollHeight - view.clientHeight;
   const remember = () => { top = view.scrollTop; height = view.scrollHeight; tall = view.clientHeight; };
   /** Take in what moved since last time; call it right after removing content. */
@@ -60,6 +63,7 @@ export function followBottom(view, near) {
       if (!on) held ??= top;
     } else if (now !== top) {
       held = null;
+      if (now < top && on && !near(view) && view.scrollHeight !== height && !dragging && performance.now() - hand > 1000) return toEnd();
       if (now < top) on = on && near(view);
       else if (near(view)) on = true;
     }
@@ -68,7 +72,16 @@ export function followBottom(view, near) {
   const toEnd = () => { on = true; held = null; view.scrollTop = view.scrollHeight; remember(); };
   const resized = () => { if (on) toEnd(); };
   view.addEventListener('scroll', sync, { passive: true });
+  const acts = () => { hand = performance.now(); };
+  for (const type of ['wheel', 'touchmove', 'keydown']) view.addEventListener(type, acts, { passive: true });
+  view.addEventListener('pointerdown', () => { dragging = true; }, { passive: true }); // the scroll bar
+  for (const type of ['pointerup', 'pointercancel']) globalThis.addEventListener?.(type, () => { if (dragging) { dragging = false; acts(); } }, { passive: true });
   if (typeof ResizeObserver === 'function') new ResizeObserver(resized).observe(view);
+  // whatever else grows (a note under a finished list, a card that opens): once a frame, like the stream
+  if (typeof MutationObserver === 'function') {
+    let due = 0;
+    new MutationObserver(() => { due ||= requestAnimationFrame(() => { due = 0; if (on && end() - view.scrollTop > 1) toEnd(); }); }).observe(view, { childList: true, subtree: true, characterData: true });
+  }
   return {
     sync,
     toEnd,

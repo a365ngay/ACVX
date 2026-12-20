@@ -9,7 +9,7 @@ import { replaceStale } from '../src/app.mjs';
 import { buildId } from '../src/build-id.mjs';
 
 // A stand-in for a running backend: answers /healthz and quits on an authenticated prepare-update.
-async function fakeBackend({ build, pid = 4242, token = 'secret', accept = true } = {}) {
+async function fakeBackend({ build, pid = 4242, token = 'secret', accept = true, cut = false } = {}) {
   const calls = [];
   const server = createServer((req, res) => {
     if (req.url === '/healthz') {
@@ -19,7 +19,7 @@ async function fakeBackend({ build, pid = 4242, token = 'secret', accept = true 
     if (req.url === '/api/app/prepare-update' && req.method === 'POST') {
       calls.push(req.headers['x-acm-token']);
       const ok = accept && req.headers['x-acm-token'] === token;
-      res.end(JSON.stringify({ ok }));
+      if (cut) res.destroy(); else res.end(JSON.stringify({ ok }));
       if (ok) setTimeout(() => { server.close(); server.closeAllConnections(); }, 50);
       return;
     }
@@ -45,6 +45,14 @@ test('a backend running older code is asked to quit and the port frees', async (
   control(env, { pid: b.pid, port: b.port, token: b.token });
   assert.equal(await replaceStale(b.port, { env, build: 'new', waitMs: 3000 }), true);
   assert.deepEqual(b.calls, ['secret']);
+});
+
+test('a backend that quits before its answer is out was still replaced', async (t) => {
+  const env = home(t);
+  const b = await fakeBackend({ build: 'old', cut: true });
+  t.after(() => b.server.close());
+  control(env, { pid: b.pid, port: b.port, token: b.token });
+  assert.equal(await replaceStale(b.port, { env, build: 'new', waitMs: 3000 }), true);
 });
 
 test('a backend running this code is reused, never stopped', async (t) => {

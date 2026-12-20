@@ -80,7 +80,7 @@ export async function replaceStale(port = APP_PORT, { env = process.env, log = (
       return false;
     }
   } catch {
-    return false;
+    waitMs = Math.min(waitMs, 5000); // it may have quit before its answer was out: see whether it goes
   }
   const end = Date.now() + waitMs;
   while (Date.now() < end) {
@@ -196,7 +196,7 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     tray?.close();
     dropControl(env);
     server.close();
-    await stopAll(undefined, { forUpdate }).catch(() => {});
+    await Promise.all([stopAll(undefined, { forUpdate }).catch(() => {}), new Promise((ok) => setTimeout(ok, 150))]); // who asked gets the answer first
     process.exit(0);
   };
   // notification-area icon: shows acm is running, opens the window, quits it

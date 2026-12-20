@@ -70,7 +70,7 @@ function scrollBox() {
   let height = 100;
   let tall = 500;
   let moved = false;
-  let onScroll;
+  const on = {};
   const limit = () => Math.max(0, height - tall);
   const set = (v) => { const next = Math.min(Math.max(0, v), limit()); moved ||= next !== top; top = next; };
   const view = {
@@ -78,14 +78,15 @@ function scrollBox() {
     get scrollHeight() { return Math.max(tall, height); },
     get scrollTop() { return top; },
     set scrollTop(v) { set(v); },
-    addEventListener(_, fn) { onScroll = fn; },
+    addEventListener(type, fn) { on[type] = fn; },
   };
   const near = (b) => b.scrollHeight - b.scrollTop - b.clientHeight < 120;
   return {
     view, follow: followBottom(view, near),
     size(h) { height = h; set(top); },
     box(h) { tall = h; set(top); },
-    event() { if (moved) { moved = false; onScroll(); } },
+    event() { if (moved) { moved = false; on.scroll(); } },
+    wheel(v) { on.wheel(); set(v); },
     user(v) { set(v); this.event(); },
     atEnd: () => top === limit(),
   };
@@ -103,6 +104,20 @@ test('the view stays at the end when a long reply replaces its draft', () => {
     b.event();
     assert.ok(b.atEnd());
   }
+});
+
+test('a message taken out and put back, with more under it, is not the reader scrolling up', () => {
+  // as seen in the real desktop window: 72 px up and 197 px more, before one scroll event
+  const b = scrollBox();
+  b.size(3781); b.follow.keep(); b.event();
+  b.size(3709); // your message is drawn again
+  b.size(3906);
+  b.event();
+  b.follow.keep();
+  assert.ok(b.atEnd());
+  // the same, with the reader's hand on the wheel: theirs
+  b.wheel(2000); b.size(4100); b.event(); b.follow.keep();
+  assert.equal(b.view.scrollTop, 2000);
 });
 
 test('one block taller than the screen does not stop following', () => {
