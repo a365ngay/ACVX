@@ -46,7 +46,8 @@ export function draftText(painter, node, clean) {
  * Neither is a view that gets lower because the message box under it grew, nor one the browser moves while
  * messages are taken out and put back: up without a hand on it, and with other content than before, is not the reader.
  * WebKit scrolls in another process, against the height it knew: the end it was sent to can be taken back a few pixels
- * a moment later. Then it is sent there again, twice at most for the same content, so it never fights a reader.
+ * a moment later, and again a second after that. Then it is sent there again: eight times at most for less than a
+ * line and the same content, twice for more, so it never fights a reader.
  */
 export function followBottom(view, near) {
   let on = true;
@@ -68,7 +69,7 @@ export function followBottom(view, near) {
       held = null;
       const grew = view.scrollHeight !== height;
       if (grew) again = 0;
-      if (now < top && on && !dragging && performance.now() - hand > 1000 && (near(view) ? again < 2 : grew)) { const n = again + 1; toEnd(); again = n; return; }
+      if (now < top && on && !dragging && performance.now() - hand > 1000 && (near(view) ? again < (top - now <= 24 ? 8 : 2) : grew)) { const n = again + 1; toEnd(); again = n; return; }
       if (now < top) on = on && near(view);
       else if (near(view)) on = true;
     }
