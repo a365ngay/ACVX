@@ -5,15 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { replaceStale } from '../src/app.mjs';
+import { acmHealth, replaceStale } from '../src/app.mjs';
 import { buildId } from '../src/build-id.mjs';
 
 // A stand-in for a running backend: answers /healthz and quits on an authenticated prepare-update.
-async function fakeBackend({ build, pid = 4242, token = 'secret', accept = true, cut = false } = {}) {
+async function fakeBackend({ build, pid = 4242, token = 'secret', accept = true, cut = false, slow = 0 } = {}) {
   const calls = [];
   const server = createServer((req, res) => {
     if (req.url === '/healthz') {
-      res.end(JSON.stringify({ app: 'acm', ...(build ? { build } : {}), pid }));
+      setTimeout(() => res.end(JSON.stringify({ app: 'acm', ...(build ? { build } : {}), pid })), slow);
       return;
     }
     if (req.url === '/api/app/prepare-update' && req.method === 'POST') {
@@ -53,6 +53,17 @@ test('a backend that quits before its answer is out was still replaced', async (
   t.after(() => b.server.close());
   control(env, { pid: b.pid, port: b.port, token: b.token });
   assert.equal(await replaceStale(b.port, { env, build: 'new', waitMs: 3000 }), true);
+});
+
+test('a backend that takes more than a second to answer is there, not gone', async (t) => {
+  const env = home(t);
+  const b = await fakeBackend({ build: 'old', slow: 1200 });
+  t.after(() => b.server.close());
+  control(env, { pid: b.pid, port: b.port, token: b.token });
+  assert.equal((await acmHealth(b.port))?.build, 'old');
+  assert.equal(await replaceStale(b.port, { env, build: 'new', waitMs: 3000 }), true);
+  assert.deepEqual(b.calls, ['secret']);
+  await assert.rejects(fetch(`http://127.0.0.1:${b.port}/healthz`), 'and it is gone when that is said');
 });
 
 test('a backend running this code is reused, never stopped', async (t) => {

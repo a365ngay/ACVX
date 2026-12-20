@@ -29,14 +29,17 @@ export async function isAcmRunning(port = APP_PORT) {
   return Boolean(await acmHealth(port));
 }
 
-/** What the ACVX on this port reports ({ app, build, pid }), or null when none answers. */
-export async function acmHealth(port = APP_PORT) {
+/**
+ * What the ACVX on this port reports ({ app, build, pid }), or null when none answers. A port nobody listens on
+ * refuses at once: no answer in time is a busy computer, so that is asked once more with more time.
+ */
+export async function acmHealth(port = APP_PORT, waitMs = 800) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(800) });
+    const res = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(waitMs) });
     const data = await res.json();
     return data?.app === 'acm' ? data : null;
-  } catch {
-    return null;
+  } catch (e) {
+    return e?.name === 'TimeoutError' && waitMs < 4000 ? acmHealth(port, 4000) : null;
   }
 }
 
