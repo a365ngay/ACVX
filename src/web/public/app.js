@@ -1306,9 +1306,13 @@ function showOlder() {
   renderMessages();
   const now = [...box.querySelectorAll(':scope > .msg')];
   const first = now[now.length - was.length];
-  if (first) box.scrollTop += first.getBoundingClientRect().top - y;
-  follow.sync();
-  requestAnimationFrame(() => requestAnimationFrame(() => box.classList.remove('measuring'))); // the heights are remembered by now
+  let at;
+  const hold = () => { if (first?.isConnected) { const off = first.getBoundingClientRect().top - y; if (Math.abs(off) >= 1) box.scrollTop += off; } at = box.scrollTop; follow.sync(); };
+  hold();
+  // the heights are remembered by now; WebKit may still go back to a guess for some, so look again for a few frames
+  let frames = 8;
+  const settle = () => { if (Math.abs(box.scrollTop - at) < 1) hold(); else frames = 0; if (frames-- > 0) requestAnimationFrame(settle); };
+  requestAnimationFrame(() => requestAnimationFrame(() => { box.classList.remove('measuring'); settle(); }));
   const go = box.querySelector(':scope > .more') ?? first;
   if (go && !go.matches('button')) go.tabIndex = -1;
   go?.focus({ preventScroll: true });
