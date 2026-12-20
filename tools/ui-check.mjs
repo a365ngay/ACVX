@@ -189,6 +189,11 @@ async function openDesktop() {
       const { product } = await cdp('Browser.getVersion');
       return { product: `WebView2 ${product}`, kid, quit: async () => { kid.kill(); await sleep(1500); }, ...page(cdp, sessionId) };
     }
+    const ps = (c) => { try { return execFileSync('powershell.exe', ['-NoProfile', '-Command', c], { encoding: 'utf8' }).trim(); } catch (e) { return e.message; } };
+    console.log(`acvx: thoát ${kid.exitCode}; trang: ${JSON.stringify(await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json(), (e) => e.cause?.code ?? e.message))}`);
+    console.log(ps("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'acvx|webview2' } | ForEach-Object { $_.Name + ' ' + $_.CommandLine.Substring(0, [Math]::Min(700, $_.CommandLine.Length)) }"));
+    console.log(ps('Get-Process | Where-Object MainWindowTitle | ForEach-Object { $_.Name + ": " + $_.MainWindowTitle }'));
+    if (flag('shots')) { mkdirSync(flag('shots'), { recursive: true }); ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save((Join-Path (Resolve-Path '${flag('shots')}') 'man-hinh.png'))`); }
     throw new Error('cửa sổ ACVX không mở trang');
   }
   const driver = spawn('WebKitWebDriver', ['--port=4444'], { stdio: 'inherit', env: { ...process.env, TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true' } });
@@ -248,7 +253,8 @@ async function main() {
     await p.until(() => document.querySelector('#messages').textContent.includes('Đoạn 1.'), 'trả lời');
     await over();
     must((await p.run(focus)).id === 'input', await p.run(focus));
-    must(await p.run(gap) < 2, 'không ở cuối chat');
+    const far = await p.run(gap); await sleep(1000);
+    must(far < 2 && await p.run(gap) < 2, `cách cuối chat ${far} px, một giây sau ${await p.run(gap)} px`);
   });
   await check('2. Ba thẻ cùng lúc: focus vào thẻ, Enter khi đó không duyệt gì', async () => {
     await ask('ba thẻ');
@@ -320,7 +326,7 @@ async function main() {
     must((await p.run(focus)).id === 'input', await p.run(focus));
   });
   await check('10. Mở tin cũ hơn bằng Enter, chỗ đang đọc đứng yên', async () => {
-    const before = await p.run(() => { const b = document.querySelector('#messages > .more, #messages .more'); b.focus(); const m = document.querySelector('#messages > .msg'); m.dataset.mark = m.textContent.slice(0, 60); return { y: m.getBoundingClientRect().top, text: m.textContent.slice(0, 60), n: document.querySelectorAll('#messages > .msg').length }; });
+    const before = await p.run(async () => { const b = document.querySelector('#messages > .more, #messages .more'); b.focus(); await new Promise((ok) => setTimeout(ok, 400)); const m = document.querySelector('#messages > .msg'); m.dataset.mark = m.textContent.slice(0, 60); return { y: m.getBoundingClientRect().top, text: m.textContent.slice(0, 60), n: document.querySelectorAll('#messages > .msg').length }; });
     await p.key('Enter');
     await sleep(400);
     const after = await p.run((text) => { const m = [...document.querySelectorAll('#messages > .msg')].find((x) => x.textContent.slice(0, 60) === text); return { y: m?.getBoundingClientRect().top, n: document.querySelectorAll('#messages > .msg').length }; }, before.text);
@@ -409,7 +415,7 @@ async function main() {
       });
     } else skip('Đóng cửa sổ giữa lượt rồi mở lại từ khay', 'trên Linux đóng cửa sổ là thoát');
     await check('Tắt hẳn rồi mở lại ứng dụng: chat và câu trả lời còn nguyên, không hiện lại “Có gì mới”', async () => {
-      const last = () => [...document.querySelectorAll('#messages .msg')].at(-1).textContent.slice(0, 80);
+      const last = () => [...document.querySelectorAll('#messages .msg')].at(-1).querySelector('.md, .text, .body')?.textContent.slice(-80) ?? [...document.querySelectorAll('#messages .msg')].at(-1).textContent.slice(-80);
       const before = await p.run(last);
       await p.quit();
       p = await openDesktop();

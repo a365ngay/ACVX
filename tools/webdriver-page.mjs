@@ -4,7 +4,6 @@
  */
 const KEYS = { Enter: '\uE007', Tab: '\uE004', Escape: '\uE00C', ArrowDown: '\uE015', ArrowUp: '\uE013', alt: '\uE00A', ctrl: '\uE009', shift: '\uE008' };
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 
 export async function webdriver(base, capabilities) {
   const call = async (method, path, body) => {
@@ -34,10 +33,8 @@ export async function webdriver(base, capabilities) {
       const keys = what.split('+').map((k) => KEYS[k] ?? k);
       return call('POST', `${at}/actions`, { actions: [{ type: 'key', id: 'k', actions: [...keys.map((value) => ({ type: 'keyDown', value })), ...keys.reverse().map((value) => ({ type: 'keyUp', value }))] }] });
     },
-    async type(text) {
-      const el = await call('GET', `${at}/element/active`);
-      await call('POST', `${at}/element/${el[ELEMENT]}/value`, { text });
-    },
+    // sent keys lose letters such as "ẻ"; this is how an input method puts text in
+    type: (text) => run((t) => { document.execCommand('insertText', false, t); }, text),
     async until(fn, what, ms = 15_000) {
       const end = Date.now() + ms;
       for (;;) {

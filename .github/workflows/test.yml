@@ -70,12 +70,30 @@ jobs:
         env:
           ACVX_NEED_STORE: '1'
 
+  # Stop on every system: a stand-in for Codex that starts processes of its own; none may be left
+  stop:
+    name: Stop leaves nothing running (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node tools/stop-bench.mjs 99 3
+
   # One stable name to require in branch protection, whatever the matrix looks like.
   all-tests:
     name: All tests
     if: always()
-    needs: [unit, remote, keyring]
+    needs: [unit, remote, keyring, stop]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: test "${{ needs.unit.result }}" = success && test "${{ needs.remote.result }}" = success && test "${{ needs.keyring.result }}" = success
+      - run: test "${{ needs.unit.result }}" = success && test "${{ needs.remote.result }}" = success && test "${{ needs.keyring.result }}" = success && test "${{ needs.stop.result }}" = success
