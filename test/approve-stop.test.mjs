@@ -77,7 +77,12 @@ test('the card shows the change an edit would make, and a refused step is known 
     for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
       buf += chunk;
       card ??= buf.split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === 'approval');
-      if (card && !card.sent) { card.sent = true; await post(`/${id}/approval`, { id: card.id, allow: false }); }
+      if (card && !card.sent) {
+        card.sent = true;
+        // WebKit (the window on macOS and Linux) shows nothing of an answer this short otherwise
+        assert.ok(buf.length > 1024 && res.headers.get('x-content-type-options') === 'nosniff');
+        await post(`/${id}/approval`, { id: card.id, allow: false });
+      }
     }
     assert.equal(card.files[0].diff, '@@ -1,2 +1,2 @@\n một\n-hai\n+b\\u202ea', 'with what hides or reorders text written out');
     assert.deepEqual([...approval.denied], ['toolu_1']);
