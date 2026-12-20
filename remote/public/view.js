@@ -184,7 +184,8 @@ export function createView({ send, notice, query }) {
   const opened = new Set(); // step groups you opened, kept open while the reply grows
   function stepsEl(steps, scope) {
     const out = [];
-    const todos = steps.findLast(s => s.k === 'todos')?.todos;
+    const list = steps.findLast(s => s.k === 'todos');
+    const todos = list?.todos;
     const rows = steps.filter(s => s.k !== 'todos');
     if (rows.length) {
       const first = rows[0];
@@ -207,7 +208,8 @@ export function createView({ send, notice, query }) {
       out.push(el('section', { className: 'todos' }, el('p', { className: 'todos-head', textContent: tf`Việc cần làm · ${done}/${todos.length}` }),
         el('ul', {}, todos.map(t => el('li', { className: 'todo ' + t.status },
           el('span', { className: 'sr-only', textContent: t.status === 'completed' ? 'xong: ' : t.status === 'in_progress' ? tr('đang làm: ') : tr('chưa làm: ') }),
-          t.text)))));
+          t.text))),
+        list.ended ? el('p', { className: 'media-note', textContent: tr('Lượt đã kết thúc. Đây là lần cập nhật cuối của agent, có thể chưa khớp với việc đã làm.') }) : null));
     }
     return out;
   }

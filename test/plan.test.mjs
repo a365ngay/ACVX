@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitPlan, PLAN_NOTE } from '../src/plan.mjs';
+import { splitPlan, PLAN_NOTE, PLAN_NOTE_COMPACT } from '../src/plan.mjs';
 import { buildPrompt, recordFlow } from '../src/orchestrator.mjs';
+import { leftOpen } from '../src/web/public/todos.js';
 
 test('plan: the last acm-plan block becomes the checklist and leaves the reply', () => {
   const text = 'Bắt đầu.\n\n```acm-plan\n[ ] A\n```\nGiữa.\n```acm-plan\n**Trích khung hình rồi viết SRS**\n- [x] Kiểm tra video\n2. [>] Chuyển giọng nói\n[ ] Viết SRS\n```\nCuối.';
@@ -25,6 +26,14 @@ test('plan: only agents without a native task list are asked for acm-plan', () =
   assert.ok(!buildPrompt({ ...cfg, ui: { planCards: false } }, chat, [], 'claude', 'x').includes('acm-plan'));
 });
 
+test('plan: both notes ask for a last update before the final answer', () => {
+  assert.match(PLAN_NOTE, /Trước khi viết câu trả lời cuối, luôn gửi lại khối/);
+  assert.match(PLAN_NOTE_COMPACT, /repost it one last time right before your final answer/);
+  const cfg = { hub: process.cwd(), tokenSaver: { mode: 'maximum' } };
+  const chat = { id: 'chat0001', overrides: {}, vendors: {} };
+  assert.ok(buildPrompt(cfg, chat, [], 'claude', 'x').includes(PLAN_NOTE_COMPACT));
+});
+
 test('plan: the saved flow keeps one checklist with its title', () => {
   const flow = recordFlow();
   flow.add({ type: 'todos', title: 'Việc', todos: [{ text: 'A', status: 'pending' }] });
@@ -34,4 +43,19 @@ test('plan: the saved flow keeps one checklist with its title', () => {
   assert.equal(saved.filter((f) => f.k === 'todos').length, 1);
   assert.equal(saved[0].title, 'Việc');
   assert.equal(saved[0].todos[0].status, 'completed');
+});
+
+test('plan: only the last list of a finished turn with steps open gets the note', () => {
+  const said = (status, extra = {}) => ({ role: 'assistant', flow: status ? [{ k: 'todos', todos: [{ text: 'A', status }] }] : [], ...extra });
+  const added = { role: 'user', injected: true };
+  assert.equal(leftOpen([said('in_progress')], 0), true);
+  assert.equal(leftOpen([said('completed')], 0), false);
+  assert.equal(leftOpen([{ role: 'assistant', text: 'x' }], 0), false, 'no list');
+  for (const cut of ['stopped', 'failed', 'crashed']) assert.equal(leftOpen([said('pending', { cut })], 0), false, cut);
+  // a message added mid-turn: the later part decides
+  const replaced = [said('pending'), added, said('completed')];
+  assert.deepEqual([leftOpen(replaced, 0), leftOpen(replaced, 2)], [false, false]);
+  assert.equal(leftOpen([said('pending'), added, said(null)], 0), true);
+  assert.equal(leftOpen([said('pending'), added, said(null, { cut: 'stopped' })], 0), false);
+  assert.equal(leftOpen([said('pending'), { role: 'user' }, said('completed')], 0), true, 'another turn does not replace it');
 });
