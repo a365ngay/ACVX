@@ -1,0 +1,67 @@
+/* Settings → Báo cáo: turns, tokens, cost and speed. */
+
+import { S, $, h, api, guard, baseName } from './ui.js';
+import { tr, tf, locale } from './i18n.js';
+
+export const money = (n) => (n >= 100 ? `$${n.toFixed(0)}` : n >= 1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toFixed(3)}` : '$0');
+const hours = (ms) => (ms >= 3_600_000 ? tf`${(ms / 3_600_000).toFixed(1)} giờ` : tf`${Math.round(ms / 60_000)} phút`);
+
+export const tokNum = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n ?? 0));
+export const tok = (t) => (t?.total ? tokNum(t.total) : '—');
+export const tokTitle = (t) => (t?.total ? tf`${Number(t.total).toLocaleString(locale())} token: ${Number(t.input).toLocaleString(locale())} vào, ${Number(t.cached).toLocaleString(locale())} đọc từ cache, ${Number(t.output).toLocaleString(locale())} ra` : '');
+
+/** Where the time of a turn goes, per platform (turn-timing.mjs). */
+function speedSection({ providers, keepDays }) {
+  const sec = (v) => (v < 1000 ? `${v} ms` : `${(v / 1000).toFixed(v < 10_000 ? 1 : 0)} s`);
+  const heads = [['prepare', tr('ACVX chuẩn bị')], ['start', tr('CLI khởi động')], ['wait', tr('Chờ chữ đầu')], ['show', tr('Hiện lên màn hình')], ['total', tr('Cả lượt')]];
+  const why = { expired: tr('để lâu quá'), limit: tr('quá số phiên giữ sẵn'), changed: tr('đổi cài đặt, quyền hoặc công cụ'), 'session-changed': tr('phiên đổi từ nơi khác'), ended: tr('tiến trình đã dừng'), none: tr('ACVX vừa mở lại') };
+  const cell = (p) => h('td', { class: 'num' }, p ? [sec(p.p50), h('span', { class: 'speed-slow' }, ` / ${sec(p.p95)}`)] : '—');
+  const kept = ({ hits, could, cold }) => h('td', { class: 'num', title: Object.entries(cold).filter(([k]) => why[k]).map(([k, n]) => `${why[k]}: ${n}`).join('\n') }, could ? `${Math.round((hits / could) * 100)}% (${hits}/${could})` : '—');
+  return h('section', { class: 'stats-sec' }, h('h3', {}, tr('Tốc độ từng lượt')),
+    providers.length ? h('div', { class: 'speed-scroll' }, h('table', { class: 'stats-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Agent'), h('th', { class: 'num' }, tr('Lượt')), ...heads.map(([, t]) => h('th', { class: 'num' }, t)), h('th', { class: 'num' }, tr('Dùng lại phiên giữ sẵn')))),
+      h('tbody', {}, providers.map((r) => h('tr', {}, h('td', {}, h('i', { class: `dot ${r.provider}` }), ' ', S.ov?.providers?.[r.provider]?.label ?? r.provider), h('td', { class: 'num' }, String(r.turns)), ...heads.map(([k]) => cell(r.parts[k])), kept(r.warm)))))) : h('p', { class: 'hint' }, tr('Chưa có lượt nào trong khoảng này.')),
+    h('p', { class: 'hint' }, tf`Mỗi ô: một nửa số lượt nhanh hơn số đầu, 95% nhanh hơn số sau. Chỉ đo lượt một agent, chỉ lưu trên máy này trong ${keepDays} ngày, không kèm nội dung, dự án hay tài khoản.`));
+}
+
+export async function renderStats(box, days = 30) {
+  S.statsDays = days;
+  const [st, speed] = await Promise.all([guard(() => api(`stats?days=${days}`)), api(`timings?days=${days}`).catch(() => null)]);
+  if (box.dataset.tab !== 'stats') return;
+  if (!st) {
+    box.replaceChildren(h('div', { class: 'fs-inner' }, h('p', { class: 'hint', role: 'alert' }, tr('Không tải được báo cáo. '),
+      h('button', { type: 'button', class: 'btn small', onclick: () => { box.replaceChildren(h('p', { class: 'hint' }, tr('Đang tải…'))); renderStats(box, days); } }, tr('Thử lại')))));
+    return;
+  }
+  st.byDay ??= [];
+  const range = h('div', { class: 'seg', role: 'group', 'aria-label': tr('Khoảng thời gian') }, ...[7, 30, 90].map((d) =>
+    h('button', { type: 'button', class: d === days ? 'on' : '', 'aria-pressed': d === days ? 'true' : 'false', onclick: () => renderStats(box, d) }, tf`${d} ngày`)));
+  const tools = $('#settings-tools');
+  if (S.setTab === 'stats') tools.replaceChildren(range);
+  const tile = (label, value, title) => h('div', { class: 'stat-tile', ...(title ? { title } : {}) }, h('div', { class: 'stat-value' }, value), h('div', { class: 'stat-label' }, label));
+  // one series, one hue: turns per day; each bar says its numbers on hover and to screen readers
+  const max = Math.max(1, ...st.byDay.map((d) => d.turns));
+  const dm = (date) => `${date.slice(8)}/${date.slice(5, 7)}`;
+  const bars = h('div', { class: 'day-bars', role: 'list', 'aria-label': tr('Số lượt mỗi ngày') }, st.byDay.map((d) => {
+    const label = tf`${dm(d.date)}: ${d.turns} lượt, ${tok(d.tokens)} token, ${money(d.cost)}`;
+    return h('div', { class: 'day-col', role: 'listitem', title: label, 'aria-label': label },
+      h('div', { class: 'day-bar', style: `height:${d.turns ? Math.max(4, Math.round((d.turns / max) * 100)) : 0}%` }));
+  }));
+  const axis = h('div', { class: 'day-axis' }, h('span', {}, st.byDay.length ? dm(st.byDay[0].date) : ''), h('span', {}, tf`cao nhất ${max} lượt/ngày`), h('span', {}, tr('hôm nay')));
+  const table = (title, rows, first) => h('section', { class: 'stats-sec' }, h('h3', {}, title),
+    rows.length ? h('table', { class: 'stats-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, first), h('th', { class: 'num' }, tr('Lượt')), h('th', { class: 'num' }, tr('Thời gian')), h('th', { class: 'num' }, 'Token'), h('th', { class: 'num' }, tr('Chi phí')))),
+      h('tbody', {}, rows)) : h('p', { class: 'hint' }, tr('Chưa có lượt nào trong khoảng này.')));
+  const row = (name, r) => h('tr', {}, h('td', {}, name), h('td', { class: 'num' }, String(r.turns)), h('td', { class: 'num' }, r.ms ? hours(r.ms) : '—'), h('td', { class: 'num', title: tokTitle(r.tokens) }, tok(r.tokens)), h('td', { class: 'num' }, money(r.cost)));
+  box.replaceChildren(h('div', { class: 'fs-inner' },
+    h('div', { class: 'stat-tiles' }, tile(tr('Lượt chạy'), String(st.totals.turns)), tile(tr('Thời gian agent làm'), hours(st.totals.ms)), tile(tr('Token đã dùng'), tok(st.totals.tokens), tokTitle(st.totals.tokens)), tile(tr('Chi phí quy đổi'), money(st.totals.cost)),
+      tile(tr('Trung bình mỗi ngày'), tf`${(st.totals.turns / days).toFixed(1)} lượt`)),
+    st.totals.tokens?.total ? h('p', { class: 'hint stat-split' }, tf`Token: ${tokNum(st.totals.tokens.input)} vào · ${tokNum(st.totals.tokens.cached)} đọc từ cache · ${tokNum(st.totals.tokens.output)} ra`) : null,
+    h('section', { class: 'stats-sec' }, h('h3', {}, tf`Số lượt mỗi ngày (${Math.min(days, 60)} ngày gần nhất)`), bars, axis),
+    h('div', { class: 'stats-pair' },
+      table(tr('Theo tài khoản'), st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), tr('Tài khoản')),
+      table(tr('Theo dự án'), st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), tr('Dự án'))),
+    speed ? speedSection(speed) : null,
+    st.hints?.shown ? h('p', { class: 'hint' }, tf`Gợi ý tin nhắn tiếp theo: dùng ${st.hints.used}/${st.hints.shown} (${Math.round((100 * st.hints.used) / st.hints.shown)}%).`) : null,
+    h('p', { class: 'hint' }, tr('Chỉ tính các lượt chạy qua acm. Token là số CLI báo mỗi lượt (vào, đọc từ cache, ra); lượt chạy trước khi acm ghi token tính là 0. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex và Gemini không báo chi phí nên hiện $0. Lượt của nhóm agent tính theo từng tài khoản đã chạy.'))));
+}
