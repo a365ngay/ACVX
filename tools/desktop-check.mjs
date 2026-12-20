@@ -69,7 +69,8 @@ async function open() {
   return kid;
 }
 async function quit(kid) {
-  await api('app/prepare-update', {}); // what "Quit" in the tray asks the backend
+  await api('app/prepare-update', {}).catch((e) => { if (e.cause?.code !== 'ECONNRESET') throw e; }); // (before 1.5.1 it could go before it answered)
+  // what "Quit" in the tray asks the backend
   await until(async () => !(await health()), 'ACVX dừng', 30_000);
   kid.kill();
   await until(() => !ours().length, () => `còn tiến trình: ${ours()}`, 30_000);

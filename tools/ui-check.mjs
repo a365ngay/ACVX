@@ -391,7 +391,7 @@ async function main() {
   const whole = (n) => p.run((k) => { const t = [...document.querySelectorAll('#messages .msg')].at(-1).textContent; return Array.from({ length: k }, (_, i) => `Đoạn ${i + 1}.`).filter((x) => t.split(x).length !== 2); }, n);
   await check('Đọc ở trên trong khi agent viết: không bị kéo xuống, đủ chữ', async () => {
     await stream(40);
-    const at = await p.run(() => { const b = document.querySelector('#messages'); b.scrollTop -= 1500; return new Promise((ok) => setTimeout(() => ok(b.scrollTop), 200)); });
+    const at = await p.run(() => { const b = document.querySelector('#messages'); b.dispatchEvent(new WheelEvent('wheel', { deltaY: -1500, bubbles: true })); b.scrollTop -= 1500; return new Promise((ok) => setTimeout(() => ok(b.scrollTop), 200)); });
     await over();
     await sleep(300);
     const now = await p.run(() => document.querySelector('#messages').scrollTop);
