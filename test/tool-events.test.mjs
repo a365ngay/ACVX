@@ -52,13 +52,13 @@ const server = (method, item) => ({ method, params: { threadId: 'th', turnId: 't
 // for each agent: a step that works, one that fails, one it never reports on, then the end of its turn
 const AGENTS = {
   claude: {
-    ok: [claude({ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'npm test' } }), { wait: 60 }, claude({ type: 'tool_result', tool_use_id: 'a', content: 'ok' }, 'user')],
+    ok: [claude({ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'npm test' } }), { wait: 400 }, claude({ type: 'tool_result', tool_use_id: 'a', content: 'ok' }, 'user')],
     bad: [claude({ type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'x' } }), claude({ type: 'tool_result', tool_use_id: 'b', is_error: true, content: [{ type: 'text', text: 'Exit code 3\nno' }] }, 'user')], exit: 3,
     open: [claude({ type: 'tool_use', id: 'c', name: 'Read', input: {} })],
     end: [{ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: 's' }],
   },
   codex: {
-    ok: [{ type: 'item.started', item: { id: 'i0', type: 'command_execution', command: 'npm test', status: 'in_progress' } }, { wait: 60 }, { type: 'item.completed', item: { id: 'i0', type: 'command_execution', command: 'npm test', exit_code: 0, status: 'completed' } }],
+    ok: [{ type: 'item.started', item: { id: 'i0', type: 'command_execution', command: 'npm test', status: 'in_progress' } }, { wait: 400 }, { type: 'item.completed', item: { id: 'i0', type: 'command_execution', command: 'npm test', exit_code: 0, status: 'completed' } }],
     bad: [{ type: 'item.started', item: { id: 'i1', type: 'command_execution', command: 'x' } }, { type: 'item.completed', item: { id: 'i1', type: 'command_execution', command: 'x', exit_code: 3, status: 'failed' } }], exit: 3,
     open: [{ type: 'item.started', item: { id: 'i2', type: 'mcp_tool_call', server: 's', tool: 't' } }],
     end: [{ type: 'item.completed', item: { id: 'i3', type: 'agent_message', text: 'ok' } }, { type: 'turn.completed' }],
@@ -70,13 +70,13 @@ const AGENTS = {
     end: [{ method: 'turn/completed', params: { threadId: 'th', turn: { id: 'tu', status: 'completed' } } }],
   },
   gemini: {
-    ok: [{ type: 'tool_use', tool_name: 'run', tool_id: 'a', parameters: {} }, { wait: 60 }, { type: 'tool_result', tool_id: 'a', status: 'success' }],
+    ok: [{ type: 'tool_use', tool_name: 'run', tool_id: 'a', parameters: {} }, { wait: 400 }, { type: 'tool_result', tool_id: 'a', status: 'success' }],
     bad: [{ type: 'tool_use', tool_name: 'run', tool_id: 'b', parameters: {} }, { type: 'tool_result', tool_id: 'b', status: 'error' }],
     open: [{ type: 'tool_use', tool_name: 'run', tool_id: 'c', parameters: {} }],
     end: [{ type: 'result', status: 'success' }],
   },
   agy: {
-    ok: [agy({ step_index: 1, state: 'ACTIVE' }), agy({ step_index: 1, state: 'ACTIVE' }), { wait: 60 }, agy({ step_index: 1, state: 'DONE' })],
+    ok: [agy({ step_index: 1, state: 'ACTIVE' }), agy({ step_index: 1, state: 'ACTIVE' }), { wait: 400 }, agy({ step_index: 1, state: 'DONE' })],
     bad: [agy({ state: 'ACTIVE' }), agy({ state: 'ERROR' })], // an older one, without numbers
     open: [agy({ step_index: 3, state: 'ACTIVE' })],
     end: [{ event: 'result', result: { status: 'SUCCESS', response: 'ok' } }],
