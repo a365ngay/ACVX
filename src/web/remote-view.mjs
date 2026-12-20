@@ -17,6 +17,7 @@ import { fileDiff as cpDiff, undo as cpUndo } from '../checkpoint.mjs';
 import { resolveInside } from './files.mjs';
 import { PROVIDERS, normalizeEffort } from '../providers.mjs';
 import { learnUndone } from './undone.mjs';
+import { leftOpen } from './public/todos.js';
 
 // Remote phones: inline pictures and videos only, sent in chunks that fit the Relay's 2 MB frame
 // limit after base64 and encryption (and stay under its 3 MB/s per-connection budget).
@@ -36,14 +37,14 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
     if (!history || history.updatedAt !== chat.updatedAt) {
       const all = readChatTranscript(c, chat.id);
       const start = Math.max(0, all.length - 61);
-      const entries = all.slice(start).map((e, i) => ({ role: e.role, text: String(e.text ?? '').slice(-32001), attachments: e.attachments, flow: e.flow, idx: start + i })).reverse();
+      const entries = all.slice(start).map((e, i) => ({ role: e.role, text: String(e.text ?? '').slice(-32001), attachments: e.attachments, flow: e.flow, idx: start + i, todosOpen: leftOpen(all, start + i) })).reverse();
       history = { updatedAt: chat.updatedAt, entries };
       recent.set(record, history);
     }
     return history;
   }
   // Tool steps, thinking and task lists of a reply, trimmed for the phone (names and short details only).
-  function remoteSteps(flow) {
+  function remoteSteps(flow, todosOpen) {
     const out = [];
     for (const f of Array.isArray(flow) ? flow : []) {
       if (f?.k === 'tool') out.push({ k: 'tool', name: String(f.name ?? '').slice(0, 60), detail: String(f.detail ?? '').slice(0, 160), ...(f.sub ? { sub: true } : {}) });
@@ -51,7 +52,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       else if (f?.k === 'todos' && Array.isArray(f.todos)) {
         const todos = f.todos.slice(0, 30).map(t => ({ text: String(t?.text ?? '').slice(0, 200), status: String(t?.status ?? '') }));
         const prev = out.findLast(x => x.k === 'todos');
-        if (prev) prev.todos = todos; else out.push({ k: 'todos', todos });
+        if (prev) prev.todos = todos; else out.push({ k: 'todos', todos, ...(todosOpen ? { ended: true } : {}) });
       }
     }
     return out.slice(-60);
@@ -167,14 +168,14 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
           list: (cp.list ?? []).slice(0, 30).map(f => ({ path: String(f.path).slice(-200), status: f.status, add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}) })) };
         changed.set(cp.idx, [...(changed.get(cp.idx) ?? []), card]);
       }
-      function add(role, text, attachments, flow, idx) {
+      function add(role, text, attachments, flow, idx, todosOpen) {
         // Only ids of this chat's own picture attachments; names and paths stay on the PC.
         const ids = role === 'user' && Array.isArray(attachments) ? attachments.map(a => (typeof a === 'string' ? a : a?.id))
           .filter(id => typeof id === 'string' && attachmentPath(c, chat.id, id)) : [];
         const files = ids.filter(id => REMOTE_PICTURE.test(id)).slice(0, 8);
         // Other files: their names only (as uploaded), never their contents or paths.
         const docs = ids.filter(id => !REMOTE_PICTURE.test(id)).slice(0, 10).map(id => id.replace(/^\d{14}-[0-9a-f]{6}-/, '').slice(-80));
-        let steps = role === 'assistant' && stepsLeft > 0 ? remoteSteps(flow) : [];
+        let steps = role === 'assistant' && stepsLeft > 0 ? remoteSteps(flow, todosOpen) : [];
         if (steps.length) {
           const size = JSON.stringify(steps).length;
           if (size > stepsLeft) steps = [];
@@ -203,7 +204,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       }
       for (const m of live.reverse()) add(m.role, m.text, m.attachments, m.flow);
       const history = remoteHistory(c, chat, record);
-      for (const e of history.entries) add(e.role, e.text, e.attachments, e.flow, e.idx);
+      for (const e of history.entries) add(e.role, e.text, e.attachments, e.flow, e.idx, e.todosOpen);
       return { version, title, messages, approval, queued: queue.length, turn: turn?.startedAt ?? null,
         agent: chat.current || 'Tự chọn', partial: !left || messages.length >= 60 || history.entries.length > 60,
         ...(turn ? { live: { status, background } } : {}),

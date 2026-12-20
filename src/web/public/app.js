@@ -16,6 +16,7 @@ import { changeNote, changeOf } from './step-state.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime, ago, baseName, DEFAULT_KINDS } from './ui.js';
 import { normQuestions, extractAsk, answersFor, askCard } from './ask.js';
+import { leftOpen, openSteps } from './todos.js';
 import { modePicker, saveChatSaver, settingsSaver } from './saver.js';
 import { diffEl, checkpointCard } from './checkpoints.js';
 import { chatTasks, drawTasks, errorsText, stepsSummary, stopButton } from './tasks.js';
@@ -451,9 +452,10 @@ function backgroundCard(tasks) {
   return el;
 }
 
-function todoCard(todos, title = null) {
+function todoCard(todos, title = null, ended = false) {
   const el = h('div', { class: 'todos', role: 'group', 'aria-label': tr('Danh sách việc của agent') });
   el.update = (list, newTitle = null) => {
+    todos = list;
     if (newTitle) title = newTitle;
     const done = list.filter((t) => t.status === 'completed').length;
     // replaceChildren would print a null child as the text "null"
@@ -464,8 +466,11 @@ function todoCard(todos, title = null) {
         h('span', { class: 'todo-box', 'aria-hidden': 'true' }, t.status === 'completed' ? icon('check', { size: 11 }) : t.status === 'in_progress' ? h('i', { class: 'todo-dot' }) : null),
         h('span', { class: 'sr-only' }, t.status === 'completed' ? tr('xong: ') : t.status === 'in_progress' ? tr('đang làm: ') : tr('chưa làm: ')),
         h('span', { class: 'todo-text' }, t.text)))),
+      ended && openSteps(list) ? h('div', { class: 'todos-note hint', role: 'note' }, tr('Lượt đã kết thúc. Đây là lần cập nhật cuối của agent, có thể chưa khớp với việc đã làm.')) : null,
     ].filter(Boolean));
   };
+  /** The turn is over: say so if steps are still open, never tick them for the agent. */
+  el.end = () => { ended = true; el.update(todos); };
   el.update(todos);
   return el;
 }
@@ -1379,7 +1384,7 @@ function renderTranscript() {
     const next = all[at + 1];
     if (e.handoff) box.append(contextLine(e.handoff, e.profile));
     if (e.lessons?.length) box.append(h('details', { class: 'relay info' }, h('summary', {}, tf`Đã nhắc agent ${e.lessons.length} điều học từ chat của bạn`), h('ul', {}, e.lessons.map((t) => h('li', {}, t)))));
-    box.append(messageEl(e, { last: at === all.length - 1, reply: next?.role === 'user' ? next : null }));
+    box.append(messageEl(e, { last: at === all.length - 1, reply: next?.role === 'user' ? next : null, todosOpen: leftOpen(all, at) }));
     for (const cp of cps.get(at) ?? []) box.append(checkpointCard(cp));
     if (e.role === 'assistant') lastAgent = src === 'acm' ? e.profile : 'imported';
   }
@@ -1555,7 +1560,7 @@ function approvalRecord(f, profile) {
     f.detail ? h('pre', { class: 'appr-detail' }, f.detail) : null);
 }
 
-function messageEl(e, { last = false, reply = null } = {}) {
+function messageEl(e, { last = false, reply = null, todosOpen = false } = {}) {
   if (e.role === 'user') {
     return h('div', { class: 'msg user' },
       attachmentsEl(e.attachments),
@@ -1577,7 +1582,7 @@ function messageEl(e, { last = false, reply = null } = {}) {
         continue;
       }
       group = null;
-      if (f.k === 'todos') body.append(todoCard(f.todos, f.title));
+      if (f.k === 'todos') body.append(todoCard(f.todos, f.title, todosOpen));
       else if (f.k === 'approval') body.append(approvalRecord(f, e.profile));
       else if (f.k === 'ask') asks.push(...normQuestions(f.questions));
       else if (f.k === 'text') {
@@ -2360,7 +2365,7 @@ async function send({ answers = null, attach = false } = {}) {
       }
       if (here() && (!attach || !idle)) say(r.ok ? tf`Agent trả lời xong. ${(liveText || r.text || '').replace(/```[\s\S]*?(```|$)/g, '').replace(/[#*`>_]/g, '').trim()}` : r.aborted ? tr('Đã dừng lượt này') : r.error?.message ?? tr('Lỗi'));
       board?.finish(r);
-      if (r.ok) stopActivity(tr('Xong'));
+      if (r.ok) { stopActivity(tr('Xong')); todoEl?.end(); }
       if (r.ok && live) {
         const qs = [...liveAsks, ...(extractAsk(liveText).questions ?? [])];
         if (qs.length) liveBody.append(askCard(qs, { profile: currentProfile }));

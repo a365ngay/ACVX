@@ -425,6 +425,7 @@ test('a controlling phone sees tool steps, picks agent, model and effort, and ma
   const reply = done.messages.findLast(m => m.role === 'assistant');
   assert.deepEqual(reply.steps.find(s => s.k === 'tool'), { k: 'tool', name: 'Read', detail: 'src/app.js' });
   assert.equal(reply.steps.find(s => s.k === 'todos').todos.length, 2);
+  assert.equal(reply.steps.find(s => s.k === 'todos').ended, true, 'the turn ended with a step still open');
 
   writeQueue(cfg, chat.id, [{ id: 'q1', text: 'first', at: new Date().toISOString() }, { id: 'q2', text: 'second', at: new Date().toISOString() }]);
   const queued = await phone.request('read');

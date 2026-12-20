@@ -1587,6 +1587,7 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
 .todos { border-radius: 14px; background: none; padding: 14px 16px; font-size: 14px; }
 .todos-head { margin-bottom: 8px; color: var(--ink); font-weight: 600; }
 .todos-head .hint { font-weight: 400; }
+.todos-note { margin-top: 8px; line-height: 1.4; }
 .todo { gap: 10px; padding: 3px 0; }
 .todo-box { border: 1.5px dashed var(--line-hover); border-radius: 50%; }
 .todo.completed .todo-box { border-style: solid; }
