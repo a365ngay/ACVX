@@ -82,10 +82,11 @@ export function followBottom(view, near) {
   view.addEventListener('pointerdown', () => { dragging = true; }, { passive: true }); // the scroll bar
   for (const type of ['pointerup', 'pointercancel']) globalThis.addEventListener?.(type, () => { if (dragging) { dragging = false; acts(); } }, { passive: true });
   if (typeof ResizeObserver === 'function') new ResizeObserver(resized).observe(view);
-  // whatever else grows (a note under a finished list, a card that opens): once a frame, like the stream
+  // whatever else grows (a note under a finished list, a card that opens): once a frame, like the stream.
+  // Not for a clock that ticks: who looks a little further up, at a card, would be pulled back every second
   if (typeof MutationObserver === 'function') {
     let due = 0;
-    const look = (again) => { due = requestAnimationFrame(() => { due = 0; if (on && end() - view.scrollTop > 1) toEnd(); if (again) look(false); }); };
+    const look = (again) => { due = requestAnimationFrame(() => { due = 0; if (on && view.scrollHeight !== height) toEnd(); if (again) look(false); }); };
     new MutationObserver(() => { if (!due) look(true); }).observe(view, { childList: true, subtree: true, characterData: true });
   }
   return {

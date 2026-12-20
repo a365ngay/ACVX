@@ -136,6 +136,20 @@ test('an end taken back a few pixels with nobody touching it is gone to again, b
   assert.ok(b.follow.following(), 'that close to the end it still follows');
 });
 
+test('a clock that ticks does not pull back who looks a little further up; a note that is added does', (t) => {
+  let changed;
+  globalThis.MutationObserver = class { constructor(fn) { changed = fn; } observe() {} };
+  t.after(() => { delete globalThis.MutationObserver; });
+  const b = scrollBox();
+  b.size(5000); b.follow.keep(); b.event();
+  b.wheel(4420); b.event(); // 80 px up, to a card
+  changed(); nextFrame(); nextFrame();
+  assert.equal(b.view.scrollTop, 4420);
+  b.follow.toEnd(); b.event();
+  b.size(5018); changed(); nextFrame();
+  assert.ok(b.atEnd());
+});
+
 test('one block taller than the screen does not stop following', () => {
   const b = scrollBox();
   b.size(5000);

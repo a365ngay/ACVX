@@ -422,7 +422,7 @@ async function main() {
     await ask('hỏi');
     await p.until(() => document.querySelector('.appr-card.waiting'), 'thẻ');
     await p.key('alt+a');
-    await sleep(300);
+    await sleep(1600); // longer than a tick of the turn's clock
     const r = await p.run(() => { const c = document.querySelector('.appr-card.waiting').getBoundingClientRect(); const b = document.querySelector('#messages').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, top: c.top - b.top, bottom: b.bottom - c.bottom }; });
     await p.key('Tab'); await p.key('Enter');
     await over();
