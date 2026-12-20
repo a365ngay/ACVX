@@ -84,7 +84,7 @@ function go(prompt, { onTool, reason, keepWarm, ...more } = {}) {
   const stop = new AbortController();
   const inject = {};
   // time enough for the process list on a busy machine; what happens without it has a test of its own
-  const codex = { ...cfg.providers.codex, bin, appServer: true, keepWarm: { stopMs: /deaf/.test(prompt) ? 2000 : 15_000, ...keepWarm } };
+  const codex = { ...cfg.providers.codex, bin, appServer: true, keepWarm: { stopMs: /deaf/.test(prompt) ? 2000 : 60_000, ...keepWarm } };
   const done = runTurn({
     cfg: { ...cfg, providers: { ...cfg.providers, codex } }, profile: { name: 'x', provider: 'codex', home: root },
     settings: { extraArgs: [], sandbox: 'workspace-write' }, cwd: root, prompt, vendorSessionId: null, inject, signal: stop.signal,
@@ -132,7 +132,7 @@ test('Codex gone before it answered: the message is not sent again, nor called d
   assert.deepEqual(sent('turn/start').map((c) => c.text), ['wait die']);
 });
 
-test('Stop ends the command and keeps the process for the next message', { timeout: 30_000 }, async () => {
+test('Stop ends the command and keeps the process for the next message', { timeout: 120_000 }, async () => {
   // the process itself is older than the command, as in a real turn
   process.env.FAKE_HELPER = '1';
   const { result, events } = await stopIt('wait').finally(() => { delete process.env.FAKE_HELPER; });
@@ -147,7 +147,7 @@ test('Stop ends the command and keeps the process for the next message', { timeo
   assert.equal(sent('thread/resume').length, 0);
 });
 
-test('what was there before the commands, like an MCP server, stays with the process', { timeout: 30_000 }, async () => {
+test('what was there before the commands, like an MCP server, stays with the process', { timeout: 120_000 }, async () => {
   process.env.FAKE_HELPER = '1';
   try {
     await stopIt('wait');
@@ -170,7 +170,7 @@ test('a process list that takes too long: Codex is ended itself, with its comman
 });
 
 for (const how of ['leaky', 'old']) {
-  test(`a Codex that does not end its commands (${how}) is ended itself, with them`, { timeout: 30_000 }, async () => {
+  test(`a Codex that does not end its commands (${how}) is ended itself, with them`, { timeout: 120_000 }, async () => {
     process.env.FAKE_CLEAN = how;
     try {
       const { result } = await stopIt('wait');

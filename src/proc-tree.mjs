@@ -13,6 +13,7 @@ import { join } from 'node:path';
 
 const GRACE_MS = 3000; // a CLI saves its session in this time
 const POLL_MS = 200;
+const LIST_MS = 20_000; // for Windows to list its processes (a busy computer needs many seconds); callers wait as long as they like
 
 /** pid -> { parent, start } of every running process (those that ended but are not collected yet are left out). */
 export function processTable() {
@@ -62,7 +63,7 @@ async function timedTable() {
     const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const script = "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | Where-Object CreationDate | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }";
     const text = await new Promise((ok, fail) => {
-      execFile(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 5000, maxBuffer: 8e6 }, (error, stdout) => (error ? fail(error) : ok(stdout)));
+      execFile(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: LIST_MS, maxBuffer: 8e6 }, (error, stdout) => (error ? fail(error) : ok(stdout)));
     });
     return new Map([...text.matchAll(/^(\d+) (\d+) (\d+)\r?$/gm)].map((m) => [Number(m[1]), { parent: Number(m[2]), start: m[3], at: Number(m[3]) }]));
   }
