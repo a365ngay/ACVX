@@ -59,7 +59,7 @@ test('WebKit gets a nudge after the last event, so a card that waits for you is 
   const said = res.sent.length;
   t.mock.timers.tick(30);
   assert.equal(res.sent.slice(said), ' ');
-  t.mock.timers.tick(20_000);
+  for (let i = 0; i < 200; i += 1) t.mock.timers.tick(100);
   const nudged = res.sent.length - said;
   assert.ok(nudged >= 6 && nudged < 12, `${nudged}: again while the turn is silent, for a page that was busy drawing`);
   turn.log.add({ type: 'text', text: 'xong' }); page.pump();
@@ -67,7 +67,7 @@ test('WebKit gets a nudge after the last event, so a card that waits for you is 
   assert.ok(!/ $/.test(other.sent + slow.sent), 'nobody else, and not a page that has yet to read');
   page.end();
   const all = res.sent;
-  t.mock.timers.tick(20_000);
+  for (let i = 0; i < 200; i += 1) t.mock.timers.tick(100);
   assert.equal(res.sent, all);
 });
 
