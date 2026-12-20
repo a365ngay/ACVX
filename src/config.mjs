@@ -83,6 +83,33 @@ export function saveState(state, env = process.env) {
   writeJsonAtomic(stateFile(env), state);
 }
 
+/**
+ * The state for a turn. It runs for minutes while other chats, the quota watcher and you write the same file:
+ * refresh() takes in what they wrote, save() also writes, and only what this turn changed itself.
+ */
+export function openState(env = process.env) {
+  const state = loadState(env);
+  let seen = structuredClone(state.profiles);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const refresh = () => {
+    const now = loadState(env);
+    const theirs = structuredClone(now.profiles);
+    for (const [name, mine] of Object.entries(state.profiles)) {
+      const before = seen[name];
+      if (before && !now.profiles[name]) continue; // renamed or removed meanwhile
+      for (const key of new Set([...Object.keys(mine), ...Object.keys(before ?? {})])) {
+        // an empty value where there was none is only how a record starts
+        if (same(mine[key], before?.[key]) || (!mine[key] && !before?.[key])) continue;
+        now.profiles[name] ??= {};
+        if (mine[key] === undefined) delete now.profiles[name][key]; else now.profiles[name][key] = mine[key];
+      }
+    }
+    Object.assign(state, now);
+    seen = theirs;
+  };
+  return { state, refresh, save() { refresh(); saveState(state, env); seen = structuredClone(state.profiles); } };
+}
+
 export function profileState(state, name) {
   state.profiles[name] ??= { cooldownUntil: 0, cooldownReason: null, quota: null, needsLogin: false };
   return state.profiles[name];
