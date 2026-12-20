@@ -163,10 +163,11 @@ const contrast = () => {
 /* ---------- the run ---------- */
 
 const results = [];
+let failedShot = async () => {};
 const check = async (name, fn) => {
   if (flag('only') && !new RegExp(flag('only')).test(name)) return;
   try { const note = await fn(); results.push({ name, ok: true, note }); console.log(`  đạt        ${name}${note ? `: ${note}` : ''}`); }
-  catch (e) { results.push({ name, ok: false, note: e.message }); console.log(`  KHÔNG ĐẠT  ${name}: ${e.message}`); }
+  catch (e) { results.push({ name, ok: false, note: e.message }); console.log(`  KHÔNG ĐẠT  ${name}: ${e.message}`); await failedShot(results.length); }
 };
 const must = (ok, why) => { if (!ok) throw new Error(typeof why === 'string' ? why : JSON.stringify(why)); };
 
@@ -249,14 +250,24 @@ async function main() {
   const asked = desktop ? await closeNews(p) : false;
   console.log(`${product} · ${process.platform} ${release()} · ${cpus()[0]?.model.trim()}${asked ? ' · đã đọc và đóng “Có gì mới”' : ''}\n`);
   await shot('mo');
+  failedShot = (n) => shot(`hong-${n}`);
+  // every time the chat moves or changes its size, in the order the page saw it: printed when it did not stay at its end
+  const trace = () => p.run(() => {
+    const b = document.querySelector('#messages'); const log = window.__trace = []; let last = '';
+    const note = (why) => { const now = `${Math.round(b.scrollTop)}/${b.scrollHeight}/${b.clientHeight}`; if (now !== last) { last = now; log.push(`${why}${Math.round(performance.now())}:${now}`); if (log.length > 400) log.shift(); } };
+    b.addEventListener('scroll', () => note('s'), { capture: true, passive: true });
+    new MutationObserver(() => note('m')).observe(b, { childList: true, subtree: true, characterData: true });
+    const tick = () => { note('f'); requestAnimationFrame(tick); }; tick();
+  });
 
   await check('1. Gõ và gửi bằng Enter, focus ở lại ô nhập', async () => {
+    await trace();
     await ask('dài 1');
     await p.until(() => document.querySelector('#messages').textContent.includes('Đoạn 1.'), 'trả lời');
     await over();
     must((await p.run(focus)).id === 'input', await p.run(focus));
     const far = await p.run(gap); await sleep(1000);
-    if (far >= 2) console.log(JSON.stringify(await p.run(() => { const b = document.querySelector('#messages'); return { top: b.scrollTop, height: b.scrollHeight, view: b.clientHeight, end: [...b.children].slice(-5).map((x) => [x.className, Math.round(x.getBoundingClientRect().height), x.textContent.slice(0, 40)]), inside: [...(b.lastElementChild?.children ?? [])].map((x) => [x.className, Math.round(x.getBoundingClientRect().height)]) }; })));
+    if (far >= 2) console.log(JSON.stringify(await p.run(() => { const b = document.querySelector('#messages'); return { top: b.scrollTop, height: b.scrollHeight, view: b.clientHeight, end: [...b.children].slice(-5).map((x) => [x.className, Math.round(x.getBoundingClientRect().height), x.textContent.slice(0, 40)]), trace: window.__trace.slice(-70).join(' '), inside: [...(b.lastElementChild?.children ?? [])].map((x) => [x.className, Math.round(x.getBoundingClientRect().height)]) }; })));
     must(far < 2 && await p.run(gap) < 2, `cách cuối chat ${far} px, một giây sau ${await p.run(gap)} px`);
   });
   await check('2. Ba thẻ cùng lúc: focus vào thẻ, Enter khi đó không duyệt gì', async () => {
@@ -395,7 +406,7 @@ async function main() {
         await p.run(async (k) => {
           const find = () => [...document.querySelectorAll('#chat-list *')].find((x) => x.childElementCount === 0 && x.textContent.trim() === `Chat dài ${k}`);
           if (!find()) { [...document.querySelectorAll('#chat-list button')].find((b) => /\(\d+\)/.test(b.textContent))?.click(); await new Promise((ok) => setTimeout(ok, 300)); }
-          find().click();
+          (find() ?? document.createElement('i')).click();
         }, n);
         await p.run((k) => new Promise((ok, no) => { const end = Date.now() + 15000; const look = () => { if ([...document.querySelectorAll('#messages .msg')].some((m) => m.textContent.includes(`của chat ${k}`) && !m.textContent.includes(`của chat ${k}0`))) ok(); else if (Date.now() > end) no(new Error(`chat ${k} không hiện`)); else setTimeout(look, 50); }; look(); }), n);
         const mixed = await p.run((k) => [...document.querySelectorAll('#messages .msg')].map((m) => /của chat (\d+)/.exec(m.textContent)?.[1]).filter((x) => x && x !== String(k)), n);
