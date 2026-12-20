@@ -92,6 +92,17 @@ function seed(id) {
     operate(own, 'tick', {});`;
   execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', code], { env, stdio: ['ignore', 'inherit', 'inherit'], timeout: 60_000 });
 }
+/** On a computer that has just started, Windows can need longer for its store than ACVX waits. It says so and changes nothing: press again, twice at most. */
+async function storeKeys(on) {
+  for (let left = 2; ; left -= 1) {
+    const was = inFiles();
+    const r = await api('secret-store', { on }, 'PUT').catch((e) => { if (!/ 409 /.test(e.message)) throw e; return { keyProblems: e.message }; });
+    if (!r.keyProblems) return r;
+    if (!left || !/quá lâu/.test(r.keyProblems)) throw new Error(`kho key: ${r.keyProblems}`);
+    assert.equal(inFiles(), was, 'kho không trả lời kịp mà key đã đổi chỗ');
+    console.log(`  kho key của hệ điều hành trả lời quá chậm khi ${on ? 'cất' : 'lấy'} key, ACVX giữ nguyên; bấm lại`);
+  }
+}
 /** The key is in no file while the system's store has it, and comes back out of the store whole. */
 const inFiles = (folder = env.ACM_HOME) => readdirSync(folder, { recursive: true, withFileTypes: true })
   .some((f) => {
@@ -102,9 +113,9 @@ const inFiles = (folder = env.ACM_HOME) => readdirSync(folder, { recursive: true
 async function keyThere() {
   assert.equal((await api('overview')).secretStore, true, 'mất lựa chọn kho key');
   assert.ok(!inFiles(), 'key nằm trong file dù đang dùng kho của hệ điều hành');
-  const off = await api('secret-store', { on: false }, 'PUT');
+  const off = await storeKeys(false);
   assert.ok(!off.keyProblems && inFiles(), `không lấy lại được key từ kho: ${off.keyProblems ?? ''}`);
-  await api('secret-store', { on: true }, 'PUT'); // put away by this version, for the next one to read
+  await storeKeys(true); // put away by this version, for the next one to read
   assert.ok(!inFiles(), 'key còn trong file sau khi cất vào kho');
 }
 
@@ -151,7 +162,7 @@ try {
     await api('token-saver', { mode: 'normal' }, 'PUT');
     await api('token-saver', { nextSuggest: false }, 'PUT');
     await api('projects/folders', { name: 'Nhóm cũ' });
-    await api('secret-store', { on: true }, 'PUT');
+    await storeKeys(true);
     seed(chat);
     await same();
     return installed();
