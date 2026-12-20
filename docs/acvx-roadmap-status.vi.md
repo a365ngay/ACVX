@@ -134,7 +134,8 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **Sau khi sửa:** chỉ tự tiếp tục khi agent chưa nhận việc hoặc mọi bước có thể thay đổi dữ liệu đã xong. Ngược lại chờ bạn và nói lý do. Đổi tài khoản giữ mức quyền của tài khoản đầu.
 - **Lỗi do chính PR này gây ra, đã sửa:** bản đầu bỏ mất việc chạy tiếp sau cập nhật; `test/web.test.mjs` phát hiện.
 - **Test:** `test/crash-points.test.mjs` 3/3 (11 điểm, khởi động lại hai lần), `web` 20/20, `resume` 5/5.
-- **Chưa kiểm chứng:** CLI thật bị tắt giữa lệnh; chưa có test riêng cho hai chat cùng cwd bị tắt đồng thời và cho undo sau phục hồi.
+- **Bổ sung trên nhánh `next-1.5.2` (2026-12-20):** viết hai bài còn thiếu thì lộ một lỗi thật. Agent đã sửa tệp, ACVX bị tắt giữa lượt, mở lại thì không có thẻ thay đổi và không hoàn tác được phần đã sửa. Nay `recover.mjs:recoverInterrupted` giữ mốc đầu lượt và `server.mjs:recordCutChanges` tạo thẻ khi mở lại. Thẻ gồm cả những gì bạn tự sửa trước khi mở lại, nên thẻ và hộp xác nhận đều nói rõ. Hai chat cùng thư mục bị tắt cùng lúc: cả hai lượt được giữ, hoàn tác bị khoá như hai lượt chạy song song. Hai bài này hỏng trước khi sửa, đạt sau khi sửa; `crash-points`, `checkpoint`, `resume` 23/23 (agent giả lập, tiến trình server bị kill thật).
+- **Chưa kiểm chứng:** CLI thật bị tắt giữa lệnh.
 - **Rủi ro và rollback:** nhiều lượt chờ bạn hơn. Tắt tự tiếp tục bằng `resumeInterrupted: false`.
 - **Tiếp theo:** PR-08.
 
@@ -340,6 +341,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 
 - `tools/eval-tasks.mjs`, `tools/eval-tasks-2.mjs`, `tools/acvx-eval.mjs`: 50 task, đối chứng âm và dương đều đúng, JSONL không có dữ liệu riêng, seed tái lập, bootstrap ghép cặp. `--max-runs` bắt buộc khi chạy thật.
 - `test/eval-run.test.mjs`: chạy trọn quy trình với CLI giả. Dry-run: 39 task × 3 chế độ = 114 lần chạy.
+- Ngân sách đề nghị cho lượt thử đầu, dry-run 2026-12-20: nhóm `files,refactor`, CLI gốc so với ACVX, 9 task, 18 lần chạy, mỗi lần một lượt, trần 2.000.000 token mới (input không đọc từ cache + output). Trần là trần mềm: lần đang chạy được chạy nốt. Lượt thử này chỉ để biết token thật mỗi lần chạy và là số thăm dò; đủ bộ 3 lần mỗi chế độ là 342 lần chạy.
 - Chưa chạy lượt trả phí nào. Vì vậy không có kết luận tiết kiệm và **không mặc định nào được đổi**.
 - Đo tại chỗ: mỗi lượt đầy đủ, ACVX thêm khoảng 450 token ghi chú ước tính (UI preview 232, câu hỏi 115, gợi ý tiếp 102), chưa kể danh sách việc.
 
@@ -376,7 +378,8 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 ### Lỗi ngoài roadmap
 
 - `src/web/server.mjs`: Node đóng kết nối nhàn rỗi sau 5 giây, đúng lúc trang gửi yêu cầu kế tiếp, gây `ECONNRESET`. Đã đặt `keepAliveTimeout` 10 phút và thêm test trong `test/delivery.test.mjs`. Đây là nguyên nhân thật của lỗi `delivery` mà báo cáo mốc G2 ghi là do tải máy.
-- Chưa sửa: khoảng 20 chuỗi cũ chưa dịch; thông báo lỗi từ máy chủ chỉ có tiếng Việt; `prompt()` của trình duyệt đã được thay hết ở 1.5.1 (xem PR-13).
+- Nhánh `next-1.5.2`: 20 chuỗi giao diện còn sót đã dịch đủ 10 ngôn ngữ. Lỗi và thông báo của máy chủ hiện bằng tiếng Anh ở 9 ngôn ngữ ngoài tiếng Việt (`src/web/public/server-text.js`), hoặc bằng đúng ngôn ngữ đó nếu danh mục đã có câu ấy. `tools/i18n-scan.mjs` quét mã nguồn, `test/i18n.test.mjs` hỏng khi có chuỗi mới chưa dịch. Còn giới hạn: trang Tự học chỉ có tiếng Việt và tiếng Anh; báo cáo và lý do do nhóm agent viết trong bài trả lời vẫn là tiếng Việt; trang điện thoại chưa dùng bảng lỗi máy chủ.
+- `prompt()` của trình duyệt đã được thay hết ở 1.5.1 (xem PR-13).
 
 ### PR-28 · Nghiệm thu 1.6.0 (chưa phát hành)
 
