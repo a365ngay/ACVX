@@ -20,7 +20,7 @@ test('catalog has a nonempty translation for each supported language', () => {
 });
 
 test('desktop and mobile deliver identical catalogs and formatters', () => {
-  for (const file of ['catalog.js', 'i18n.js']) {
+  for (const file of ['catalog.js', 'i18n.js', 'server-text.js']) {
     const read = dir => readFileSync(new URL(`../${dir}/public/${file}`, import.meta.url), 'utf8');
     assert.equal(read('remote'), read('src/web'));
   }
@@ -69,6 +69,13 @@ test('what the server says in Vietnamese is in English for the other languages',
   const says = serverSays();
   assert.ok(says.size > 150);
   assert.deepEqual([...says].filter(([t]) => !serverTexts.has(t) && !known.has(t)).map(([t, f]) => `${f}: ${t}`), []);
+});
+
+test('the phone page: every text translated, errors of the PC too', () => {
+  // only thrown: the page says something else then
+  assert.deepEqual(untranslated(new URL('../remote/public/', import.meta.url)).map((x) => x.text), ['Relay cần HTTPS']);
+  const said = /error: '([^']+)'/.exec(readFileSync(new URL('../remote/desktop.mjs', import.meta.url), 'utf8'))[1];
+  for (const code of Object.keys(languages)) if (code !== 'vi') assert.notEqual(serverText(said, code), said, code);
 });
 
 test('every Vietnamese text on the pages has its translations', () => {

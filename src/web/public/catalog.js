@@ -58,6 +58,8 @@ export const catalog = [
   ["(không có mô tả)","(no description)","（无描述）","（説明なし）","(설명 없음)","(aucune description)","(keine Beschreibung)","(sin descripción)","(sem descrição)","(ไม่มีคำอธิบาย)"],
   ["Danh sách việc của agent","Agent task list","代理任务列表","エージェントのタスクリスト","에이전트 작업 목록","Liste des tâches de l’agent","Aufgabenliste des Agenten","Lista de tareas del agente","Lista de tarefas do agente","รายการงานของ agent"],
   ["Việc cần làm","Tasks","待办事项","タスク","할 일","Tâches","Aufgaben","Tareas","Tarefas","สิ่งที่ต้องทำ"],
+  ["Không thể thực hiện. Kiểm tra quyền hoặc trạng thái chat trên PC.","This could not be done. Check the phone's permissions or the chat on your PC.","无法执行。请在电脑上检查权限或聊天状态。","実行できませんでした。PC で権限またはチャットの状態を確認してください。","실행할 수 없습니다. PC에서 권한이나 채팅 상태를 확인하세요.","Action impossible. Vérifiez les autorisations ou l’état du chat sur votre PC.","Das war nicht möglich. Prüfen Sie die Berechtigungen oder den Chat auf Ihrem PC.","No se pudo realizar. Comprueba los permisos o el estado del chat en tu PC.","Não foi possível concluir. Verifique as permissões ou o estado do chat no seu PC.","ดำเนินการไม่ได้ ตรวจสอบสิทธิ์หรือสถานะแชตบนพีซีของคุณ"],
+  ["xong:","done:","已完成：","完了：","완료:","terminé :","erledigt:","hecho:","concluído:","เสร็จแล้ว:"],
   ["đang làm:","in progress:","进行中：","進行中:","진행 중:","en cours :","in Arbeit:","en curso:","em andamento:","กำลังทำ:"],
   ["chưa làm:","pending:","待处理：","未着手:","대기 중:","en attente :","ausstehend:","pendientes:","pendentes:","ยังไม่ทำ:"],
   ["Thu gọn  {}  bước","Collapse {} steps","收起 {} 个步骤","{} ステップを折りたたむ","{}단계 접기","Réduire {} étapes","{} Schritte einklappen","Contraer {} pasos","Recolher {} etapas","ยุบ {} ขั้นตอน"],

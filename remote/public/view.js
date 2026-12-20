@@ -207,7 +207,7 @@ export function createView({ send, notice, query }) {
       const done = todos.filter(t => t.status === 'completed').length;
       out.push(el('section', { className: 'todos' }, el('p', { className: 'todos-head', textContent: tf`Việc cần làm · ${done}/${todos.length}` }),
         el('ul', {}, todos.map(t => el('li', { className: 'todo ' + t.status },
-          el('span', { className: 'sr-only', textContent: t.status === 'completed' ? 'xong: ' : t.status === 'in_progress' ? tr('đang làm: ') : tr('chưa làm: ') }),
+          el('span', { className: 'sr-only', textContent: t.status === 'completed' ? tr('xong: ') : t.status === 'in_progress' ? tr('đang làm: ') : tr('chưa làm: ') }),
           t.text))),
         list.ended ? el('p', { className: 'media-note', textContent: tr('Lượt đã kết thúc. Đây là lần cập nhật cuối của agent, có thể chưa khớp với việc đã làm.') }) : null));
     }
