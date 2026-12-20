@@ -19,7 +19,9 @@ export function nextCard(cards, current) {
 export function approvalKeys({ doc, input, box, following, jump, moving = () => {} }) {
   const cards = () => [...box.querySelectorAll('.appr-card.waiting')];
   const current = () => doc.activeElement?.closest?.('.appr-card.waiting') ?? null;
+  let went = null; // the card you went to yourself, not one the focus was put on as it appeared
   const go = (card, scroll = true) => {
+    went = scroll ? card : null;
     // what does not fit can be scrolled with the keyboard too
     for (const el of card.querySelectorAll('.appr-detail, .appr-files')) if (el.scrollHeight > el.clientHeight) el.tabIndex = 0;
     card.focus({ preventScroll: true });
@@ -30,6 +32,8 @@ export function approvalKeys({ doc, input, box, following, jump, moving = () => 
   return {
     sync,
     next,
+    /** The card you went to and are still in: it has to stay in sight. */
+    here: () => (went && current() === went ? went : null),
     /** A new card, once it is on the page. */
     shown(card) {
       sync();

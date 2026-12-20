@@ -43,6 +43,23 @@ test('it leaves you alone while you type, read above, use a menu or are somewher
   }
 });
 
+test('only a card you went to yourself is held in sight, until you answer or leave it', () => {
+  const [a, b] = [newCard(), newCard()];
+  keys.shown(a);
+  assert.equal(doc.activeElement, a);
+  assert.equal(keys.here(), null, 'the focus was put there: the chat goes on to its end');
+  keys.next();
+  assert.equal(keys.here(), b);
+  input.focus();
+  assert.equal(keys.here(), null);
+  keys.next();
+  assert.equal(keys.here(), a);
+  answer(a);
+  assert.equal(keys.here(), b, 'answered: the next one');
+  answer(b);
+  assert.equal(keys.here(), null);
+});
+
 test('the shortcut goes to the first card that waits, then round', () => {
   const [a, b] = [newCard(), newCard()];
   input.value = 'hi';
