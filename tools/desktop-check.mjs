@@ -151,6 +151,11 @@ try {
       const { id } = (await api('chats'))[0];
       await until(async () => (await api(`chats/${id}`)).transcript.some((m) => m.role === 'user' && m.text.includes('dai thu ban phim')), 'tin nhắn tới được agent', 30_000).finally(() => shot('mac-gui'));
       await sleep(6000); shot('mac-tra-loi');
+      // three permission cards at once, the first answered with the keyboard alone
+      keys('keystroke "ba the"\ndelay 0.5\nkey code 36');
+      await sleep(3000); shot('mac-the');
+      for (const n of [1, 2, 3]) { keys('key code 0 using option down\ndelay 0.4\nkey code 48\ndelay 0.3\nkey code 36'); await sleep(700); if (n === 1) shot('mac-duyet-mot'); }
+      await until(async () => (await api(`chats/${id}`)).transcript.some((m) => m.role === 'assistant' && /cho phép, cho phép, cho phép/.test(m.text)), 'ba thẻ duyệt bằng phím', 20_000).finally(() => shot('mac-duyet-xong'));
       // a box that asks: the browser's own never shows in this window
       click(241, 269); await sleep(1000); shot('mac-hop-hoi');
       keys('keystroke "nhom thu"\ndelay 0.5\nkey code 36');
