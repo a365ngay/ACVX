@@ -44,10 +44,10 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 19 | G5 | đạt | U, I trên git thật; B: xem, xoá có giữ bản vá, sau khởi động lại |
 | 20 | G5 | đạt | U, UI thật; README Anh/Việt |
 | 21 | G6 | đạt | U, I với usage giả lập |
-| 22 | G6 | đã sửa, chờ kiểm chứng | 50 task có đối chứng; C: 63 lần chạy Claude thật (thăm dò, một lần mỗi task); còn Codex, lặp 3 lần và holdout |
+| 22 | G6 | đã sửa, chờ kiểm chứng | 50 task có đối chứng; C: 87 lần chạy Claude thật, 4 việc khó đã lặp 3 lần; còn Codex, lặp 3 lần cho các việc khác và holdout |
 | 23 | G6 | bị chặn | Mới có số thăm dò từ PR-22; không đổi mặc định nào |
 | 24 | G7 | đã sửa, chờ kiểm chứng | U: 11 bài; UI thật; C: 4 lượt nhóm Claude thật, 3–7 lượt gọi trong trần 16 |
-| 25 | G7 | đã sửa, chờ kiểm chứng | U; chưa đo lợi ích với agent thật |
+| 25 | G7 | đã sửa, chờ kiểm chứng | U; C: 24 lượt, nhóm và một agent cùng đạt 12/12, nhóm tốn ×2,55 token; chưa đo riêng việc thử hai cách |
 | 26 | G7 | đã sửa, chờ kiểm chứng | Mô phỏng 1.000 và 10.000 seed; chưa có đối chứng thật, auto-mute vẫn tắt |
 | 27 | G7 | đạt | U: 120 dự án, quyền quên, sửa; UI thật |
 | 28 | G7 | đang làm | T trên CI: nâng cấp từ 1.4.30 và 1.5.0, gỡ, cài lại; U: công tắc; ma trận đã lập. Còn gate G3, G6, G7 và chạy lại trên commit 1.6.0 |
@@ -365,7 +365,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 
 - Sửa: `src/team-budget.mjs`, `src/team.mjs`, `src/web/public/team.js`. Test `test/team-spending.test.mjs` 11 bài: không vượt trần lượt gọi, giữ lượt cuối cho review, phút và token là trần mềm có báo vượt, thiếu review thì ghi chưa kiểm chứng.
 - UI: đặt 12 lượt gọi, vẽ lại vẫn còn.
-- **Bổ sung 2026-12-20, vào 1.6.0.** Đối chiếu tiêu chí "quota đổi giữa lượt" thì lộ lỗi có từ trước: lượt chat và lượt nhóm đọc trạng thái tài khoản một lần lúc bắt đầu, rồi ghi đè cả tệp khi xong. Mất những gì nơi khác ghi trong lúc đó: tài khoản vừa hết quota, quota mới hỏi, nút đặt lại. Nhóm cũng không thấy quota mới.
+- **Bổ sung 2026-12-20, vào 1.5.1.** Đối chiếu tiêu chí "quota đổi giữa lượt" thì lộ lỗi có từ trước: lượt chat và lượt nhóm đọc trạng thái tài khoản một lần lúc bắt đầu, rồi ghi đè cả tệp khi xong. Mất những gì nơi khác ghi trong lúc đó: tài khoản vừa hết quota, quota mới hỏi, nút đặt lại. Nhóm cũng không thấy quota mới.
   - Sửa: `openState` trong `src/config.mjs`, dùng ở `src/orchestrator.mjs` và `src/team.mjs`: chỉ ghi phần lượt đó tự đổi, đọc lại trước mỗi lần chọn tài khoản. Quota cũ hơn 30 phút hoặc không hỏi lại được thì tính là chưa biết, nhưng vẫn kìm nhóm lại nếu số cũ đã cao.
   - Test `test/account-state.test.mjs`: 4 bài, trước khi sửa hỏng cả 4.
   - Rủi ro: mỗi lần chọn tài khoản đọc thêm một tệp nhỏ. Quay lại: hoàn tác commit `e5259bd`, dữ liệu không đổi dạng.
@@ -373,9 +373,21 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 ### PR-25 · Thử hai cách làm
 
 - Sửa: `src/team-probe.mjs` (`NONE`, `probeWhy`). Cả hai sai hoặc không rõ thì không gộp và giữ hai bản.
-- **Bổ sung 2026-12-20, vào 1.6.0.** Bản được chọn bị xung đột với sửa đổi của bạn: bản của bạn còn nguyên, không gộp, giữ bản được chọn để xem. Nhưng lần đó vẫn được ghi thành kinh nghiệm; nay không ghi. Thêm 1 bài trong `test/team-probe.test.mjs`, trước khi sửa hỏng.
+- **Bổ sung 2026-12-20, vào 1.5.1.** Bản được chọn bị xung đột với sửa đổi của bạn: bản của bạn còn nguyên, không gộp, giữ bản được chọn để xem. Nhưng lần đó vẫn được ghi thành kinh nghiệm; nay không ghi. Thêm 1 bài trong `test/team-probe.test.mjs`, trước khi sửa hỏng.
 - Lệch có chủ ý: quota không rõ không chặn công tắc mà người dùng tự bật.
-- Chưa đo được số task cải thiện và token tăng thêm với agent thật. Team tự động vẫn tắt.
+- **Đo thật 2026-12-20 (C: Claude 2.1.336, sonnet, Windows).** 24 lượt được chủ dự án duyệt, dùng 751.719 trên trần 1.000.000 token mới. 4 việc khó, mỗi việc 3 lần mỗi bên, chạy từng lượt một. Số liệu: `outputs/eval-2026-12-20/team.jsonl` (không đưa lên git).
+
+| | Một agent | Nhóm agent |
+|---|---|---|
+| Đạt | 12/12 | 12/12 |
+| Token mới mỗi việc đạt | 17.649 | 44.994 (×2,55, khoảng tin cậy 2,15–3,03) |
+| USD quy đổi mỗi việc đạt | 0,139 | 0,288 |
+| Thời gian trung vị | 58 giây | 113 giây |
+| Lượt gọi agent | 1 | 3–5, trong trần 16 |
+
+  - Nhóm không cải thiện được việc nào, vì một agent đã đạt hết. Bộ việc này chưa đủ khó để trả lời nhóm có giúp ở việc khó hơn hay không.
+  - Thời gian chỉ để tham khảo: test khác và bài 8 giờ chạy cùng máy trong lúc đo.
+  - Thử hai cách làm chưa được đo riêng. Quyết định: nhóm agent tự động và thử hai cách vẫn tắt, nhóm thủ công giữ nguyên.
 
 ### PR-26 · Đánh giá bài học có đối chứng
 
@@ -406,7 +418,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 
 **Bổ sung 2026-12-20, 23:00.** Bài kiểm bộ cài nay có thêm chat 4.000 mục, một bài học và key thử nằm trong kho của hệ điều hành. Dữ liệu do chính mã của bản cũ tạo; sau mỗi bước, key được lấy ra và cất lại. Lượt chạy 50647889080 trên bộ cài `c82762e` đạt ở Windows và Ubuntu, từ cả 1.4.30 và 1.5.0; phần macOS chạy lại cùng bộ cài mới.
 
-**Lỗi tìm thấy ở bộ cài `c82762e`, đã sửa trong 1.5.1.** Run 50647678387, WebView2, zoom 200 %: bạn bấm Alt+A tới thẻ xin quyền khi thẻ ở cuối chat, danh sách việc hiện ra bên dưới thì chat cuộn xuống cuối và đẩy thẻ khỏi màn hình. Lỗi tuỳ thời điểm nên các lượt trước đều đạt. Sửa trong `followBottom` (`src/web/public/stream-paint.js`): thẻ đang đứng luôn còn trong tầm nhìn, trả lời xong thì chat về cuối. Bài Edge thật dựng đúng thứ tự đó: mã cũ lệch 373 px, mã mới đạt. Commit phát hành của 1.5.1 đổi từ `c82762e` sang `bafba74` (nhánh `release-1.5.1`), chỉ thêm bản sửa này.
+**Lỗi tìm thấy ở bộ cài `c82762e`, đã sửa trong 1.5.1.** Run 50647678387, WebView2, zoom 200 %: bạn bấm Alt+A tới thẻ xin quyền khi thẻ ở cuối chat, danh sách việc hiện ra bên dưới thì chat cuộn xuống cuối và đẩy thẻ khỏi màn hình. Lỗi tuỳ thời điểm nên các lượt trước đều đạt. Sửa trong `followBottom` (`src/web/public/stream-paint.js`): thẻ đang đứng luôn còn trong tầm nhìn, trả lời xong thì chat về cuối. Bài Edge thật dựng đúng thứ tự đó: mã cũ lệch 373 px, mã mới đạt. Bản sửa đầu giữ lại cả thẻ tự nhận focus nên bài "ba thẻ cùng lúc" hỏng ở run 50649309731; nay chỉ giữ thẻ bạn tự đi tới. Theo quyết định của chủ dự án, hai lỗi ở PR-24 và PR-25 cũng vào 1.5.1. Commit phát hành: `aad673a` (nhánh `release-1.5.1`).
 
 1. **Phạm vi.** Nền `640a3e4` trên nhánh `leftovers`, toàn bộ thay đổi nằm ở commit `65556bf`. Windows 11, Node 24.19.0, Claude 2.1.336, Codex 0.177.1. Các phần đã xong được phát hành theo yêu cầu của chủ dự án dưới số 1.4.33 (commit `e9e610a`, tag `v1.4.33`, đã công khai), không phải 1.6.0.
 2. **Test Windows, chạy local 2026-12-20.** 590 bài: 584 đạt, 0 hỏng, 6 bỏ qua; `remote` 18/18. Lần chạy trước đó, chạy cùng lúc ba nhóm và `remote` khi máy đang bận, có 3 bài hỏng (hai bài quá giờ, một bài đo thời gian); chạy riêng 2 lần và chạy lại toàn bộ với ít luồng hơn đều đạt. Sáu bài bỏ qua chỉ dành cho macOS/Linux (quyền tệp: 4, tiến trình: 2). CI trên commit `65556bf` đạt cả 10 job: Windows, macOS, Ubuntu với Node 24, Ubuntu với Node 22.16, và `remote`.
@@ -442,7 +454,7 @@ Mặc định không đổi: nhóm agent, thử hai cách, đối chứng và t�
 | G3 | Đã có lượt thật và cửa sổ thật ở ba hệ; chờ soak 8 giờ xong |
 | G4 | Đạt cho Claude và Codex trên Windows, đúng phạm vi ở mục "Kết luận G4". Gemini chưa được tuyên bố |
 | G5 | Đạt: DPAPI thật trên Windows, Keychain thật và gnome-keyring thật trên CI |
-| G6 | Chờ kiểm chứng thật: đã có 63 lần chạy thăm dò, chưa đủ để kết luận |
+| G6 | Chờ kiểm chứng thật: đã có 87 lần chạy; nhóm agent tốn ×2,55 token mà chưa thấy lợi ích, chưa đủ để kết luận chung |
 | G7 | Chưa đạt. Không thấy P0 đang mở. Team thủ công, thử hai cách và đối chứng bài học giữ ở chế độ tự bật |
 
 **Kết luận:** chưa sẵn sàng phát hành 1.6.0. Việc tiếp theo cần chủ dự án cho phép: chạy `acvx-eval` với tài khoản thật.
