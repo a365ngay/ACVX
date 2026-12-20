@@ -1,6 +1,6 @@
 import { learningTurn } from './learning/client.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat } from './chats.mjs';
-import { keepWithin, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
+import { keepWithin, openState, profileState, resolveRunSettings } from './config.mjs';
 import { saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { earliestRecovery, fmtTime, handoffEntries, markLimited, missingNote, projectPool, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
@@ -342,6 +342,7 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
   let acted = false;
   for (;;) {
     if (signal?.aborted) return { ok: false, aborted: true };
+    ctx.refresh();
     const preferred = session?.profile && cfg.profiles[session.profile] && !tried.has(session.profile) && projectPool(cfg, chat.cwd).some((p) => p.name === session.profile) && !unavailableReason(cfg, state, { name: session.profile })
       ? { name: session.profile, ...cfg.profiles[session.profile] } : null;
     const profile = preferred ?? candidatesFor(cfg, state, agent, busy, tried, chat.cwd)[0];
@@ -405,7 +406,7 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
     if (kind === 'resume-missing' && session) { session = null; continue; }
     if (kind === 'quota' || kind === 'auth') {
       markLimited(cfg, state, profile.name, res.error);
-      saveState(state, ctx.env);
+      ctx.save();
       tried.add(profile.name);
       if (res.text || acted) interrupted = true;
       if (session?.profile === profile.name) session = { ...session, profile: null };
@@ -624,8 +625,8 @@ function runTasks(tasks, parallel, runOne) {
  */
 export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false, learning = true } = {}) {
   const team = normalizeTeam(chat.team, cfg);
-  const state = loadState(env);
-  const ctx = { cfg, chat, state, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval, attempts: [], spend: spending(team.limits) };
+  const { state, refresh, save } = openState(env);
+  const ctx = { cfg, chat, state, refresh, save, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval, attempts: [], spend: spending(team.limits) };
   const emit = (ev) => ui.event?.({ type: 'team', ...ev });
   const checks = checkWatcher();
   const tagged = (task, lane = task) => (ev) => { checks.event(lane, ev); ui.event?.({ ...ev, task }); };
@@ -636,6 +637,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   // what may be spent now (team-budget.mjs): the planner only proposes, this is the ceiling
   let saidBudget = '';
   const budget = () => {
+    refresh();
     const accounts = new Map(workers.flatMap((w) => candidatesFor(cfg, state, w.agent, ctx.busy, new Set(), chat.cwd)).map((a) => [a.name, a]));
     const b = teamBudget(team, [...accounts.values()], state);
     const note = budgetNote(b, team);
@@ -645,7 +647,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   const startedAt = Date.now();
   let reported = false; // the reply in the chat holds what every run used
   const finish = (result) => {
-    saveState(state, env);
+    save();
     if (!reported) keepUsage(cfg, chat.id, ctx.attempts);
     return { ...result, cost: usageTotal(ctx.attempts).cost };
   };
