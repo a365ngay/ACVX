@@ -17,6 +17,7 @@ import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime,
 import { normQuestions, extractAsk, answersFor, askCard } from './ask.js';
 import { modePicker, saveChatSaver, settingsSaver } from './saver.js';
 import { diffEl, checkpointCard } from './checkpoints.js';
+import { chatTasks, drawTasks, errorsText, stepsSummary, stopButton } from './tasks.js';
 import { money, tokNum, tok, tokTitle, renderStats } from './stats.js';
 import { scheduleSettings } from './schedules.js';
 import { presetName, teamSettings, teamFlow, teamEditor, teamBoard } from './team.js';
@@ -323,7 +324,7 @@ function toolRow(ev) {
   const state = h('span', { class: 'tool-state' });
   const row = h('div', { class: `tool-row${ev.sub ? ' sub' : ''}`, title: path ? `Xem ${ev.detail}` : ev.detail ? `${ev.name}: ${ev.detail}` : ev.name, 'data-path': path, role: path ? 'button' : null, tabindex: path ? '0' : null },
     ev.sub ? h('span', { class: 'tool-sub', title: tr('Bước của subagent') }, '↳') : null,
-    icon(t.icon, { size: 14 }), h('span', { class: 'tool-name' }, t.label), ev.detail ? h('span', { class: 'tool-detail' }, ev.name === 'edit' ? String(ev.detail).split(', ').map(inProject).join(', ') : ev.detail) : null, state);
+    icon(t.icon, { size: 14 }), h('span', { class: 'tool-name' }, t.label), ev.detail ? h('span', { class: 'tool-detail' }, ev.name === 'edit' ? String(ev.detail).split(', ').map(inProject).join(', ') : path ? inProject(path) : ev.detail) : null, state);
   const details = stepDetails(row);
   row.print = details.print;
   /** How it went: 'running' (a spinner), or the fields of a tool-end event or a saved step. */
@@ -441,7 +442,8 @@ function backgroundCard(tasks) {
     el.replaceChildren(head, h('ul', {}, list.map((t) => h('li', { class: 'bg-task', title: t.label || t.id },
       h('i', { class: 'todo-dot', 'aria-hidden': 'true' }),
       h('span', { class: 'bg-kind' }, kindLabel[t.kind] ?? tr('Tác vụ')),
-      h('span', { class: 'bg-label' }, t.label || t.id || tr('(không có mô tả)'))))));
+      h('span', { class: 'bg-label' }, t.label || t.id || tr('(không có mô tả)')),
+      t.stop ? stopButton(h, t, stopTask) : null))));
   };
   el.update(tasks);
   return el;
@@ -466,20 +468,33 @@ function todoCard(todos, title = null) {
   return el;
 }
 
-/* Consecutive tool calls fold into one group; only the last few show until it is opened. */
+/*
+ * Consecutive steps, and the thinking between them, read as one line ("Chạy 4 lệnh, đọc 2 tệp") that
+ * opens to show them, like the Claude app. A single step is its own line. While the agent works, the
+ * step it is on shows below the line (style.css).
+ */
 function toolGroup() {
-  const SHOW = 3;
   const rows = h('div', { class: 'tool-rows' });
   const more = h('button', { class: 'tool-more', type: 'button', hidden: true, onclick: () => { el.classList.toggle('open'); sync(); } });
   const thumbs = h('div', { class: 'tool-thumbs', hidden: true });
   const el = h('div', { class: 'tools' }, h('div', { class: 'tools-head' }, more, thumbs), rows);
   const seen = new Set();
+  const steps = [];
+  const changed = { add: 0, del: 0 };
+  let bad = 0;
   const sync = () => {
-    const n = rows.children.length;
-    const hidden = Math.max(0, n - SHOW);
-    more.hidden = hidden === 0;
-    more.replaceChildren(icon(el.classList.contains('open') ? 'chevronDown' : 'chevronRight', { size: 12 }),
-      el.classList.contains('open') ? tf`Thu gọn ${n} bước` : tf`${hidden} bước trước`);
+    const many = rows.children.length > 1;
+    el.classList.toggle('many', many);
+    more.hidden = !many;
+    if (!many) return;
+    more.setAttribute('aria-expanded', String(el.classList.contains('open')));
+    more.replaceChildren(...[h('span', { class: 'tools-what' }, stepsSummary(steps)), changed.add || changed.del ? diffStat(changed) : null,
+      bad ? h('span', { class: 'tools-bad' }, errorsText(bad)) : null, icon('chevronRight', { size: 12 })].filter(Boolean));
+  };
+  /** How a step went, for the line. */
+  const count = (r) => {
+    if (r?.status === 'error') bad += 1;
+    for (const f of r?.files ?? []) { changed.add += f.add ?? 0; changed.del += f.del ?? 0; }
   };
   const addThumb = (ev) => {
     const src = readImageUrl(ev);
@@ -503,7 +518,21 @@ function toolGroup() {
     thumbs.hidden = !pics.length;
     el.style.setProperty('--thumbs', String(Math.min(pics.length, THUMBS) + (pics.length > THUMBS ? 0.7 : 0)));
   };
-  return { el, add(ev) { const row = toolRow(ev); rows.append(row); addThumb(ev); sync(); return row; } };
+  return {
+    el,
+    add(ev) {
+      const row = toolRow(ev);
+      const { settle } = row;
+      row.settle = (r) => { settle(r); count(r); sync(); };
+      if (ev.type !== 'tool') count(ev); // saved
+      steps.push(ev);
+      rows.append(row);
+      addThumb(ev);
+      sync();
+      return row;
+    },
+    think(block) { rows.append(block); sync(); },
+  };
 }
 
 /** URL of a picture the agent read with a tool (served by /fi/ only for paths it really read). */
@@ -1501,14 +1530,13 @@ function messageEl(e, { last = false, reply = null } = {}) {
     body = h('div', { class: 'msg-flow' });
     let group = null;
     for (const f of e.flow) {
-      if (f.k === 'tool') {
+      if (f.k === 'tool' || f.k === 'think') {
         if (!group) { group = toolGroup(); body.append(group.el); }
-        group.add(f);
+        if (f.k === 'tool') group.add(f); else group.think(thinkingBlock(f.text));
         continue;
       }
       group = null;
-      if (f.k === 'think') body.append(thinkingBlock(f.text));
-      else if (f.k === 'todos') body.append(todoCard(f.todos, f.title));
+      if (f.k === 'todos') body.append(todoCard(f.todos, f.title));
       else if (f.k === 'approval') body.append(approvalRecord(f, e.profile));
       else if (f.k === 'ask') asks.push(...normQuestions(f.questions));
       else if (f.k === 'text') {
@@ -2021,7 +2049,7 @@ async function send({ answers = null, attach = false } = {}) {
   const liveAsks = [];
   const approvalCards = new Map();
   const steps = runningSteps();
-  let seg = null; // last segment: { kind: 'text', el, text } | { kind: 'tools', group } | { kind: 'think', ... }
+  let seg = null; // last segment: { kind: 'text', el, text } | { kind: 'tools', group } | { kind: 'think', group, ... }
   let started = attach && S.chat.runningSince ? S.chat.runningSince : Date.now();
   // Activity line at the bottom of the bubble, like the Claude app: what the agent does now + time.
   const act = { el: null, label: null, time: null, timer: null };
@@ -2049,24 +2077,33 @@ async function send({ answers = null, attach = false } = {}) {
     clearInterval(act.timer);
     act.timer = setInterval(() => { if (act.time) act.time.textContent = secs(); }, 1000);
     live = h('div', { class: `msg assistant ${prov ?? ''}` }, h('div', { class: 'msg-who' }, h('i', { class: `dot ${prov ?? ''}` }), liveWho), liveBody, act.el);
+    if (todoEl) live.insertBefore(todoEl, act.el); // the checklist stays below the newest reply
     box.append(live);
+  };
+  /** The steps and thinking that follow each other go to one group. */
+  const stepGroup = () => {
+    if (seg?.group) return seg.group;
+    const group = toolGroup();
+    liveBody.append(group.el);
+    return group;
   };
   const addThinking = (text) => {
     if (seg?.kind !== 'think') {
       const body = h('div', { class: 'think-body' });
       const el = h('details', { class: 'think' }, h('summary', {}, icon('chevronRight', { size: 12 }), h('span', {}, tr('Suy nghĩ'))), body);
-      seg = { kind: 'think', el, body, text: '' };
-      liveBody.append(el);
+      const group = stepGroup();
+      seg = { kind: 'think', group, body, text: '' };
+      group.think(el);
     }
     seg.text += `${seg.text ? '\n\n' : ''}${text}`;
     if (!seg.paint) { const s = seg; s.paint = () => { s.body.innerHTML = replyMarkdown(s.text); }; }
     painter.mark(seg);
   };
+  let todoEl = null; // the agent's checklist, updated in place
   let currentProfile = attach ? (S.chat.current ?? S.chat.next?.name ?? null) : (S.chat.next?.name ?? null);
   if (!attach) ensureLive(currentProfile);
   let idle = false; // attached, but the turn had already ended
   let board = null; // team mode progress board
-  let todoEl = null; // the agent's checklist, updated in place
   let bgEl = null; // what the agent left running in the background, updated in place
   // Streamed text is re-rendered (markdown) at most once per frame and the scroll position is read
   // once per frame: a fast stream, or replaying a long running turn on attach, stays smooth.
@@ -2084,6 +2121,7 @@ async function send({ answers = null, attach = false } = {}) {
   };
   /** Show one event of the turn. */
   const show = (ev) => {
+    tasks.track(chatId, ev);
     if (ev.type === 'preview') {
       ensureLive(currentProfile);
       if (!draft) {
@@ -2189,7 +2227,7 @@ async function send({ answers = null, attach = false } = {}) {
       notify(tr('ACVX: cần bạn quyết định'), normQuestions(ev.questions)[0]?.question ?? '', chatId);
     } else if (ev.type === 'tool') {
       ensureLive(currentProfile);
-      if (seg?.kind !== 'tools') { seg = { kind: 'tools', group: toolGroup() }; liveBody.append(seg.group.el); }
+      if (seg?.kind !== 'tools') seg = { kind: 'tools', group: stepGroup() };
       steps.add(ev, seg.group.add(ev));
       setActivity(tf`Đang chạy ${toolIcon(ev.name).label}`);
     } else if (ev.type === 'tool-output') {
@@ -2209,7 +2247,7 @@ async function send({ answers = null, attach = false } = {}) {
     } else if (ev.type === 'todos') {
       ensureLive(currentProfile);
       if (todoEl && todoEl.isConnected) todoEl.update(ev.todos, ev.title);
-      else { todoEl = todoCard(ev.todos, ev.title); seg = null; liveBody.append(todoEl); }
+      else { todoEl = todoCard(ev.todos, ev.title); live.insertBefore(todoEl, act.el); }
       const now = ev.todos.find((t) => t.status === 'in_progress');
       if (now) setActivity(now.text.slice(0, 80));
     } else if (ev.type === 'background' && Array.isArray(ev.tasks)) {
@@ -2236,7 +2274,7 @@ async function send({ answers = null, attach = false } = {}) {
         else if (!r.aborted) notify(tf`ACVX: lỗi · ${name}`, r.error?.message ?? tr('Lỗi'), chatId);
       }
       board?.finish(r);
-      if (r.ok) stopActivity('Xong');
+      if (r.ok) stopActivity(tr('Xong'));
       if (r.ok && live) {
         const qs = [...liveAsks, ...(extractAsk(liveText).questions ?? [])];
         if (qs.length) liveBody.append(askCard(qs, { profile: currentProfile }));
@@ -2283,9 +2321,10 @@ async function send({ answers = null, attach = false } = {}) {
     dropDraft();
     painter.flush();
     steps.clear(); // nothing runs once the turn is over
-    if (act.el) stopActivity(liveBody?.children.length ? 'Xong' : null);
+    if (act.el) stopActivity(liveBody?.children.length ? tr('Xong') : null);
     if (live && !liveBody.children.length) box.drop(live);
     S.streams.delete(chatId);
+    tasks.end(chatId);
     syncComposer();
     await guard(async () => {
       await loadOverview();
@@ -2700,9 +2739,22 @@ function envRow(ic, label, value, { onclick, action, title } = {}) {
   return h('div', { class: 'env-row' }, onclick ? h('button', { type: 'button', class: 'env-main', onclick }, ...main) : h('div', { class: 'env-main' }, ...main), action ?? null);
 }
 
+const tasks = chatTasks();
+/** Stop one command or subagent of this chat's running turn; the turn goes on. */
+async function stopTask(stop) {
+  try {
+    const { ok } = await api(`chats/${encodeURIComponent(S.chat.id)}/task-stop`, { method: 'POST', body: { stop } });
+    if (!ok) toast(tr('Chưa dừng được tác vụ này'), true);
+    return ok;
+  } catch (e) { toast(e.message, true); return false; }
+}
+const renderTasks = () => drawTasks(h, $('#chat-tasks'), S.chat ? tasks.of(S.chat.id, S.transcript) : { running: [], over: [] }, stopTask);
+setInterval(() => { if (!document.hidden && S.streams?.has(S.chat?.id)) renderTasks(); }, 1000);
+
 function renderEnvBox() {
   const box = $('#chat-env');
   if (!box) return;
+  renderTasks();
   box.replaceChildren();
   const chat = S.chat;
   if (!chat || !S.ov) { box.hidden = true; return; }

@@ -6,6 +6,7 @@ import { approvalDesk, codexPolicy } from './codex-approvals.mjs';
 import { readJson } from './fsx.mjs';
 import { endNow, processesBelow, START_SLACK_MS } from './proc-tree.mjs';
 import { profileEnv } from './profiles.mjs';
+import { stopDesk } from './task-stop.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
 import { noteGone, turnTiming, whyGone } from './turn-timing.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
@@ -219,6 +220,8 @@ export async function appServerTurn(opts) {
   let parked = false;
   let good = false;
   const tools = toolTracker(onEvent);
+  const stops = stopDesk();
+  const stopped = new Set(); // commands you stopped: Codex reports them as failed
   let text = '';
   let usage;
   let firstUsage;
@@ -273,7 +276,17 @@ export async function appServerTurn(opts) {
         if (method === 'turn/plan/updated' && Array.isArray(p.plan)) {
           onEvent?.({ type: 'todos', ...(p.explanation ? { title: String(p.explanation) } : {}), todos: p.plan.map(x => ({ text: x.step, status: x.status === 'inProgress' ? 'in_progress' : x.status })) });
         }
+        if (method === 'item/completed' && stopped.has(p.item?.id)) tools.end(p.item.id, { status: 'stopped', text: p.item.aggregatedOutput, ms: p.item.durationMs ?? undefined });
         if ((method === 'item/started' || method === 'item/completed') && p.item) codexStep(tools, p.item, method === 'item/completed');
+        if (method === 'item/started' && p.item?.type === 'commandExecution' && p.item.processId) {
+          const { id: item, processId } = p.item;
+          tools.stoppable(item, stops.offer(item, async () => {
+            stopped.add(item);
+            const done = await proc.call('thread/backgroundTerminals/terminate', { threadId: proc.threadId, processId }).then((r) => r?.terminated, () => false);
+            if (!done) stopped.delete(item);
+            return done;
+          }));
+        }
         if (method === 'item/commandExecution/outputDelta' && typeof p.delta === 'string') tools.output(p.itemId, p.delta);
         if (method === 'item/completed' && p.item?.type === 'reasoning') {
           // a summary, when the model gives one; never its raw reasoning
@@ -335,6 +348,7 @@ export async function appServerTurn(opts) {
     return { ok: false, text, vendorSessionId: proc?.threadId ?? vendorSessionId, errText: error.message, aborted: signal?.aborted };
   } finally {
     if (live) live.steer = null;
+    stops.end();
     await halt;
     signal?.removeEventListener('abort', abort);
     desk?.end();
