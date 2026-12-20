@@ -208,12 +208,19 @@ export function runJsonLines(bin, args, { env, cwd, stdin, keepStdin = false, on
 
 const stops = new WeakMap(); // child -> promise: its whole tree is gone
 
-/** Stop a CLI and everything it started. */
+/**
+ * Stop a CLI and everything it started, and close its input.
+ * On Windows taskkill goes by number and needs some 300 ms to start: a CLI whose input ended first is gone by
+ * then, what it had started is no longer found, and the number may already belong to the next turn's process.
+ * So the input stays open until taskkill is done; callers do not end it before.
+ */
 export function killTree(child) {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const endInput = () => { try { child?.stdin?.end(); } catch { /* gone */ } };
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) { endInput(); return; }
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).once('exit', endInput).once('error', endInput);
   } else {
+    endInput();
     stops.set(child, stopTree(child.pid));
   }
 }
