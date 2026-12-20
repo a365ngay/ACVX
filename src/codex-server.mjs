@@ -47,8 +47,7 @@ function dispose(proc, why = 'ended') {
   if (proc.closed) return;
   proc.closed = true;
   proc.quiet?.(); // nothing will answer any more
-  proc.child.stdin.end();
-  if (proc.child.pid && proc.child.exitCode === null && proc.child.signalCode === null) killTree(proc.child);
+  killTree(proc.child);
 }
 
 export function closeWarmCodex() {
