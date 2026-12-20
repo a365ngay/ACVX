@@ -7,7 +7,7 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 export async function webdriver(base, capabilities) {
   const call = async (method, path, body) => {
-    const r = await fetch(`${base}${path}`, { method, ...(body ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } : {}), signal: AbortSignal.timeout(90_000) });
+    const r = await fetch(`${base}${path}`, { method, ...(body ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } : {}), signal: AbortSignal.timeout(90_000) }).catch((e) => { throw new Error(`${method} ${path}: ${e.cause?.code ?? e.message}`); });
     const { value } = await r.json();
     if (!r.ok) throw new Error(`${path}: ${value?.error} ${value?.message ?? ''}`.slice(0, 400));
     return value;
@@ -26,7 +26,12 @@ export async function webdriver(base, capabilities) {
     close: () => call('DELETE', at),
     open: (url) => call('POST', `${at}/url`, { url }),
     reload: () => call('POST', `${at}/refresh`, {}),
-    size: (width, height) => call('POST', `${at}/window/rect`, { width, height }),
+    // the page's own size, as everywhere else: a browser's bars come on top of it
+    async size(width, height) {
+      await call('POST', `${at}/window/rect`, { width, height });
+      const bars = await run(() => [outerWidth - innerWidth, outerHeight - innerHeight]);
+      if (bars.some((x) => x > 0)) await call('POST', `${at}/window/rect`, { width: width + Math.max(0, bars[0]), height: height + Math.max(0, bars[1]) });
+    },
     picture: () => call('GET', `${at}/screenshot`),
     run,
     key(what) {
