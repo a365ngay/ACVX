@@ -94,7 +94,11 @@ function seed(id) {
 }
 /** The key is in no file while the system's store has it, and comes back out of the store whole. */
 const inFiles = (folder = env.ACM_HOME) => readdirSync(folder, { recursive: true, withFileTypes: true })
-  .some((f) => f.isFile() && readFileSync(join(f.parentPath, f.name)).includes(KEY));
+  .some((f) => {
+    if (!f.isFile()) return false;
+    // SQLite takes its own side files away while the app runs; any other file must be readable
+    try { return readFileSync(join(f.parentPath, f.name)).includes(KEY); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+  });
 async function keyThere() {
   assert.equal((await api('overview')).secretStore, true, 'mất lựa chọn kho key');
   assert.ok(!inFiles(), 'key nằm trong file dù đang dùng kho của hệ điều hành');
