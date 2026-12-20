@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { readResult } from '../tools/acvx-eval.mjs';
+import { VERSION } from '../tools/eval-tasks.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'acvx-evalrun-'));
 process.on('exit', () => { try { rmSync(root, { recursive: true, force: true }); } catch { /* busy */ } });
@@ -63,7 +64,7 @@ test('a run: ceiling kept, sessions dropped where asked, lessons given only in t
   const rest = await go(...args, '--max-runs', '50');
   assert.equal(rest.code, 0, rest.stderr + rest.stdout);
   const { head, runs } = readResult(out);
-  assert.deepEqual([head.version, head.cli, head.seed], [2, '0.0.1 (Fake)', 1]);
+  assert.deepEqual([head.version, head.cli, head.seed], [VERSION, '0.0.1 (Fake)', 1]);
   // bug-average: cli acvx nohint; rf-split: all four; fo-mind: acvx nohint (no cli; it has no lesson)
   assert.equal(runs.length, 9);
   assert.equal(new Set(runs.map((r) => r.order)).size, 9, 'none done twice');

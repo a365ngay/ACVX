@@ -9,7 +9,7 @@
  */
 import { MORE } from './eval-tasks-2.mjs';
 
-export const VERSION = 2; // 2: tasks 21 to 50 (eval-tasks-2.mjs)
+export const VERSION = 3; // 2: tasks 21 to 50 (eval-tasks-2.mjs). 3: the quote page is searched for whole prices, not for 250.000 inside 8.250.000
 
 const pkg = JSON.stringify({ name: 'demo', type: 'module', private: true, scripts: { test: 'node --test' } }, null, 2);
 const A = "import assert from 'node:assert/strict';\nimport { readFileSync, existsSync } from 'node:fs';\n";
