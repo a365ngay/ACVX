@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { literals, untranslated } from '../tools/i18n-scan.mjs';
+import { serverText, serverTexts } from '../src/web/public/server-text.js';
+import { budgetNote } from '../src/team-budget.mjs';
+import { literals, serverSays, untranslated, VIETNAMESE } from '../tools/i18n-scan.mjs';
 import { languages, messages, resolveLanguage, tr } from '../src/web/public/i18n.js';
 
 test('catalog has a nonempty translation for each supported language', () => {
@@ -45,6 +47,28 @@ test('explicit choice overrides system language and unsupported locales fall bac
   assert.equal(resolveLanguage('auto', ['km']), 'en');
   assert.equal(tr('Cài đặt (Ctrl+,)', 'de'), 'Einstellungen (Ctrl+,)');
   assert.equal(tr('Custom title', 'ja'), 'Custom title');
+});
+
+test('what the server says in Vietnamese is in English for the other languages', () => {
+  assert.equal(serverText('Không tìm thấy nhóm', 'de'), 'The group was not found');
+  assert.equal(serverText('Không tìm thấy C:\\a b', 'en'), 'Could not find C:\\a b');
+  assert.equal(serverText('Không mở được Edge: Không tìm thấy nhóm. Lượt này chạy không có trình duyệt.', 'en'), 'Could not open Edge: The group was not found. This turn runs without a browser.');
+  assert.equal(serverText('Không có nhóm này', 'vi'), 'Không có nhóm này');
+  assert.equal(serverText('ENOENT: no such file', 'en'), 'ENOENT: no such file');
+  assert.equal(serverText('w1: thư mục không gộp: Codex 2 hết quota, chuyển tài khoản khác', 'en').includes('out of quota'), true);
+  assert.equal(serverText('Codex 2 hết quota (reset 10:30) → chuyển sang Claude', 'en'), 'Codex 2 is out of quota (resets 10:30) → switching to Claude');
+  assert.equal(serverText(undefined, 'en'), undefined);
+  assert.equal(serverText('Đã có file $& $1', 'en'), 'File $& $1 exists already', 'a name is not a pattern');
+  for (const b of [{ parallel: 1 }, { parallel: 2, level: 'tight' }, { parallel: 1, probe: true }, { parallel: 3, level: 'tight' }, { parallel: 3, probe: true, unknown: true }]) {
+    const note = budgetNote(b, { parallel: 3, probe: true });
+    assert.ok(note && !VIETNAMESE.test(serverText(note, 'en')), note);
+  }
+  // put together from parts that are said elsewhere, or written with its end as a separate part
+  const known = new Set(['Không xoá tài khoản gốc (base). Dùng: acm profile disable ', '{}: {} {}, chuyển tài khoản khác', '{}: {}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.',
+    '{}: bản {} không gộp được vào dự án ({}). Giữ worktree {}{}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.', '{}: thay đổi không gộp được vào dự án ({}). Giữ nguyên worktree {}{}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.']);
+  const says = serverSays();
+  assert.ok(says.size > 150);
+  assert.deepEqual([...says].filter(([t]) => !serverTexts.has(t) && !known.has(t)).map(([t, f]) => `${f}: ${t}`), []);
 });
 
 test('every Vietnamese text on the pages has its translations', () => {

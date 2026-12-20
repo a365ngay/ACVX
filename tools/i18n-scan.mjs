@@ -52,12 +52,27 @@ export function literals(code) {
 
 export function untranslated(dir = new URL('../src/web/public/', import.meta.url)) {
   const found = [];
-  for (const name of readdirSync(dir).filter((f) => f.endsWith('.js') && !/^(i18n|catalog|sw)\.js$/.test(f))) {
+  for (const name of readdirSync(dir).filter((f) => f.endsWith('.js') && !/^(i18n|catalog|server-text|sw)\.js$/.test(f))) {
     const code = readFileSync(new URL(name, dir), 'utf8').replaceAll('\r\n', '\n');
     for (const s of literals(code)) {
       // the key tf makes of a template (i18n.js)
       const text = (s.tag ? s.text.replaceAll('{}', ' {} ') : s.text).trim();
       if (VIETNAMESE.test(text) && !messages.has(text) && tr(text, 'en') === text) found.push({ where: `${name}:${code.slice(0, s.at).split('\n').length}`, text: s.text, how: s.tag ? 'tf' : s.call ? 'tr' : 'plain' });
+    }
+  }
+  return found;
+}
+
+// what only an agent, the terminal or the log reads
+const NOT_SHOWN = /^(app|chat|cli|desktop-mcp|approve-mcp|cdp-relay|browser-overlay|library)\.mjs$/;
+
+/** The errors and notices the server can send to a page. */
+export function serverSays(dir = new URL('../src/', import.meta.url)) {
+  const found = new Map();
+  for (const name of readdirSync(dir, { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).filter((f) => f.endsWith('.mjs') && !NOT_SHOWN.test(f))) {
+    const code = readFileSync(new URL(name, dir), 'utf8').replaceAll('\r\n', '\n');
+    for (const s of literals(code)) {
+      if (VIETNAMESE.test(s.text) && /(HttpError\(\d+,\s*|Error\(\s*|\bstatus\(\s*|warn(\?\.)?\(\s*|type: '(?:warn|note|status)', text: )$/.test(code.slice(Math.max(0, s.at - 60), s.at))) found.set(s.text, name);
     }
   }
   return found;

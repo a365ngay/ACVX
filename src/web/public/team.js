@@ -1,5 +1,6 @@
 /* Agent teams in the page: the choice per chat, the editor and the live board of a run. */
 
+import { serverText } from './server-text.js';
 import { S, app, h, api, toast, guard, DEFAULT_KINDS } from './ui.js';
 import { tr, tf } from './i18n.js';
 import { icon } from './icons.js';
@@ -246,13 +247,13 @@ export function teamBoard(box) {
             if (ev.fallback) addLog(L, tr('Không đọc được kế hoạch chi tiết, chạy theo phương án dự phòng.'), 'warn');
             for (const t of ev.tasks) taskLane(t);
           }
-          if (ev.error) { L.fail(ev.error); count.textContent = tr('chia việc bị lỗi'); }
+          if (ev.error) { L.fail(serverText(ev.error)); count.textContent = tr('chia việc bị lỗi'); }
         } else if (ev.phase === 'task') {
           const L = lanes.get(ev.id) ?? taskLane({ id: ev.id });
           L.set(ev.status, `${ev.fix ? tr('sửa: ') : ''}${st[ev.status] ?? ev.status}`);
           if (ev.profile) L.who.textContent = ` · ${ev.profile}`;
           tasks.set(ev.id, ev.status);
-          if (ev.error) { L.fail(ev.error); }
+          if (ev.error) { L.fail(serverText(ev.error)); }
           refresh();
         } else if (ev.phase === 'probe') {
           const L = lanes.get(ev.id) ?? taskLane({ id: ev.id });
@@ -269,7 +270,7 @@ export function teamBoard(box) {
           else L.set(ev.status);
           if (ev.summary) addLog(L, ev.summary);
           for (const f of ev.fixes ?? []) addLog(L, `[${f.task}] ${f.detail}`, 'warn');
-          if (ev.error) { L.fail(ev.error); }
+          if (ev.error) { L.fail(serverText(ev.error)); }
         }
         return;
       }
@@ -289,7 +290,7 @@ export function teamBoard(box) {
         for (const L of lanes.values()) if (L.state === 'running' || L.state === 'waiting') L.set('aborted', r?.aborted ? tr('đã dừng') : tr('không chạy'));
         for (const [id, s] of tasks) if (s === 'running' || s === 'waiting') tasks.set(id, 'aborted');
         refresh();
-        if (r?.error?.message && !r.aborted) count.textContent += ` · ${r.error.message}`;
+        if (r?.error?.message && !r.aborted) count.textContent += ` · ${serverText(r.error.message)}`;
       }
       if (r?.cost) toast(tf`Nhóm agent · $${r.cost.toFixed(4)}`);
     },

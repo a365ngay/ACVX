@@ -11,6 +11,7 @@ import { chatUsage } from './changes.js';
 import { initBrowserPane } from './browserpane.js';
 import { draftText, followBottom, framePainter } from './stream-paint.js';
 import { followTurn } from './stream-read.js';
+import { serverText } from './server-text.js';
 import { approvalKeys } from './approval-focus.js';
 import { changeNote, changeOf } from './step-state.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
@@ -1035,7 +1036,7 @@ async function reindex() {
   $('#index-status').textContent = tr('Đang cập nhật lịch sử…');
   await guard(async () => {
     const r = await api('index', { method: 'POST', body: { wait: true } });
-    $('#index-status').textContent = r.error ? tf`Lỗi: ${r.error}` : tf`+${r.last?.indexed ?? 0} phiên mới/đổi`;
+    $('#index-status').textContent = r.error ? tf`Lỗi: ${serverText(r.error)}` : tf`+${r.last?.indexed ?? 0} phiên mới/đổi`;
     await refreshProjects();
   });
   btn.disabled = false;
@@ -1607,7 +1608,7 @@ function messageEl(e, { last = false, reply = null, todosOpen = false } = {}) {
   if (parsed.questions) asks.push(...parsed.questions);
   if (asks.length) body.append(askCard(asks, { active: last && e.role === 'assistant', profile: e.profile, answered: answersFor(asks, reply) }));
   // a turn that did not finish: stopped by you, or cut off because ACVX was closed
-  if (e.cut) body.append(h('div', { class: 'msg-cut', role: 'note' }, e.cut === 'stopped' ? tr('Đã dừng lượt này giữa chừng.') : e.cut === 'failed' ? tf`Lượt này bị lỗi: ${e.error ?? ''}` : tf`Lượt này bị ngắt giữa chừng vì ACVX đã tắt${e.text ? tr(' (phần trên đọc lại từ phiên của agent)') : ''}.`));
+  if (e.cut) body.append(h('div', { class: 'msg-cut', role: 'note' }, e.cut === 'stopped' ? tr('Đã dừng lượt này giữa chừng.') : e.cut === 'failed' ? tf`Lượt này bị lỗi: ${serverText(e.error) ?? ''}` : tf`Lượt này bị ngắt giữa chừng vì ACVX đã tắt${e.text ? tr(' (phần trên đọc lại từ phiên của agent)') : ''}.`));
   return h('div', { class: `msg assistant ${prov ?? ''}` },
     h('div', { class: 'msg-who' }, h('i', { class: dotOf({ provider: prov, kind: e.kind }) }), e.profile ?? appName(prov)),
     body,
@@ -2264,7 +2265,7 @@ async function send({ answers = null, attach = false } = {}) {
     }
     if (ev.type === 'status') {
       currentProfile = ev.text.split(' · ')[0];
-      setHint(`▸ ${ev.text}`);
+      setHint(`▸ ${serverText(ev.text)}`);
       if (live && !liveBody.children.length) {
         // nothing shown yet: the bubble belongs to the account that actually runs
         liveWho.textContent = currentProfile;
@@ -2276,7 +2277,7 @@ async function send({ answers = null, attach = false } = {}) {
       if (live && !liveBody.children.length) { stopActivity(); box.drop(live); }
       else stopActivity(tr('Chuyển tài khoản'));
       live = null;
-      box.append(h('div', { class: 'relay' }, ev.text));
+      box.append(h('div', { class: 'relay' }, serverText(ev.text)));
       ensureLive(currentProfile);
     } else if (ev.type === 'context') {
       if (live && !liveBody.children.length) live.before(contextLine(ev, ev.profile)); else box.append(contextLine(ev, ev.profile));
@@ -2357,17 +2358,17 @@ async function send({ answers = null, attach = false } = {}) {
       }
       box.append(checkpointCard(ev.checkpoint, chatId));
     } else if (ev.type === 'note') {
-      box.append(h('div', { class: 'relay info' }, ev.text));
+      box.append(h('div', { class: 'relay info' }, serverText(ev.text)));
     } else if (ev.type === 'done') {
       painter.flush();
       const r = ev.result;
       if (!attach || !idle) {
         const name = S.chats?.find?.((x) => x.id === chatId)?.title ?? (here() ? S.chat?.title : null) ?? 'Chat';
         if (r.ok) notify(`ACVX: xong · ${name}`, (liveText || r.text || '').replace(/```acm-(ask|next)[\s\S]*?```/g, '').replace(/[#*`>_]/g, '').trim() || tr('Agent đã trả lời'), chatId);
-        else if (r.outcome) notify(`ACVX: ${r.outcome === 'unverified' ? tr('chưa kiểm chứng') : tr('chưa đạt')} · ${name}`, r.error?.message ?? '', chatId);
-        else if (!r.aborted) notify(tf`ACVX: lỗi · ${name}`, r.error?.message ?? tr('Lỗi'), chatId);
+        else if (r.outcome) notify(`ACVX: ${r.outcome === 'unverified' ? tr('chưa kiểm chứng') : tr('chưa đạt')} · ${name}`, serverText(r.error?.message) ?? '', chatId);
+        else if (!r.aborted) notify(tf`ACVX: lỗi · ${name}`, serverText(r.error?.message) ?? tr('Lỗi'), chatId);
       }
-      if (here() && (!attach || !idle)) say(r.ok ? tf`Agent trả lời xong. ${(liveText || r.text || '').replace(/```[\s\S]*?(```|$)/g, '').replace(/[#*`>_]/g, '').trim()}` : r.aborted ? tr('Đã dừng lượt này') : r.error?.message ?? tr('Lỗi'));
+      if (here() && (!attach || !idle)) say(r.ok ? tf`Agent trả lời xong. ${(liveText || r.text || '').replace(/```[\s\S]*?(```|$)/g, '').replace(/[#*`>_]/g, '').trim()}` : r.aborted ? tr('Đã dừng lượt này') : serverText(r.error?.message) ?? tr('Lỗi'));
       board?.finish(r);
       if (r.ok) { stopActivity(tr('Xong')); todoEl?.end(); }
       if (r.ok && live) {
@@ -2382,7 +2383,7 @@ async function send({ answers = null, attach = false } = {}) {
       } else if (r.aborted) {
         box.append(h('div', { class: 'relay info' }, tr('Đã dừng lượt này')));
       } else {
-        box.append(h('div', { class: r.outcome === 'unverified' ? 'relay' : 'relay bad' }, r.error?.message ?? tr('Lỗi')));
+        box.append(h('div', { class: r.outcome === 'unverified' ? 'relay' : 'relay bad' }, serverText(r.error?.message) ?? tr('Lỗi')));
       }
     }
     scroll();
