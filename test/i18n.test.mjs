@@ -5,6 +5,8 @@ import { serverText, serverTexts } from '../src/web/public/server-text.js';
 import { budgetNote } from '../src/team-budget.mjs';
 import { literals, serverSays, untranslated, VIETNAMESE } from '../tools/i18n-scan.mjs';
 import { languages, messages, resolveLanguage, tr } from '../src/web/public/i18n.js';
+import { learningText, learningTexts } from '../src/web/public/learning-text.js';
+import { rules } from '../src/learning/policy.mjs';
 
 test('catalog has a nonempty translation for each supported language', () => {
   assert.equal(Object.keys(languages).length, 10);
@@ -81,7 +83,25 @@ test('the phone page: every text translated, errors of the PC too', () => {
 test('every Vietnamese text on the pages has its translations', () => {
   assert.deepEqual(literals("// tr('a')\nconst r = /'`/g; tr('một'); tf`hai ${x ? `ba ${y}` : 'bốn'} năm`;").map((s) => [s.text, Boolean(s.call), Boolean(s.tag)]),
     [['một', true, false], ['ba {}', false, false], ['bốn', false, false], ['hai {} năm', false, true]], 'the scan sees what it should');
-  // learning.js has its own English; two texts are written in both languages, or into a file of yours
-  const known = /^(learning\.js|app\.js:\d+ (Có tổng kết tuần|trong Cài đặt → Tự học|# Hướng dẫn cho))/;
-  assert.deepEqual(untranslated().map((x) => `${x.where} ${x.text.trim()}`).filter((x) => !known.test(x)), []);
+  // one goes into a file of yours; learning.js has its English beside the Vietnamese and the rest in learning-text.js
+  const known = /^app\.js:\d+ # Hướng dẫn cho/;
+  assert.deepEqual(untranslated().filter((x) => !(x.where.startsWith('learning.js') && learningTexts.has(x.text.trim())))
+    .map((x) => `${x.where} ${x.text.trim()}`).filter((x) => !known.test(x)), []);
+});
+
+test('the Learning page: every text in the ten languages, and no row it does not use', () => {
+  const page = readFileSync(new URL('../src/web/public/learning.js', import.meta.url), 'utf8');
+  const used = [...page.matchAll(/\bt\(\s*'([^']*)'\s*,\s*'([^']*)'/g)].map((m) => m[1].trim());
+  assert.ok(used.length > 180);
+  const lessons = Object.values(rules).map(([vi]) => vi);
+  assert.deepEqual([...new Set([...used, ...lessons])].filter((x) => !learningTexts.has(x)), []);
+  assert.deepEqual([...learningTexts.keys()].filter((x) => !used.includes(x) && !lessons.includes(x)), []);
+  const holes = (s) => s.split('{}').length;
+  for (const [vi, said] of learningTexts) {
+    assert.equal(said.length, 8, vi);
+    for (const x of said) assert.ok(x.trim() && holes(x) === holes(vi), `${vi}: ${x}`);
+  }
+  assert.equal(learningText('ko', ' lỗi', ' failed'), ' 개 실패');
+  assert.equal(learningText('ko', 'your own words', 'your own words'), 'your own words', 'a lesson in your words stays yours');
+  assert.equal(learningText('vi', 'a {} b {}', '', 1, '{}'), 'a 1 b {}');
 });

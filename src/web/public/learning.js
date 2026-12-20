@@ -1,5 +1,8 @@
-export async function learningSettings(panel, { h, api, guard, chat, vi, askYes }) {
-  const t = (a,b) => vi ? a : b;
+import { learningText } from './learning-text.js';
+
+export async function learningSettings(panel, { h, api, guard, chat, lang, askYes }) {
+  const t = (a,b,...values) => learningText(lang,a,b,...values);
+  const dates = {vi:'vi-VN',en:'en-US'}[lang] ?? lang;
   let xpData = Promise.resolve([]);
   let kind = 'all'; // which experience the list shows: all | mine | team
   const hint = text => h('p',{class:'hint'},text);
@@ -38,8 +41,8 @@ export async function learningSettings(panel, { h, api, guard, chat, vi, askYes 
       const dlg = h('dialog',{class:'small-dialog','aria-labelledby':'lesson-edit-title'},
         h('form',{class:'dialog-form',onsubmit:e=>{e.preventDefault();const text=box.value.trim();
           (text===now?Promise.resolve():save(text)).then(close,()=>{why.textContent=t(
-            `Chưa lưu được. Bài học cần ${min} đến ${max} ký tự, không có đường dẫn, khoá bí mật, lệnh hay quyền. Nếu bài học vừa đổi ở nơi khác, hãy đóng và làm mới.`,
-            `Not saved. A lesson needs ${min} to ${max} characters, with no paths, secrets, commands or permissions. If it was just changed elsewhere, close this and refresh.`);});}},
+            'Chưa lưu được. Bài học cần {} đến {} ký tự, không có đường dẫn, khoá bí mật, lệnh hay quyền. Nếu bài học vừa đổi ở nơi khác, hãy đóng và làm mới.',
+            'Not saved. A lesson needs {} to {} characters, with no paths, secrets, commands or permissions. If it was just changed elsewhere, close this and refresh.',min,max);});}},
           h('div',{class:'dialog-head'},h('h2',{id:'lesson-edit-title'},t('Sửa nội dung bài học','Edit this lesson'))),
           h('label',{class:'field'},box),why,
           h('div',{class:'dialog-actions'},h('button',{type:'button',class:'btn',onclick:close},t('Huỷ','Cancel')),
@@ -52,7 +55,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi, askYes 
     const card = r => {
       const active = ['active','trial'].includes(r.state);
       return h('article',{},h('span',{class:'learn-kind'},t('Từ chat của bạn','From your chats')),r.kind?hint(t('AI · Khi nhắc đến “','AI · Trigger “')+r.trigger+'”'):null,
-        h('strong',{},vi?r.text:r.english),
+        h('strong',{},t(r.text,r.english)),
         hint([states[r.state],r.scope==='*'?t('Mọi dự án','All projects'):r.scope,r.signals+' '+t('tín hiệu','signals')].join(' · ')),
         row(active?button(t('Tạm tắt','Pause'),()=>decide([r],'suspend')):
           button(r.state==='suspended'?t('Bật lại','Turn on'):t('Duyệt','Approve'),()=>decide([r],'approve')),
@@ -62,7 +65,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi, askYes 
           button(t('Xoá','Delete'),async()=>await askYes(t('Xoá bài học này và bằng chứng của nó? Chat gốc vẫn được giữ.','Delete this lesson and its evidence? Chats are kept.'))&&decide([r],'delete'))),
         h('details',{},h('summary',{},t('Bằng chứng','Evidence')),
           hint('Chat · '+r.sources.join(', ')),...audit.filter(a=>a.lesson===r.id).map(a=>hint(
-            new Date(a.at).toLocaleString()+' · v'+a.version+' · '+states[a.action]))));
+            new Date(a.at).toLocaleString(dates)+' · v'+a.version+' · '+states[a.action]))));
     };
     const candidates = lessons.filter(r=>r.state==='candidate').sort((a,b)=>b.sources.length-a.sources.length);
     const safe = candidates.filter(r=>r.safe && !candidates.some(o=>o.scope===r.scope &&
@@ -76,11 +79,11 @@ export async function learningSettings(panel, { h, api, guard, chat, vi, askYes 
         .map(([n,label])=>h('span',{},n+' '+label))),
       ...(r.topics??[]).map(topic=>{
         const lesson=lessons.find(l=>l.id===topic.lesson);
-        return lesson?hint(topic.chats+' chat · '+(vi?lesson.text:lesson.english)):null;
+        return lesson?hint(topic.chats+' chat · '+t(lesson.text,lesson.english)):null;
       }),
       ...(r.changes??[]).map(change=>{
         const lesson=lessons.find(l=>l.id===change.lesson);
-        return lesson?hint(states[change.action]+' · '+(vi?lesson.text:lesson.english)):null;
+        return lesson?hint(states[change.action]+' · '+t(lesson.text,lesson.english)):null;
       }),
       hint(t('Lượt có gợi ý chưa chứng minh chất lượng đã tăng.','Prompt hints alone do not establish improvement.')));
     const project = chat?.cwd && (/^[a-z]:/i.test(chat.cwd)?chat.cwd.toLowerCase():chat.cwd);
@@ -120,7 +123,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi, askYes 
         hint([stats.done+t(' AI phân tích',' analyzed by AI'),stats.skipped+t(' đã lọc',' filtered'),
           stats.pending+t(' chờ',' pending'),stats.failed+t(' lỗi',' failed'),stats.lessons+t(' bài học',' lessons')].join(' · '))
       ]:[];
-      const last=config.lastBatch?new Date(config.lastBatch).toLocaleString(vi?'vi-VN':'en-US'):'';
+      const last=config.lastBatch?new Date(config.lastBatch).toLocaleString(dates):'';
       live.replaceChildren(...summary,hint(label),...messages.map(hint));
       if (last && !config.batchAt) live.append(hint(t('Đợt gần nhất · ','Last run · ')+last));
       const enabled=config.ai && config.mode!=='off' && config.profiles.length>0;
@@ -175,7 +178,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi, askYes 
         const show=()=>{
           for (const r of rows) r.box.checked=false;
           choices.replaceChildren(...rows.filter(r=>!projects.value||r.scope===projects.value).map(r=>
-            check([new Date(r.latest).toLocaleDateString(),r.scope,r.profiles.join(', '),r.key.split(':')[1],r.count+t(' lượt',' turns')].join(' · '),r.box)));
+            check([new Date(r.latest).toLocaleDateString(dates),r.scope,r.profiles.join(', '),r.key.split(':')[1],r.count+t(' lượt',' turns')].join(' · '),r.box)));
           update();
         };
         projects.onchange=show;
@@ -235,7 +238,7 @@ export async function learningSettings(panel, { h, api, guard, chat, vi, askYes 
       const entry = (p,e) => h('article',{},h('span',{class:'learn-kind'},t('Từ nhóm agent','From agent teams')),
         e.lesson?h('strong',{},t('Khi ','When ')+e.lesson.cue+': '+e.lesson.lesson):
           h('strong',{},t('Chỉ có ghi nhận thay đổi, không rút ra bài học','Changes recorded, no lesson')),
-        hint([p.project??t('Dự án không rõ','Unknown project'),new Date(e.at).toLocaleString(vi?'vi-VN':'en-US'),e.lesson?t('Tin cậy ','Confidence ')+(confidence[e.lesson.confidence]??e.lesson.confidence):null,
+        hint([p.project??t('Dự án không rõ','Unknown project'),new Date(e.at).toLocaleString(dates),e.lesson?t('Tin cậy ','Confidence ')+(confidence[e.lesson.confidence]??e.lesson.confidence):null,
           e.edits.length+t(' thay đổi',' changes'),e.source==='probe'?t('từ so sánh hai cách làm','from comparing two approaches'):t('từ vòng sửa','from a fix round')].filter(Boolean).join(' · ')),
         e.muted?h('p',{class:'hint warn'},e.muted.reason==='worse'?t('Đã tự tắt: các lần dùng bài học này đạt kém hơn các lần không dùng.','Muted automatically: runs using this lesson did worse than runs without it.'):
           t('Đã tắt, agent lập kế hoạch không thấy bài học này.','Muted. Planners do not see this lesson.')):null,
@@ -304,8 +307,8 @@ export async function learningSettings(panel, { h, api, guard, chat, vi, askYes 
       section(t('Phân tích hội thoại bằng AI','AI conversation analysis'),
         check(t('Phân tích nền bằng agent của chat gốc','Analyze in the background with the original agent'),ai),
         check(t('Dùng tài khoản khác khi tài khoản gốc hết hạn mức','Use another account when the original is out of quota'),anyAgent),
-        hint(t(`Gửi câu có dấu hiệu cần ghi nhớ tới Codex hoặc Claude bằng tài khoản gốc. Dùng quota của bạn, tối đa ${data.dailyLimit} lần gọi mỗi ngày. Bạn duyệt từng đề xuất trước khi áp dụng.`,
-          `Send likely preferences to Codex or Claude using the original account. Uses your quota, up to ${data.dailyLimit} calls daily. Each suggestion needs approval.`)),
+        hint(t('Gửi câu có dấu hiệu cần ghi nhớ tới Codex hoặc Claude bằng tài khoản gốc. Dùng quota của bạn, tối đa {} lần gọi mỗi ngày. Bạn duyệt từng đề xuất trước khi áp dụng.',
+          'Send likely preferences to Codex or Claude using the original account. Uses your quota, up to {} calls daily. Each suggestion needs approval.',data.dailyLimit)),
         hint(t('Khi bật, câu cần xét có thể được gửi tới tài khoản Codex hoặc Claude khác đang còn hạn mức trên máy này.',
           'When on, selected messages may be sent to another Codex or Claude account on this machine that still has quota.')),
         usage,s.ai?newTurns:null,

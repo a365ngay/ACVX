@@ -52,7 +52,7 @@ export function literals(code) {
 
 export function untranslated(dir = new URL('../src/web/public/', import.meta.url)) {
   const found = [];
-  for (const name of readdirSync(dir).filter((f) => f.endsWith('.js') && !/^(i18n|catalog|server-text|sw)\.js$/.test(f))) {
+  for (const name of readdirSync(dir).filter((f) => f.endsWith('.js') && !/^(i18n|catalog|server-text|learning-text|sw)\.js$/.test(f))) {
     const code = readFileSync(new URL(name, dir), 'utf8').replaceAll('\r\n', '\n');
     for (const s of literals(code)) {
       // the key tf makes of a template (i18n.js)
