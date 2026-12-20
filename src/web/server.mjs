@@ -34,6 +34,7 @@ import { MAX_SCHEDULES, describeSchedule, isDue, nextRun, normalizeSchedule } fr
 import { watchTranscripts } from '../history/watch.mjs';
 import { externalConfig } from '../history/sources.mjs';
 import { activeNativeChats, nativeActivity, syncChatFromNative, syncLinkedChats } from '../native-sync.mjs';
+import { askedChange } from '../ask-change.mjs';
 import { sessionIdFromFile } from '../history/parse.mjs';
 import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
@@ -225,8 +226,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return String(v ?? JSON.stringify(input ?? {}));
   };
   // characters that hide or reorder text are written out, and a cut says so: you allow what you see
+  const visible = (text) => text.replace(/[\x00-\x08\x0b-\x1f\x7f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (c) => (c === '\r' ? '' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
   const asShown = (text) => {
-    const s = text.replace(/[\x00-\x08\x0b-\x1f\x7f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (c) => (c === '\r' ? '' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
+    const s = visible(text);
     return s.length > 4000 ? `${s.slice(0, 4000)}\n… (còn ${s.length - 4000} ký tự không hiện)` : s;
   };
   /** `own`: set by a runner in this process (codex-approvals.mjs), never by a request from outside. */
@@ -239,10 +241,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const chat = loadChat(c, turn.chatId);
     const rule = own ? null : ruleKey(tool, input);
     const detail = asShown(own ? own.detail : approvalDetail(tool, input));
-    const more = own ? { ...(own.outside ? { outside: true } : {}), ...(own.unsure ? { unsure: true } : {}), ...(own.reason ? { reason: asShown(own.reason) } : {}), ...(own.where ? { where: asShown(own.where) } : {}) } : {};
+    const more = own ? { ...(own.outside ? { outside: true } : {}), ...(own.unsure ? { unsure: true } : {}), ...(own.ends ? { ends: true } : {}), ...(own.reason ? { reason: asShown(own.reason) } : {}), ...(own.where ? { where: asShown(own.where) } : {}) } : {};
     if (signal.aborted) return Promise.resolve({ allow: false, message: 'Lượt đã kết thúc.' });
     const record = (d) => turn.approval?.record?.({ type: 'approval', tool, detail, ...(more.outside ? { outside: true } : {}), ...d }); // into the turn's saved steps
     if (rule && chat?.allowRules?.includes(rule)) { record({ allow: true, auto: true }); return Promise.resolve({ allow: true, auto: true }); }
+    // you allow what you see: the change itself, not only the name of the file
+    const files = (own ? own.files : askedChange(tool, input, chat?.cwd ?? '.'))?.map((f) => (f.diff ? { ...f, diff: visible(f.diff) } : f));
     const id = randomBytes(6).toString('hex');
     return new Promise((done) => {
       const timer = setTimeout(() => finish({ allow: false, message: 'Hết thời gian chờ duyệt (30 phút).' }), approvalMs);
@@ -254,13 +258,14 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         signal.removeEventListener('abort', gone);
         approvals.delete(id);
         record({ allow: !!d.allow, always: d.always || undefined, note: d.byUser ? undefined : d.message });
+        if (!d.allow && body.tool_use_id) turn.approval?.denied?.add(String(body.tool_use_id)); // its step was refused, it did not fail
         turn.emit({ type: 'approval-done', id, allow: !!d.allow });
         done(d);
       }
       const full = JSON.stringify({ ...input, ...(more.outside ? { outsideSandbox: true } : {}), ...(more.reason ? { reason: more.reason } : {}) });
       approvals.set(id, { chatId: turn.chatId, rule, finish, tool, input: full.slice(0, 6000), truncated: full.length > 6000 });
       remote.notify(chat, 'approval');
-      turn.emit({ type: 'approval', id, tool, detail, rule, ...more, ...(own?.files ? { files: own.files } : { input: JSON.stringify(input).slice(0, 6000) }) });
+      turn.emit({ type: 'approval', id, tool, detail, rule, ...more, ...(files ? { files } : { input: JSON.stringify(input).slice(0, 6000) }) });
     });
   }
   const logins = new Map(); // profile name -> started at
@@ -1639,7 +1644,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     };
     let approveToken = approveTokens.get(chat.id);
     if (!approveToken) { approveToken = randomBytes(24).toString('hex'); approveTokens.set(chat.id, approveToken); }
-    const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null };
+    const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null, denied: new Set() };
     turnsByToken.set(approveToken, { chatId: chat.id, emit, approval, signal: controller.signal });
     approval.ask = (what, signal) => requestApproval({ chatId: chat.id, emit, approval, signal: controller.signal }, { tool_name: what.tool, input: what.input }, what, signal);
     let relayToken = null;

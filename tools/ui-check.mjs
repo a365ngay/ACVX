@@ -1,0 +1,366 @@
+/*
+ * Uses the real page with the keyboard alone, in Edge or Chrome, against the scripted agent of
+ * ui-replay.mjs: no account, no CLI, no quota, a throwaway home and a throwaway browser profile.
+ * Keys are sent as a keyboard sends them (DevTools protocol), so focus and default actions are real.
+ *   node tools/ui-check.mjs [--browser path] [--show] [--slow 4] [--json file]
+ * --slow makes the processor that many times slower for the frame measurement.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpus, release, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const flag = (name) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? null : process.argv[i + 1]; };
+const BROWSERS = [flag('browser'), 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge'];
+const browser = BROWSERS.find((p) => p && existsSync(p));
+if (!browser) { console.error('Không thấy Edge hoặc Chrome. Dùng --browser <đường dẫn>.'); process.exit(2); }
+
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const profile = mkdtempSync(join(tmpdir(), 'acvx-ui-check-'));
+const kids = [];
+let closeBrowser = null; // it may live on in another process than the one started
+/** Start a program and wait for the first line that matches. */
+const start = (cmd, args, want, options = {}) => new Promise((ok, no) => {
+  const kid = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...options });
+  kids.push(kid);
+  let seen = '';
+  const read = (d) => { seen += d; const m = want.exec(seen); if (m) ok(m); };
+  kid.stdout.on('data', read); kid.stderr.on('data', read);
+  kid.on('error', no);
+  kid.on('exit', (code) => no(new Error(`${cmd} dừng sớm (${code}): ${seen.slice(-400)}`)));
+  setTimeout(() => no(new Error(`${cmd} không sẵn sàng: ${seen.slice(-400)}`)), 30_000).unref();
+});
+
+/* ---------- the browser ---------- */
+
+/** Edge may go on in another process than the one started, so its address is read from its profile folder. */
+async function openBrowser(args) {
+  const kid = spawn(browser, args, { stdio: 'ignore' });
+  kids.push(kid);
+  const file = join(profile, 'DevToolsActivePort');
+  for (let i = 0; i < 300; i += 1) {
+    await sleep(100);
+    const [port, path] = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : [];
+    if (port && path) return `ws://127.0.0.1:${port}${path.trim()}`;
+  }
+  throw new Error(`${browser} không sẵn sàng`);
+}
+
+async function connect(url) {
+  const ws = new WebSocket(url);
+  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error('không nối được với trình duyệt')); });
+  let last = 0;
+  const waits = new Map();
+  ws.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    const w = waits.get(m.id);
+    if (!w) return;
+    waits.delete(m.id);
+    if (m.error) w.no(new Error(m.error.message)); else w.ok(m.result);
+  };
+  return (method, params = {}, sessionId) => new Promise((ok, no) => { last += 1; waits.set(last, { ok, no }); ws.send(JSON.stringify({ id: last, method, params, sessionId })); });
+}
+
+const KEYS = { Enter: [13, 'Enter', '\r'], Tab: [9, 'Tab'], Escape: [27, 'Escape'], ArrowDown: [40, 'ArrowDown'], ArrowUp: [38, 'ArrowUp'], a: [65, 'KeyA'], k: [75, 'KeyK'], o: [79, 'KeyO'], ',': [188, 'Comma'] };
+const MODS = { alt: 1, ctrl: 2, shift: 8 };
+
+function page(cdp, session) {
+  const send = (method, params) => cdp(method, params, session);
+  const run = async (fn, ...args) => {
+    const r = await send('Runtime.evaluate', { expression: `(${fn})(${args.map((a) => JSON.stringify(a)).join(',')})`, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+  };
+  return {
+    send,
+    run,
+    /** "Enter", "alt+a", "ctrl+shift+o" */
+    async key(what) {
+      const parts = what.split('+');
+      const key = parts.pop();
+      const modifiers = parts.reduce((n, m) => n + MODS[m], 0);
+      const [code, name, text] = KEYS[key];
+      const base = { key, code: name, windowsVirtualKeyCode: code, modifiers };
+      await send('Input.dispatchKeyEvent', { type: text && !modifiers ? 'keyDown' : 'rawKeyDown', ...base, ...(text && !modifiers ? { text } : {}) });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    },
+    type: (text) => send('Input.insertText', { text }),
+    async until(fn, what, ms = 15_000) {
+      const end = Date.now() + ms;
+      for (;;) {
+        const v = await run(fn);
+        if (v) return v;
+        if (Date.now() > end) throw new Error(`chờ quá ${ms / 1000} giây: ${what}`);
+        await sleep(40);
+      }
+    },
+  };
+}
+
+/* ---------- what is looked at, inside the page ---------- */
+
+const focus = () => { const a = document.activeElement; return { id: a?.id ?? '', cls: a?.className ?? '', text: (a?.textContent ?? '').trim().slice(0, 40), detail: a?.closest?.('.appr-card')?.querySelector('.appr-detail')?.textContent ?? '' }; };
+const waiting = () => document.querySelectorAll('.appr-card.waiting').length;
+const three = () => document.querySelectorAll('.appr-card.waiting').length === 3;
+const running = () => { const b = document.querySelector('#btn-stop'); return Boolean(b && !b.hidden); };
+const idle = () => document.querySelector('#btn-stop').hidden;
+const gap = () => { const b = document.querySelector('#messages'); return Math.round(b.scrollHeight - b.scrollTop - b.clientHeight); };
+
+/** Text with too little contrast: 4.5, or 3 when it is large (WCAG 1.4.3). Only what is drawn on plain colours. */
+const contrast = () => {
+  const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (c) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = c; canvas.fillRect(0, 0, 1, 1); const d = canvas.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
+  const light = (c) => { const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const bad = new Map();
+  let seen = 0;
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const el = n.parentElement;
+    if (!n.data.trim() || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || el.closest('[disabled],[aria-hidden="true"],.sr-only,option')) continue;
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.bottom < 0 || box.top > innerHeight || box.right < 0 || box.left > innerWidth) continue;
+    const layers = [];
+    let opacity = 1;
+    let plain = true;
+    for (let e = el; e; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      opacity *= Number(s.opacity);
+      if (s.backgroundImage !== 'none') { plain = false; break; }
+      const c = rgba(s.backgroundColor);
+      if (c[3]) layers.push(c);
+      if (c[3] === 1) break;
+    }
+    if (!plain) continue;
+    const back = layers.reverse().reduce((b, c) => over(c, b), [255, 255, 255, 1]);
+    const s = getComputedStyle(el);
+    const ink = rgba(s.color); ink[3] *= opacity;
+    const [a, b] = [light(over(ink, back)), light(back)];
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    const size = Number.parseFloat(s.fontSize);
+    const large = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700);
+    seen += 1;
+    if (ratio < (large ? 3 : 4.5)) bad.set(`${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`, `${ratio.toFixed(2)} "${n.data.trim().slice(0, 24)}"`);
+  }
+  return { seen, bad: [...bad].map(([k, v]) => `${k} ${v}`) };
+};
+
+/* ---------- the run ---------- */
+
+const results = [];
+const check = async (name, fn) => {
+  try { const note = await fn(); results.push({ name, ok: true, note }); console.log(`  đạt        ${name}${note ? `: ${note}` : ''}`); }
+  catch (e) { results.push({ name, ok: false, note: e.message }); console.log(`  KHÔNG ĐẠT  ${name}: ${e.message}`); }
+};
+const must = (ok, why) => { if (!ok) throw new Error(typeof why === 'string' ? why : JSON.stringify(why)); };
+
+async function main() {
+  const replay = fileURLToPath(new URL('./ui-replay.mjs', import.meta.url));
+  const [[, url], ws] = await Promise.all([
+    start(process.execPath, [replay, '--port', '0', '--chats', '3', '--home', join(profile, 'home')], /(http:\/\/127\.0\.0\.1:\d+\/)/),
+    openBrowser([...(process.argv.includes('--show') ? [] : ['--headless=new']), '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--lang=vi', 'about:blank']),
+  ]);
+  const cdp = await connect(ws);
+  closeBrowser = () => cdp('Browser.close').catch(() => {});
+  const { product } = await cdp('Browser.getVersion');
+  const open = async (to) => {
+    const { targetId } = await cdp('Target.createTarget', { url: to });
+    const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
+    return { targetId, ...page(cdp, sessionId) };
+  };
+  const p = await open(url);
+  const size = (width, height, scale = 1) => p.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+  const atChat = () => p.until(() => document.querySelector('#input')?.offsetParent && document.querySelectorAll('#messages .msg').length > 5, 'mở chat');
+  const toInput = () => p.run(() => document.querySelector('#input').focus()); // where a person is after they sent something
+  const ask = async (text) => { await toInput(); await p.type(text); await p.key('Enter'); };
+  const over = () => p.until(idle, 'lượt kết thúc', 60_000);
+  await size(1280, 800);
+  await atChat();
+  console.log(`${product} · ${process.platform} ${release()} · ${cpus()[0]?.model.trim()}\n`);
+
+  await check('1. Gõ và gửi bằng Enter, focus ở lại ô nhập', async () => {
+    await ask('dài 1');
+    await p.until(() => document.querySelector('#messages').textContent.includes('Đoạn 1.'), 'trả lời');
+    await over();
+    must((await p.run(focus)).id === 'input', await p.run(focus));
+    must(await p.run(gap) < 2, 'không ở cuối chat');
+  });
+  await check('2. Ba thẻ cùng lúc: focus vào thẻ, Enter khi đó không duyệt gì', async () => {
+    await ask('ba thẻ');
+    await p.until(three, 'ba thẻ');
+    await sleep(300);
+    const f = await p.run(focus);
+    must(f.cls.includes('appr-card'), f);
+    await p.key('Enter');
+    await sleep(300);
+    must(await p.run(waiting) === 3, 'Enter đã duyệt một thẻ');
+    must(await p.run(gap) < 2, 'chat không ở cuối');
+  });
+  await check('3. Alt+A đi vòng qua đủ ba thẻ', async () => {
+    const seen = new Set();
+    for (let i = 0; i < 3; i += 1) { await p.key('alt+a'); seen.add((await p.run(focus)).detail); }
+    must(seen.size === 3, [...seen]);
+  });
+  await check('4. Tab rồi Enter chỉ duyệt đúng thẻ đang đứng, rồi sang thẻ kế', async () => {
+    const { detail } = await p.run(focus);
+    await p.key('Tab');
+    await p.key('Enter');
+    await p.until(() => document.querySelectorAll('.appr-card.waiting').length === 2, 'còn hai thẻ');
+    const f = await p.run(focus);
+    must(f.cls.includes('appr-card') && f.detail !== detail, f);
+  });
+  await check('5. Escape rời thẻ mà không trả lời, không dừng lượt', async () => {
+    await p.key('Escape');
+    must((await p.run(focus)).id === 'input', 'focus không về ô nhập');
+    must(await p.run(waiting) === 2 && await p.run(running), 'lượt đã dừng');
+  });
+  await check('6. Từ chối bằng Tab, Tab, Enter; thẻ cuối xong thì về ô nhập', async () => {
+    for (let left = 1; left >= 0; left -= 1) {
+      await p.key('alt+a'); await p.key('Tab'); await p.key('Tab'); await p.key('Enter');
+      await p.until(left ? () => document.querySelectorAll('.appr-card.waiting').length === 1 : () => !document.querySelector('.appr-card.waiting'), `còn ${left} thẻ`);
+    }
+    await over();
+    must((await p.run(focus)).id === 'input', await p.run(focus));
+    const last = await p.run(() => document.querySelector('#messages').textContent.includes('cho phép'));
+    must(last, 'agent không nhận được câu trả lời');
+  });
+  await check('7. Đang gõ dở thì thẻ mới không cướp focus', async () => {
+    await ask('hỏi');
+    await p.type('đang gõ dở');
+    await p.until(() => document.querySelector('.appr-card.waiting'), 'thẻ');
+    await sleep(300);
+    must((await p.run(focus)).id === 'input', 'focus bị lấy mất');
+    must(await p.run(() => document.querySelector('#input').value) === 'đang gõ dở', 'mất chữ đang gõ');
+    await p.run(() => { const i = document.querySelector('#input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.key('alt+a'); await p.key('Tab'); await p.key('Enter');
+    await over();
+  });
+  await check('8. Escape ở ô nhập dừng lượt đang chạy', async () => {
+    await ask('chậm');
+    await p.until(running, 'đang chạy');
+    await sleep(1200);
+    await toInput();
+    const t = Date.now();
+    await p.key('Escape');
+    await over();
+    return `${Date.now() - t} ms`;
+  });
+  await check('9. Cài đặt: Ctrl+, mở, Escape đóng và trả focus về chỗ cũ', async () => {
+    await toInput();
+    await p.key('ctrl+,');
+    await p.until(() => document.querySelector('dialog[open]'), 'cửa sổ cài đặt');
+    for (let i = 0; i < 25; i += 1) { await p.key('Tab'); must(await p.run(() => document.activeElement === document.body || Boolean(document.activeElement.closest('dialog[open]'))), 'Tab ra ngoài cửa sổ'); }
+    await p.key('Escape');
+    await p.until(() => !document.querySelector('dialog[open]'), 'đóng');
+    must((await p.run(focus)).id === 'input', await p.run(focus));
+  });
+  await check('10. Mở tin cũ hơn bằng Enter, chỗ đang đọc đứng yên', async () => {
+    const before = await p.run(() => { const b = document.querySelector('#messages > .more, #messages .more'); b.focus(); const m = document.querySelector('#messages > .msg'); m.dataset.mark = m.textContent.slice(0, 60); return { y: m.getBoundingClientRect().top, text: m.textContent.slice(0, 60), n: document.querySelectorAll('#messages > .msg').length }; });
+    await p.key('Enter');
+    await sleep(400);
+    const after = await p.run((text) => { const m = [...document.querySelectorAll('#messages > .msg')].find((x) => x.textContent.slice(0, 60) === text); return { y: m?.getBoundingClientRect().top, n: document.querySelectorAll('#messages > .msg').length }; }, before.text);
+    must(after.n > before.n, 'không thêm tin nào');
+    must(Math.abs(after.y - before.y) < 5, { before, after });
+    return `lệch ${Math.abs(after.y - before.y).toFixed(1)} px`;
+  });
+
+  for (const mode of ['light', 'dark']) {
+    await check(`Giao diện ${mode === 'light' ? 'sáng' : 'tối'}: độ tương phản của chữ đang hiện`, async () => {
+      await p.run((m) => { localStorage.setItem('acm.theme', JSON.stringify({ ...JSON.parse(localStorage.getItem('acm.theme') || '{}'), mode: m })); }, mode);
+      await p.send('Page.reload'); await sleep(300); await atChat();
+      const scheme = await p.run(() => document.documentElement.dataset.scheme);
+      must(scheme === mode, `đang là ${scheme}`);
+      await ask('bước'); await over(); await ask('ba thẻ'); await p.until(three, 'ba thẻ');
+      await sleep(400);
+      const r = await p.run(contrast);
+      for (let i = 0; i < 3; i += 1) { await p.key('alt+a'); await p.key('Tab'); await p.key('Enter'); await sleep(250); }
+      await over();
+      must(!r.bad.length, `${r.bad.length} chỗ dưới mức: ${r.bad.join(' | ')}`);
+      return `${r.seen} đoạn chữ`;
+    });
+  }
+  await check('Zoom 200%: không tràn ngang, thẻ chờ duyệt thấy trọn', async () => {
+    await size(640, 400, 2);
+    await sleep(500);
+    const tall = await p.run(() => document.querySelector('#input').clientHeight);
+    must(tall < 50, `ô nhập trống mà cao ${tall} px`);
+    await ask('hỏi');
+    await p.until(() => document.querySelector('.appr-card.waiting'), 'thẻ');
+    await p.key('alt+a');
+    await sleep(300);
+    const r = await p.run(() => { const c = document.querySelector('.appr-card.waiting').getBoundingClientRect(); const b = document.querySelector('#messages').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, top: c.top - b.top, bottom: b.bottom - c.bottom }; });
+    await p.key('Tab'); await p.key('Enter');
+    await over();
+    await size(1280, 800);
+    must(r.over <= 0 && r.top > -8 && r.bottom > -8, r);
+    return 'cửa sổ 1280×800'
+  });
+
+  const stream = async (n) => {
+    await ask(`dài ${n}`);
+    await p.until(() => /Đoạn 3\./.test([...document.querySelectorAll('#messages .msg')].at(-1)?.textContent ?? ''), 'chữ đầu tiên', 30_000);
+  };
+  const whole = (n) => p.run((k) => { const t = [...document.querySelectorAll('#messages .msg')].at(-1).textContent; return Array.from({ length: k }, (_, i) => `Đoạn ${i + 1}.`).filter((x) => t.split(x).length !== 2); }, n);
+  await check('Đọc ở trên trong khi agent viết: không bị kéo xuống, đủ chữ', async () => {
+    await stream(40);
+    const at = await p.run(() => { const b = document.querySelector('#messages'); b.scrollTop -= 1500; return new Promise((ok) => setTimeout(() => ok(b.scrollTop), 200)); });
+    await over();
+    await sleep(300);
+    const now = await p.run(() => document.querySelector('#messages').scrollTop);
+    const wrong = await whole(40);
+    must(Math.abs(now - at) < 5, `từ ${at} sang ${now}`);
+    must(!wrong.length, `thiếu hoặc lặp: ${wrong}`);
+    await p.run(() => { const b = document.querySelector('#messages'); b.scrollTop = b.scrollHeight; });
+  });
+  await check('Tab nền: lượt chạy xong khi tab bị che, quay lại vẫn đủ chữ và ở cuối', async () => {
+    await stream(40);
+    const other = await open('about:blank');
+    await cdp('Target.activateTarget', { targetId: other.targetId });
+    await sleep(300);
+    const hidden = await p.run(() => document.hidden);
+    await over();
+    await cdp('Target.activateTarget', { targetId: p.targetId });
+    await cdp('Target.closeTarget', { targetId: other.targetId });
+    await sleep(500);
+    const wrong = await whole(40);
+    must(!wrong.length, `thiếu hoặc lặp: ${wrong}`);
+    must(await p.run(gap) < 2, `cách cuối ${await p.run(gap)} px`);
+    must(hidden, 'trình duyệt không che tab, nên chưa kiểm được');
+  });
+  for (const rate of [1, Number(flag('slow') ?? 4)]) {
+    await check(`Khung hình trong lượt 60 đoạn, bộ xử lý chậm ${rate} lần`, async () => {
+      await p.send('Emulation.setCPUThrottlingRate', { rate });
+      await p.run(() => {
+        const m = window.__m = { frames: [], long: [], on: true };
+        m.po = new PerformanceObserver((l) => { for (const e of l.getEntries()) m.long.push(e.duration); });
+        m.po.observe({ type: 'longtask' });
+        let last = performance.now();
+        const tick = (t) => { m.frames.push(t - last); last = t; if (m.on) requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      });
+      await ask('dài 60');
+      await p.until(running, 'đang chạy');
+      await p.until(idle, 'lượt kết thúc', 180_000);
+      const m = await p.run(() => { const x = window.__m; x.on = false; x.po.disconnect(); return { frames: x.frames.slice(1), long: x.long }; });
+      await p.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      const s = m.frames.sort((a, b) => a - b);
+      const at = (q) => s[Math.min(s.length - 1, Math.floor(s.length * q))].toFixed(1);
+      results.frames = [...(results.frames ?? []), { rate, n: s.length, p50: at(0.5), p95: at(0.95), max: at(1), long: m.long.length, longest: Math.round(Math.max(0, ...m.long)) }];
+      return `n=${s.length}, p50 ${at(0.5)} ms, p95 ${at(0.95)} ms, dài nhất ${at(1)} ms, ${m.long.length} long task (dài nhất ${Math.round(Math.max(0, ...m.long))} ms)`;
+    });
+  }
+  const bad = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - bad}/${results.length} đạt. Trình đọc màn hình thật không nằm trong bài này.`);
+  if (flag('json')) writeFileSync(flag('json'), JSON.stringify({ product, platform: process.platform, release: release(), cpu: cpus()[0]?.model, at: new Date().toISOString(), results: [...results], frames: results.frames }, null, 2));
+  return bad ? 1 : 0;
+}
+
+let code = 1;
+try { code = await main(); } catch (e) { console.error(e.message); }
+await Promise.race([closeBrowser?.(), sleep(3000)]);
+for (const kid of kids) { kid.removeAllListeners('exit'); kid.kill(); }
+await sleep(800);
+try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* still closing: the system clears its temp folder */ }
+process.exit(code);

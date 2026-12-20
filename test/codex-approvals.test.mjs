@@ -195,6 +195,8 @@ test('only an answer Codex offers is given, and what it asks on top is shown', a
   assert.ok(events.some((e) => e.type === 'warn' && /một lần/.test(e.text)), 'the refusal nobody saw is told');
   const denied = await codex([askCommand(0, 'd', { availableDecisions: ['accept', 'cancel'] }), { answers: 1 }, over], no);
   assert.equal(denied.replies[0].result.decision, 'cancel');
+  assert.equal(denied.asked[0].ends, true, 'the card says that Deny ends the turn');
+  assert.equal((await codex([askCommand(0, 'd', { availableDecisions: ['accept', 'decline', 'cancel'] }), { answers: 1 }, over], no)).asked[0].ends, undefined);
 });
 
 test('when Codex hands its questions to a reviewer model instead of you, that thread is not used', async () => {

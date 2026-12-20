@@ -723,6 +723,12 @@ lại nếu bản cũ chưa có kho này.
 **Kiểm tra CLI.** `node tools/cli-matrix.mjs --probe` (chạy từ mã nguồn) kiểm tra Claude và Codex trên máy còn giao tiếp
 đúng như ACVX cần không. Lệnh này không gọi model và không dùng đăng nhập.
 
+**Khi bạn từ chối một yêu cầu.** Claude bỏ qua việc đó và làm tiếp. Codex thường dừng cả lượt, vì nó chỉ cho chọn như
+vậy; thẻ duyệt báo trước điều này. Gửi tin mới để làm tiếp.
+
+**Kiểm tra giao diện.** `node tools/ui-check.mjs` (chạy từ mã nguồn) dùng thử trang chat chỉ bằng bàn phím trong Edge hoặc
+Chrome với agent giả, đo độ mượt và độ tương phản. Không cần tài khoản, mất khoảng 45 giây.
+
 ## Lưu ý
 
 - **Codex CLI trên PATH phải đủ mới** để đọc `config.toml` do Codex Desktop ghi. Nếu `codex` cài toàn cục quá cũ

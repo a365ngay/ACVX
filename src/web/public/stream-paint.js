@@ -43,18 +43,20 @@ export function draftText(painter, node, clean) {
  * be remembered from how they scrolled: once a long reply is in, its end is far away for everyone.
  * Content that goes away for a moment (the draft, before its final text) makes the browser pull the
  * view up; that is not the reader's doing, and their place is given back when the text is there.
+ * Neither is a view that gets lower because the message box under it grew.
  */
 export function followBottom(view, near) {
   let on = true;
   let held = null; // where the reader was before the content under them went away
   let top = view.scrollTop;
   let height = view.scrollHeight;
+  let tall = view.clientHeight;
   const end = () => view.scrollHeight - view.clientHeight;
-  const remember = () => { top = view.scrollTop; height = view.scrollHeight; };
+  const remember = () => { top = view.scrollTop; height = view.scrollHeight; tall = view.clientHeight; };
   /** Take in what moved since last time; call it right after removing content. */
   const sync = () => {
     const now = view.scrollTop;
-    if (now < top && view.scrollHeight < height && now >= end() - 1) {
+    if (now < top && view.scrollHeight < height && now >= view.scrollHeight - Math.max(tall, view.clientHeight) - 1) {
       if (!on) held ??= top;
     } else if (now !== top) {
       held = null;
@@ -64,10 +66,13 @@ export function followBottom(view, near) {
     remember();
   };
   const toEnd = () => { on = true; held = null; view.scrollTop = view.scrollHeight; remember(); };
+  const resized = () => { if (on) toEnd(); };
   view.addEventListener('scroll', sync, { passive: true });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(resized).observe(view);
   return {
     sync,
     toEnd,
+    resized,
     following: () => on,
     /** After content was added. */
     keep() {

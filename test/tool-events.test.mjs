@@ -89,7 +89,7 @@ const AGENTS = {
   },
 };
 
-async function run(agent, says, { stopAtTool = false } = {}) {
+async function run(agent, says, { stopAtTool = false, approval } = {}) {
   const provider = agent.split(' ')[0];
   const app = agent.includes('app-server');
   writeFileSync(join(root, 'says.json'), JSON.stringify(says));
@@ -98,7 +98,7 @@ async function run(agent, says, { stopAtTool = false } = {}) {
   const result = await runTurn({
     cfg: { ...cfg, providers: { ...cfg.providers, [provider]: { ...cfg.providers[provider], bin, appServer: app } } },
     profile: provider === 'gemini' ? gemini : { name: 'x', provider, home: root }, settings: { extraArgs: [], sandbox: 'read-only' }, cwd: root, prompt: 'x',
-    vendorSessionId: null, signal: stop.signal, ...(app ? { inject: {} } : {}),
+    vendorSessionId: null, signal: stop.signal, approval, ...(app ? { inject: {} } : {}),
     onEvent: (e) => { events.push(e); if (stopAtTool && e.type === 'tool') stop.abort(); },
   });
   return { result, steps: events.filter((e) => e.type === 'tool'), ends: events.filter((e) => e.type === 'tool-end') };
@@ -133,6 +133,11 @@ test('a file change Codex reports only when done is a step with no time; a refus
     { type: 'item.completed', item: { id: 'r', type: 'command_execution', command: 'rm x', status: 'declined' } }, ...AGENTS.codex.end]);
   assert.deepEqual(steps.map((s) => s.detail), ['a.js, b.js', 'rm x']);
   assert.deepEqual(ends.map(({ status, ms }) => [status, ms]), [['ok', undefined], ['refused', undefined]]);
+});
+
+test('claude: a step you refused is not one that failed', async () => {
+  const { ends } = await run('claude', [...AGENTS.claude.bad, ...AGENTS.claude.end], { approval: { denied: new Set(['b']) } });
+  assert.deepEqual(ends.map((e) => e.status), ['refused']);
 });
 
 test('an end nobody started, or a second one, is not passed on', () => {

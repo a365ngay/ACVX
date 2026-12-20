@@ -724,6 +724,12 @@ ignored. A key that was moved into the key store has to be entered again in vers
 **Checking the CLIs.** `node tools/cli-matrix.mjs --probe` (from source) checks that the installed Claude and Codex still
 speak the way ACVX expects. It calls no model and uses no login.
 
+**When you deny a request.** Claude skips it and goes on. Codex usually ends the whole turn, because that is the only
+choice it offers; the card tells you so beforehand. Send a new message to go on.
+
+**Checking the page.** `node tools/ui-check.mjs` (from source) uses the chat with the keyboard alone, in Edge or Chrome with
+a scripted agent, and measures smoothness and contrast. It needs no account and takes about 45 seconds.
+
 ## Notes
 
 - **The Codex CLI on PATH must be recent enough** to read the `config.toml` written by Codex Desktop. If an older

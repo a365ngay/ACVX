@@ -28,16 +28,19 @@ const WORDS = {
   tool: (n) => (n === 1 ? tr('dùng một công cụ') : tf`dùng ${n} công cụ`),
 };
 
-/** "Chạy 4 lệnh, đọc 2 tệp": kinds in the order they first came. The same file twice is one file. */
+/** "Chạy 4 lệnh, đọc 2 tệp": kinds in the order they first came. The same file twice is one file.
+ * A step you refused did not happen: it is told apart. */
 export function stepsSummary(steps) {
   const kinds = new Map();
+  const refused = steps.filter((s) => s.status === 'refused').length;
   steps.forEach((s, i) => {
+    if (s.status === 'refused') return;
     const kind = stepKind(s.name);
     const set = kinds.get(kind) ?? kinds.set(kind, new Set()).get(kind);
     const files = s.detail && (kind === 'edit' || kind === 'read') ? String(s.detail).split(', ') : [i];
     for (const f of files) set.add(f);
   });
-  const text = [...kinds].map(([kind, set]) => WORDS[kind](set.size)).join(', ');
+  const text = [...kinds].map(([kind, set]) => WORDS[kind](set.size)).concat(refused ? (refused === 1 ? tr('một bước bị từ chối') : tf`${refused} bước bị từ chối`) : []).join(', ');
   return text ? text[0].toLocaleUpperCase() + text.slice(1) : tr('Suy nghĩ');
 }
 

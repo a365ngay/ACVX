@@ -1,6 +1,6 @@
 /* Claude asks over HTTP and takes up to 2 s to end after Stop: nothing can be allowed in between. */
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
@@ -57,4 +57,29 @@ test('Stop closes the waiting card at once, and refuses what the ending CLI stil
   assert.equal((await soon(got.late)).allow, false, 'no new card');
   assert.equal((await soon(got.ruled)).allow, false, 'not even by a rule');
   end(); await followed;
+});
+
+test('the card shows the change an edit would make, and a refused step is known by its id', { timeout: 20_000 }, async () => {
+  writeFileSync(join(cwd, 'a.js'), 'một\nhai\n');
+  let approval;
+  const own = createAcmServer({ token: 't2', spawnLogin: () => {}, ensure: async (_, b) => b, runTurn: async (o) => {
+    approval = o.approval;
+    const d = await (await fetch(approval.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-acm-approve-token': approval.token }, body: JSON.stringify({ tool_name: 'Edit', tool_use_id: 'toolu_1', input: { file_path: join(cwd, 'a.js'), old_string: 'hai', new_string: 'b\u202ea' } }) })).json();
+    return { ok: true, text: String(d.allow), vendorSessionId: 's2' };
+  } });
+  await new Promise((ok) => own.server.listen(0, '127.0.0.1', ok));
+  const at = `http://127.0.0.1:${own.server.address().port}/api/chats`;
+  const post = (path, body) => fetch(at + path, { method: 'POST', headers: { 'x-acm-token': 't2', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    const { id } = await (await post('', { cwd })).json();
+    const res = await post(`/${id}/send`, { text: 'sửa' });
+    let buf = ''; let card;
+    for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+      buf += chunk;
+      card ??= buf.split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === 'approval');
+      if (card && !card.sent) { card.sent = true; await post(`/${id}/approval`, { id: card.id, allow: false }); }
+    }
+    assert.equal(card.files[0].diff, '@@ -1,2 +1,2 @@\n một\n-hai\n+b\\u202ea', 'with what hides or reorders text written out');
+    assert.deepEqual([...approval.denied], ['toolu_1']);
+  } finally { own.server.closeAllConnections(); own.server.close(); }
 });
