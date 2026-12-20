@@ -57,8 +57,10 @@ export function followBottom(view, near, card = () => null) {
   let top = view.scrollTop;
   let height = view.scrollHeight;
   let tall = view.clientHeight;
+  let laid = height; // the height the place was last chosen for, by us or by the reader
   let hand = -Infinity; // when the reader last did something that scrolls
   let dragging = false;
+  let jumped = false; // that was a key that goes to a card: the place is ours to keep
   let again = 0;
   const end = () => view.scrollHeight - view.clientHeight;
   const remember = () => { top = view.scrollTop; height = view.scrollHeight; tall = view.clientHeight; };
@@ -75,14 +77,17 @@ export function followBottom(view, near, card = () => null) {
       if (now < top) on = on && near(view);
       else if (near(view)) on = true;
     }
+    // The browser itself moves the view a few pixels as content comes. That must not pass for having seen the
+    // new content (the frame after it would leave the card you are in out of sight); the reader's own hand does
+    if (dragging || (!jumped && performance.now() - hand <= 1000)) laid = view.scrollHeight;
     remember();
   };
   // again: how often the browser itself took the end away since the chat last had a reason to go there (WebKit does, by some 18 px)
-  const toEnd = (to = view.scrollHeight) => { on = true; held = null; again = 0; view.scrollTop = to; remember(); };
+  const toEnd = (to = view.scrollHeight) => { on = true; held = null; again = 0; view.scrollTop = to; remember(); laid = height; };
   const follow = () => toEnd(Math.min(view.scrollHeight, card() ?? Infinity));
   const resized = () => { if (on) follow(); };
   view.addEventListener('scroll', sync, { passive: true });
-  const acts = () => { hand = performance.now(); };
+  const acts = () => { hand = performance.now(); jumped = false; };
   for (const type of ['wheel', 'touchmove', 'keydown']) view.addEventListener(type, acts, { passive: true });
   view.addEventListener('pointerdown', () => { dragging = true; }, { passive: true }); // the scroll bar
   for (const type of ['pointerup', 'pointercancel']) globalThis.addEventListener?.(type, () => { if (dragging) { dragging = false; acts(); } }, { passive: true });
@@ -91,13 +96,13 @@ export function followBottom(view, near, card = () => null) {
   // Not for a clock that ticks: who looks a little further up, at a card, would be pulled back every second
   if (typeof MutationObserver === 'function') {
     let due = 0;
-    const look = (again) => { due = requestAnimationFrame(() => { due = 0; if (on && view.scrollHeight !== height) follow(); if (again) look(false); }); };
+    const look = (again) => { due = requestAnimationFrame(() => { due = 0; if (on && view.scrollHeight !== laid) follow(); if (again) look(false); }); };
     new MutationObserver(() => { if (!due) look(true); }).observe(view, { childList: true, subtree: true, characterData: true });
   }
   return {
     sync,
     /** What follows is meant: a key that goes to a card, for example. */
-    acts,
+    acts() { acts(); jumped = true; },
     toEnd: () => toEnd(),
     resized,
     following: () => on,

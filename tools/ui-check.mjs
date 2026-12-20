@@ -443,6 +443,7 @@ async function main() {
     await p.run(() => {
       for (const n of document.querySelectorAll('[data-later]')) { n.style.display = n.dataset.later; delete n.dataset.later; }
       const d = document.createElement('div'); d.id = 'them-duoi-the'; d.style.cssText = 'height:200px;flex:none'; document.querySelector('#messages').append(d);
+      let moves = 5; const move = () => { document.querySelector('#messages').scrollTop += 1; if (moves -= 1) requestAnimationFrame(move); }; move(); // as the browser does by itself while it lays out what came
     });
     await sleep(1600); // longer than a tick of the turn's clock
     const r = await p.run(() => { const c = document.querySelector('.appr-card.waiting').getBoundingClientRect(); const b = document.querySelector('#messages').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, top: c.top - b.top, bottom: b.bottom - c.bottom }; });
