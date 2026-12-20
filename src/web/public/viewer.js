@@ -1,4 +1,5 @@
 import { tr, tf, locale } from './i18n.js';
+import { askYes } from './ui.js';
 /*
  * File viewer panel beside the chat (like the Claude app's): code and text with line numbers,
  * Markdown, images, video/audio, PDF, HTML preview (sandboxed), CSV and Excel as tables, and a
@@ -25,7 +26,7 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
   const getKindLabel = () => ({ markdown: 'Markdown', html: 'HTML', csv: tr('Bảng CSV'), text: tr('Văn bản'), image: tr('Ảnh'), video: 'Video', audio: tr('Âm thanh'), pdf: 'PDF', office: tr('Tài liệu Office'), sheet: tr('Bảng tính') });
   const getModeLabel = () => ({ preview: tr('Xem trước'), source: tr('Mã nguồn'), edit: tr('Đang sửa') });
   /** Leaving the editor: ask first if there is unsaved text. */
-  const canLeaveEdit = () => !(mode === 'edit' && dirty) || window.confirm(tr('File đang sửa chưa lưu. Bỏ các thay đổi này?'));
+  const canLeaveEdit = async () => !(mode === 'edit' && dirty) || await askYes(tr('File đang sửa chưa lưu. Bỏ các thay đổi này?'));
 
   const setW = (w) => app.style.setProperty('--viewer-w', `${Math.round(Math.min(Math.max(w, 320), innerWidth * 0.75))}px`);
   setW(Number(localStorage.getItem(WKEY)) || Math.round(innerWidth * 0.42));
@@ -50,8 +51,8 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
     if (!on) { seq += 1; body.replaceChildren(); cur = null; mode = null; dirty = false; }
   }
   /** Close unless an unsaved edit should stay. */
-  function close() {
-    if (pane === 'files' && !canLeaveEdit()) return false;
+  async function close() {
+    if (pane === 'files' && !(await canLeaveEdit())) return false;
     show(false);
     return true;
   }
@@ -81,9 +82,9 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
     const focused = modes.contains(document.activeElement) ? document.activeElement.dataset.mode : null;
     modes.replaceChildren();
     modes.setAttribute('aria-label', tr('Chế độ xem'));
-    const setMode = (m) => {
+    const setMode = async (m) => {
       if (m === mode) return;
-      if (mode === 'edit' && !canLeaveEdit()) return;
+      if (mode === 'edit' && !(await canLeaveEdit())) return;
       dirty = false;
       mode = m;
       render(d);
@@ -150,8 +151,8 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); doSave(); }
       if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); area.setRangeText('  ', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')); }
     });
-    const cancel = h('button', { type: 'button', class: 'btn small', onclick: () => {
-      if (!canLeaveEdit()) return;
+    const cancel = h('button', { type: 'button', class: 'btn small', onclick: async () => {
+      if (!(await canLeaveEdit())) return;
       dirty = false;
       mode = d.kind === 'text' ? null : 'preview';
       render(d);
@@ -346,7 +347,7 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
     if (!chat) return;
     const target = path ?? '';
     const sameTarget = cur && cur.chatId === chat.id && cur.rel === target;
-    if (!sameTarget && !canLeaveEdit()) return;
+    if (!sameTarget && !(await canLeaveEdit())) return;
     const ticket = ++seq;
     // a new file shows a loading state at once; a refresh of the same one keeps the old view
     if (!sameTarget && !quiet) {
@@ -385,9 +386,9 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
 
   // header buttons
   $('#viewer-close').addEventListener('click', () => close());
-  $('#viewer-refresh').addEventListener('click', () => {
+  $('#viewer-refresh').addEventListener('click', async () => {
     if (!cur) return;
-    if (mode === 'edit' && dirty && !window.confirm(tr('Tải lại sẽ bỏ phần đang sửa chưa lưu. Tiếp tục?'))) return;
+    if (mode === 'edit' && dirty && !await askYes(tr('Tải lại sẽ bỏ phần đang sửa chưa lưu. Tiếp tục?'))) return;
     dirty = false;
     open(cur.rel, { quiet: true });
   });
@@ -397,9 +398,9 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
     if (!cur) return;
     try { await navigator.clipboard.writeText(cur.abs); toast(tr('Đã chép đường dẫn')); } catch { toast(tr('Không chép được'), true); }
   });
-  panel.addEventListener('keydown', (e) => {
+  panel.addEventListener('keydown', async (e) => {
     if (e.key !== 'Escape' || e.target.closest?.('#bp-screen, #bp-url')) return; // Esc there belongs to the page
-    if (close()) $('#input')?.focus();
+    if (await close()) $('#input')?.focus();
   });
   $('#toggle-files')?.addEventListener('click', () => (!panel.hidden && pane === 'files' ? close() : cur ? show(true, 'files') : open('')));
   $('#toggle-browser')?.addEventListener('click', () => (!panel.hidden && pane === 'browser' ? show(false) : show(true, 'browser')));

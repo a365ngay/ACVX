@@ -14,7 +14,7 @@ import { followTurn } from './stream-read.js';
 import { approvalKeys } from './approval-focus.js';
 import { changeNote, changeOf } from './step-state.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
-import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime, ago, baseName, DEFAULT_KINDS } from './ui.js';
+import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime, ago, baseName, DEFAULT_KINDS, askYes, askText } from './ui.js';
 import { normQuestions, extractAsk, answersFor, askCard } from './ask.js';
 import { leftOpen, openSteps } from './todos.js';
 import { modePicker, saveChatSaver, settingsSaver } from './saver.js';
@@ -302,7 +302,7 @@ function moveProject(key, delta) {
   saveProjectOrder(keys).then(() => document.querySelector(`.proj-head[data-key="${CSS.escape(key)}"]`)?.focus());
 }
 async function resetProjectOrder() {
-  if (!confirm(tr('Bỏ thứ tự tự xếp, quay về sắp theo hoạt động mới nhất?'))) return;
+  if (!await askYes(tr('Bỏ thứ tự tự xếp, quay về sắp theo hoạt động mới nhất?'))) return;
   await guard(async () => {
     await api('projects', { method: 'PATCH', body: { order: [] } });
     await refreshProjects();
@@ -577,7 +577,7 @@ function enhanceCode(body) {
 }
 
 async function removeChat(id, title) {
-  if (!confirm(tf`Xoá chat "${title || id}"?\n\nChat được chuyển vào thùng rác của ACVX (khôi phục được). Phiên gốc của Claude/Codex/Gemini vẫn giữ nguyên.`)) return;
+  if (!await askYes(tf`Xoá chat "${title || id}"?\n\nChat được chuyển vào thùng rác của ACVX (khôi phục được). Phiên gốc của Claude/Codex/Gemini vẫn giữ nguyên.`)) return;
   await guard(async () => {
     await api(`chats/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (S.chat?.id === id) { S.chat = null; S.transcript = []; localStorage.removeItem('acm.chat'); renderChatHead?.(); renderMessages(); renderChatSettings(); }
@@ -598,8 +598,8 @@ async function hideItem(target, hidden) {
 
 async function removeGroup(p) {
   const name = p.name ?? p.autoName ?? baseName(p.cwd);
-  if (!confirm(tf`Ẩn dự án "${name}" khỏi danh sách?\n(Lịch sử của Claude/Codex/Gemini không bị xoá; hiện lại bằng "Hiện mục đã ẩn".)`)) return;
-  const deleteChats = p.chats > 0 && confirm(tf`Xoá luôn ${p.chats} chat ACVX trong dự án này?\nOK = xoá (vào thùng rác, khôi phục được) · Cancel = giữ lại`);
+  if (!await askYes(tf`Ẩn dự án "${name}" khỏi danh sách?\n(Lịch sử của Claude/Codex/Gemini không bị xoá; hiện lại bằng "Hiện mục đã ẩn".)`)) return;
+  const deleteChats = p.chats > 0 && await askYes(tf`Xoá luôn ${p.chats} chat ACVX trong dự án này?\nOK = xoá (vào thùng rác, khôi phục được) · Huỷ = giữ lại`);
   await guard(async () => {
     const r = await api('projects', { method: 'PATCH', body: { cwd: p.cwd, hidden: true, deleteChats } });
     if (deleteChats && S.chat && folderKey(S.chat.cwd) === p.key) { S.chat = null; S.transcript = []; localStorage.removeItem('acm.chat'); renderMessages(); renderChatSettings(); }
@@ -610,7 +610,7 @@ async function removeGroup(p) {
 }
 
 async function renameProject(p) {
-  const next = prompt(tf`Tên hiển thị cho thư mục\n${p.cwd}\n(để trống = dùng tên tự động):`, p.name ?? p.autoName ?? baseName(p.cwd));
+  const next = await askText(tf`Tên hiển thị cho thư mục\n${p.cwd}\n(để trống = dùng tên tự động):`, p.name ?? p.autoName ?? baseName(p.cwd));
   if (next === null) return;
   await guard(async () => {
     const t = next.trim();
@@ -711,7 +711,7 @@ function toggleFolder(id) {
 
 async function newFolder(parent = null) {
   const where = parent ? ` trong "${folderPath(parent)}"` : '';
-  const name = prompt(tf`Tên nhóm mới${where}:\n(VD: IOC, Fsel, Cá nhân, AI…)`, '');
+  const name = await askText(tf`Tên nhóm mới${where}:\n(VD: IOC, Fsel, Cá nhân, AI…)`, '');
   if (!name?.trim()) return;
   await guard(async () => {
     const f = await api('projects/folders', { method: 'POST', body: { name: name.trim(), parent } });
@@ -722,7 +722,7 @@ async function newFolder(parent = null) {
   });
 }
 async function renameFolder(f) {
-  const name = prompt(tr('Tên nhóm:'), f.name);
+  const name = await askText(tr('Tên nhóm:'), f.name);
   if (name === null || !name.trim() || name.trim() === f.name) return;
   await guard(async () => {
     await api(`projects/folders/${encodeURIComponent(f.id)}`, { method: 'PATCH', body: { name: name.trim() } });
@@ -731,7 +731,7 @@ async function renameFolder(f) {
 }
 async function removeFolder(f, count) {
   const up = f.parent ? `"${folderPath(f.parent)}"` : tr('ngoài cùng');
-  if (!confirm(tf`Xoá nhóm "${f.name}"?\n\nNhóm con và ${count} dự án bên trong được chuyển lên ${up}. Không xoá dự án hay lịch sử chat nào.`)) return;
+  if (!await askYes(tf`Xoá nhóm "${f.name}"?\n\nNhóm con và ${count} dự án bên trong được chuyển lên ${up}. Không xoá dự án hay lịch sử chat nào.`)) return;
   await guard(async () => {
     await api(`projects/folders/${encodeURIComponent(f.id)}`, { method: 'DELETE' });
     toast(tf`Đã xoá nhóm ${f.name}`);
@@ -2514,7 +2514,7 @@ const RESET_OUTCOME = {
 const newKey = () => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 async function useResetCredit(name) {
-  if (!confirm(tf`Dùng 1 lượt đặt lại giới hạn của ${name}?
+  if (!await askYes(tf`Dùng 1 lượt đặt lại giới hạn của ${name}?
 
 Giới hạn 5 giờ / tuần đang chạm trần sẽ được xoá ngay. Lượt đã dùng thì không lấy lại được.`)) return;
   S.redeeming ??= new Set();
@@ -2678,7 +2678,7 @@ async function addAccount(body, k) {
 }
 
 async function setAccountKey(p) {
-  const v = prompt(tf`API key mới cho "${p.name}" (${p.kindLabel ?? p.provider}):`, '');
+  const v = await askText(tf`API key mới cho "${p.name}" (${p.kindLabel ?? p.provider}):`, '', { secret: true });
   if (!v || !v.trim()) return;
   await guard(async () => {
     S.ov = await api(`profiles/${encodeURIComponent(p.name)}/key`, { method: 'POST', body: { apiKey: v.trim() } });
@@ -2702,7 +2702,7 @@ function renameButton(name) {
 }
 
 async function renameAccount(name) {
-  const next = prompt(tf`Tên mới cho "${name}" (chữ, số, . _ -):`, name);
+  const next = await askText(tf`Tên mới cho "${name}" (chữ, số, . _ -):`, name);
   if (!next || next.trim() === name) return;
   await guard(async () => {
     S.ov = await api(`profiles/${encodeURIComponent(name)}/rename`, { method: 'POST', body: { name: next.trim() } });
@@ -2769,9 +2769,9 @@ function modelSelect(providerId, value, onchange, emptyLabel = tr('mặc định
     ...list.map((m) => h('option', { value: m.id, selected: m.id === value, title: m.description ?? '' }, m.label === m.id ? m.id : `${m.label} · ${m.id}`)),
     value && !known ? h('option', { value, selected: true }, tf`${value} (tự nhập)`) : null,
     h('option', { value: '__custom' }, tr('Nhập tên model khác…')));
-  sel.addEventListener('change', () => {
+  sel.addEventListener('change', async () => {
     if (sel.value === '__custom') {
-      const typed = prompt(tr('Tên model (id đầy đủ hoặc alias):'), value ?? '');
+      const typed = await askText(tr('Tên model (id đầy đủ hoặc alias):'), value ?? '');
       if (typed && typed.trim()) onchange(typed.trim());
       else sel.value = value ?? '';
       return;
@@ -3044,8 +3044,8 @@ function renderAgentMenu() {
   const models = [item(!o.model, tr('Mặc định'), pinfo.model ? tf`Theo tài khoản / nền tảng (${shortModel(prov, pinfo.model)})` : tr('Theo tài khoản / nền tảng'), () => setOverride(prov, { model: null }))];
   for (const m of list) models.push(item(o.model === m.id, m.label === m.id ? m.id : m.label, m.description ?? (m.label === m.id ? null : m.id), () => setOverride(prov, { model: m.id })));
   if (o.model && !list.some((m) => m.id === o.model)) models.push(item(true, o.model, tr('Tự nhập'), () => {}));
-  models.push(item(false, tr('Nhập tên model khác…'), null, () => {
-    const typed = prompt(tr('Tên model (id đầy đủ hoặc alias):'), o.model ?? '');
+  models.push(item(false, tr('Nhập tên model khác…'), null, async () => {
+    const typed = await askText(tr('Tên model (id đầy đủ hoặc alias):'), o.model ?? '');
     if (typed && typed.trim()) setOverride(prov, { model: typed.trim() });
   }, null, icon('pencil', { size: 14 })));
 
@@ -3204,7 +3204,7 @@ function renderSettings() {
     body.dataset.tab = 'learning';
     const panel = h('div', { class: 'fs-inner fs-learning' });
     body.replaceChildren(panel);
-    guard(() => learningSettings(panel, { h, api, guard, chat: S.chat, vi: locale() === 'vi' }));
+    guard(() => learningSettings(panel, { h, api, guard, chat: S.chat, vi: locale() === 'vi', askYes }));
     return;
   }
   if (tab.id === 'remote') {
@@ -3400,8 +3400,8 @@ function settingsAccounts(body, tools) {
           h('td', {}, on),
           h('td', {}, p.base ? h('span', { class: 'hint', title: tr('Tài khoản gốc (~/.claude, ~/.codex, ~/.gemini)') }, tr('gốc')) : h('button', {
             class: 'btn small ghost',
-            onclick: () => { if (confirm(tf`Gỡ ${p.name} khỏi ACVX? Lịch sử chung không bị xoá; thư mục đăng nhập vẫn còn ở ~/.acm/profiles/${p.name}.`)) guard(async () => {
-              const key = p.hasKey && confirm(tf`Xoá luôn API key đã lưu của ${p.name}?\n\nOK: xoá key khỏi máy này, không lấy lại được. Huỷ: chỉ gỡ tài khoản, key vẫn còn.`);
+            onclick: async () => { if (await askYes(tf`Gỡ ${p.name} khỏi ACVX? Lịch sử chung không bị xoá; thư mục đăng nhập vẫn còn ở ~/.acm/profiles/${p.name}.`)) guard(async () => {
+              const key = p.hasKey && await askYes(tf`Xoá luôn API key đã lưu của ${p.name}?\n\nOK: xoá key khỏi máy này, không lấy lại được. Huỷ: chỉ gỡ tài khoản, key vẫn còn.`);
               S.ov = await api(key ? `${path}?key=delete` : path, { method: 'DELETE' }); await refreshChat();
             }); },
           }, tr('Gỡ'))));
@@ -3525,7 +3525,7 @@ function renderTeamGroups(box, global) {
     await refreshChat();
   };
   const copy = (p, suggest = tf`${p.name} (bản của tôi)`) => guard(async () => {
-    const name = prompt(tr('Tên nhóm mới:'), suggest);
+    const name = await askText(tr('Tên nhóm mới:'), suggest);
     if (!name?.trim()) return;
     const r = await api('team-presets', { method: 'POST', body: { name, team: p.team } });
     toast(tf`Đã tạo nhóm "${r.preset.name}"`);
@@ -3533,7 +3533,7 @@ function renderTeamGroups(box, global) {
   });
   const update = (p, patch) => guard(async () => reload(await api(`team-presets/${encodeURIComponent(p.id)}`, { method: 'PUT', body: patch }), p.id));
   const remove = (p) => guard(async () => {
-    if (!confirm(tf`Xoá nhóm "${p.name}"? Chat đang dùng nhóm này sẽ quay về nhóm mặc định.`)) return;
+    if (!await askYes(tf`Xoá nhóm "${p.name}"? Chat đang dùng nhóm này sẽ quay về nhóm mặc định.`)) return;
     await reload(await api(`team-presets/${encodeURIComponent(p.id)}`, { method: 'DELETE' }), null);
   });
   const def = S.presets.find((p) => p.id === 'default') ?? S.presets[0];
@@ -3577,7 +3577,7 @@ function settingsLibrary(body) {
           h('td', {}, s.name),
           h('td', { class: 'mono' }, s.url ?? [s.command, ...(s.args ?? [])].join(' ').slice(0, 70)),
           h('td', {}, (s.targets ?? []).join(', '), s.imported ? h('span', { class: 'hint' }, tf` (lấy từ ${s.origin})`) : null, s.enabled === false ? h('span', { class: 'hint' }, tr(' · tắt')) : null),
-          h('td', {}, h('button', { class: 'btn small ghost', onclick: () => { if (confirm(tf`Gỡ MCP ${s.name} khỏi mọi tài khoản?`)) guard(async () => { S.ov = await api(`mcp/${encodeURIComponent(s.name)}`, { method: 'DELETE' }); renderSettings(); }); } }, tr('Gỡ'))))))
+          h('td', {}, h('button', { class: 'btn small ghost', onclick: async () => { if (await askYes(tf`Gỡ MCP ${s.name} khỏi mọi tài khoản?`)) guard(async () => { S.ov = await api(`mcp/${encodeURIComponent(s.name)}`, { method: 'DELETE' }); renderSettings(); }); } }, tr('Gỡ'))))))
       : h('p', { class: 'hint' }, tr('Chưa có MCP nào do ACVX quản lý. MCP bạn tự cài vẫn giữ nguyên.')),
     h('div', { class: 'acct-actions', style: 'margin-top:8px' },
       ...presets.filter(([n]) => !ov.mcp.some((s) => s.name.startsWith(n === 'chrome' ? 'chrome-devtools' : n === 'playwright' ? 'playwright' : n))).map(([n, l]) =>
@@ -3703,7 +3703,7 @@ async function loadLibrary(box, report) {
         S.ov = await api('overview');
         renderSettings();
       }) }, tr('Dùng chung ngay')),
-      h('button', { class: 'btn small ghost', onclick: () => { if (confirm(tr('Gỡ các liên kết skill và MCP mà ACVX đã chia sẻ? Bản gốc trong Claude/Codex không bị đụng.'))) guard(async () => { const res = await api('library/undo', { method: 'POST' }); toast(tf`Đã gỡ ${res.skills} skill, ${res.mcp} MCP`); S.ov = await api('overview'); renderSettings(); }); } }, tr('Gỡ phần ACVX đã chia sẻ')),
+      h('button', { class: 'btn small ghost', onclick: async () => { if (await askYes(tr('Gỡ các liên kết skill và MCP mà ACVX đã chia sẻ? Bản gốc trong Claude/Codex không bị đụng.'))) guard(async () => { const res = await api('library/undo', { method: 'POST' }); toast(tf`Đã gỡ ${res.skills} skill, ${res.mcp} MCP`); S.ov = await api('overview'); renderSettings(); }); } }, tr('Gỡ phần ACVX đã chia sẻ')),
       h('label', { class: 'check small' }, auto, tr(' Tự làm khi setup / thêm tài khoản / mở app'))),
     issues.length ? h('div', { class: 'lib-issues' },
       h('h4', {}, tf`Cần xem (${issues.length})`),

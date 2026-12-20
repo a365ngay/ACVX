@@ -68,6 +68,35 @@ export function toast(text, bad = false) {
 }
 
 /**
+ * Ask in a box of ACVX's own. The browser's confirm() and prompt() do nothing in the window on macOS:
+ * they answer "no" without showing anything. Everything else waits, and Escape is the same as Cancel.
+ */
+function askBox(text, { field = null, cancel = true } = {}) {
+  return new Promise((ok) => {
+    const said = h('p', { class: 'ask-text', id: 'ask-text' }, String(text).trim());
+    let answer = false;
+    const form = h('form', { class: 'dialog-form', onsubmit: (e) => { e.preventDefault(); answer = true; dlg.close(); } },
+      said, field,
+      h('div', { class: 'dialog-actions' },
+        cancel ? h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, tr('Huỷ')) : null,
+        h('button', { type: 'submit', class: 'btn primary' }, 'OK')));
+    const dlg = h('dialog', { class: 'small-dialog', 'aria-labelledby': 'ask-text' }, form);
+    dlg.addEventListener('close', () => { dlg.remove(); ok(answer); });
+    document.body.append(dlg);
+    dlg.showModal();
+    if (field) { field.focus(); field.select(); } else form.querySelector('.primary').focus();
+  });
+}
+export const askYes = (text) => askBox(text);
+export const askNote = (text) => askBox(text, { cancel: false });
+/** The text typed, or null when cancelled. `secret`: not shown while typed. */
+export async function askText(text, value = '', { secret = false } = {}) {
+  const field = h('input', { type: secret ? 'password' : 'text', class: 'ask-field', autocomplete: 'off', spellcheck: 'false', 'aria-labelledby': 'ask-text' });
+  field.value = value;
+  return await askBox(text, { field }) ? field.value : null;
+}
+
+/**
  * Re-render a list without losing keyboard focus: rows carry data-focus-key; if focus sat inside
  * one before the render, the same row (or the given fallback) gets it back afterwards.
  */

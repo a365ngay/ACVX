@@ -339,6 +339,30 @@ async function main() {
     await p.until(() => !document.querySelector('dialog[open]'), 'đóng');
     must((await p.run(focus)).id === 'input', await p.run(focus));
   });
+  await check('Hộp hỏi: đặt tên bằng phím, Escape là Huỷ, Enter là OK, focus về chỗ cũ', async () => {
+    const box = () => p.until(() => document.querySelector('dialog[open]'), 'hộp hỏi');
+    const gone = () => p.until(() => !document.querySelector('dialog[open]'), 'hộp hỏi đóng');
+    const named = () => p.run(() => document.querySelector('#project-list').textContent.includes('Nhóm thử'));
+    const open = (sel) => p.run((s) => { const b = document.querySelector(s); b.focus(); setTimeout(() => b.click(), 0); }, sel);
+    await open('#btn-add-folder'); await box();
+    await p.type('Nhóm thử'); await p.key('Escape'); await gone();
+    await sleep(300);
+    must(!(await named()), 'Escape mà vẫn tạo nhóm');
+    must((await p.run(focus)).id === 'btn-add-folder', await p.run(focus));
+    await open('#btn-add-folder'); await box();
+    await p.type('Nhóm thử'); await p.key('Enter'); await gone();
+    await p.until(() => document.querySelector('#project-list').textContent.includes('Nhóm thử'), 'nhóm mới trong danh sách');
+    // deleting: Cancel keeps the chat
+    await p.run(() => document.querySelector('#tab-chats').click());
+    await p.until(() => document.querySelector('#chat-list .item button'), 'danh sách chat');
+    const n = await p.run(() => document.querySelectorAll('#chat-list .item').length);
+    await p.run(() => { setTimeout(() => document.querySelector('#chat-list .item:last-child button').click(), 0); }); await box();
+    await shot('hop-hoi');
+    await p.key('Escape'); await gone(); await sleep(300);
+    must(await p.run(() => document.querySelectorAll('#chat-list .item').length) === n, 'Escape mà chat vẫn bị xoá');
+    await p.run(() => document.querySelector('#tab-projects').click());
+    await toInput();
+  });
   await check('10. Mở tin cũ hơn bằng Enter, chỗ đang đọc đứng yên', async () => {
     const before = await p.run(async () => { const b = document.querySelector('#messages > .more, #messages .more'); b.focus(); await new Promise((ok) => setTimeout(ok, 400)); const m = document.querySelector('#messages > .msg'); m.dataset.mark = m.textContent.slice(0, 60); return { y: m.getBoundingClientRect().top, text: m.textContent.slice(0, 60), n: document.querySelectorAll('#messages > .msg').length }; });
     await p.key('Enter');
@@ -421,6 +445,8 @@ async function main() {
         must(await p.run(gap) < 2, `chat ${n} cách cuối ${await p.run(gap)} px`);
       }
     });
+  }
+  if (desktop) {
     if (win) {
       await check('Đóng cửa sổ giữa lượt thì về khay, mở lại vẫn đủ chữ và ở cuối', async () => {
         await stream(40);

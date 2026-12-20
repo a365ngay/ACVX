@@ -1,6 +1,6 @@
 /* Messages a chat sends by itself on a schedule. */
 
-import { S, app, h, api, toast, guard } from './ui.js';
+import { S, app, h, api, toast, guard, askYes } from './ui.js';
 import { tr, tf, locale } from './i18n.js';
 import { icon } from './icons.js';
 
@@ -24,7 +24,7 @@ export function scheduleSettings(chat) {
     const on = h('input', { type: 'checkbox', checked: s.enabled, 'aria-label': tf`Bật lịch ${schedText(s)}`, onchange: (e) => guard(() => scheduleApi(`/${s.id}`, { method: 'PATCH', body: { enabled: e.target.checked } })) });
     wrap.append(h('div', { class: `sched-item${s.enabled ? '' : ' off'}` },
       h('div', { class: 'sched-top' }, h('label', { class: 'check' }, on, h('b', {}, schedText(s))),
-        h('button', { type: 'button', class: 'btn ghost icon', title: tr('Xoá lịch này'), 'aria-label': tf`Xoá lịch ${schedText(s)}`, onclick: () => { if (confirm(tr('Xoá lịch hẹn này?'))) guard(() => scheduleApi(`/${s.id}`, { method: 'DELETE' })); } }, icon('trash', { size: 13 }))),
+        h('button', { type: 'button', class: 'btn ghost icon', title: tr('Xoá lịch này'), 'aria-label': tf`Xoá lịch ${schedText(s)}`, onclick: async () => { if (await askYes(tr('Xoá lịch hẹn này?'))) guard(() => scheduleApi(`/${s.id}`, { method: 'DELETE' })); } }, icon('trash', { size: 13 }))),
       h('div', { class: 'sched-prompt' }, s.prompt),
       h('div', { class: 'hint' }, s.enabled ? tf`Lần tới: ${fmtWhen(s.nextAt)}` : tr('Đang tắt'), s.lastAt ? tf` · lần trước: ${fmtWhen(new Date(s.lastAt).getTime())}` : '')));
   }

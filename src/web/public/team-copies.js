@@ -1,6 +1,6 @@
 /* Settings → Nhóm agent: copies of a project a team left behind, deleted only when you say so. */
 
-import { api, baseName, fmtTime, guard, h, toast } from './ui.js';
+import { api, baseName, fmtTime, guard, h, toast, askYes } from './ui.js';
 import { diffEl } from './checkpoints.js';
 import { tr, tf } from './i18n.js';
 
@@ -38,7 +38,7 @@ function row(box, c) {
   const why = c.gone ? tr('thư mục không còn') : c.why === 'undecided' ? tr('review không chọn được bản nào') : c.why === 'conflict' ? tr('không gộp được vào dự án') : null;
   const del = h('button', { type: 'button', class: 'btn small danger', disabled: c.busy, 'aria-label': tf`Xoá bản sao ${name}`, onclick: () => guard(async () => {
     const { files, lost } = await api(`team-copies/${encodeURIComponent(c.name)}/diff`);
-    if (!confirm(lost ? tf`Không còn dự án gốc nên không xem được thay đổi trong bản sao "${name}". Chuyển cả thư mục sang chỗ lưu riêng?` : !files ? tf`Xoá bản sao ${name}? Trong đó không có thay đổi nào.` : `${tf`${files} tệp đã đổi trong bản sao này.`}\n\n` + tf`Xoá bản sao "${name}"?\n\nThay đổi trong đó chưa có trong dự án. ACVX giữ lại một bản vá để bạn lấy lại khi cần. Thư mục dự án không bị đụng tới.`)) return;
+    if (!await askYes(lost ? tf`Không còn dự án gốc nên không xem được thay đổi trong bản sao "${name}". Chuyển cả thư mục sang chỗ lưu riêng?` : !files ? tf`Xoá bản sao ${name}? Trong đó không có thay đổi nào.` : `${tf`${files} tệp đã đổi trong bản sao này.`}\n\n` + tf`Xoá bản sao "${name}"?\n\nThay đổi trong đó chưa có trong dự án. ACVX giữ lại một bản vá để bạn lấy lại khi cần. Thư mục dự án không bị đụng tới.`)) return;
     del.disabled = true;
     try {
       const r = await api(`team-copies/${encodeURIComponent(c.name)}?files=${files}`, { method: 'DELETE' });
