@@ -44,8 +44,8 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 19 | G5 | đạt | U, I trên git thật; B: xem, xoá có giữ bản vá, sau khởi động lại |
 | 20 | G5 | đạt | U, UI thật; README Anh/Việt |
 | 21 | G6 | đạt | U, I với usage giả lập |
-| 22 | G6 | đã sửa, chờ kiểm chứng | 50 task có đối chứng, harness chạy với CLI giả; chưa có lượt thật |
-| 23 | G6 | bị chặn | Chưa có số liệu từ PR-22; không đổi mặc định nào |
+| 22 | G6 | đã sửa, chờ kiểm chứng | 50 task có đối chứng; C: 18 lượt Claude thật (thăm dò), còn chat dài, đổi tài khoản, Saver và Codex |
+| 23 | G6 | bị chặn | Mới có số thăm dò từ PR-22; không đổi mặc định nào |
 | 24 | G7 | đã sửa, chờ kiểm chứng | U: 11 bài; UI thật; chưa chạy với agent thật |
 | 25 | G7 | đã sửa, chờ kiểm chứng | U; chưa đo lợi ích với agent thật |
 | 26 | G7 | đã sửa, chờ kiểm chứng | Mô phỏng 1.000 và 10.000 seed; chưa có đối chứng thật, auto-mute vẫn tắt |
@@ -341,9 +341,16 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 
 - `tools/eval-tasks.mjs`, `tools/eval-tasks-2.mjs`, `tools/acvx-eval.mjs`: 50 task, đối chứng âm và dương đều đúng, JSONL không có dữ liệu riêng, seed tái lập, bootstrap ghép cặp. `--max-runs` bắt buộc khi chạy thật.
 - `test/eval-run.test.mjs`: chạy trọn quy trình với CLI giả. Dry-run: 39 task × 3 chế độ = 114 lần chạy.
-- Ngân sách đề nghị cho lượt thử đầu, dry-run 2026-12-20: nhóm `files,refactor`, CLI gốc so với ACVX, 9 task, 18 lần chạy, mỗi lần một lượt, trần 2.000.000 token mới (input không đọc từ cache + output). Trần là trần mềm: lần đang chạy được chạy nốt. Lượt thử này chỉ để biết token thật mỗi lần chạy và là số thăm dò; đủ bộ 3 lần mỗi chế độ là 342 lần chạy.
-- Chưa chạy lượt trả phí nào. Vì vậy không có kết luận tiết kiệm và **không mặc định nào được đổi**.
-- Đo tại chỗ: mỗi lượt đầy đủ, ACVX thêm khoảng 450 token ghi chú ước tính (UI preview 232, câu hỏi 115, gợi ý tiếp 102), chưa kể danh sách việc.
+- **Lượt thử thật đầu tiên, 2026-12-20, đã được chủ dự án duyệt** (Claude 2.1.336, model `sonnet`, Windows, seed 1, 2 lượt song song, nhóm `files,refactor`, 9 task × 2 chế độ, 1 lần). Trần 18 lần chạy và 2.000.000 token mới; dùng hết 18 lần, 158.694 token mới, quy đổi 0,99 USD theo số CLI báo (không phải tiền thực trả của gói thuê bao).
+
+| Chế độ | Đạt | Token mới / task | Token ra / task | Tổng kể cả cache / task | Giây / task |
+|---|---|---|---|---|---|
+| CLI gốc | 9/9 | 8.296 | 1.510 | 113.726 | 15 |
+| ACVX | 9/9 | 9.337 | 1.460 | 118.443 | 17 |
+
+- Đọc kết quả: token mới ×1,13, KTC 95 % [1,10; 1,16]. Cả hai bên đạt hết nên nhóm task này quá dễ để so chất lượng. Mỗi task mới chạy một lần: chỉ là thăm dò, **không mặc định nào được đổi**.
+- Token vào mới tăng 876–1.459 mỗi lượt, trung bình khoảng 1.090. Chặn nội dung gửi bằng CLI giả: phần ACVX thêm là 5 ghi chú (câu hỏi, gợi ý tiếp, danh sách bước, xem trước, token saver), khoảng 2.100 ký tự, đa số tiếng Việt. Ước tính 450 token trước đây (không kể danh sách bước) là thấp. Việc nên làm: rút gọn ghi chú, rồi đo lại cùng seed.
+- Chưa đo: chat dài, đổi tài khoản, token saver, nhóm agent, Codex.
 
 ### PR-24 · Giới hạn một lượt nhóm agent
 
@@ -395,7 +402,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 | G3 | Đã có lượt thật và cửa sổ thật ở ba hệ; chờ soak 8 giờ xong |
 | G4 | Đạt cho Claude và Codex trên Windows, đúng phạm vi ở mục "Kết luận G4". Gemini chưa được tuyên bố |
 | G5 | Đạt: DPAPI thật trên Windows, Keychain thật và gnome-keyring thật trên CI |
-| G6 | Chờ kiểm chứng thật; công cụ sẵn sàng |
+| G6 | Chờ kiểm chứng thật: đã có 18 lượt thăm dò, chưa đủ để kết luận |
 | G7 | Chưa đạt. Không thấy P0 đang mở. Team thủ công, thử hai cách và đối chứng bài học giữ ở chế độ tự bật |
 
 **Kết luận:** chưa sẵn sàng phát hành 1.6.0. Việc tiếp theo cần chủ dự án cho phép: chạy `acvx-eval` với tài khoản thật.
