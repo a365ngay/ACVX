@@ -20,7 +20,8 @@ initAcm({ log: silent });
  * message it takes in, runs one "tool" (300 ms), takes in what arrived meanwhile after that step,
  * answers, and stays until stdin ends (then exits). A message after the result starts another turn.
  * A prompt with "[bg]" also leaves a background task running for 500 ms: when it ends, claude wakes
- * on its own to report it (another result), as with run_in_background. A prompt with "[slow]" runs
+ * on its own to report it (another result), as with run_in_background; with "[bg next]" it runs until
+ * claude has answered one more message, however long that takes. A prompt with "[slow]" runs
  * its tool for 5 s. An interrupt control_request cuts the running tool at once, ends that turn with
  * an error_during_execution result (as the real CLI does) and claude goes on with what is queued.
  */
@@ -28,7 +29,7 @@ const FAKE = `
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const args = process.argv.slice(2);
 if (!args.includes('stream-json') || !args.includes('--replay-user-messages')) { console.error('bad args ' + args.join(' ')); process.exit(3); }
-const inbox = []; let busy = false; let buf = ''; let cut = null;
+const inbox = []; let busy = false; let buf = ''; let cut = null; let answered = 0;
 const textOf = (m) => m.message.content.map((c) => c.text).join('');
 async function turn() {
   busy = true;
@@ -62,9 +63,11 @@ async function turn() {
   out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });
   const seen = [textOf(first)];
   while (inbox.length) { const m = inbox.shift(); seen.push(textOf(m)); out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(m) }] } }); }
-  if (seen[0].includes('[bg]')) {
+  if (/\\[bg( next)?\\]/.test(seen[0])) {
     out({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash' }] });
+    const mine = answered;
     setTimeout(async () => {
+      while (seen[0].includes('[bg next]') && answered < mine + 2) await new Promise((r) => setTimeout(r, 20));
       out({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
       while (busy) await new Promise((r) => setTimeout(r, 20));
       busy = true;
@@ -81,6 +84,7 @@ async function turn() {
   }
   out({ type: 'assistant', message: { content: [{ type: 'text', text: 'saw: ' + seen.join(' + ') }] } });
   out({ type: 'result', subtype: 'success', is_error: false, result: 'saw: ' + seen.join(' + '), session_id: args.includes('--resume') ? args[args.indexOf('--resume')+1] : 'sess-fake' });
+  answered += 1;
   busy = false;
   if (inbox.length) turn();
 }
@@ -194,7 +198,7 @@ test('claude: without mid-turn messages the run ends at its result', async () =>
 test('claude: while background work runs after the result, a message still goes in', async () => {
   const events = [];
   const inject = { fn: null };
-  const p = runClaudeTurn({ ...baseOpts(), prompt: 'deploy [bg]', inject, onEvent: (ev) => events.push(ev) });
+  const p = runClaudeTurn({ ...baseOpts(), prompt: 'deploy [bg next]', inject, onEvent: (ev) => events.push(ev) });
   // claude gave its result but its background task still runs: the turn is not over
   while (!events.some((e) => e.type === 'text')) await new Promise((r) => setTimeout(r, 20));
   await new Promise((r) => setTimeout(r, 80));
@@ -204,7 +208,7 @@ test('claude: while background work runs after the result, a message still goes 
   assert.equal(res.ok, true, res.error?.message);
   assert.deepEqual(events.filter((e) => e.type === 'inject'), [{ type: 'inject', id: 'q2', text: 'tắt replica nhé' }]);
   const texts = events.filter((e) => e.type === 'text').map((e) => e.text);
-  assert.deepEqual(texts, ['saw: deploy [bg]', 'saw: tắt replica nhé', 'bg xong'], 'it answered you, then reported the background work');
+  assert.deepEqual(texts, ['saw: deploy [bg next]', 'saw: tắt replica nhé', 'bg xong'], 'it answered you, then reported the background work');
   assert.equal(inject.fn, null, 'closed once nothing is left');
 });
 
