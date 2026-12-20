@@ -143,12 +143,58 @@ test('a process kept warm asks in its next turn, and one opened without question
 });
 
 test('off, read-only, or with nobody to ask: never asks, and what still comes is refused', async () => {
-  for (const o of [{ approvals: null }, { sandbox: 'read-only' }, { nobody: true }]) {
+  for (const o of [{ approvals: null }, { sandbox: 'read-only' }, { nobody: true, approvals: 'on-request' }]) {
     const { opened, asked, replies } = await codex([askCommand(0, 'a'), { answers: 1 }, over], o.nobody ? null : yes, { ...o, nobody: undefined });
     assert.deepEqual(opened, { policy: 'never' });
     assert.equal(asked.length, 0);
     assert.ok(replies[0].error);
   }
+});
+
+test('"ask first" that cannot be kept: nothing is sent before you agree to the sandbox instead', async () => {
+  closeWarmCodex();
+  const browser = { mcpName: 'b', mcp: { command: 'x', args: [] } };
+  const ways = { browser: { browser }, 'extra arguments': { settings: { extraArgs: ['--x'], sandbox: 'workspace-write', approvals: 'untrusted' } }, 'app server off': { appServer: false } };
+  for (const [why, how] of Object.entries(ways)) {
+    const { appServer, ...more } = how;
+    const extra = appServer === false ? { cfg: { ...cfg, providers: { ...cfg.providers, codex: { ...cfg.providers.codex, bin, appServer: false } } } } : {};
+    const refused = await codex([over], no, { ...more, ...extra });
+    assert.equal(refused.result.ok, false, why);
+    assert.equal(refused.result.error.kind, 'permission', why);
+    assert.equal(refused.result.text, '', why);
+    assert.equal(refused.asked.length, 1, why);
+    assert.equal(refused.asked[0].tool, 'codex-sandbox');
+    assert.match(refused.asked[0].detail, /không hỏi/);
+    assert.equal(existsSync(answers), false, 'no Codex was opened');
+    if (why === 'browser') continue; // its bridge needs a real relay
+    const agreed = await codex([over], yes, { ...more, ...extra });
+    assert.equal(agreed.result.text, 'exec', why);
+  }
+  const alone = await codex([over], null);
+  assert.equal(alone.result.error.kind, 'permission', 'nobody there to ask: not run with less');
+  assert.equal(alone.opened, undefined);
+  const edits = await codex([over], no, { approvals: 'on-request', settings: { extraArgs: ['--x'], sandbox: 'workspace-write', approvals: 'on-request' } });
+  assert.equal(edits.result.text, 'exec', 'never asking inside the sandbox allows less than asking to leave it');
+  assert.equal(edits.asked.length, 0);
+});
+
+test('only an answer Codex offers is given, and what it asks on top is shown', async () => {
+  const perms = { network: { enabled: true }, fileSystem: { read: null, write: ['/etc'], entries: [] } };
+  const { asked, replies, events } = await codex([
+    askCommand(0, 'a', { availableDecisions: ['acceptForSession', 'decline'] }), { answers: 1 },
+    askCommand(1, 'b', { availableDecisions: ['acceptForSession', 'cancel'] }), { answers: 2 },
+    askCommand(2, 'c', { availableDecisions: 'accept' }), { answers: 3 },
+    askCommand(3, 'd', { availableDecisions: ['accept', 'cancel'], additionalPermissions: perms }), { answers: 4 },
+    askCommand(4, 'e', { somethingNew: { x: 1 } }), { answers: 5 }, over], yes);
+  assert.deepEqual(asked.map((w) => w.detail), ['d', 'e'], 'not asked when "once" is not on offer');
+  assert.deepEqual(replies.map((r) => r.result?.decision ?? 'error'), ['decline', 'cancel', 'error', 'accept', 'accept']);
+  assert.match(asked[0].reason, /mạng.*\/etc/s);
+  assert.equal(asked[0].outside, true);
+  assert.match(asked[1].reason, /somethingNew/);
+  assert.equal(asked[1].outside, true);
+  assert.ok(events.some((e) => e.type === 'warn' && /một lần/.test(e.text)), 'the refusal nobody saw is told');
+  const denied = await codex([askCommand(0, 'd', { availableDecisions: ['accept', 'cancel'] }), { answers: 1 }, over], no);
+  assert.equal(denied.replies[0].result.decision, 'cancel');
 });
 
 test('when Codex hands its questions to a reviewer model instead of you, that thread is not used', async () => {

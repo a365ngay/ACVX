@@ -97,6 +97,7 @@ export function toolIcon(name = '') {
     todowrite: ['listChecks', tr('Việc cần làm')], update_plan: ['listChecks', tr('Kế hoạch')],
     task: ['bot', 'Agent'], agent: ['bot', 'Agent'],
     skill: ['sparkle', 'Skill'],
+    'codex-sandbox': ['shield', tr('Codex chạy không hỏi trước')],
   };
   const [ic, label] = map[low] ?? ['wrench', n];
   return { icon: ic, label };

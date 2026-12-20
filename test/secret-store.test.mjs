@@ -1,17 +1,17 @@
 /* API keys in the system's secret store: no key is ever lost on the way there or back. */
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { getProfile, loadConfig, saveConfig } from '../src/config.mjs';
-import { accountIdentity, addProfile, hasApiKey, initAcm, placeKeys, profileEnv, readApiKey, setApiKey } from '../src/profiles.mjs';
-import { forgetOpened, forgetSecret, sealSecret } from '../src/secret-store.mjs';
+import { accountIdentity, addProfile, addProfileWithCli, hasApiKey, initAcm, placeKeys, profileEnv, readApiKey, saveApiKey, setApiKey } from '../src/profiles.mjs';
+import { forgetOpened, forgetSecret, sealSecret, useStore } from '../src/secret-store.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
-makeSandbox();
+const { root } = makeSandbox();
 const cfg = initAcm({ log: silent });
 const KEY = `sk-"tricky$(x)'\\%PATH%-${'k'.repeat(40)}`;
 const glm = addProfile(cfg, { name: 'glm1', kind: 'glm', apiKey: KEY }, { log: silent });
@@ -117,3 +117,115 @@ test('when the store does not work, the setting goes back and every key still wo
     assert.ok(JSON.parse(raw(glm)).key);
   } finally { Object.defineProperty(process, 'platform', real); server.closeAllConnections(); server.close(); }
 });
+
+/* ---- saving a new key while the store is on: a store that can fail at every step ---- */
+
+const vault = join(root, 'vault.json');
+const trouble = join(root, 'trouble');
+const program = join(root, 'fake-store.mjs');
+writeFileSync(program, `
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const [verb, id] = process.argv.slice(2);
+const how = existsSync(${JSON.stringify(trouble)}) ? readFileSync(${JSON.stringify(trouble)}, 'utf8') : '';
+const all = existsSync(${JSON.stringify(vault)}) ? JSON.parse(readFileSync(${JSON.stringify(vault)}, 'utf8')) : {};
+if (how === verb) process.exit(5);
+if (how === 'hang ' + verb) { setInterval(() => {}, 1000); await new Promise(() => {}); }
+if (verb === 'seal') { all[id] = readFileSync(0, 'utf8'); writeFileSync(${JSON.stringify(vault)}, JSON.stringify(all)); if (how === 'sealed but says no') process.exit(5); }
+if (verb === 'open') process.stdout.write(how === 'opens wrong' ? 'bm8=' : all[id] ?? '');
+if (verb === 'forget') { delete all[id]; writeFileSync(${JSON.stringify(vault)}, JSON.stringify(all)); }
+`);
+const b64 = (s) => Buffer.from(s).toString('base64');
+const step = (verb, id, more = {}) => ({ cmd: process.execPath, args: [program, verb, id], timeoutMs: 1500, ...more });
+const fakeStore = {
+  by: 'fake',
+  seal: (secret, id) => step('seal', id, { input: b64(secret), read: () => ({ by: 'fake', id }) }),
+  open: ({ id }) => step('open', id, { read: (out) => Buffer.from(out, 'base64').toString() }),
+  forget: ({ id }) => step('forget', id),
+};
+const kept = () => (existsSync(vault) ? Object.values(JSON.parse(readFileSync(vault, 'utf8'))).map((v) => Buffer.from(v, 'base64').toString()) : []);
+const OS = { ...cfg, secretStore: 'os' };
+
+async function withFake(run) {
+  useStore(fakeStore);
+  const before = raw(glm);
+  forgetOpened();
+  try { await run(); } finally { useStore(null); rmSync(trouble, { force: true }); rmSync(vault, { force: true }); writeFileSync(file(glm), before); }
+}
+
+test('a new key goes straight into the store: no file ever holds it', () => withFake(async () => {
+  await saveApiKey(glm, 'first-key-1', OS);
+  const seen = new Set();
+  const look = () => { for (const n of readdirSync(glm.home)) { try { seen.add(readFileSync(join(glm.home, n), 'utf8')); } catch { /* a folder, or gone */ } } };
+  const watcher = watch(glm.home, look);
+  const timer = setInterval(look, 1);
+  await saveApiKey(glm, 'canary-key-2', OS);
+  look(); clearInterval(timer); watcher.close();
+  assert.ok(seen.size > 1);
+  for (const text of seen) assert.ok(!text.includes('canary-key-2') && !text.includes(b64('canary-key-2')));
+  forgetOpened();
+  assert.equal(readApiKey(glm), 'canary-key-2');
+  assert.deepEqual(kept(), ['canary-key-2'], 'the one before is gone from the store');
+}));
+
+test('whatever fails, the old key stays and works, the new one is nowhere, and it is said', () => withFake(async () => {
+  for (const start of ['sealed', 'file']) {
+    rmSync(trouble, { force: true });
+    if (start === 'file') await saveApiKey(glm, 'old-key-123', cfg); else await saveApiKey(glm, 'old-key-123', OS);
+    const record = raw(glm);
+    for (const how of ['seal', 'open', 'hang seal', 'hang open', 'sealed but says no', 'opens wrong']) {
+      writeFileSync(trouble, how);
+      await assert.rejects(saveApiKey(glm, 'new-key-456', OS), /Kho bí mật/, `${start}: ${how}`);
+      rmSync(trouble, { force: true });
+      forgetOpened();
+      assert.equal(raw(glm), record, how);
+      assert.equal(readApiKey(glm), 'old-key-123', how);
+      await placeKeys(cfg.secretStore ? cfg : { ...cfg, profiles: {} }); // nothing to do with it
+      assert.ok(!kept().includes('new-key-456'), `${how}: left in the store`);
+    }
+    // the record cannot be written
+    const { home } = glm;
+    await assert.rejects(saveApiKey(glm, 'new-key-456', OS, { write: () => { throw new Error('đĩa đầy'); } }), /đĩa đầy/);
+    assert.equal(glm.home, home);
+    assert.equal(raw(glm), record);
+    assert.ok(!kept().includes('new-key-456'));
+    // somebody else (a terminal) changed the key meanwhile
+    const other = JSON.stringify({ key: 'from-terminal', savedAt: 'x' });
+    await assert.rejects(saveApiKey(glm, 'new-key-456', OS, { beforeWrite: () => writeFileSync(file(glm), other) }), /vừa được đổi/);
+    assert.equal(raw(glm), other);
+    assert.ok(!kept().includes('new-key-456'));
+  }
+}));
+
+test('what could not be cleaned up is remembered without the key, and goes away later', () => withFake(async () => {
+  await saveApiKey(glm, 'old-key-123', OS);
+  writeFileSync(trouble, 'forget');
+  await saveApiKey(glm, 'new-key-456', OS); // saved: only the old one could not be taken out
+  const note = join(glm.home, 'acvx-key-cleanup.json');
+  assert.ok(existsSync(note));
+  assert.ok(!/key-\d/.test(readFileSync(note, 'utf8')));
+  assert.deepEqual(kept().sort(), ['new-key-456', 'old-key-123']);
+  rmSync(trouble, { force: true });
+  forgetOpened();
+  assert.deepEqual(await placeKeys({ ...OS, profiles: { glm1: OS.profiles.glm1 } }), []); // the next start
+  assert.deepEqual(kept(), ['new-key-456']);
+  assert.ok(!existsSync(note));
+  assert.equal(readApiKey(glm), 'new-key-456');
+}));
+
+test('two new keys at once: the last one asked for wins, whole; a new account gets its key or is not made', () => withFake(async () => {
+  await Promise.all([saveApiKey(glm, 'key-number-1', OS), saveApiKey(glm, 'key-number-2', OS)]);
+  assert.equal(readApiKey(glm), 'key-number-2');
+  assert.deepEqual(kept(), ['key-number-2']);
+  const conf = { ...structuredClone(cfg), secretStore: 'os' };
+  saveConfig(conf);
+  const opts = { env: process.env, log: silent, ensure: async (_, b) => b };
+  writeFileSync(trouble, 'seal');
+  await assert.rejects(addProfileWithCli(conf, { name: 'fresh', kind: 'glm', apiKey: 'fresh-key-1' }, opts), /Kho bí mật/);
+  assert.equal(loadConfig().profiles.fresh, undefined);
+  rmSync(trouble, { force: true });
+  const made = await addProfileWithCli(loadConfig(), { name: 'fresh', kind: 'glm', apiKey: 'fresh-key-1' }, opts);
+  assert.ok(!raw(made).includes('fresh-key-1'));
+  assert.equal(readApiKey(made), 'fresh-key-1');
+  assert.throws(() => addProfile(loadConfig(), { name: 'direct', kind: 'glm', apiKey: 'direct-key-1' }, { log: silent }), /kho bí mật/i);
+  saveConfig(cfg);
+}));

@@ -1432,6 +1432,7 @@ html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-mo
 /* long transcripts: skip layout/paint of messages far off screen */
 .messages > .msg { content-visibility: auto; contain-intrinsic-size: auto 160px; }
 .messages > .msg:nth-last-child(-n+6) { content-visibility: visible; }
+.messages.measuring > .msg { content-visibility: visible; }
 .messages { overflow-anchor: auto; }
 .messages[aria-busy="true"] { opacity: .55; transition: opacity .12s .08s; }
 .messages { transition: opacity .12s; }

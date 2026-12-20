@@ -12,6 +12,7 @@ import { initBrowserPane } from './browserpane.js';
 import { draftText, followBottom, framePainter } from './stream-paint.js';
 import { followTurn } from './stream-read.js';
 import { approvalKeys } from './approval-focus.js';
+import { changeNote, changeOf } from './step-state.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime, ago, baseName, DEFAULT_KINDS } from './ui.js';
 import { normQuestions, extractAsk, answersFor, askCard } from './ask.js';
@@ -143,7 +144,7 @@ async function displayChat(id, seq) {
   if (cached && S.chat?.id !== id && !S.streams.has(id)) {
     S.chat = cached.chat;
     S.transcript = cached.transcript;
-    S.showAll = false;
+    S.older = 0;
     renderChatHead();
     renderMessages();
     shown = transcriptSig(cached.transcript);
@@ -158,7 +159,7 @@ async function displayChat(id, seq) {
     && Boolean(data.chat.external) === Boolean(cached.chat.external);
   S.chat = data.chat;
   S.transcript = data.transcript;
-  S.showAll = false;
+  S.older = 0;
   viewer?.chatChanged(S.chat.id);
   loadEnv();
   localStorage.setItem('acm.chat', S.chat.id);
@@ -330,14 +331,13 @@ function toolRow(ev) {
   /** How it went: 'running' (a spinner), or the fields of a tool-end event or a saved step. */
   row.settle = (r) => {
     const running = r === 'running';
-    const bad = ['error', 'refused', 'stopped'].includes(r?.status) ? r.status : null;
+    const bad = ['error', 'refused', 'stopped', 'unknown'].includes(r?.status) ? r.status : null;
     row.classList.toggle('running', running);
     row.classList.toggle('bad', bad === 'error');
     if (!running) details.over(r);
-    const files = running ? [] : r?.files ?? [];
-    const changed = files.some((f) => Number.isInteger(f.add)) ? { add: files.reduce((n, f) => n + (f.add ?? 0), 0), del: files.reduce((n, f) => n + (f.del ?? 0), 0) } : null;
+    const changed = running ? null : changeOf(r);
     state.replaceChildren(...(running ? [h('i', { class: 'tool-spin', 'aria-hidden': 'true' }), h('span', { class: 'sr-only' }, tr('đang chạy'))] : [...(changed ? [diffStat(changed), ' '] : []), [
-      bad === 'error' ? (Number.isInteger(r.exit) && r.exit ? tf`mã thoát ${r.exit}` : tr('lỗi')) : bad === 'refused' ? tr('bị từ chối') : bad === 'stopped' ? tr('đã dừng') : '',
+      bad === 'error' ? (Number.isInteger(r.exit) && r.exit ? tf`mã thoát ${r.exit}` : tr('lỗi')) : bad === 'refused' ? tr('bị từ chối') : bad === 'stopped' ? tr('đã dừng') : bad ? tr('chưa rõ kết quả') : '',
       r?.ms >= 1000 ? fmtDuration(r.ms) : '', // a step that took no time says nothing
     ].filter(Boolean).join(' · ')]));
   };
@@ -355,6 +355,8 @@ function stepBody(r, { asking = false } = {}) {
       : [r.output.slice(0, at), h('span', { class: 'tool-cut' }, tf`đã lược ${Number(r.cut).toLocaleString()} ký tự`), r.output.slice(at)])));
   }
   const name = { add: tr('mới'), delete: tr('xoá'), update: tr('sửa') };
+  const note = asking ? null : changeNote(r);
+  if (note) parts.push(h('div', { class: 'hint' }, note === 'proposed' ? tr('Agent chỉ đề nghị sửa như dưới đây, file chưa đổi.') : tr('Bước này không xong, file có thể chưa đổi. Xem thẻ "Đã đổi" cuối lượt để biết chắc.')));
   for (const f of r.files ?? []) {
     parts.push(h('div', { class: 'tool-file' },
       h('div', { class: 'tool-file-head' }, h('span', { class: 'tool-file-path', title: f.path }, inProject(f.path) + (f.to ? ` → ${inProject(f.to)}` : '')), h('span', { class: 'hint' }, name[f.kind] ?? ''), diffStat(f)),
@@ -494,7 +496,8 @@ function toolGroup() {
   /** How a step went, for the line. */
   const count = (r) => {
     if (r?.status === 'error') bad += 1;
-    for (const f of r?.files ?? []) { changed.add += f.add ?? 0; changed.del += f.del ?? 0; }
+    const c = changeOf(r);
+    if (c) { changed.add += c.add; changed.del += c.del; }
   };
   const addThumb = (ev) => {
     const src = readImageUrl(ev);
@@ -1255,6 +1258,7 @@ function renderChatHead() {
   }
   // a turn cut off because acm stopped mid-turn (not resumed by itself): offer to go on with it
   if (chat.interrupted?.text && !chat.running && !S.streaming) {
+    if (chat.interrupted.ask) next.append(h('span', { class: 'hint' }, chat.interrupted.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn')));
     next.append(h('button', {
       class: 'btn small primary', type: 'button', title: tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
       onclick: async (e) => {
@@ -1270,6 +1274,7 @@ function renderChatHead() {
 /* ---------------- messages ---------------- */
 
 const LIMIT = 120;
+const OLDER = 200; // more of them each time you ask
 
 const follow = followBottom($('#messages'), nearBottom);
 const approvals = approvalKeys({ doc: document, input: $('#input'), box: $('#messages'), following: follow.following, jump: $('#to-bottom') });
@@ -1284,6 +1289,29 @@ function renderMessages() {
     follow.toEnd();
   }
   approvals.sync();
+}
+/** Older messages go above what you read, which stays where it is. */
+function showOlder() {
+  const box = $('#messages');
+  const was = [...box.querySelectorAll(':scope > .msg')];
+  const y = was[0]?.getBoundingClientRect().top ?? 0;
+  S.older += OLDER;
+  box.classList.add('measuring'); // laid out in full once: what is out of sight otherwise only has a guessed height
+  renderMessages();
+  const now = [...box.querySelectorAll(':scope > .msg')];
+  const first = now[now.length - was.length];
+  if (first) box.scrollTop += first.getBoundingClientRect().top - y;
+  follow.sync();
+  requestAnimationFrame(() => requestAnimationFrame(() => box.classList.remove('measuring'))); // the heights are remembered by now
+  const go = box.querySelector(':scope > .more') ?? first;
+  if (go && !go.matches('button')) go.tabIndex = -1;
+  go?.focus({ preventScroll: true });
+}
+/** Said to a screen reader, once: the page itself changes far too often while an agent writes. */
+function say(text) {
+  const el = $('#said');
+  el.textContent = '';
+  setTimeout(() => { el.textContent = String(text).slice(0, 300); }, 50);
 }
 function renderTranscript() {
   syncComposer();
@@ -1308,9 +1336,9 @@ function renderTranscript() {
         h('button', { type: 'button', class: 'btn', onclick: () => $('#input').focus() }, tr('Soạn tin')))));
     return;
   }
-  const start = S.showAll ? 0 : Math.max(0, all.length - LIMIT);
+  const start = Math.max(0, all.length - LIMIT - S.older);
   if (start > 0) {
-    box.append(h('button', { class: 'btn small more', onclick: () => { S.showAll = true; renderMessages(); } }, tf`Hiện thêm ${start} tin cũ hơn`));
+    box.append(h('button', { class: 'btn small more', onclick: showOlder }, tf`Hiện thêm ${Math.min(OLDER, start)} tin cũ hơn`, start > OLDER ? h('span', { class: 'hint' }, tf`còn ${start}`) : null));
   }
   let lastAgent = null;
   let importedShown = false;
@@ -1557,7 +1585,7 @@ function messageEl(e, { last = false, reply = null } = {}) {
   if (parsed.questions) asks.push(...parsed.questions);
   if (asks.length) body.append(askCard(asks, { active: last && e.role === 'assistant', profile: e.profile, answered: answersFor(asks, reply) }));
   // a turn that did not finish: stopped by you, or cut off because ACVX was closed
-  if (e.cut) body.append(h('div', { class: 'msg-cut', role: 'note' }, e.cut === 'stopped' ? tr('Đã dừng lượt này giữa chừng.') : tf`Lượt này bị ngắt giữa chừng vì ACVX đã tắt${e.text ? tr(' (phần trên đọc lại từ phiên của agent)') : ''}.`));
+  if (e.cut) body.append(h('div', { class: 'msg-cut', role: 'note' }, e.cut === 'stopped' ? tr('Đã dừng lượt này giữa chừng.') : e.cut === 'failed' ? tf`Lượt này bị lỗi: ${e.error ?? ''}` : tf`Lượt này bị ngắt giữa chừng vì ACVX đã tắt${e.text ? tr(' (phần trên đọc lại từ phiên của agent)') : ''}.`));
   return h('div', { class: `msg assistant ${prov ?? ''}` },
     h('div', { class: 'msg-who' }, h('i', { class: dotOf({ provider: prov, kind: e.kind }) }), e.profile ?? appName(prov)),
     body,
@@ -1876,6 +1904,24 @@ S.streams = new Map(); // chat id -> { nodes, hint }
  * Next-step suggestion, like the Claude / Codex apps: the last reply's acm-next block shows in the
  * empty message box as grey text; Tab puts it in the box (edit it or press Enter to send).
  */
+/** What became of a suggestion, as a count on this machine (turn-timing.mjs): never its words. Shown once per reply. */
+function hintSaid(hint, once = null) {
+  if (once) {
+    let seen = [];
+    try { seen = JSON.parse(localStorage.getItem('acm-hints') ?? '[]'); } catch { /* start over */ }
+    if (seen.includes(once)) return;
+    try { localStorage.setItem('acm-hints', JSON.stringify([...seen, once].slice(-200))); } catch { /* counted again after a reload */ }
+  }
+  api('timings', { method: 'POST', body: { hint } }).catch(() => {});
+}
+/** You sent something while one was offered: as it was, changed (most of its words are there), or something else. */
+function hintOutcome(text) {
+  if (!S.nextHint) return;
+  const words = (t) => t.toLowerCase().split(/\s+/).filter(Boolean);
+  const said = new Set(words(text));
+  const hint = words(S.nextHint);
+  hintSaid(text.trim() === S.nextHint.trim() ? 'sent' : hint.filter((w) => said.has(w)).length * 2 > hint.length ? 'edited' : 'dismissed');
+}
 let INPUT_PLACEHOLDER = $('#input').placeholder;
 function syncNextHint() {
   const input = $('#input');
@@ -1884,6 +1930,7 @@ function syncNextHint() {
     const last = S.transcript?.at(-1);
     if (last?.role === 'assistant' && last.text) next = extractAsk(last.text).next;
   }
+  if (next && next !== S.nextHint && S.chat && !document.hidden) hintSaid('shown', `${S.chat.id}:${S.transcript.length}`);
   S.nextHint = next;
   input.placeholder = next ? `${next}   ⇥ Tab` : INPUT_PLACEHOLDER;
   input.classList.toggle('has-next', Boolean(next));
@@ -1894,6 +1941,7 @@ $('#input').addEventListener('keydown', (e) => {
   if (!S.nextHint || input.value.trim()) return;
   e.preventDefault();
   input.value = S.nextHint;
+  hintSaid('tab');
   input.setSelectionRange(input.value.length, input.value.length);
   autosize();
 });
@@ -1943,12 +1991,13 @@ function drawQueue(box, list) {
   });
   const idle = !S.streaming;
   const handed = list.filter((q) => q.inject).length;
+  const unsure = list.some((q) => q.state === 'unknown'); // what comes after it waits too, so the order stays
   box.replaceChildren(
     h('div', { class: 'queue-head' },
-      h('span', { role: 'status' }, idle ? tf`${list.length} tin chưa gửi`
+      h('span', { role: 'status' }, unsure ? tr('Chưa rõ agent đã nhận tin hay chưa. Chọn cho tin đó rồi các tin sau mới đi.') : idle ? tf`${list.length} tin chưa gửi`
         : handed === list.length ? tr('Đang dừng bước hiện tại để agent đọc tin của bạn')
           : tf`${list.length} tin chờ gửi khi lượt này xong`),
-      idle ? h('button', { type: 'button', class: 'btn small primary', onclick: () => guard(async () => {
+      list[0].state === 'unknown' ? null : idle ? h('button', { type: 'button', class: 'btn small primary', onclick: () => guard(async () => {
         await api(`chats/${encodeURIComponent(chatId)}/queue-send`, { method: 'POST' });
         S.chat.queued = [];
         S.chat.running = true;
@@ -1971,6 +2020,14 @@ function drawQueue(box, list) {
       h('span', { class: 'queue-text' }, q.text.replace(/\s+/g, ' ')),
       q.attachments?.length ? h('span', { class: 'attach-size' }, tf`${q.attachments.length} tệp`) : null,
       q.inject && !idle ? h('span', { class: 'attach-size', title: tr('Đã chuyển cho agent: bước đang làm bị ngắt và agent đọc tin này ngay, trong cùng lượt') }, tr('đang chèn')) : null,
+      q.state === 'unknown' ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `q:again:${q.id}`, title: tr('Tin này đã chuyển cho agent nhưng không có xác nhận. Gửi lại có thể làm agent nhận hai lần.'), onclick: () => guard(async () => {
+        const d = await api(`chats/${encodeURIComponent(chatId)}/queue-resend`, { method: 'POST', body: { id: q.id } });
+        if (S.chat?.id !== chatId) return;
+        S.chat.queued = d.queued;
+        if (d.started) S.chat.running = true;
+        renderQueue();
+        if (d.started) attachTurn(chatId);
+      }) }, tr('Gửi lại')) : null,
       // already handed to the agent: it cannot be taken back
       q.inject && !idle ? null : h('button', { type: 'button', class: 'attach-x', 'data-focus-key': `q:${q.id}`, 'aria-label': tf`Bỏ tin "${q.text.slice(0, 40)}" khỏi hàng chờ`, onclick: () => drop(q.id) }, icon('x', { size: 12 })))));
 }
@@ -2017,6 +2074,8 @@ async function send({ answers = null, attach = false } = {}) {
   if (!attach) askNotifyPermission();
   const chatId = S.chat.id;
   const sentAt = performance.now();
+  if (!attach && !answers) hintOutcome(text);
+  let turnId = null;
   let unseen = !attach; // the first words are not on screen yet: how long that took is measured (turn-timing.mjs)
   newChatRevisions.delete(chatId);
   if (!attach) S.pending.delete(chatId);
@@ -2073,7 +2132,7 @@ async function send({ answers = null, attach = false } = {}) {
     liveWho = h('span', {}, profile ?? 'agent');
     act.label = h('span', { class: 'act-label' }, tr('Đang suy nghĩ'));
     act.time = h('span', { class: 'act-time' }, secs());
-    act.el = h('div', { class: 'activity', role: 'status' }, h('span', { class: 'act-spin' }, icon('sparkle', { size: 15 })), act.label, act.time);
+    act.el = h('div', { class: 'activity' }, h('span', { class: 'act-spin' }, icon('sparkle', { size: 15 })), act.label, act.time);
     clearInterval(act.timer);
     act.timer = setInterval(() => { if (act.time) act.time.textContent = secs(); }, 1000);
     live = h('div', { class: `msg assistant ${prov ?? ''}` }, h('div', { class: 'msg-who' }, h('i', { class: `dot ${prov ?? ''}` }), liveWho), liveBody, act.el);
@@ -2117,7 +2176,7 @@ async function send({ answers = null, attach = false } = {}) {
     if (!unseen) return;
     unseen = false;
     if (document.hidden || !here()) return; // nobody looks
-    requestAnimationFrame(() => setTimeout(() => api(`chats/${encodeURIComponent(chatId)}/painted`, { method: 'POST', body: { ms: performance.now() - sentAt } }).catch(() => {})));
+    requestAnimationFrame(() => setTimeout(() => api(`chats/${encodeURIComponent(chatId)}/painted`, { method: 'POST', body: { ms: performance.now() - sentAt, turn: turnId } }).catch(() => {})));
   };
   /** Show one event of the turn. */
   const show = (ev) => {
@@ -2213,6 +2272,7 @@ async function send({ answers = null, attach = false } = {}) {
       seg = null;
       liveBody.append(card);
       approvals.shown(card);
+      if (here() && document.activeElement !== card) say(`${card.getAttribute('aria-label')}. Alt+A`);
       setActivity(tr('Chờ bạn duyệt'));
       if (document.hidden) document.title = tr('● ACVX: cần bạn duyệt');
       notify(tr('ACVX: cần bạn duyệt'), tf`${currentProfile ?? 'Agent'} muốn chạy ${ev.tool}${ev.detail ? `: ${ev.detail}` : ''}`, chatId);
@@ -2225,6 +2285,8 @@ async function send({ answers = null, attach = false } = {}) {
       liveAsks.push(...normQuestions(ev.questions));
       setActivity(tr('Chờ bạn quyết định'));
       notify(tr('ACVX: cần bạn quyết định'), normQuestions(ev.questions)[0]?.question ?? '', chatId);
+    } else if (ev.type === 'stopping') {
+      setActivity(tr('Đang dừng…'));
     } else if (ev.type === 'tool') {
       ensureLive(currentProfile);
       if (seg?.kind !== 'tools') seg = { kind: 'tools', group: stepGroup() };
@@ -2271,8 +2333,10 @@ async function send({ answers = null, attach = false } = {}) {
       if (!attach || !idle) {
         const name = S.chats?.find?.((x) => x.id === chatId)?.title ?? (here() ? S.chat?.title : null) ?? 'Chat';
         if (r.ok) notify(`ACVX: xong · ${name}`, (liveText || r.text || '').replace(/```acm-(ask|next)[\s\S]*?```/g, '').replace(/[#*`>_]/g, '').trim() || tr('Agent đã trả lời'), chatId);
+        else if (r.outcome) notify(`ACVX: ${r.outcome === 'unverified' ? tr('chưa kiểm chứng') : tr('chưa đạt')} · ${name}`, r.error?.message ?? '', chatId);
         else if (!r.aborted) notify(tf`ACVX: lỗi · ${name}`, r.error?.message ?? tr('Lỗi'), chatId);
       }
+      if (here() && (!attach || !idle)) say(r.ok ? tf`Agent trả lời xong. ${(liveText || r.text || '').replace(/```[\s\S]*?(```|$)/g, '').replace(/[#*`>_]/g, '').trim()}` : r.aborted ? tr('Đã dừng lượt này') : r.error?.message ?? tr('Lỗi'));
       board?.finish(r);
       if (r.ok) stopActivity(tr('Xong'));
       if (r.ok && live) {
@@ -2287,7 +2351,7 @@ async function send({ answers = null, attach = false } = {}) {
       } else if (r.aborted) {
         box.append(h('div', { class: 'relay info' }, tr('Đã dừng lượt này')));
       } else {
-        box.append(h('div', { class: 'relay bad' }, r.error?.message ?? tr('Lỗi')));
+        box.append(h('div', { class: r.outcome === 'unverified' ? 'relay' : 'relay bad' }, r.error?.message ?? tr('Lỗi')));
       }
     }
     scroll();
@@ -2306,6 +2370,7 @@ async function send({ answers = null, attach = false } = {}) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error ?? `HTTP ${res.status}`);
     }
+    turnId = res.headers.get('x-acm-turn');
     await followTurn({
       first: res,
       reopen: (turn, from) => fetch(`/api/chats/${encodeURIComponent(chatId)}/stream?turn=${turn}&from=${from}`, { headers: { 'x-acm-token': TOKEN } }),
@@ -2970,7 +3035,31 @@ function renderAgentMenu() {
     sec('Effort', h('div', { class: 'am-head' }, h('span', {}, 'Effort'),
       o.effort && efforts.length && !efforts.includes(o.effort) ? h('span', { class: 'hint' }, tf`${o.effort}: model này không hỗ trợ, sẽ tự hạ`) : null),
     efforts.length ? effortSeg : h('p', { class: 'hint am-pad' }, tr('Model này không chỉnh effort.'))),
-    h('div', { class: 'am-foot' }, h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openSettings('accounts'); } }, tr('Quota và tài khoản…'))));
+    h('div', { class: 'am-foot' }, h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openSettings('accounts'); } }, tr('Quota và tài khoản…')),
+      h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openHandoff(chat.id); } }, tr('Ràng buộc khi bàn giao…'))));
+}
+
+/** What an agent that takes the chat over is told: your limits (yours to change) and the whole brief. */
+async function openHandoff(chatId) {
+  const d = await guard(() => api(`chats/${encodeURIComponent(chatId)}/handoff`));
+  if (!d) return;
+  const limits = h('textarea', { rows: 8, maxlength: 4000 });
+  limits.value = d.limits.join('\n');
+  const dlg = h('dialog', { class: 'small-dialog', 'aria-labelledby': 'handoff-title' });
+  const save = async (keep) => { await guard(async () => { await api(`chats/${encodeURIComponent(chatId)}`, { method: 'PATCH', body: { keep } }); dlg.close(); }); };
+  dlg.append(h('form', { class: 'dialog-form', onsubmit: (e) => { e.preventDefault(); save(limits.value); } },
+    h('div', { class: 'dialog-head' }, h('h2', { id: 'handoff-title' }, tr('Ràng buộc khi bàn giao')), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: () => dlg.close() }, icon('x', { size: 16 }))),
+    h('p', { class: 'hint' }, tr('Agent tiếp quản chat này luôn nhận các dòng dưới đây. Mỗi dòng một ràng buộc.')),
+    d.missing.length ? h('p', { class: 'warn-ink' }, tf`Không đủ chỗ cho ${d.missing.length} dòng đầu. Hãy rút gọn danh sách.`) : null,
+    h('label', { class: 'field' }, tr('Ràng buộc'), limits),
+    d.text ? h('details', {}, h('summary', {}, tr('Xem toàn bộ bản bàn giao')), h('pre', { style: 'max-height:40vh;overflow:auto;white-space:pre-wrap' }, d.text)) : null,
+    h('div', { class: 'dialog-actions' },
+      d.own ? h('button', { type: 'button', class: 'btn', onclick: () => save(null) }, tr('Lấy lại từ tin nhắn')) : null,
+      h('button', { class: 'btn primary', type: 'submit' }, tr('Lưu')))));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  limits.focus();
 }
 
 function openAgentMenu() {

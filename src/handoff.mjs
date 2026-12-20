@@ -6,12 +6,18 @@
  */
 import { isAbsolute, relative } from 'node:path';
 
-import { cutText } from './token-saver.mjs';
+import { cutMiddle, cutText } from './token-saver.mjs';
 
 const CHECK = /\b(test|tests|jest|vitest|mocha|pytest|unittest|phpunit|rspec|ctest|lint|eslint|ruff|mypy|tsc|typecheck|clippy|build|check|verify)\b/i;
 const SHELL = /^(shell|bash|powershell|run_shell_command|run_command|execute_command|exec)$/i;
 // what a sentence that sets a limit looks like; Vietnamese first, then English
 const LIMIT = /(?<![\p{L}\p{N}])(không được|không (?:dùng|sửa|xo[áa]|thêm|đổi|động|chạm|commit|push|cài|tự|cần hỏi)|đừng|chớ|cấm|bắt buộc|phải|luôn luôn|luôn|chỉ (?:được|dùng|sửa|làm|cần|chạy|đọc)|giữ nguyên|tránh|tuyệt đối|ưu tiên|never|do not|don['’]t|must|mustn['’]t|only|always|without|avoid|keep|no new|required?|make sure|ensure)(?![\p{L}\p{N}])/iu;
+
+// what a sentence that takes a limit back, or decides anew, looks like
+const CHANGE = /(?<![\p{L}\p{N}])(được phép|(?:bây )?giờ (?:được|có thể|thì|dùng)|từ giờ|đổi (?:ý|sang|thành)|chuyển sang|không cần [^.!?]{1,60} nữa|bỏ (?:yêu cầu|giới hạn|ràng buộc|quy tắc|điều)|thay vì|instead|from now on|no longer|you (?:can|may) now|now you (?:can|may)|switch to|changed my mind|allowed to)(?![\p{L}\p{N}])/iu;
+// a line a program printed, pasted without a fence: what it says is not asked by you
+const PRINTED = /^\s*(?:\[?\d{4}-\d\d-\d\d[T ]|\[?\d\d:\d\d:\d\d|\[?(?:error|warn(?:ing)?|info|debug|trace|fatal|notice)\b\]?\s*[:\]|-]|[\w.]*(?:Error|Exception|Warning)\b(?:\s*\[[^\]]*\])?:|npm (?:ERR!|WARN|error|warn)|at\s+\S+.*[(:]\S*:\d+|Traceback |File "|Caused by:|[+\-]{3} |@@ |[$>#]\s+\S|PS [A-Z]:|\S+\.\w{1,5}[:(]\d+)/i;
+const QUOTED = /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`/g;
 
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const short = (s, max) => { const t = oneLine(s); return t.length <= max ? t : `${cutText(t, max - 2)} …`; };
@@ -19,24 +25,31 @@ const short = (s, max) => { const t = oneLine(s); return t.length <= max ? t : `
 const ownWords = (text) => String(text ?? '')
   .replace(/<pasted_content[^>]*>[\s\S]*?(<\/pasted_content[^>]*>|$)/g, ' ')
   .replace(/```[\s\S]*?(```|$)/g, ' ')
-  .replace(/^\s*>.*$/gm, ' ');
+  .replace(/^\s*>.*$/gm, ' ')
+  .split('\n').filter((line) => !PRINTED.test(line)).join('\n');
 
 /** The limits you set, oldest first; said again later counts where it was said last. */
-export function limitsOf(entries, max = 12) {
+export function limitsOf(entries) {
   const found = new Map();
   for (const e of entries) {
     if (e.role !== 'user') continue;
     for (const part of ownWords(e.text).split(/(?<=[.!?;。！？])\s+|\n+/)) {
       const s = oneLine(part).replace(/^[-*•\d.)\s]+/, '');
       // a question asks for something, it does not set a limit
-      if (s.length < 6 || /[?？]$/.test(s) || !LIMIT.test(s)) continue;
+      const said = s.replace(QUOTED, ' '); // what you quote is what something else says
+      if (s.length < 6 || /[?？]$/.test(s) || !(LIMIT.test(said) || CHANGE.test(said))) continue;
       const key = s.toLowerCase();
       found.delete(key);
-      found.set(key, short(s, 240));
+      found.set(key, cutMiddle(s, 600, ' … '));
     }
   }
-  return [...found.values()].slice(-max);
+  return [...found.values()];
 }
+
+export const allLimits = (entries, keep) => [
+  ...(keep?.text ? keep.text.split('\n').map(oneLine).filter(Boolean) : []),
+  ...limitsOf(keep ? entries.filter((e) => !(Date.parse(e.ts ?? '') <= keep.at)) : entries),
+];
 
 /** What you picked on question cards: "question → answer". */
 function choicesOf(entries, max = 8) {
@@ -101,17 +114,27 @@ function openOf(entries, max = 10) {
 }
 
 /**
- * The brief, at most `max` long. `omitted`: how many of the oldest entries the agent will not read
- * in full; without any, what you asked is all there and only the facts are added.
+ * The brief, at most `max` long, and `missing`: the limits it has no room for (you are told).
+ * `omitted`: how many of the oldest entries the agent will not read in full; without any, what you
+ * asked is all there and only the facts are added. `keep` ({ text, at }): your own list of limits,
+ * in place of the ones found in what you wrote before it.
  */
-export function handoffBrief(entries, { max, omitted = 0, checkpoints = [], cwd = null }) {
+export function handoffBrief(entries, { max, omitted = 0, checkpoints = [], cwd = null, keep = null }) {
   const parts = [];
   const add = (title, lines) => { if (lines.length) parts.push([title, lines]); };
-  if (omitted) {
-    const unread = entries.slice(0, omitted);
+  const unread = entries.slice(0, omitted);
+  const limits = allLimits(unread, keep);
+  let missing = [];
+  if (omitted || limits.length) {
     const asks = unread.filter((e) => e.role === 'user' && oneLine(e.text));
-    if (asks.length) add('Yêu cầu gốc', [short(asks[0].text, Math.min(800, Math.floor(max / 4)))]);
-    add('Ràng buộc người dùng đã đặt', limitsOf(unread));
+    if (asks.length) add('Yêu cầu gốc', [cutMiddle(oneLine(asks[0].text), Math.min(800, Math.floor(max / 4)), ' … ')]);
+    // the latest ones matter most when there is no room for all; told in the order you said them
+    const room = max - 250 - parts.reduce((n, [title, lines]) => n + title.length + lines[0].length + 10, 0);
+    let used = 0;
+    let from = limits.length;
+    while (from > 0 && used + limits[from - 1].length + 3 <= room) used += limits[from -= 1].length + 3;
+    missing = limits.slice(0, from);
+    if (limits.length) add('Ràng buộc người dùng đã đặt (trái nhau thì theo câu sau)', [...(from ? [`(thiếu ${from} ràng buộc cũ hơn vì hết chỗ: đọc toàn văn lịch sử trước khi sửa)`] : []), ...limits.slice(from)]);
     add('Người dùng đã chọn', choicesOf(entries));
     add('Các yêu cầu sau đó (trích)', asks.slice(1).slice(-4).map((e) => short(e.text, 150)));
   }
@@ -131,5 +154,5 @@ export function handoffBrief(entries, { max, omitted = 0, checkpoints = [], cwd 
     }
     if (part) text = (text || head) + part;
   }
-  return text;
+  return { text, missing };
 }

@@ -24,9 +24,10 @@ export function diffEl(text, split = false) {
 
 export function checkpointCard(cp, chatId = S.chat?.id) {
   const files = cp.list ?? [];
-  const head = h('span', { class: 'cp-title' }, tf`${cp.ok === false ? tr('Lượt dừng giữa chừng đã đổi') : tr('Đã đổi')} ${cp.files} tệp`);
+  const head = h('span', { class: 'cp-title' }, tf`${cp.ok === false && !cp.outcome ? tr('Lượt dừng giữa chừng đã đổi') : tr('Đã đổi')} ${cp.files} tệp`);
   const stat = h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${cp.add ?? 0}`), ' ', h('b', { class: 'del' }, `−${cp.del ?? 0}`));
-  const state = h('span', { class: 'cp-state' }, cp.undone ? tf`đã hoàn tác${cp.undone.conflicts?.length ? tf`, giữ ${cp.undone.conflicts.length} tệp đã sửa tiếp` : ''}` : '');
+  const unsure = cp.outcome && cp.outcome !== 'passed' ? (cp.outcome === 'unverified' ? tr('chưa kiểm chứng') : tr('chưa đạt')) : '';
+  const state = h('span', { class: 'cp-state' }, unsure && cp.undone ? `${unsure} · ` : unsure, cp.undone ? tf`đã hoàn tác${cp.undone.conflicts?.length ? tf`, giữ ${cp.undone.conflicts.length} tệp đã sửa tiếp` : ''}` : '');
   const undoBtn = h('button', {
     type: 'button', class: 'btn ghost small', disabled: Boolean(cp.undone || cp.live || cp.concurrent), title: tr('Đưa các tệp lượt này đã đổi về như trước lượt (tệp đã bị sửa tiếp sau đó được giữ nguyên)'),
     onclick: (e) => { e.preventDefault(); guard(() => undoCheckpoint(cp, chatId, card)); },

@@ -27,7 +27,7 @@ const REMOTE_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', w
   mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg' };
 const REMOTE_CHUNK = 384 * 1024;
 
-export function createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, port }) {
+export function createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, port }) {
   // Remote devices receive a narrow projection of one chat. Never forward
   // HTTP requests, file handles, account settings or raw tool/approval events.
   const recent = new WeakMap();
@@ -155,14 +155,14 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       const queue = readQueue(c, chat.id);
       const pending = canApprove && [...approvals.entries()].find(([, a]) => a.chatId === chat.id);
       const approval = pending ? { id: pending[0], tool: pending[1].tool, input: pending[1].input, truncated: pending[1].truncated } : null;
-      const version = [chat.id, chat.updatedAt, turn?.startedAt, turn?.log.count, approval?.id, queue.map(q => q.id + (q.inject ? '+' : '')).join(','), control ? 'c' : ''].join('/');
+      const version = [chat.id, chat.updatedAt, turn?.startedAt, turn?.log.count, approval?.id, queue.map(q => q.id + (q.inject ? '+' : q.state ? '?' : '')).join(','), control ? 'c' : ''].join('/');
       if (known === version) return { version };
       const messages = [];
       let left = 32000, stepsLeft = 24000;
       // What each turn changed in the project, shown under its reply like the desktop's checkpoint card.
       const changed = new Map();
       for (const cp of (chat.checkpoints ?? []).slice(-20)) {
-        const card = { id: cp.id, files: cp.files, add: cp.add ?? 0, del: cp.del ?? 0, ok: cp.ok !== false,
+        const card = { id: cp.id, files: cp.files, add: cp.add ?? 0, del: cp.del ?? 0, ok: cp.ok !== false, ...(cp.outcome ? { outcome: cp.outcome } : {}),
           ...(cp.undone ? { undone: { conflicts: cp.undone.conflicts?.length ?? 0 } } : {}),
           list: (cp.list ?? []).slice(0, 30).map(f => ({ path: String(f.path).slice(-200), status: f.status, add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}) })) };
         changed.set(cp.idx, [...(changed.get(cp.idx) ?? []), card]);
@@ -208,7 +208,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
         agent: chat.current || 'Tự chọn', partial: !left || messages.length >= 60 || history.entries.length > 60,
         ...(turn ? { live: { status, background } } : {}),
         ...(control ? {
-          queue: queue.slice(0, 20).map(q => ({ id: q.id, text: String(q.text ?? '').slice(0, 300), inject: Boolean(q.inject), files: q.attachments?.length ?? 0 })),
+          queue: queue.slice(0, 20).map(q => ({ id: q.id, text: String(q.text ?? '').slice(0, 300), inject: Boolean(q.inject), ...(q.state === 'unknown' ? { unknown: true } : {}), files: q.attachments?.length ?? 0 })),
           options: remoteOptions(c, chat),
         } : {}) };
     },
@@ -259,6 +259,11 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
         // Messages already handed to the running agent cannot be taken back.
         writeQueue(c, chat.id, request.queueId === 'all' ? queue.filter(q => q.inject && running.has(chat.id)) : queue.filter(q => q.id !== request.queueId));
         queueChanged(chat.id);
+        return;
+      }
+      if (request.op === 'resend') {
+        if (typeof request.queueId !== 'string' || !resendItem(chat.id, request.queueId)) throw Error();
+        flushQueue(chat.id, `127.0.0.1:${port()}`, port());
         return;
       }
       if (request.op === 'flush') {

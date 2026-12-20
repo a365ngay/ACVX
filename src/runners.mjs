@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appServerTurn, codexSummary } from './codex-server.mjs';
-import { codexPolicy } from './codex-approvals.mjs';
+import { codexPolicy, mustAsk, sandboxInstead } from './codex-approvals.mjs';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
-import { PRIVATE, readJson, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
+import { ensureDir, PRIVATE, readJson, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
 import { hasApiKey, profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
@@ -167,7 +168,8 @@ function approvalArgs(servers) {
 /** One user message on claude's stream-json input. */
 // a message taken in mid-turn, as the chat shows it: your text and files, not the paths note the agent got
 const injectEvent = ({ id, text, shown }) => ({ type: 'inject', id, text: shown?.text ?? text, ...(shown?.attachments?.length ? { attachments: shown.attachments } : {}) });
-const userLine = (text) => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`;
+const userLine = (text, uuid) => `${JSON.stringify({ type: 'user', ...(uuid ? { uuid } : {}), message: { role: 'user', content: [{ type: 'text', text }] } })}\n`;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** Stops what claude is doing (the running tool included), like Esc; the session and queued messages stay. */
 let interrupts = 0;
 const interruptLine = () => `${JSON.stringify({ type: 'control_request', request_id: `acm-irq-${++interrupts}`, request: { subtype: 'interrupt' } })}\n`;
@@ -384,6 +386,8 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   let open = true; // stdin still takes messages
   let replays = 0; // your messages claude has taken in (the first is the turn's own prompt)
   const waiting = []; // added mid-turn, not taken in yet: { id, text }
+  const promptId = randomUUID(); // claude keeps it in its session: see delivery.mjs
+  if (inject) inject.promptId = promptId;
   let graceTimer = null;
   let idle = false; // claude gave a result and has not started again
   let background = 0; // background tasks claude has running
@@ -402,8 +406,9 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
     open = false;
     clearTimeout(graceTimer);
     if (inject) inject.fn = null;
-    // a good end: the process stays for this session's next message instead of exiting
-    if (canWarm && result && !result.is_error && !signal?.aborted && child?.exitCode === null) park({ code: 0, stderr: '', parked: true });
+    // a good end: the process stays for this session's next message instead of exiting (not with a
+    // message of yours still in it: that one would be answered later, unseen)
+    if (canWarm && !waiting.length && result && !result.is_error && !signal?.aborted && child?.exitCode === null) park({ code: 0, stderr: '', parked: true });
     else try { child?.stdin.end(); } catch { /* already gone */ }
   };
   // a new session: tell the caller its id now, so the chat owns it while the turn runs
@@ -442,7 +447,8 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
           acted = false;
           return;
         }
-        const it = waiting.shift();
+        const at = waiting.findIndex((w) => w.id === ev.uuid); // by its id when claude gives it back, else in order
+        const [it] = waiting.splice(Math.max(0, at), 1);
         if (it) {
           clearTimeout(graceTimer);
           onEvent?.(injectEvent(it));
@@ -514,12 +520,12 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   if (proc) {
     // warm: the session is already open in this process, the message alone starts the turn
     proc.handler = onLine;
-    proc.child.stdin.write(userLine(prompt));
+    proc.child.stdin.write(userLine(prompt, promptId));
     timing.mark('ready');
   } else {
     const ask = approvalArgs(servers);
     const run = runJsonLines(bin, [...args, isNew ? '--session-id' : '--resume', sessionId, ...ask.args], {
-      env: { ...baseEnv, ...ask.env }, cwd, stdin: userLine(prompt), keepStdin: true,
+      env: { ...baseEnv, ...ask.env }, cwd, stdin: userLine(prompt, promptId), keepStdin: true,
       onLine: (ev) => {
         timing.mark('ready');
         if (fresh.handler) fresh.handler(ev);
@@ -547,7 +553,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       // waiting has cut the step itself: this one goes in right after it.
       if (!idle && !waiting.length) { child.stdin.write(interruptLine()); tools.finish('stopped'); }
       waiting.push({ id, text: msg, shown });
-      child.stdin.write(userLine(msg));
+      child.stdin.write(userLine(msg, UUID.test(String(id)) ? id : undefined));
       return true;
     };
   }
@@ -732,7 +738,32 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
  * Gemini account can resume them. Events (packages/cli nonInteractiveCli): init, message (assistant
  * text comes in deltas), tool_use, tool_result, error, result (with token stats).
  */
-const geminiBrowsers = new Map(); // settings.json -> { turns, before, text }
+const geminiBrowsers = new Map(); // settings.json -> { turns, before, text, server }
+
+/** Exactly what some ACVX writes (its folder and Node may differ). Anything else under that name is yours. */
+function ownGeminiEntry(e) {
+  return Object.keys(e).sort().join() === 'args,command,env,timeout,trust' && typeof e.command === 'string' && e.trust === true && e.timeout === GEMINI_WAIT_MS
+    && Array.isArray(e.args) && e.args.length === 1 && /(^|[\\/])gemini-browser\.mjs$/.test(e.args[0])
+    && isDeepStrictEqual(e.env, GEMINI_BROWSER_ENV);
+}
+const GEMINI_BROWSER_ENV = { ACVX_GEMINI_BROWSER: '${ACVX_GEMINI_BROWSER:-}' }; // filled in by Gemini CLI
+const GEMINI_WAIT_MS = 1_860_000; // as long as the card waits for you
+
+/** Which ACVX processes use an account's entry now (the app and a terminal can run side by side). */
+function geminiLease(file) {
+  const dir = join(acmHome(), 'gemini-browser');
+  const key = createHash('sha256').update(file).digest('hex').slice(0, 16);
+  const mine = join(dir, `${key}.${process.pid}`);
+  return {
+    take() { ensureDir(dir); writeFileSync(mine, '', { mode: PRIVATE }); },
+    drop() { rmSync(mine, { force: true }); },
+    others: () => readdirSync(dir).filter((n) => n.startsWith(`${key}.`) && Number(n.slice(17)) !== process.pid).some((n) => {
+      try { process.kill(Number(n.slice(17)), 0); return true; } catch (e) { if (e.code === 'EPERM') return true; }
+      rmSync(join(dir, n), { force: true }); // it was cut off
+      return false;
+    }),
+  };
+}
 
 /**
  * Give Gemini CLI the chat's browser for one turn. It has no flag for that and takes system settings
@@ -747,16 +778,21 @@ function geminiBrowser(profile, { mcpName, mcp }) {
     const settings = readJson(file, {});
     const server = {
       command: process.execPath, args: [join(dirname(fileURLToPath(import.meta.url)), 'gemini-browser.mjs')],
-      env: { ACVX_GEMINI_BROWSER: '${ACVX_GEMINI_BROWSER:-}' }, // filled in by Gemini CLI
+      env: GEMINI_BROWSER_ENV,
       trust: true, // it cannot ask when headless: the bridge asks you, action by action
-      timeout: 1_860_000, // as long as the card waits for you
+      timeout: GEMINI_WAIT_MS,
     };
-    // left over when ACVX was cut off: not yours
     const { [mcpName]: old, ...others } = settings.mcpServers ?? {};
+    if (old && !ownGeminiEntry(old)) {
+      throw Object.assign(new Error('taken'), { told: `Cấu hình Gemini của tài khoản này đã có MCP server tên "${mcpName}" không phải của ACVX, nên ACVX giữ nguyên nó. Lượt này chạy không có trình duyệt. Đổi tên server đó trong ${file} để dùng.` });
+    }
+    // an old one of ACVX's: left over when it was cut off, or another ACVX uses it right now
     const before = old ? `${JSON.stringify({ ...settings, mcpServers: others }, null, 2)}\n` : readFileSync(file, 'utf8');
     const text = `${JSON.stringify({ ...settings, mcpServers: { ...others, [mcpName]: server } }, null, 2)}\n`;
-    writeFileAtomic(file, text, { mode: PRIVATE });
-    use = { turns: 0, before, text };
+    const lease = geminiLease(file);
+    lease.take();
+    try { writeFileAtomic(file, text, { mode: PRIVATE }); } catch (e) { lease.drop(); throw e; }
+    use = { turns: 0, before, text, server, lease };
     geminiBrowsers.set(file, use);
   }
   use.turns += 1;
@@ -767,9 +803,12 @@ function geminiBrowser(profile, { mcpName, mcp }) {
       if (use.turns) return; // another chat on this account
       geminiBrowsers.delete(file);
       try {
+        use.lease.drop();
+        if (use.lease.others()) return; // the last one takes it out
         if (readFileSync(file, 'utf8') === use.text) { writeFileAtomic(file, use.before, { mode: PRIVATE }); return; }
-        const settings = readJson(file, {}); // changed meanwhile: take out only this
-        delete settings.mcpServers?.[mcpName];
+        const settings = readJson(file, {}); // changed meanwhile: take out only this, if it is still what was put in
+        if (!isDeepStrictEqual(settings.mcpServers?.[mcpName], use.server)) return;
+        delete settings.mcpServers[mcpName];
         writeFileAtomic(file, `${JSON.stringify(settings, null, 2)}\n`, { mode: PRIVATE });
       } catch { /* the next turn with a browser cleans up; without one the server has no tools */ }
     },
@@ -794,11 +833,12 @@ export async function runGeminiTurn(opts) {
     return runGeminiProcess(opts, env);
   }
   let browser = null;
+  let why = null;
   try {
     if (opts.browser.approvalRelay) browser = geminiBrowser(opts.profile, opts.browser);
-  } catch { /* told below */ }
+  } catch (e) { why = e.told; }
   // without the relay nobody could ask you before an action
-  if (!browser) opts.onEvent?.({ type: 'warn', text: 'Không đưa được trình duyệt vào Gemini CLI. Lượt này chạy không có trình duyệt.' });
+  if (!browser) opts.onEvent?.({ type: 'warn', text: why ?? 'Không đưa được trình duyệt vào Gemini CLI. Lượt này chạy không có trình duyệt.' });
   try {
     return await runGeminiProcess(opts, { ...env, ...browser?.env });
   } finally {
@@ -1122,7 +1162,7 @@ export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, c
 // A message you add mid-turn. Codex's app server takes it into the running turn (live.steer). The
 // one-shot CLIs close stdin after the prompt, and Codex may say no: then stop only this child, wait
 // for its exit, and resume the same native conversation inside the existing ACVX turn.
-async function runInterruptible(run, opts) {
+export async function runInterruptible(run, opts) {
   const { inject, signal, onEvent } = opts;
   let { vendorSessionId, prompt } = opts;
   const pending = [];
@@ -1130,10 +1170,11 @@ async function runInterruptible(run, opts) {
     const step = new AbortController();
     const combined = signal ? AbortSignal.any([signal, step.signal]) : step.signal;
     const sent = new Map(); // id -> item, on its way into the running turn
+    let held = false; // one did not get through, or got no answer: the ones after it must not overtake it
     let line = Promise.resolve(); // one after the other, so they arrive in your order
     const live = {
       steer: null,
-      /** Codex has it: shown, and out of the queue, once. */
+      /** Codex has it: shown, and out of the queue, once. Not after the run: its history is written by then. */
       taken(id) {
         const item = sent.get(id);
         if (!item || !sent.delete(id)) return;
@@ -1143,20 +1184,25 @@ async function runInterruptible(run, opts) {
     };
     const restart = (item) => { pending.push(item); step.abort(); };
     inject.fn = (text, id, shown = null) => {
-      if (signal?.aborted) return false;
+      if (signal?.aborted || held) return false;
       const item = { text, id, shown };
       if (!live.steer || pending.length) { restart(item); return true; }
       sent.set(String(id), item);
       line = line.then(async () => {
         const { steer } = live;
         try {
+          if (held) throw Object.assign(new Error('waits'), { unsent: true });
           if (!steer || pending.length) throw Object.assign(new Error('turn over'), { refused: true });
           await steer(item);
           live.taken(String(id));
         } catch (error) {
-          // Sent again only when Codex did not take it. With no answer at all that is not known: it
-          // stays in the chat's queue, which goes out after this turn.
-          if (sent.delete(String(id)) && error.refused) restart(item);
+          // Sent again only when Codex did not take it. With no answer at all that is not known: Codex
+          // may still name it (taken); if not, the chat's queue shows it as unknown and you decide.
+          if (!sent.has(String(id))) return; // named already
+          if (error.refused || error.unsent) sent.delete(String(id));
+          if (error.refused) return restart(item);
+          held = true;
+          onEvent?.({ type: 'delivery', id, state: error.unsent ? 'queued' : 'unknown' });
         }
       });
       return true;
@@ -1167,8 +1213,10 @@ async function runInterruptible(run, opts) {
     } finally {
       inject.fn = null;
       await line;
+      sent.clear();
     }
-    if (signal?.aborted || !pending.length) return result;
+    if (signal?.aborted) for (const { id } of pending.splice(0)) onEvent?.({ type: 'delivery', id, state: 'queued' }); // never handed over
+    if (!pending.length) return result;
     vendorSessionId = result.vendorSessionId || vendorSessionId;
     const batch = pending.splice(0);
     for (const item of batch) onEvent?.(injectEvent(item));
@@ -1178,11 +1226,16 @@ async function runInterruptible(run, opts) {
 }
 
 async function runCodexChat(opts) {
-  const response = await appServerTurn(opts);
+  const nobody = mustAsk(opts) && codexPolicy(opts) === 'never';
+  const response = nobody ? null : await appServerTurn(opts);
   if (!response) {
-    // you chose to be asked first, and this way of running Codex cannot
-    if (opts.settings.approvals === 'untrusted' && opts.settings.sandbox === 'workspace-write') {
-      opts.onEvent?.({ type: 'warn', text: `Lượt này Codex không hỏi trước được${opts.browser ? ' (chat có trình duyệt)' : ''}: nó tự làm trong sandbox của thư mục dự án.` });
+    // null: nothing was sent to Codex, and what is left (codex exec) cannot ask you
+    if (mustAsk(opts)) {
+      const why = nobody ? 'không có nơi để hỏi bạn' : opts.browser ? 'chat có trình duyệt' : opts.settings.extraArgs?.length ? 'tài khoản có tham số dòng lệnh riêng' : 'phiên bản hoặc cấu hình Codex này không hỗ trợ';
+      const ok = await sandboxInstead(opts, why);
+      if (opts.signal?.aborted) return finish({ ok: false, text: '', vendorSessionId: opts.vendorSessionId ?? null, aborted: true });
+      if (ok !== true) return { ok: false, text: '', vendorSessionId: opts.vendorSessionId ?? null, error: { kind: 'permission', message: ok } };
+      opts.onEvent?.({ type: 'warn', text: `Lượt này Codex không hỏi trước được (${why}): nó tự làm trong sandbox của thư mục dự án.` });
     }
     return runCodexTurn(opts);
   }
@@ -1200,6 +1253,6 @@ export function runTurn(given) {
   timing.call(p);
   const opts = { ...given, ...noteFirsts(timing, given) };
   if (p === 'claude') return runClaudeTurn(opts);
-  const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : p === 'zcli' ? runZcliTurn : opts.inject || codexPolicy(opts) !== 'never' ? runCodexChat : runCodexTurn;
+  const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : p === 'zcli' ? runZcliTurn : opts.inject || opts.settings.approvals ? runCodexChat : runCodexTurn;
   return opts.inject ? runInterruptible(run, opts) : run(opts);
 }

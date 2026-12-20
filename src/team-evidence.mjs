@@ -19,46 +19,113 @@ export function checkKind(command) {
   return TESTS.test(s) ? 'tests' : BUILDS.test(s) ? 'build' : null;
 }
 
-/** Follows the steps of a run. `review`: the lane of the agent that checks everyone's work. */
+/**
+ * What a check looked at: { kind, dir, family, wide }. `wide`: all of it, as the project has it set
+ * up, not files or names picked on the command line. Only a wide one can answer for a narrow one.
+ */
+export function checkScope(command) {
+  const kind = checkKind(command);
+  if (!kind) return null;
+  let s = String(command).trim();
+  s = (SHELL_C.exec(s)?.[2] ?? s).replace(/\s*\d?>&?\s*\S+/g, '').trim();
+  const steps = s.split(/&&|\n/).map((x) => x.trim()).filter(Boolean);
+  const dir = steps.map((x) => /^cd\s+(.+)$/.exec(x)?.[1]).filter(Boolean).join('/').replace(/["']/g, '');
+  const step = (steps.findLast((x) => checkKind(x) === kind) ?? s).replace(/^(?:[A-Z_]+=\S+\s+)+/, '');
+  const script = /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(t|test|build|lint|typecheck|check)(?![\w:.-])(.*)$/i.exec(step);
+  if (script) {
+    const name = script[1] === 't' ? 'test' : script[1].toLowerCase();
+    return { kind, dir, family: kind === 'tests' ? 'js' : name === 'typecheck' ? 'tsc' : name === 'lint' ? 'eslint' : name, wide: !script[2].split(/\s+/).some((x) => x && x !== '--' && !/^--(?:silent|coverage|ci|if-present|verbose)$/.test(x)), text: step };
+  }
+  const tool = step.replace(/^(?:npx|pnpm\s+exec|yarn|bunx|uv\s+run|poetry\s+run)\s+/i, '').replace(/^py(?:thon3?)?\s+-m\s+/i, '');
+  const [name = '', ...rest] = tool.split(/\s+/);
+  const own = /^(?:npm|pnpm|yarn|bun)$/i.test(name); // a script of its own: test:unit is not all tests
+  const family = kind === 'tests' && /^(?:npm|pnpm|yarn|bun|node|jest|vitest|mocha)$/i.test(name) ? 'js' : name.toLowerCase();
+  const verb = /^(?:go|cargo|dotnet|flutter|dart|make|swift|vite|next|(?:\.[\\/])?(?:mvnw?|gradlew?)(?:\.\w+)?)$/i.test(name) ? rest.shift() ?? '' : '';
+  const wide = !own && !rest.some((x) => x !== './...' && x !== '.' && !/^(?:--test|--noEmit|--workspace|--all|-q|-v|--verbose|--coverage|--ci|run)$/.test(x));
+  return { kind, dir, family: verb ? `${family} ${verb}` : family, wide, text: step };
+}
+
+const EDITS = /^(edit|write|multiedit|notebookedit|apply_patch|filechange|file_change|write_file|replace|replace_file_content|write_to_file|create_file)$/i;
+
+/**
+ * Follows the steps of a run. `review`: the lane of the agent that checks everyone's work.
+ *   - a check that passed clears a failure only when it looked at the same things, or at all of them
+ *   - a pass from before a later change is out of date: it no longer counts as one
+ *   - a failure counts until it is seen to pass, whatever was changed since
+ * Changes are the ones the agents' edit tools made; one made by a shell command is not seen.
+ */
 export function checkWatcher({ review = 'review' } = {}) {
-  const open = new Map();
-  let last = new Map(); // "lane kind" -> { kind, ok }
+  const open = new Map(); // running step -> its check
+  const edits = new Set();
+  let seen = []; // { lane, kind, dir, family, wide, text, ok, stale }
+  const apart = new Map(); // lane with a folder of its own -> changes in the shared one when it got it
+  let shared = 0;
+
+  const outdate = (which) => { for (const c of [...seen, ...open.values()]) if (which(c)) c.stale = true; };
+  function changed(lane) {
+    if (apart.has(lane)) { outdate((c) => c.lane === lane); return; }
+    shared += 1;
+    outdate((c) => !apart.has(c.lane));
+  }
+  const answers = (now, before) => now.kind === before.kind && now.dir === before.dir && (now.text === before.text || (now.wide && now.family === before.family));
+
   return {
     event(lane, ev) {
       if (lane === null) return; // not part of the work
-      if (ev?.type === 'tool' && SHELL.test(ev.name ?? '')) {
-        const kind = checkKind(ev.detail);
-        if (kind) open.set(ev.id, kind);
-      } else if (ev?.type === 'tool-end' && open.has(ev.id)) {
-        const kind = open.get(ev.id);
+      if (ev?.type === 'tool') {
+        if (EDITS.test(ev.name ?? '')) edits.add(ev.id);
+        const scope = SHELL.test(ev.name ?? '') ? checkScope(ev.detail) : null;
+        if (scope) open.set(ev.id, { ...scope, lane, stale: false });
+      } else if (ev?.type === 'tool-end') {
+        const c = open.get(ev.id);
         open.delete(ev.id);
-        const ok = ev.status === 'ok' && !ev.exit ? true : ev.status === 'error' ? false : null; // refused, stopped: says nothing
+        if (edits.delete(ev.id) ? ev.status !== 'refused' : ev.files?.length) changed(lane);
+        if (!c) return;
+        const ok = ev.status === 'ok' && !ev.exit ? true : ev.status === 'error' ? false : null; // refused, stopped, not known: says nothing
         if (ok === null) return;
-        // the reviewer runs it on everything together: what each agent saw before is out of date
-        if (lane === review) last = new Map([...last].filter(([, c]) => c.kind !== kind));
-        last.set(`${lane} ${kind}`, { kind, ok });
+        // the reviewer runs it on everything together: it answers for what each agent saw before
+        seen = seen.filter((x) => !((x.lane === lane || lane === review) && answers(c, x)));
+        seen.push({ ...c, ok });
       }
+    },
+    /** This lane works in a folder of its own from now on. */
+    alone(lane) { apart.set(lane, shared); },
+    /** Its changes went into the shared folder. What it saw holds only if nothing else came in meanwhile. */
+    merged(lane) {
+      const since = apart.get(lane);
+      apart.delete(lane);
+      outdate((c) => (c.lane === lane ? since !== shared : !apart.has(c.lane)));
+      shared += 1;
     },
     /** What a lane saw belongs to another one now, or (null) no longer counts. */
     move(from, to) {
-      for (const kind of ['tests', 'build']) {
-        const c = last.get(`${from} ${kind}`);
-        last.delete(`${from} ${kind}`);
-        if (c && to) last.set(`${to} ${kind}`, c);
-      }
+      seen = seen.filter((c) => c.lane !== from || to);
+      for (const c of seen) if (c.lane === from) c.lane = to;
+      if (apart.has(from)) { if (to) apart.set(to, apart.get(from)); apart.delete(from); }
     },
-    /** How the checks stand now: { tests?: bool, build?: bool }. */
+    /**
+     * How the checks stand now: { tests?: bool, build?: bool }, with `partial` (kinds where only a
+     * part was run) and `stale` (kinds that passed, but before the last change), when there are any.
+     */
     state() {
       const out = {};
-      for (const { kind, ok } of last.values()) out[kind] = (out[kind] ?? true) && ok;
-      return out;
+      const partial = []; const stale = [];
+      for (const kind of ['tests', 'build']) {
+        const all = seen.filter((c) => c.kind === kind);
+        const now = all.filter((c) => !c.ok || !c.stale);
+        if (now.length) out[kind] = now.every((c) => c.ok);
+        else if (all.length) stale.push(kind);
+        if (out[kind] && !now.some((c) => c.wide)) partial.push(kind);
+      }
+      return { ...out, ...(partial.length ? { partial } : {}), ...(stale.length ? { stale } : {}) };
     },
   };
 }
 
-/** { ok, by } from the best evidence there is. A build that passes does not say the work is right. */
+/** { ok, by } from the best evidence there is. A build that passes does not say the work is right, nor do a few tests alone. */
 export function judge(checks, reviewOk) {
-  if (typeof checks?.tests === 'boolean') return { ok: checks.tests && checks.build !== false, by: checks.tests && checks.build === false ? 'build' : 'tests' };
+  if (checks?.tests === false) return { ok: false, by: 'tests' };
   if (checks?.build === false) return { ok: false, by: 'build' };
+  if (checks?.tests && !checks.partial?.includes('tests')) return { ok: true, by: 'tests' };
   return { ok: Boolean(reviewOk), by: 'review' };
 }

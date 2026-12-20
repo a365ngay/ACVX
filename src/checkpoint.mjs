@@ -84,7 +84,10 @@ async function capture(gitDir, cwd, label, env) {
   await ensureRepo(gitDir, cwd, env);
   const latest = git(['log', '-1', '--format=%H %T', 'refs/acm/latest', '--'], { gitDir, cwd, env })
     .then((b) => b.toString().trim().split(' '), () => []);
-  await git(['add', '-A', '--ignore-errors', '.'], { gitDir, cwd, env }).catch(async (e) => {
+  // the first time every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
+  // Only where they are put differs; the same content gets the same names.
+  const firstTime = existsSync(join(gitDir, 'index')) ? [] : ['-c', 'core.bigFileThreshold=1'];
+  await git([...firstTime, 'add', '-A', '--ignore-errors', '.'], { gitDir, cwd, env }).catch(async (e) => {
     // a file locked by another program: record the rest
     if (!/unable to index|failed to insert|Permission denied/i.test(e.message)) throw e;
   });

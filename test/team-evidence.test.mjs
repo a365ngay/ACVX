@@ -64,15 +64,28 @@ test('nothing alike to compare with: "not enough evidence", however bad it looks
   assert.equal(lessonStats(list, 'x').verdict, 'worse');
 });
 
+test('a lesson that looks worse is reported once, and not muted by itself', () => {
+  const cwd = 'D:\\work\\warned';
+  const e = recordExperience(cfg, cwd, LESSON);
+  for (let i = 0; i < 4; i++) recordOutcome(cfg, cwd, { applied: [], firstPass: true, ok: true });
+  const told = Array.from({ length: 6 }, () => recordOutcome(cfg, cwd, { applied: [e.id], firstPass: false, ok: false })).flat();
+  assert.deepEqual(told, [e.id]);
+  assert.equal(listExperiences(cfg, cwd)[0].muted, undefined);
+  setExperienceMuted(cfg, experienceKey(cwd), e.id, true);
+  assert.equal(listExperiences(cfg, cwd)[0].muted.reason, 'user', 'you still can');
+  assert.equal(recordExperience(cfg, cwd, LESSON, { verified: false }).lesson.confidence, 'low');
+});
+
 test('a lesson you turn on again after it was muted stays on', () => {
+  const auto = { ...cfg, learning: { ...cfg.learning, autoMute: true } };
   const cwd = 'D:\\work\\kept';
   const e = recordExperience(cfg, cwd, LESSON);
   for (let i = 0; i < 4; i++) recordOutcome(cfg, cwd, { applied: [], firstPass: true, ok: true });
   let muted = [];
-  for (let i = 0; i < 4 && !muted.length; i++) muted = recordOutcome(cfg, cwd, { applied: [e.id], firstPass: false, ok: false });
+  for (let i = 0; i < 4 && !muted.length; i++) muted = recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, ok: false });
   assert.deepEqual(muted, [e.id]);
   setExperienceMuted(cfg, experienceKey(cwd), e.id, false);
-  assert.deepEqual(recordOutcome(cfg, cwd, { applied: [e.id], firstPass: false, ok: false }), []);
+  assert.deepEqual(recordOutcome(auto, cwd, { applied: [e.id], firstPass: false, ok: false }), []);
   assert.equal(listExperiences(cfg, cwd)[0].muted, undefined);
 });
 
@@ -107,6 +120,43 @@ test('the last result counts, the reviewer sees everything together, a dropped v
   assert.deepEqual(judge({ tests: true, build: false }, true), { ok: false, by: 'build' });
   assert.deepEqual(judge({ build: true }, false), { ok: false, by: 'review' });
   assert.deepEqual(judge({}, true), { ok: true, by: 'review' });
+});
+
+/** Runs steps through a watcher: [lane, command, ok | null], [lane, 'edit'], or ['alone' | 'merged', lane]. */
+function play(...steps) {
+  const w = checkWatcher();
+  steps.forEach(([lane, what, ok], i) => {
+    if (lane === 'alone' || lane === 'merged') { w[lane](what); return; }
+    w.event(lane, { type: 'tool', id: i, name: what === 'edit' ? 'Edit' : 'Bash', detail: what });
+    w.event(lane, { type: 'tool-end', id: i, status: what === 'edit' || ok ? 'ok' : ok === null ? 'unknown' : 'error', ...(ok === false ? { exit: 1 } : {}) });
+  });
+  return w.state();
+}
+
+test('no false pass: what a check looked at, and when, decides what it answers for', () => {
+  const FAIL = { tests: false };
+  assert.deepEqual(play(['t1', 'npm test', false], ['t1', 'node --test test/a.mjs', true]), FAIL, 'a small test does not hide the suite');
+  assert.deepEqual(play(['t1', 'npm test', false], ['t1', 'npm test -- a', true]), FAIL);
+  assert.deepEqual(play(['t1', 'npm test', false], ['t1', 'npm run test:unit', true]), FAIL);
+  assert.deepEqual(play(['t1', 'npm test', false], ['review', 'npx jest a', true]), FAIL, 'nor does the reviewer running one');
+  assert.deepEqual(play(['t1', 'npm test', false], ['t1', 'pytest', true]), FAIL, 'other tests');
+  assert.deepEqual(play(['t1', 'cd api && npm test', false], ['t1', 'cd web && npm test', true]), FAIL, 'another folder');
+  assert.deepEqual(play(['t1', 'npm test', false], ['t1', 'edit'], ['t1', 'npm test', null]), FAIL, 'not known how it went');
+  assert.deepEqual(play(['t1', 'npm run build', false], ['review', 'npm run lint', true]), { build: false });
+  assert.deepEqual(play(['t1', 'node --test test/a.mjs', false], ['t1', 'npm test', true]), { tests: true }, 'the whole suite answers for a part');
+  assert.deepEqual(play(['t1', 'npx jest a', false], ['t1', 'npx jest a', true]), { tests: true, partial: ['tests'] });
+  assert.deepEqual(play(['t1', 'npm test', true], ['t1', 'edit']), { stale: ['tests'] });
+  assert.deepEqual(play(['t1', 'npm test', true], ['t2', 'edit']), { stale: ['tests'] }, 'the same folder');
+  assert.deepEqual(play(['t1', 'npm test', true], ['t1', 'edit'], ['t1', 'npm test', true]), { tests: true });
+  assert.deepEqual(play(['t1', 'npm test', null]), {});
+  // folders of their own
+  assert.deepEqual(play(['alone', 't1'], ['alone', 't2'], ['t1', 'npm test', true], ['t2', 'edit'], ['merged', 't1']), { tests: true });
+  assert.deepEqual(play(['alone', 't1'], ['alone', 't2'], ['t1', 'npm test', true], ['merged', 't1'], ['t2', 'npm test', true], ['merged', 't2']), { stale: ['tests'] }, 'never run on both together');
+  assert.deepEqual(play(['alone', 't1'], ['t1', 'npm test', false], ['merged', 't1'], ['t2', 'npm test', true]), FAIL);
+
+  assert.deepEqual(judge({ tests: true, partial: ['tests'] }, false), { ok: false, by: 'review' });
+  assert.deepEqual(judge({ stale: ['tests'] }, true), { ok: true, by: 'review' });
+  assert.deepEqual(judge({ tests: true, build: true, partial: ['build'] }, false), { ok: true, by: 'tests' });
 });
 
 /* ---------------- whole runs ---------------- */

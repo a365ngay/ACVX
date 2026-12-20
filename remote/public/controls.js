@@ -83,12 +83,17 @@ export function controls(request) {
     const handed = list.filter(q => q.inject).length;
     $('queue-info').textContent = idle ? tf`${list.length} tin chưa gửi`
       : handed === list.length ? tr('Agent đang đọc tin của bạn') : tf`${list.length} tin chờ gửi khi lượt này xong`;
-    $('flush').hidden = !idle && handed === list.length;
+    $('flush').hidden = list[0].unknown || (!idle && handed === list.length);
     $('flush').textContent = idle ? tr('Gửi ngay') : tr('Dừng và gửi');
     $('unqueue').hidden = !idle && handed === list.length;
     $('queue-list').replaceChildren(...list.map(q => {
       const li = document.createElement('li');
       li.append(Object.assign(document.createElement('span'), { textContent: q.text.replace(/\s+/g, ' ') + (q.files ? tf` · ${q.files} tệp` : '') }));
+      if (q.unknown) {
+        const again = Object.assign(document.createElement('button'), { type: 'button', textContent: tr('Gửi lại') });
+        again.onclick = () => { if (confirm(tr('Tin này đã chuyển cho agent nhưng không có xác nhận. Gửi lại có thể làm agent nhận hai lần.'))) request('resend', { queueId: q.id }); };
+        li.append(Object.assign(document.createElement('small'), { textContent: tr('chưa rõ đã nhận') }), again);
+      }
       if (q.inject && !idle) li.append(Object.assign(document.createElement('small'), { textContent: tr('đang chèn') }));
       else {
         const x = Object.assign(document.createElement('button'), { type: 'button', textContent: '×' });

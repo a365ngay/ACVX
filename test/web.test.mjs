@@ -202,6 +202,8 @@ test('update stops a running chat and startup recovers its request once', async 
   const cfg = loadConfig();
   assert.ok((await recoverInterrupted(cfg)).includes(chat.id));
   assert.equal(loadChat(cfg, chat.id).interrupted.text, 'resume me');
+  const told = (await call('GET', `/api/chats/${chat.id}`)).json().transcript;
+  assert.equal(told.filter((e) => e.role === 'user' && e.text === 'resume me').length, 1, 'in the history once');
   assert.ok(!(await recoverInterrupted(cfg)).includes(chat.id));
 });
 

@@ -11,7 +11,7 @@ export const S = {
   chats: [],
   chat: null,
   transcript: [],
-  showAll: false,
+  older: 0, // how many messages before the newest ones are shown too
   streaming: false,
   tab: 'projects',
   projects: [],

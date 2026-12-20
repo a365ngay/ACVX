@@ -63,6 +63,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   if (method === 'turn/interrupt') { if (/deaf/.test(words)) continue; out({ id, result: {} }); end('interrupted'); }
   if (method === 'thread/backgroundTerminals/clean') {
+    if (process.env.FAKE_CLEAN === 'silent') continue;
+    if (process.env.FAKE_CLEAN === 'slow') await new Promise((ok) => setTimeout(ok, 5000));
     if (process.env.FAKE_CLEAN === 'old') { out({ id, error: { code: -32600, message: 'unknown' } }); continue; }
     if (process.env.FAKE_CLEAN !== 'leaky') for (const c of commands.splice(0)) { c.kill('SIGKILL'); note('item/completed', { turnId: 'tu1', item: { type: 'commandExecution', id: 'x', status: 'failed', exitCode: -1 } }); }
     out({ id, result: {} });
@@ -178,6 +180,21 @@ for (const how of ['leaky', 'old']) {
       assert.equal(warmCodexInfo().length, 0);
       const [command] = started();
       await until(() => !alive(command) && !alive(sent('turn/start')[0].pid));
+    } finally { delete process.env.FAKE_CLEAN; }
+  });
+}
+
+for (const how of ['silent', 'slow']) {
+  test(`cleaning up that gets no answer in time (${how}) does not hold up Stop: one deadline for all of it`, { timeout: 30_000 }, async () => {
+    process.env.FAKE_CLEAN = how;
+    try {
+      let at;
+      const { result } = await go('wait', { keepWarm: { stopMs: 4000 }, onTool: (t) => setTimeout(() => { at = performance.now(); t.stop(); t.stop(); }, 50) });
+      const took = performance.now() - at;
+      assert.equal(result.error.kind, 'aborted');
+      assert.ok(took < 5500, `${Math.round(took)} ms`);
+      assert.equal(warmCodexInfo().length, 0);
+      await until(() => !alive(started()[0]) && !alive(sent('turn/start')[0].pid));
     } finally { delete process.env.FAKE_CLEAN; }
   });
 }
