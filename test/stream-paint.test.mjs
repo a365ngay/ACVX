@@ -120,6 +120,22 @@ test('a message taken out and put back, with more under it, is not the reader sc
   assert.equal(b.view.scrollTop, 2000);
 });
 
+test('an end taken back a few pixels with nobody touching it is gone to again, but never fought over', () => {
+  // as seen in Safari: at 21207 of 21702, then 21188 with nothing new
+  const b = scrollBox();
+  b.size(5000); b.follow.keep(); b.event();
+  b.user(4481);
+  assert.ok(b.atEnd());
+  b.user(4481);
+  assert.ok(b.atEnd());
+  b.user(4481);
+  assert.equal(b.view.scrollTop, 4481, 'a third time: somebody means it');
+  b.size(5100); b.follow.keep(); b.event();
+  b.wheel(4590); b.event();
+  assert.equal(b.view.scrollTop, 4590, 'a small turn of the wheel stays');
+  assert.ok(b.follow.following(), 'that close to the end it still follows');
+});
+
 test('one block taller than the screen does not stop following', () => {
   const b = scrollBox();
   b.size(5000);

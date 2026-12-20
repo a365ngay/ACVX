@@ -45,6 +45,8 @@ export function draftText(painter, node, clean) {
  * view up; that is not the reader's doing, and their place is given back when the text is there.
  * Neither is a view that gets lower because the message box under it grew, nor one the browser moves while
  * messages are taken out and put back: up without a hand on it, and with other content than before, is not the reader.
+ * WebKit scrolls in another process, against the height it knew: the end it was sent to can be taken back a few pixels
+ * a moment later. Then it is sent there again, twice at most for the same content, so it never fights a reader.
  */
 export function followBottom(view, near) {
   let on = true;
@@ -54,6 +56,7 @@ export function followBottom(view, near) {
   let tall = view.clientHeight;
   let hand = -Infinity; // when the reader last did something that scrolls
   let dragging = false;
+  let again = 0;
   const end = () => view.scrollHeight - view.clientHeight;
   const remember = () => { top = view.scrollTop; height = view.scrollHeight; tall = view.clientHeight; };
   /** Take in what moved since last time; call it right after removing content. */
@@ -63,7 +66,9 @@ export function followBottom(view, near) {
       if (!on) held ??= top;
     } else if (now !== top) {
       held = null;
-      if (now < top && on && !near(view) && view.scrollHeight !== height && !dragging && performance.now() - hand > 1000) return toEnd();
+      const grew = view.scrollHeight !== height;
+      if (grew) again = 0;
+      if (now < top && on && !dragging && performance.now() - hand > 1000 && (near(view) ? again++ < 2 : grew)) return toEnd();
       if (now < top) on = on && near(view);
       else if (near(view)) on = true;
     }
@@ -85,6 +90,8 @@ export function followBottom(view, near) {
   }
   return {
     sync,
+    /** What follows is meant: a key that goes to a card, for example. */
+    acts,
     toEnd,
     resized,
     following: () => on,
