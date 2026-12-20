@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { chatPaths, chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
 import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees } from '../config.mjs';
-import { followPage } from './follower.mjs';
+import { followPage, holdsBack } from './follower.mjs';
 import { ensureDir } from '../fsx.mjs';
 import { TURN_BYTES_MAX, createTurnLog } from './turn-log.mjs';
 import { HttpError, nullable, readBody, sendJson, str } from './http.mjs';
@@ -127,11 +127,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let t = turns.get(chatId);
     if (resume && t?.id !== resume.id) t = null; // that turn is over: its reply is in the saved chat
     res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-accel-buffering': 'no', ...(t ? { 'x-acm-turn': t.id } : {}) });
-    // WebKit holds back the first bytes to guess what they are: a turn that says little and then waits for
-    // your permission would not show its card. Spaces before the first event are part of its line: still JSON.
-    res.write(' '.repeat(2048));
     if (!t) { res.end(`${JSON.stringify({ type: 'idle' })}\n`); return; }
-    const page = followPage(res, t, { from: resume?.from });
+    const page = followPage(res, t, { from: resume?.from, nudge: holdsBack(res.req?.headers['user-agent']) });
     t.pages.add(page);
     res.on('close', () => { t.pages.delete(page); if (t.over && !t.pages.size) t.log.close(); });
   };

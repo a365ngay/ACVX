@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { initAcm } from '../src/profiles.mjs';
-import { followPage } from '../src/web/follower.mjs';
+import { followPage, holdsBack } from '../src/web/follower.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
 import { createTurnLog } from '../src/web/turn-log.mjs';
 
@@ -45,6 +45,36 @@ test('a page that reads slowly gets everything in order, and little waits for it
   assert.ok(res.ended);
   assert.deepEqual(res.events().map((e) => e.seq), Array.from({ length: 901 }, (_, i) => i + 1));
   assert.ok(res.most < 70_000, `${res.most} characters waited`);
+});
+
+test('WebKit gets a nudge after the last event, so a card that waits for you is not kept back', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const turn = newTurn(1000);
+  const [res, other, slow] = [fakePage(), fakePage(), fakePage()];
+  res.busy = other.busy = false;
+  const page = followPage(res, turn, { nudge: true });
+  followPage(other, turn);
+  followPage(slow, turn, { nudge: true });
+  turn.log.add({ type: 'approval', id: 'a' }); page.pump();
+  const said = res.sent.length;
+  t.mock.timers.tick(30);
+  assert.equal(res.sent.slice(said), ' ');
+  t.mock.timers.tick(20_000);
+  const nudged = res.sent.length - said;
+  assert.ok(nudged >= 6 && nudged < 12, `${nudged}: again while the turn is silent, for a page that was busy drawing`);
+  turn.log.add({ type: 'text', text: 'xong' }); page.pump();
+  assert.deepEqual(res.events().map((e) => e.seq), [1, 2, 3], 'what is sent is still one JSON value a line');
+  assert.ok(!/ $/.test(other.sent + slow.sent), 'nobody else, and not a page that has yet to read');
+  page.end();
+  const all = res.sent;
+  t.mock.timers.tick(20_000);
+  assert.equal(res.sent, all);
+});
+
+test('only WebKit itself is nudged', () => {
+  const like = (end) => `Mozilla/5.0 (X) AppleWebKit/605.1.15 (KHTML, like Gecko)${end}`;
+  assert.deepEqual(['', ' Version/27.2 Safari/605.1.15', ' CriOS/150.0 Mobile/15E148 Safari/604.1', ' Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0'].map((x) => holdsBack(like(x))), [true, true, true, false]);
+  assert.equal(holdsBack(undefined), false);
 });
 
 test('text typed while the page was busy arrives in one piece; a finished draft is not sent late', () => {

@@ -6,14 +6,23 @@
  */
 
 const CHUNK = 64 * 1024; // written at once
+const NUDGE_MS = [30, 100, 300, 1000, 5000]; // after the last event; then the last one again and again
 const STALLED_MS = 60_000; // the turn is over and the page still does not read: let it go
+
+/**
+ * WebKit (the window on macOS and Linux, Safari) may keep the end of what arrived until more arrives: a
+ * permission card, then nothing, is never shown. Measured on WebKitGTK 2.52 and Safari 27: one more byte
+ * brings it all out.
+ */
+export const holdsBack = (agent = '') => /AppleWebKit/.test(agent) && !/Chrom(e|ium)\//.test(agent);
 
 /**
  * @param res   the page's open response
  * @param turn  { log, draft: { no, text } } `draft` is the reply being typed; `no` changes when it ends
  * @param from  the page has every event up to this number
+ * @param nudge send a space after the last event (it is part of the next line, and still JSON)
  */
-export function followPage(res, turn, { from = 0, stalledMs = STALLED_MS } = {}) {
+export function followPage(res, turn, { from = 0, stalledMs = STALLED_MS, nudge = false } = {}) {
   let cursor = from; // last event sent
   let whole = !from; // everything so far was sent: the log can say how many steps it left out
   let full = false; // the connection takes no more for now
@@ -21,6 +30,7 @@ export function followPage(res, turn, { from = 0, stalledMs = STALLED_MS } = {})
   let ending = false;
   let shown = null; // the draft the page shows: { no, length }
   let timer = null;
+  let poke = null;
 
   /** The next piece to send, up to about CHUNK; '' when the page has everything. */
   function next() {
@@ -45,17 +55,30 @@ export function followPage(res, turn, { from = 0, stalledMs = STALLED_MS } = {})
     return out;
   }
 
+  function pokeIn(step) {
+    clearTimeout(poke);
+    poke = setTimeout(() => {
+      if (closed || ending) return;
+      if (!full) full = !res.write(' ');
+      pokeIn(Math.min(step + 1, NUDGE_MS.length - 1));
+    }, NUDGE_MS[step]);
+    poke.unref?.();
+  }
+
   function pump() {
+    let sent = false;
     while (!closed && !full) {
       const out = next();
       if (!out) break;
+      sent = true;
       full = !res.write(out);
     }
-    if (ending && !full && !closed) { closed = true; clearTimeout(timer); res.end(); }
+    if (ending && !full && !closed) { closed = true; clearTimeout(timer); clearTimeout(poke); res.end(); }
+    else if (sent && nudge) pokeIn(0);
   }
 
   res.on('drain', () => { full = false; timer?.refresh(); pump(); });
-  res.on('close', () => { closed = true; clearTimeout(timer); });
+  res.on('close', () => { closed = true; clearTimeout(timer); clearTimeout(poke); });
   pump();
   return {
     pump,
