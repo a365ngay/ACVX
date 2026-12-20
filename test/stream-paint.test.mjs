@@ -193,6 +193,30 @@ test('a card you are in stays in sight when more is written under it; once answe
   assert.ok(b.atEnd(), 'the button that goes to the end does');
 });
 
+test('the browser moving the view a little as content comes does not hide that it came: the card stays', (t) => {
+  let changed;
+  globalThis.MutationObserver = class { constructor(fn) { changed = fn; } observe() {} };
+  t.after(() => { delete globalThis.MutationObserver; });
+  for (const jump of [true, false]) {
+    // as in the real window at 200 %: 222 px more, the card 151 px higher, the view 3 px lower, its scroll event before the frame
+    const b = scrollBox();
+    b.size(5000); b.follow.toEnd(); b.event();
+    const at = b.view.scrollTop;
+    if (jump) b.follow.acts(); // Alt+A to the card, which was in sight: nothing scrolls
+    b.card = at - 151;
+    b.size(5222); b.user(at + 3);
+    changed(); nextFrame(); nextFrame();
+    assert.equal(b.view.scrollTop, at - 151, 'the card is in sight');
+  }
+  // a reader who moves a little, and by that changes what is laid out, is not pulled back by a clock
+  const b = scrollBox();
+  b.size(5000); b.follow.toEnd(); b.event();
+  const up = b.view.scrollTop - 80;
+  b.size(5010); b.wheel(up); b.event();
+  changed(); nextFrame(); nextFrame();
+  assert.equal(b.view.scrollTop, up);
+});
+
 test('one block taller than the screen does not stop following', () => {
   const b = scrollBox();
   b.size(5000);
