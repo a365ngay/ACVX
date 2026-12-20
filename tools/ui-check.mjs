@@ -260,6 +260,9 @@ async function main() {
     const tick = () => { note('f'); requestAnimationFrame(tick); }; tick();
   });
 
+  // Safari asks about notifications in a box of its own, over the page: WebDriver cannot answer it and no key gets past it.
+  // The app's window on macOS has no such box.
+  if (process.argv.includes('--safari')) await p.run(() => { if (window.Notification) window.Notification.requestPermission = async () => 'denied'; });
   await check('1. Gõ và gửi bằng Enter, focus ở lại ô nhập', async () => {
     await trace();
     await ask('dài 1');

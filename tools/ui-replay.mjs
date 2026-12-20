@@ -55,7 +55,8 @@ async function runTurn({ prompt, onEvent, onPreview, approval, signal, inject })
     onEvent({ type: 'text', text: 'Hết các bước.' });
     return done('Hết các bước.');
   }
-  if (/(^|\s)ba thẻ/.test(text)) {
+  if (/(^|\s)(ba thẻ|ba the)/.test(text)) { // without marks: a real keyboard in a test
+
     const got = await Promise.all(['một', 'hai', 'ba'].map((x) => approval.ask({ tool: 'Bash', detail: `echo ${x}`, input: { command: `echo ${x}` } })));
     const reply = got.map((a) => (a.allow ? 'cho phép' : 'từ chối')).join(', ');
     onEvent({ type: 'text', text: reply });
