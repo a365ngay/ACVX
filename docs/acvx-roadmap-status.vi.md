@@ -304,8 +304,8 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 
 ### PR-28 · Nghiệm thu 1.6.0 (chưa phát hành)
 
-1. **Phạm vi.** Nền `640a3e4` trên nhánh `leftovers`, toàn bộ thay đổi là diff local. Windows 11, Node 24.19.0, Claude 2.1.336, Codex 0.177.1. Phiên bản trong `package.json` vẫn là 1.4.32.
-2. **Test Windows, chạy local 2026-12-20.** 590 bài: 584 đạt, 0 hỏng, 6 bỏ qua; `remote` 18/18. Lần chạy trước đó, chạy cùng lúc ba nhóm và `remote` khi máy đang bận, có 3 bài hỏng (hai bài quá giờ, một bài đo thời gian); chạy riêng 2 lần và chạy lại toàn bộ với ít luồng hơn đều đạt. Sáu bài bỏ qua chỉ dành cho macOS/Linux (quyền tệp: 4, tiến trình: 2). CI trên ba hệ điều hành chưa chạy cho diff này.
+1. **Phạm vi.** Nền `640a3e4` trên nhánh `leftovers`, toàn bộ thay đổi nằm ở commit `65556bf`. Windows 11, Node 24.19.0, Claude 2.1.336, Codex 0.177.1. Các phần đã xong được phát hành theo yêu cầu của chủ dự án dưới số 1.4.33, không phải 1.6.0.
+2. **Test Windows, chạy local 2026-12-20.** 590 bài: 584 đạt, 0 hỏng, 6 bỏ qua; `remote` 18/18. Lần chạy trước đó, chạy cùng lúc ba nhóm và `remote` khi máy đang bận, có 3 bài hỏng (hai bài quá giờ, một bài đo thời gian); chạy riêng 2 lần và chạy lại toàn bộ với ít luồng hơn đều đạt. Sáu bài bỏ qua chỉ dành cho macOS/Linux (quyền tệp: 4, tiến trình: 2). CI trên commit `65556bf` đạt cả 10 job: Windows, macOS, Ubuntu với Node 24, Ubuntu với Node 22.16, và `remote`.
 3. **Số đo.** Ảnh chụp đầu tiên của 10.000 tệp: 20.440 → 3.302 ms. Heap khi soak ngắn: 131 → 44 MB. Trang nhảy khi bấm "Hiện thêm": 13.745 → 1 px. Dừng trong UI với agent giả: khoảng 205 ms.
 4. **Dữ liệu.** Thử đi v1.4.29 và v1.4.30 → bản hiện tại → quay lại ở mức mã nguồn: đọc được. Bộ cài chưa thử.
 5. **Cách quay lại.** Chép `~/.acm` trước khi cài, cài đè bản cũ. Công tắc tắt từng phần ghi trong README.
@@ -319,4 +319,4 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 | G6 | Chờ kiểm chứng thật; công cụ sẵn sàng |
 | G7 | Chưa đạt. Không thấy P0 đang mở. Team thủ công, thử hai cách và đối chứng bài học giữ ở chế độ tự bật |
 
-**Kết luận:** chưa sẵn sàng phát hành 1.6.0. Việc tiếp theo cần chủ dự án cho phép: chạy CI (phải commit và push), chạy `acvx-eval` với tài khoản thật.
+**Kết luận:** chưa sẵn sàng phát hành 1.6.0. Việc tiếp theo cần chủ dự án cho phép: chạy `acvx-eval` với tài khoản thật.
