@@ -2,6 +2,7 @@
 
 import { rmSync } from 'node:fs';
 
+import { snapshot, turnChanges } from '../checkpoint.mjs';
 import { readJson, writeJsonAtomic } from '../fsx.mjs';
 import { appendChatTranscript, chatPaths, listChats, loadChat, readChatTail, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
 import { isSending, settleSending } from '../delivery.mjs';
@@ -99,9 +100,11 @@ export async function recoverInterrupted(c, now = Date.now()) {
       if (at < 0 || toGoOn) {
         ask = whyAsk(c, chat, p);
         if (!toGoOn) try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
-        const { session, turn, queueIds, update, ...rest } = p;
+        const { session, turn, queueIds, update, pre, concurrent, ...rest } = p;
         if (!p.stopped) full.interrupted = { ...rest, stoppedAt: now, ...(ask ? { ask } : {}) };
       }
+      // the folder as it was before the turn: recordCutChanges tells what the turn changed in it
+      if (p.pre && !(full.checkpoints ?? []).some((x) => x.pre === p.pre)) full.cutTurn = { pre: p.pre, idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(p.concurrent) };
       delete full.pendingTurn;
     }
     saveChat(c, full);
@@ -110,6 +113,22 @@ export async function recoverInterrupted(c, now = Date.now()) {
     if (it && !ask && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000) out.push(full.id);
   }
   return out;
+}
+
+/**
+ * The files a turn had changed when ACVX was cut off with it, as the card a finished turn gets.
+ * `cut`: what you changed yourself before ACVX started again cannot be told apart, and the card says so.
+ */
+export async function recordCutChanges(c) {
+  for (const { id } of listChats(c).filter((x) => x.cutTurn)) {
+    const { cwd, cutTurn: { pre, idx, concurrent } } = loadChat(c, id);
+    let cp = null;
+    try { cp = await turnChanges(c, cwd, pre, await snapshot(c, cwd, `acm: sau lượt bị ngắt ở chat ${id}`), { ok: false, cut: true, idx, concurrent }); } catch { /* the folder is gone, or no git: nothing to show */ }
+    const fresh = loadChat(c, id);
+    delete fresh.cutTurn;
+    if (cp && !(fresh.checkpoints ?? []).some((x) => x.pre === pre)) fresh.checkpoints = [...(fresh.checkpoints ?? []), cp].slice(-50);
+    saveChat(c, fresh);
+  }
 }
 
 /** Messages the turn had already: not sent a second time. Those on their way to the agent: settled. */
