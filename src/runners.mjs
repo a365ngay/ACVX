@@ -269,7 +269,6 @@ function endWarm(proc, why = 'ended') {
   clearTimeout(proc.timer);
   if (warmPool.get(proc.sessionId) === proc) warmPool.delete(proc.sessionId);
   proc.lease?.release(proc);
-  try { proc.child.stdin.end(); } catch { /* gone */ }
   killTree(proc.child);
 }
 
@@ -394,6 +393,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   }));
   let child = null;
   let open = true; // stdin still takes messages
+  let stopping = false; // you stopped the turn
   let replays = 0; // your messages claude has taken in (the first is the turn's own prompt)
   const waiting = []; // added mid-turn, not taken in yet: { id, text }
   const promptId = randomUUID(); // claude keeps it in its session: see delivery.mjs
@@ -416,6 +416,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
     open = false;
     clearTimeout(graceTimer);
     if (inject) inject.fn = null;
+    if (stopping) return; // killTree ends it, then its input
     // a good end: the process stays for this session's next message instead of exiting (not with a
     // message of yours still in it: that one would be answered later, unseen)
     if (canWarm && !waiting.length && result && !result.is_error && !signal?.aborted && child?.exitCode === null) park({ code: 0, stderr: '', parked: true });
@@ -567,7 +568,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       return true;
     };
   }
-  const abort = () => { close(); killTree(child); };
+  const abort = () => { stopping = true; close(); killTree(child); };
   signal?.addEventListener('abort', abort, { once: true });
   return Promise.race([proc.done, parked]).then(({ code, stderr, parked: kept }) => {
     close();

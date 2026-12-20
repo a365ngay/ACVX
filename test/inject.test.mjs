@@ -34,6 +34,11 @@ const textOf = (m) => m.message.content.map((c) => c.text).join('');
 async function turn() {
   busy = true;
   const first = inbox.shift();
+  if (textOf(first).includes('[helper]')) { // leaves a program running that does not watch its input
+    const { spawn } = await import('node:child_process');
+    const kid = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: true }); // Node on Windows would take it along itself
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'helper ' + kid.pid }] } });
+  }
   if (textOf(first).includes('[early]') && !globalThis.early) {
     // a note left from a stopped turn is handled first, with no answer, before your message is taken in
     globalThis.early = true;
@@ -256,6 +261,25 @@ test('claude: independent warm chats evict the least recently used session', asy
   await send('three');
   assert.deepEqual(warmClaudeInfo().map(p => p.sessionId), ['one', 'three']);
   assert.equal(warmClaudeInfo()[0].pid, first);
+});
+
+test('claude: closing a warm process, or stopping a turn, also ends what it had started', async (t) => {
+  closeWarmClaude();
+  const kids = [];
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  t.after(() => { for (const pid of kids) try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ } });
+  const gone = async (pid) => { for (const end = Date.now() + 10_000; alive(pid) && Date.now() < end;) await new Promise((r) => setTimeout(r, 30)); return !alive(pid); };
+  const seen = (ev) => { const pid = ev.type === 'text' && /^helper (\d+)/.exec(ev.text)?.[1]; if (pid) kids.push(Number(pid)); return Boolean(pid); };
+  const a = await runClaudeTurn({ ...baseOpts(), vendorSessionId: 'sess-fake', prompt: 'x [helper]', inject: { fn: null }, onEvent: seen });
+  assert.equal(a.ok, true, a.error?.message);
+  assert.ok(alive(kids[0]) && warmClaudeInfo().length === 1);
+  // its input must not end first: claude would leave at once, and taskkill would look for a number nobody has, or another process has
+  closeWarmClaude();
+  assert.ok(await gone(kids[0]), 'the warm process took its helper with it');
+  const stop = new AbortController();
+  const b = await runClaudeTurn({ ...baseOpts(), prompt: 'x [helper] [slow]', inject: { fn: null }, signal: stop.signal, onEvent: (ev) => { if (seen(ev)) stop.abort(); } });
+  assert.equal(b.ok, false);
+  assert.ok(await gone(kids[1]), 'a stopped turn too');
 });
 
 test('claude: no warm process without a chat turn or with keepWarm.max 0', async () => {
