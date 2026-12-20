@@ -25,22 +25,22 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 |---|---|---|---|
 | 01 | G1 | đạt | U, H |
 | 02 | G1 | đạt | U, M, C: Codex thật cho phép, từ chối, hết giờ, trả lời hai lần, Dừng, tải lại, đổi quyền |
-| 03 | G1 | đạt | U, M, Windows DPAPI thật ; CI: Keychain thật trên macOS (thiếu libsecret thật) |
-| 04 | G1 | đã sửa chờ kiểm chứng | M, đo 102 lượt; C: một lệnh dài mỗi CLI được dừng đúng, chưa đo nhiều lượt thật |
+| 03 | G1 | đạt | U, M, Windows DPAPI thật ; CI: Keychain thật trên macOS và gnome-keyring thật trên Linux |
+| 04 | G1 | đạt | M trên cả ba hệ (CI, 297 lượt, 0 tiến trình sót); C: 40 lần Dừng thật trên Windows |
 | 05 | G1 | đạt | U, M |
 | 06 | G2 | đạt | U, H; C: tin gửi giữa lượt đến đúng một lần trên cả hai CLI |
 | 07 | G2 | đạt | H: kill tiến trình server thật ở 11 điểm, agent giả lập |
 | 08 | G2 | đạt | U: 168 chat mẫu; hành vi với agent thật để PR-22 |
 | 09 | G2 | đạt | U: bộ đối chứng 17 tình huống |
-| 10 | G3 | đã sửa, chờ kiểm chứng | U, I, soak ngắn; chưa soak 8 giờ |
+| 10 | G3 | đang làm | U, I, soak ngắn; soak 8 giờ đang chạy, xong khoảng 01:14 ngày 2026-12-21 |
 | 11 | G3 | đạt | U, I qua HTTP, agent giả lập |
-| 12 | G3 | đã sửa, chờ kiểm chứng | Đo offline; thiếu 100–200 lượt thật |
-| 13 | G3 | đã sửa, chờ kiểm chứng | Chromium thật trên Windows với agent giả; thiếu WebView2, macOS, Linux |
+| 12 | G3 | đạt | C: 132 lượt thật; tìm và sửa một lỗi làm mất tiến trình giữ sẵn của Codex |
+| 13 | G3 | đã sửa, chờ kiểm chứng | T trên CI: bộ cài và cửa sổ thật ở ba hệ; kết quả cuối ở mục PR-13 |
 | 14 | G4 | đã sửa, chờ kiểm chứng | C: Claude 23/23; Codex 23/24, 1 chưa rõ (`outside`); còn Gemini thật (CLI chưa đăng nhập) |
 | 15 | G4 | đạt | U: 30 tình huống; B và C: UI thật với Claude và Codex thật, tải lại giữa lượt |
 | 16 | G4 | đạt | B: `tools/ui-check.mjs` 17/17 trên Edge 159; không tuyên bố đạt WCAG, chưa thử trình đọc màn hình thật |
 | 17 | G4 | đã sửa, chờ kiểm chứng | U: 16 tình huống; UI thật với agent giả; bị chặn phần provider thật không nhận ảnh (Gemini chưa đăng nhập) |
-| 18 | G5 | đã sửa, chờ kiểm chứng | U, DPAPI thật; CI: Keychain thật trên macOS; job libsecret thật đã viết, chưa chạy |
+| 18 | G5 | đạt | U, DPAPI thật; CI: Keychain thật trên macOS, gnome-keyring thật trên Linux (15/15, 0 bỏ qua) |
 | 19 | G5 | đạt | U, I trên git thật; B: xem, xoá có giữ bản vá, sau khởi động lại |
 | 20 | G5 | đạt | U, UI thật; README Anh/Việt |
 | 21 | G6 | đạt | U, I với usage giả lập |
@@ -92,7 +92,16 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | Dọn sạch, từng lượt | 4 | 1543 ms | 2033 ms | 2033 ms | 3 |
 
 - Còn sót sau 5 giây: 0/306, 0/135, 0/45, 0/36.
-- **Giới hạn:** mỗi lần đọc danh sách tiến trình trên Windows mất khoảng 0,5 giây, nên khi máy bận thường không kịp xác nhận trong 2 giây và Codex bị kết thúc thay vì giữ ấm. Đó là cái giá của việc không để sót tiến trình. Chưa đo với Codex thật, macOS, Linux.
+- **Giới hạn:** mỗi lần đọc danh sách tiến trình trên Windows mất khoảng 0,5 giây, nên khi máy bận thường không kịp xác nhận trong 2 giây và Codex bị kết thúc thay vì giữ ấm. Đó là cái giá của việc không để sót tiến trình.
+- **Ba hệ điều hành (CI, Codex giả, 99 lượt mỗi hệ, run 50613511654).** p50/p95 tính bằng ms:
+
+| | Dọn sạch | Dọn thường | Không trả lời | Sót |
+|---|---|---|---|---|
+| Windows | 945 / 2035 | 945 / 2175 | 2012 / 2022 | 0/99 |
+| macOS | 54 / 166 | 1103 / 1169 | 2045 / 2065 | 0/99 |
+| Linux | 14 / 307 | 1011 / 1017 | 2007 / 2013 | 0/99 |
+
+- **CLI thật (Windows, 20 lần Dừng mỗi CLI):** Claude 2.1.336 p50 726, p95 1971, lớn nhất 3062 ms. Codex 0.177.1 p50 2097, p95 2260, lớn nhất 2295 ms. CLI thật trên macOS và Linux chưa đo vì máy CI không có tài khoản.
 - **Rollback:** revert `src/codex-server.mjs`.
 
 ### PR-05 · Gemini không làm mất cấu hình
@@ -158,7 +167,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **Sau khi sửa:** trần 8 MiB mỗi lượt (5 sự kiện mới, 2 phần cũ cần giữ, 1 bản nháp). Phần cũ hơn nằm trong `~/.acm/turn-log/` và đọc lại khi cần; file bị xoá khi lượt kết thúc.
 - **Đo (4 lượt, 3 trang mỗi lượt, 100.000 sự kiện mỗi lượt, Windows, Node 24):** heap giữ sau GC 131 → 44 MB; RSS đỉnh gần như không đổi (407 → 405 MB, chủ yếu là rác chưa thu); RSS tăng 0,5% qua 33 vòng (khoảng 42 giây).
 - **Test:** `turn-log-limits` 2/2, `turn-log` 5/5, `slow-page` 5/5, `stream-resume` 4/4.
-- **Chưa đạt:** soak 8 giờ. Lệnh: `node --expose-gc tools/stream-soak.mjs --minutes 480`.
+- **Đang chạy:** soak 8 giờ từ 17:13 ngày 2026-12-20, kết quả ghi ở `outputs/soak-1.5.1/soak.jsonl`. Lệnh: `node --expose-gc tools/stream-soak.mjs --minutes 480`. Điều kiện đạt: dòng cuối có `rssGrowthPercent` dưới 10 và mọi vòng có `replyWhole` đúng.
 - **Rủi ro và rollback:** không ghi được đĩa thì phần cũ bị lược và có báo.
 - **Tiếp theo:** PR-11.
 
@@ -179,7 +188,15 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **Bottleneck đã đo:** lần chụp thư mục đầu tiên, vì git ghi mỗi file một đối tượng.
 - **Trước → sau (Windows, thư mục tạm):** 10.000 file 20.440 → 3.302 ms; 2.000 file 4.199 → 1.260 ms; 50 file 429 → 383 ms. Các lần sau không đổi đáng kể: p50 110–150 ms khi không có thay đổi (n=8 mỗi cỡ, chưa đủ để kết luận p95).
 - **Kiểm tra đúng:** cây nội dung giống hệt bản cũ, kể cả CRLF, `text=auto`, file rỗng, nhị phân, tên tiếng Việt; `checkpoint` 13/13 gồm undo.
-- **Chưa đạt:** số liệu 100–200 lượt thật; file đo trên máy này mới có 2 dòng.
+- **Đo thật (2026-12-20, Windows, 120 lượt ngắn, 60 mỗi CLI, dự án nhỏ và lớn):** mọi tình huống đúng, 80 lượt xong và 40 lượt dừng. Tổng thời gian p50/p95:
+
+| | Còn giữ tiến trình | Mở mới |
+|---|---|---|
+| Claude | 3239 / 4935 ms (n=20) | 7332 / 19931 ms (n=20) |
+| Codex, trước khi sửa | 6038 / 8891 ms (n=12) | 11056 / 19734 ms (n=28) |
+
+- **Lỗi tìm thấy khi đo:** lần đầu chạy ở một thư mục, Codex ghi thư mục đó vào `config.toml`, ACVX tưởng cấu hình đổi nên bỏ tiến trình đang giữ. Sửa ở `src/codex-server.mjs:settingsStamp`. Đo lại 12 lượt thật sau khi sửa: dùng lại tiến trình 10/10 lần có thể (n=8 lượt xong, p50 5076 ms).
+- **Giới hạn:** máy đang bận khi đo; không có trình duyệt nên chưa đo lúc chữ hiện trên màn hình.
 - **Rủi ro và rollback:** bỏ tùy chọn `core.bigFileThreshold` ở lần đầu.
 - **Tiếp theo:** PR-13.
 
@@ -189,7 +206,16 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **File:** `tools/ui-replay.mjs` (server và giao diện thật, agent giả, home tạm), `tools/upgrade-check.mjs`.
 - **Nâng cấp:** dữ liệu ghi bởi mã 1.4.29 và 1.4.30 mở được bằng mã hiện tại: lịch sử, quyền, lịch hẹn, tài khoản có key thử, hàng chờ, lượt bị cắt, undo. Mã cũ mở lại được sau đó. Đây là kiểm tra mã nguồn, chưa kiểm tra bộ cài.
 - **Giao diện (Chromium 156, Windows):** 10 chat × 200 tin, streaming, cuộn lên không bị kéo xuống, tải lại không lặp chữ, duyệt và từ chối bằng phím, Dừng, gợi ý bằng Tab: đạt.
-- **Chưa kiểm:** cửa sổ Tauri/WebView2, sleep/wake, bộ cài, chữ ký, macOS, Linux.
+- **Bộ cài và cửa sổ thật (1.5.1, CI):** `tools/desktop-check.mjs` cài 1.4.33, nâng cấp khi ứng dụng đang mở, mở lần hai, thoát, quay lại bản cũ, lên lại, thêm tài khoản khi chưa có CLI, gỡ mà còn dữ liệu. `tools/ui-check.mjs --desktop` bấm phím trong cửa sổ WebView2 và WebKitGTK; trên macOS dùng Safari thật và gõ bàn phím thật trong cửa sổ ACVX.
+- **Kết quả:** đang chờ lượt kiểm trên bộ cài dựng từ commit `176455f` (run 50618607096). Trước đó, ở commit `b5b72e7`: WebView2 đạt, WebKitGTK 17/18, bài cài đặt đạt trên Windows và Linux. Safari chưa có kết quả sau khi sửa.
+- **Lỗi thật tìm ra nhờ cửa sổ thật, đều có trong 1.5.0 và trước đó:**
+  - macOS, Linux: thẻ xin quyền có thể không hiện. WebKit giữ lại phần cuối của dữ liệu tới khi có thêm (đo trên WebKitGTK 2.52 và Safari 27). Sửa ở `src/web/follower.mjs:holdsBack`.
+  - macOS: `confirm()` và `prompt()` không làm gì trong cửa sổ ứng dụng, nên xoá, hoàn tác, đổi tên, đổi key bấm không có tác dụng. Thay bằng hộp của ACVX (`ui.js:askYes, askText`); `test/page-dialogs.test.mjs` chặn dùng lại.
+  - Cả ba hệ: chat không đứng ở cuối sau khi lượt xong (Windows 262–287 px, WebKit 18 px). Sửa ở `stream-paint.js:followBottom`.
+  - Windows: thêm tài khoản đầu tiên khi máy chưa có CLI thì treo mãi. Sửa ở `src/cli-install.mjs:runVisible`.
+  - Windows: bản mới thay bản cũ đang chạy có thể bỏ dở. Sửa ở `src/app.mjs:replaceStale`.
+  - macOS, Windows: lần mở đầu có thể báo "database is locked" khi thêm tài khoản sớm. Sửa ở `src/history/indexer.mjs:openIndex`.
+- **Chưa kiểm:** sleep/wake, trình đọc màn hình thật, chữ ký trên máy macOS chưa từng tin ACVX.
 - **Tiếp theo:** PR-15, PR-16.
 
 ### PR-15 · Tool, diff, trạng thái
@@ -286,8 +312,8 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - Sửa: `src/secret-store.mjs`, `src/profiles.mjs` (`keyState`, `deleteApiKey`), `src/transfer.mjs`.
 - Test với profile tạm: gói chuyển máy không có key; phân biệt key khoá, từ máy khác và không có; chỉ xoá khi được yêu cầu. DPAPI thật trên Windows; Keychain thật trên máy macOS của CI (ba bài chạy thật, không bị bỏ qua, commit `c3b0521`).
 - **Bổ sung cho 1.5.1:** bài A → B trong `test/transfer.test.mjs`: gói không chứa key ở dạng thường lẫn base64, máy mới nêu đúng tài khoản thiếu key, nhập lại thì dùng được. Không thấy lỗi.
-- Thêm job CI `keyring` chạy trên gnome-keyring thật, bài sẽ hỏng nếu không có kho. **Chưa chạy**, vì cần đẩy lên GitHub.
-- Còn thiếu: kết quả job đó; mở khoá kho bằng tay trên máy có màn hình.
+- Job CI `keyring` chạy trên gnome-keyring thật: 15/15 đạt, 0 bỏ qua (run 50612388128 và 50613511654). Bài sẽ hỏng nếu không có kho.
+- Chưa kiểm: người dùng mở khoá kho bằng tay trên máy có màn hình.
 
 ### PR-19 · Bản sao của nhóm agent
 
@@ -347,7 +373,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 ### Lỗi ngoài roadmap
 
 - `src/web/server.mjs`: Node đóng kết nối nhàn rỗi sau 5 giây, đúng lúc trang gửi yêu cầu kế tiếp, gây `ECONNRESET`. Đã đặt `keepAliveTimeout` 10 phút và thêm test trong `test/delivery.test.mjs`. Đây là nguyên nhân thật của lỗi `delivery` mà báo cáo mốc G2 ghi là do tải máy.
-- Chưa sửa: khoảng 20 chuỗi cũ chưa dịch; thông báo lỗi từ máy chủ chỉ có tiếng Việt; nhiều chỗ cũ dùng `prompt()` của trình duyệt (đổi tên, nhân bản nhóm, nhập key), cần thử trên WebView macOS.
+- Chưa sửa: khoảng 20 chuỗi cũ chưa dịch; thông báo lỗi từ máy chủ chỉ có tiếng Việt; `prompt()` của trình duyệt đã được thay hết ở 1.5.1 (xem PR-13).
 
 ### PR-28 · Nghiệm thu 1.6.0 (chưa phát hành)
 
@@ -360,9 +386,9 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 | Gate | Kết luận |
 |---|---|
 | G1, G2 | Mã và test đạt; CLI thật đạt 42/43 tình huống sau khi sửa một lỗi, 1 chưa rõ (Codex `outside`) |
-| G3 | Chưa đạt: thiếu soak 8 giờ, 100–200 lượt thật, WebView2, macOS, Linux |
+| G3 | Đã có lượt thật và cửa sổ thật ở ba hệ; chờ soak 8 giờ xong |
 | G4 | Đạt cho Claude và Codex trên Windows, đúng phạm vi ở mục "Kết luận G4". Gemini chưa được tuyên bố |
-| G5 | Đạt trên profile thử ở Windows, Keychain thật trên CI; chờ chạy job libsecret thật |
+| G5 | Đạt: DPAPI thật trên Windows, Keychain thật và gnome-keyring thật trên CI |
 | G6 | Chờ kiểm chứng thật; công cụ sẵn sàng |
 | G7 | Chưa đạt. Không thấy P0 đang mở. Team thủ công, thử hai cách và đối chứng bài học giữ ở chế độ tự bật |
 
