@@ -1,7 +1,7 @@
 import { learningTurn } from './learning/client.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
-import { keepWithin, listProfiles, loadState, profileState, resolveRunSettings, saveState } from './config.mjs';
+import { keepWithin, listProfiles, openState, profileState, resolveRunSettings } from './config.mjs';
 import { allLimits, handoffBrief } from './handoff.mjs';
 import { compactNotes, cutMiddle, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { attemptOf } from './usage.mjs';
@@ -443,7 +443,7 @@ function keepFailed(cfg, chat, { entries, message }, userText) {
 }
 
 async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true } = {}) {
-  const state = loadState(env);
+  const { state, save } = openState(env);
   const tried = new Set();
   let interrupted = false;
   let resumeRetried = false;
@@ -557,7 +557,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       const ps = profileState(state, profile.name);
       ps.lastUsedAt = Date.now();
       ps.needsLogin = false;
-      saveState(state, env);
+      save();
       return { ok: true, profile: profile.name, text: res.text, cost: res.cost, tokens: res.tokens ?? null };
     }
 
@@ -572,7 +572,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       if (sid) chat.vendors[profile.provider] = { id: sid, synced: total + entries.length };
       chat.title ??= titleFrom(userText);
       saveTurnChat(cfg, chat);
-      saveState(state, env);
+      save();
       return { ok: false, aborted: true, profile: profile.name };
     }
     failed = { entries: turnEntries(res.text || null), message };
@@ -588,7 +588,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     }
     if (kind === 'quota' || kind === 'auth') {
       markLimited(cfg, state, profile.name, res.error);
-      saveState(state, env);
+      save();
       tried.add(profile.name);
       if (res.text || segs.some((s) => s.flow.entry(0).flow?.length)) interrupted = true; // it may have done something without a word
       const next = pickProfile(cfg, state, { ...chat, current: chat.current ?? profile.name }, { exclude: tried });
@@ -599,11 +599,11 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       profile = next;
       continue;
     }
-    saveState(state, env);
+    save();
     keepFailed(cfg, chat, failed, userText);
     return { ok: false, profile: profile.name, error: res.error };
   }
-  saveState(state, env);
+  save();
   if (failed) keepFailed(cfg, chat, failed, userText);
   const rec = earliestRecovery(cfg, state);
   return {

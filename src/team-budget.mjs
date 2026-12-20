@@ -58,14 +58,18 @@ export function usedNow(quota, now = Date.now()) {
   return used.length ? Math.max(...used) : null;
 }
 
+/** Numbers that could not be asked again, or not for half an hour: use only grows until a reset, so they still hold back. */
+const old = (quota, now) => Boolean(quota?.stale || (quota?.fetchedAt && now - quota.fetchedAt > 30 * 60_000));
+
 /** `accounts`: the ones that can take this team's tasks now. */
 export function teamBudget(team, accounts, state, now = Date.now()) {
   const used = accounts.map((p) => usedNow(state.profiles?.[p.name]?.quota, now) ?? 0); // not known: no reason to hold back
+  const known = (p) => { const q = state.profiles?.[p.name]?.quota; return usedNow(q, now) !== null && !old(q, now); };
   const roomy = used.filter((u) => u < TIGHT);
   const level = !accounts.length || !roomy.length ? 'tight' : roomy.length === 1 && roomy[0] >= LOW ? 'low' : 'room';
   return {
     level,
-    unknown: accounts.length > 0 && accounts.every((p) => usedNow(state.profiles?.[p.name]?.quota, now) === null),
+    unknown: accounts.length > 0 && !accounts.some(known),
     parallel: level === 'tight' ? 1 : level === 'low' ? Math.min(2, team.parallel) : team.parallel,
     probe: level === 'room' && team.probe,
     maxTasks: team.maxTasks,
