@@ -1590,3 +1590,11 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
 .update-card strong { font-size: 18px; font-variant-numeric: tabular-nums; }
 .update-card.ready div + div strong { color: var(--accent-ink); }
 .btn.update-go { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+
+/* copies of a project an agent team left behind (settings) */
+.team-copies { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.team-copies > li { border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); padding: 10px 12px; min-width: 0; }
+.team-copy { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.team-copy-text { display: grid; gap: 2px; min-width: 0; flex: 1 1 260px; }
+.team-copy-text > * { overflow-wrap: anywhere; }
+.team-copies .cp-diff { max-height: 420px; overflow: auto; margin-top: 8px; }

@@ -12,13 +12,14 @@
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-import { ensureDir, isLink, linkDir, removeLink } from './fsx.mjs';
+import { ensureDir, isLink, linkDir, readJson, removeLink, writeJsonAtomic } from './fsx.mjs';
 
 const LINK_DIRS = ['node_modules', '.venv', 'venv', 'vendor', 'packages'];
 const MAX_COPY = 2000;
+const BASE = 'acm: task base';
 const ID = { GIT_AUTHOR_NAME: 'acm', GIT_AUTHOR_EMAIL: 'acm@localhost', GIT_COMMITTER_NAME: 'acm', GIT_COMMITTER_EMAIL: 'acm@localhost' };
 
 function git(cwd, args, { input = null, env = process.env, timeout = 180_000 } = {}) {
@@ -68,15 +69,21 @@ export function folderLock() {
   };
 }
 
+export const copiesDir = (cfg) => join(cfg.hub, 'worktrees');
+/** What a copy is for, next to it: { cwd, task, chat, at, base, pid }; `pid` only while a team works in it. */
+export const copyNote = (path) => `${path}.json`;
+
 /** Make a worktree for one task from the folder as it is now. Returns { path, base }. */
-export async function createWorktree(cfg, cwd, label, { env = process.env } = {}) {
-  const root = ensureDir(join(cfg.hub, 'worktrees'));
+export async function createWorktree(cfg, cwd, label, { env = process.env, task = null, chat = null } = {}) {
+  const root = ensureDir(copiesDir(cfg));
   const path = join(root, `${String(label).replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'task'}-${randomBytes(3).toString('hex')}`);
   // the current commit plus tracked changes not committed yet (nothing is stored in the project)
   const stash = (await git(cwd, ['stash', 'create'], { env })).toString().trim();
   const from = stash || 'HEAD';
-  await git(cwd, ['worktree', 'add', '--detach', path, from], { env });
+  const note = { cwd, task, chat, at: Date.now(), pid: process.pid };
   try {
+    writeJsonAtomic(copyNote(path), note);
+    await git(cwd, ['worktree', 'add', '--detach', path, from], { env });
     // new files you have not added to git yet
     const others = (await git(cwd, ['ls-files', '--others', '--exclude-standard', '-z'], { env })).toString('utf8').split('\0').filter(Boolean);
     for (const rel of others.slice(0, MAX_COPY)) {
@@ -93,8 +100,9 @@ export async function createWorktree(cfg, cwd, label, { env = process.env } = {}
     }
     // what the task starts from, so its patch is only its own work
     await git(path, ['add', '-A'], { env });
-    await git(path, ['commit', '-q', '--allow-empty', '--no-verify', '-m', 'acm: task base'], { env });
+    await git(path, ['commit', '-q', '--allow-empty', '--no-verify', '-m', BASE], { env });
     const base = (await git(path, ['rev-parse', 'HEAD'], { env })).toString().trim();
+    writeJsonAtomic(copyNote(path), { ...note, base });
     return { path, base };
   } catch (e) {
     await removeWorktree(cwd, path, { env }).catch(() => {});
@@ -128,11 +136,33 @@ export async function applyWorktree(cwd, path, base, { env = process.env } = {})
   }
 }
 
+/** The same for reading, as text. `base` unknown: the commit the task started from is looked up. */
+export async function worktreeChanges(path, base = null, { env = process.env } = {}) {
+  const from = base ?? (await git(path, ['log', '--format=%H', '-1', '--fixed-strings', `--grep=${BASE}`], { env })).toString().trim();
+  await git(path, ['add', '-A'], { env });
+  return (await git(path, ['diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', from || 'HEAD'], { env })).toString('utf8');
+}
+
+/** The team is done with this copy but it stays: from now on you may delete it (team-copies.mjs). */
+export function keepWorktree(path) {
+  const { pid, ...note } = readJson(copyNote(path), null) ?? {};
+  try { writeJsonAtomic(copyNote(path), note); } catch { /* it then counts as in use until ACVX closes */ }
+}
+
+/** Take the project's linked folders out of a copy. false: one is left, so the copy must not be removed. */
+export function unlinkShared(path) {
+  for (const d of LINK_DIRS) { if (isLink(join(path, d))) { try { removeLink(join(path, d)); } catch { /* checked below */ } } }
+  if (LINK_DIRS.some((d) => isLink(join(path, d)))) return false;
+  return true;
+}
+
+export const pruneWorktrees = (cwd, { env = process.env } = {}) => git(cwd, ['worktree', 'prune'], { env }).catch(() => {});
+
 export async function removeWorktree(cwd, path, { env = process.env } = {}) {
   // links first, so removing the worktree never reaches into the project's own folders
-  for (const d of LINK_DIRS) { if (isLink(join(path, d))) { try { removeLink(join(path, d)); } catch { /* checked below */ } } }
-  if (LINK_DIRS.some((d) => isLink(join(path, d)))) return false; // a link is left: keep the worktree rather than risk it
+  if (!unlinkShared(path)) return false;
   try { await git(cwd, ['worktree', 'remove', '--force', path], { env }); } catch { /* gone already */ }
-  await git(cwd, ['worktree', 'prune'], { env }).catch(() => {});
+  await pruneWorktrees(cwd, { env });
+  if (!existsSync(path)) rmSync(copyNote(path), { force: true });
   return true;
 }

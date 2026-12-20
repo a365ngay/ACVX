@@ -20,6 +20,7 @@ import { diffEl, checkpointCard } from './checkpoints.js';
 import { money, tokNum, tok, tokTitle, renderStats } from './stats.js';
 import { scheduleSettings } from './schedules.js';
 import { presetName, teamSettings, teamFlow, teamEditor, teamBoard } from './team.js';
+import { renderTeamCopies } from './team-copies.js';
 import { settingsTransfer } from './transfer.js';
 import { renderBrowserSettings } from './browser-settings.js';
 
@@ -3311,22 +3312,28 @@ const teamModes = () => [
 /** Settings: when chats run as an agent team, the default team, and every team: how it works, its setup. */
 function settingsTeam(body) {
   const team = S.ov.team ?? { mode: 'off', preset: 'default' };
-  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': tr('Chế độ nhóm agent') }, ...teamModes().map(([v, l, t]) =>
+  const seg = h('div', { class: 'seg', style: 'flex-wrap:wrap', role: 'group', 'aria-label': tr('Chế độ nhóm agent') }, ...teamModes().map(([v, l, t]) =>
     h('button', { type: 'button', title: t, 'aria-pressed': String(team.mode === v), class: team.mode === v ? 'on' : '', onclick: () => patchAndRefresh('team', { mode: v }) }, l)));
   const presetSel = h('select', { 'aria-label': tr('Nhóm mặc định'), onchange: (e) => patchAndRefresh('team', { preset: e.target.value }) },
     h('option', { value: team.preset }, tr('Đang tải nhóm…')));
   const groups = h('div', { class: 'team-groups' }, h('p', { class: 'hint' }, tr('Đang tải nhóm…')));
+  const copies = h('div', {}, h('p', { class: 'hint' }, tr('Đang tải…')));
   body.append(h('section', {},
     h('h3', {}, tr('Nhóm agent')),
     h('div', { style: 'display:grid;gap:10px' },
-      h('div', { class: 'row', style: 'justify-content:flex-start' }, h('span', { class: 'hint', style: 'flex:none' }, tr('Khi nào chạy nhóm')), h('span', { style: 'flex:none' }, seg)),
+      h('div', { class: 'row', style: 'justify-content:flex-start;flex-wrap:wrap' }, h('span', { class: 'hint', style: 'flex:none' }, tr('Khi nào chạy nhóm')), h('span', { style: 'min-width:0' }, seg)),
       h('p', { class: 'hint' }, teamModes().find(([v]) => v === team.mode)?.[2] ?? ''),
       h('label', { class: 'field' }, tr('Nhóm mặc định cho chat chưa tự chọn'), presetSel),
       h('p', { class: 'hint' }, tr('Mỗi chat chỉ chọn tên nhóm trong khung Chat này. Chat đã chọn một nhóm thì chạy theo "Khi nào chạy nhóm" ở trên; nếu đang là "Luôn 1 agent" thì chat đó tự quyết theo từng tin. Một tin bắt đầu bằng /team luôn chạy nhóm, /solo luôn chỉ 1 agent.')))),
     h('section', {},
       h('h3', {}, tr('Các nhóm')),
       h('p', { class: 'hint' }, tr('Mở một nhóm để xem nó làm việc thế nào. Nhóm có sẵn không sửa được: nhân bản rồi sửa bản của bạn. Sửa nhóm thì mọi chat đang dùng nhóm đó đổi theo.')),
-      groups));
+      groups),
+    h('section', {},
+      h('h3', {}, tr('Bản sao dự án còn giữ lại')),
+      h('p', { class: 'hint' }, tr('Khi không chọn được giữa hai cách làm, hoặc thay đổi không gộp được vào dự án, nhóm giữ lại bản sao đang làm để bạn xem. ACVX không tự xoá.')),
+      copies));
+  renderTeamCopies(copies);
   (async () => {
     S.presets ??= (await api('team-presets')).presets;
     presetSel.replaceChildren(...S.presets.map((p) => h('option', { value: p.id, selected: p.id === team.preset }, `${p.builtin ? '' : '★ '}${presetName(p)}`)));

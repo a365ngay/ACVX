@@ -17,6 +17,7 @@ import { pickFolder, pickPackFile } from './pickers.mjs';
 import { RESUME_SHOWN, recoverInterrupted } from './recover.mjs';
 import { createRemote } from './remote-view.mjs';
 import { learnUndone } from './undone.mjs';
+import { copyDiff, copyPath, deleteCopy, listCopies } from '../team-copies.mjs';
 import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
 import { allExperiences, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
@@ -860,6 +861,18 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (a === 'stats' && method === 'GET') {
       const days = Number(url.searchParams.get('days')) || 30;
       return sendJson(res, 200, usageStats(cfg(), { days: Math.min(365, Math.max(1, days)) }));
+    }
+    if (a === 'team-copies') {
+      // copies of a project a team left behind (team-copies.mjs): only listed, shown, or deleted one by one
+      const c = cfg();
+      if (!b && method === 'GET') return sendJson(res, 200, { copies: listCopies(c) });
+      if (!copyPath(c, b)) throw new HttpError(404, 'Không còn bản sao này');
+      if (c2 === 'diff' && method === 'GET') return sendJson(res, 200, await copyDiff(c, b, { env }));
+      if (!c2 && method === 'DELETE') {
+        await deleteCopy(c, b, { env });
+        return sendJson(res, 200, { copies: listCopies(c) });
+      }
+      throw new HttpError(404, 'Không có thao tác này');
     }
     if (a === 'team-presets') {
       // workflow templates for agent teams: built-in ones and yours (acm.json teamPresets)
