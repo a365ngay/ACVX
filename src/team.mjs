@@ -10,7 +10,7 @@ import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, expe
 import { budgetNote, teamBudget } from './team-budget.mjs';
 import { checkWatcher } from './team-evidence.mjs';
 import { KIND_CHECKS, PROBE_PLAN_NOTE, PROBE_VARIANTS, STRATEGY_SWITCH, TASK_KINDS, needsPreview, normalizeKind, parseSelection, selectorPrompt } from './team-probe.mjs';
-import { applyWorktree, createWorktree, folderLock, removeWorktree, worktreeBlocker, worktreePatch } from './worktree.mjs';
+import { applyWorktree, createWorktree, folderLock, keepWorktree, removeWorktree, worktreeBlocker, worktreePatch } from './worktree.mjs';
 
 /*
  * Agent team mode for one chat. One user message becomes:
@@ -652,7 +652,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     const other = workers.find((w) => w.id !== role.id && w.agent !== role.agent);
     const lanes = [{ label: 'A', agent: role.agent }, { label: 'B', agent: other?.agent ?? role.agent }];
     for (const l of lanes) {
-      try { l.wt = await lock(() => createWorktree(cfg, chat.cwd, `${task.id}-${l.label.toLowerCase()}`, { env })); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), làm một cách như thường.`); break; }
+      try { l.wt = await lock(() => createWorktree(cfg, chat.cwd, `${task.id}-${l.label.toLowerCase()}`, { env, task: `${task.title} · ${l.label}`, chat: chat.id })); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), làm một cách như thường.`); break; }
     }
     if (lanes.some((l) => !l.wt)) {
       for (const l of lanes) if (l.wt) await removeWorktree(chat.cwd, l.wt.path, { env }).catch(() => {});
@@ -694,8 +694,9 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       if (!pick) {
         // nobody chose: merging either version would pass a guess off as a reviewed result
         const kept = done.map((l) => ({ label: l.label, path: l.wt.path }));
+        for (const k of kept) keepWorktree(k.path);
         const error = `Review chưa chọn được bản A hay B nên CHƯA gộp gì vào dự án. Cả hai bản được giữ lại: ${kept.map((k) => `${k.label}: ${k.path}`).join(' · ')}`;
-        ui.warn?.(`${task.id}: ${error}`);
+        ui.warn?.(`${task.id}: ${error}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
         const info = { task: task.id, pick: null, why: '', borrow: [], kept, agents: lanes.map((l) => l.r.profile ?? null) };
         probeInfo.push(info);
         emit({ phase: 'probe', id: task.id, status: 'done', pick: null, why: '', borrow: [], kept });
@@ -706,7 +707,10 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     let merge = null;
     if (pick) merge = await lock(() => applyWorktree(chat.cwd, pick.wt.path, pick.wt.base, { env })).catch((e) => ({ applied: false, error: e.message }));
     await cleanup(merge && !merge.applied ? pick : null);
-    if (merge && !merge.applied) ui.warn?.(`${task.id}: bản ${pick.label} không gộp được vào dự án (${merge.error}). Giữ worktree ${pick.wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}.`);
+    if (merge && !merge.applied) {
+      keepWorktree(pick.wt.path);
+      ui.warn?.(`${task.id}: bản ${pick.label} không gộp được vào dự án (${merge.error}). Giữ worktree ${pick.wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
+    }
     const loser = done.find((l) => l !== pick);
     const borrow = selection?.borrow ?? [];
     const note = [
@@ -745,7 +749,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     const fresh = !keepSession || (fixText && !sessions.has(task.id));
     let wt = null;
     if (iso && !fixText) {
-      try { wt = await iso.lock(() => createWorktree(cfg, chat.cwd, task.id, { env })); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), chạy chung thư mục.`); }
+      try { wt = await iso.lock(() => createWorktree(cfg, chat.cwd, task.id, { env, task: task.title, chat: chat.id })); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), chạy chung thư mục.`); }
     }
     // a fix after isolated work: the task's own session lived in a worktree that is gone now,
     // so a fresh agent gets the task again with what review asked for
@@ -761,7 +765,10 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       if (r.ok) {
         merge = await iso.lock(() => applyWorktree(chat.cwd, wt.path, wt.base, { env })).catch((e) => ({ applied: false, error: e.message }));
         if (merge.applied) await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {});
-        else ui.warn?.(`${task.id}: thay đổi không gộp được vào dự án (${merge.error}). Giữ nguyên worktree ${wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}.`);
+        else {
+          keepWorktree(wt.path);
+          ui.warn?.(`${task.id}: thay đổi không gộp được vào dự án (${merge.error}). Giữ nguyên worktree ${wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
+        }
       } else {
         await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {});
       }

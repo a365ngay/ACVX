@@ -41,6 +41,8 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
   const names = projectNames(cfg);
   const totals = { turns: 0, cost: 0, ms: 0, tokens: noTokens() };
   const hints = { shown: 0, used: 0 };
+  // agent-team runs by what the review concluded; unverified: it gave no verdict anyone could read
+  const team = { runs: 0, passed: 0, failed: 0, unverified: 0 };
   const bump = (map, key, init, add) => {
     const v = map.get(key) ?? { ...init, turns: 0, cost: 0, ms: 0, tokens: noTokens() };
     v.turns += add.turns; v.cost += add.cost; v.ms += add.ms; addTokens(v.tokens, add.tokens);
@@ -56,6 +58,11 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
       if (!(t >= since && t <= now)) continue;
       const hint = hintUsed(e, entries[i + 1]);
       if (hint !== null) { hints.shown += 1; if (hint) hints.used += 1; }
+      if (e.provider === 'team' && e.team) {
+        team.runs += 1;
+        const said = e.team.review?.ok;
+        team[said === true ? 'passed' : said === false ? 'failed' : 'unverified'] += 1;
+      }
       const cost = Number.isFinite(e.cost) ? e.cost : 0;
       const ms = Number.isFinite(e.ms) ? e.ms : 0;
       const add = { turns: 1, cost, ms, tokens: tokensOf(e.tokens) };
@@ -77,7 +84,7 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
   }
   const sortCost = (a, b) => b.cost - a.cost || b.turns - a.turns;
   return {
-    days, since: new Date(since).toISOString(), totals, hints,
+    days, since: new Date(since).toISOString(), totals, hints, team,
     byDay: dayList,
     byProfile: [...byProfile.values()].sort(sortCost),
     byProject: [...byProject.values()].sort(sortCost).slice(0, 50),

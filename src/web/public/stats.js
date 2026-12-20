@@ -62,6 +62,7 @@ export async function renderStats(box, days = 30) {
       table(tr('Theo tài khoản'), st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), tr('Tài khoản')),
       table(tr('Theo dự án'), st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), tr('Dự án'))),
     speed ? speedSection(speed) : null,
+    st.team?.runs ? h('p', { class: 'hint' }, tf`Nhóm agent: ${st.team.runs} lượt, ${st.team.passed} đạt, ${st.team.failed} còn điểm cần sửa, ${st.team.unverified} chưa kiểm chứng (${Math.round((100 * st.team.unverified) / st.team.runs)}%).`) : null,
     st.hints?.shown ? h('p', { class: 'hint' }, tf`Gợi ý tin nhắn tiếp theo: dùng ${st.hints.used}/${st.hints.shown} (${Math.round((100 * st.hints.used) / st.hints.shown)}%).`) : null,
     h('p', { class: 'hint' }, tr('Chỉ tính các lượt chạy qua acm. Token là số CLI báo mỗi lượt (vào, đọc từ cache, ra); lượt chạy trước khi acm ghi token tính là 0. Chi phí là giá API quy đổi mà Claude báo (gói đăng ký không bị tính thêm); Codex và Gemini không báo chi phí nên hiện $0. Lượt của nhóm agent tính theo từng tài khoản đã chạy.'))));
 }
