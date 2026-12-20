@@ -23,12 +23,22 @@ function stamp(path) {
   } catch { return null; }
 }
 
+/*
+ * What the account's config.toml says, without the folders marked as trusted: Codex writes one down by
+ * itself the first time it runs in a folder, which is no reason to start every kept process again.
+ */
+function settingsStamp(path) {
+  let text = '';
+  try { text = readFileSync(path, 'utf8'); } catch { /* none yet */ }
+  return text.replace(/^\[projects\.[^\n]*\][ \t]*\r?\ntrust_level[ \t]*=[ \t]*"trusted"[ \t]*(\r?\n|$)/gm, '').split(/\r?\n/).filter((l) => l.trim()).join('\n');
+}
+
 function identity(opts, env) {
   const home = env.CODEX_HOME || join(homedir(), '.codex');
-  const files = [join(home, 'config.toml'), join(home, 'auth.json'), join(home, 'AGENTS.md'),
+  const files = [join(home, 'auth.json'), join(home, 'AGENTS.md'),
     join(opts.cwd, 'AGENTS.md'), join(opts.cwd, '.codex', 'config.toml')];
   return createHash('sha256').update(JSON.stringify([opts.profile.name, home, opts.cwd, opts.settings, codexPolicy(opts),
-    opts.cfg.providers.codex?.bin, env.OPENAI_API_KEY, env.CODEX_API_KEY, files.map(stamp)])).digest('hex');
+    opts.cfg.providers.codex?.bin, env.OPENAI_API_KEY, env.CODEX_API_KEY, settingsStamp(join(home, 'config.toml')), files.map(stamp)])).digest('hex');
 }
 
 function dispose(proc, why = 'ended') {

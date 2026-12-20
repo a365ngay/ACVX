@@ -96,6 +96,8 @@ jobs:
         if: matrix.part == 'window' && runner.os == 'Windows'
         run: |
           "$NEW_PACKAGE" //S
+          # an elevated process does not read the WEBVIEW2_ variables; the policy is read by all
+          MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' /v acvx.exe /t REG_SZ /d '--remote-debugging-port=9317' /f
           node tools/ui-check.mjs --desktop "$LOCALAPPDATA\\ACVX\\acvx.exe" --shots shots --json shots/result.json
       - name: The app's own window (WebKitGTK)
         if: matrix.part == 'window' && runner.os == 'Linux'

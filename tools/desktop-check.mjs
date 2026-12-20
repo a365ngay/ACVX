@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, release, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -131,6 +131,8 @@ try {
       shot('mac-mo');
       keys('key code 36'); // closes what is new
       await sleep(1500);
+      keys('click at {520, 560}'); // the message box, with the mouse
+      await sleep(800);
       keys('keystroke "dai thu ban phim"\ndelay 0.5\nkey code 36');
       const { id } = (await api('chats'))[0];
       await until(async () => (await api(`chats/${id}`)).transcript.some((m) => m.role === 'user' && m.text.includes('dai thu ban phim')), 'tin nhắn tới được agent', 30_000).finally(() => shot('mac-gui'));
@@ -138,11 +140,14 @@ try {
     } finally { kid.kill(); replay.kill(); await sleep(1500); }
   }); else await quit(kid);
   await step('Gỡ: không còn chương trình, dữ liệu của bạn còn', async () => {
+    const data = () => readdirSync(env.ACM_HOME, { recursive: true }).filter((f) => !/\.(log|tmp)$/.test(f)).sort();
+    const before = data();
+    assert.ok(before.some((f) => f.includes(chat)), 'không thấy chat trong thư mục dữ liệu');
     if (OS === 'win32') { spawnSync(join(process.env.LOCALAPPDATA, 'ACVX', 'uninstall.exe'), ['/S']); await until(() => !existsSync(APP), 'gỡ xong', 60_000); }
     else if (OS === 'darwin') spawnSync('rm', ['-rf', '/Applications/ACVX.app']);
     else execFileSync('sudo', ['apt-get', 'remove', '-yq', 'acvx'], { stdio: 'ignore' });
     assert.ok(!existsSync(APP));
-    assert.ok(existsSync(join(env.ACM_HOME, 'shared')) && existsSync(join(env.ACM_HOME, 'config.json')), 'mất dữ liệu');
+    assert.deepEqual(data(), before, 'mất dữ liệu');
     assert.equal(decoy.exitCode ?? decoy.signalCode, null, 'chương trình khác bị tắt');
   });
 } catch (e) {
