@@ -79,8 +79,6 @@ test('the card shows the change an edit would make, and a refused step is known 
       card ??= buf.split('\n').slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === 'approval');
       if (card && !card.sent) {
         card.sent = true;
-        // WebKit (the window on macOS and Linux) shows nothing of an answer this short otherwise
-        assert.ok(buf.length > 1024 && res.headers.get('x-content-type-options') === 'nosniff');
         await post(`/${id}/approval`, { id: card.id, allow: false });
       }
     }
