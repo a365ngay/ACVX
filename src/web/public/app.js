@@ -1285,8 +1285,8 @@ const OLDER = 200; // more of them each time you ask
 
 const follow = followBottom($('#messages'), nearBottom, () => {
   const box = $('#messages');
-  const card = document.activeElement?.closest?.('.appr-card.waiting');
-  return card && box.contains(card) ? box.scrollTop + card.getBoundingClientRect().top - box.getBoundingClientRect().top : null;
+  const card = approvals.here();
+  return card ? box.scrollTop + card.getBoundingClientRect().top - box.getBoundingClientRect().top : null;
 });
 const approvals = approvalKeys({ doc: document, input: $('#input'), box: $('#messages'), following: follow.following, jump: $('#to-bottom'), moving: follow.acts });
 function renderMessages() {
