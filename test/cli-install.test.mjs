@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeSandbox, silent } from './helpers.mjs';
+import { spawn } from 'node:child_process';
 import { ensureCli } from '../src/cli-install.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { initAcm, addProfileWithCli } from '../src/profiles.mjs';
@@ -22,6 +23,19 @@ test('missing runtimes share installation, failed installs can retry, existing c
   assert.deepEqual(await Promise.all([attempt(), attempt()]), [process.execPath, process.execPath]);
   assert.equal(await ensureCli('codex', process.execPath, { env, install }), process.execPath);
   assert.equal(calls, 2);
+});
+
+test('an installer runs to its end inside the desktop app, whose stdin is a pipe being read', async () => {
+  const code = `import { createInterface } from 'node:readline';
+    import { runVisible } from ${JSON.stringify(new URL('../src/cli-install.mjs', import.meta.url).href)};
+    createInterface({ input: process.stdin }).on('line', () => {});
+    await new Promise((ok) => setTimeout(ok, 300));
+    process.exit(await runVisible({ command: process.execPath }, ['-e', 'process.stdin; process.exit(7)'], process.env));`;
+  const kid = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'ignore', 'ignore'] }); // stdin stays open, as the window keeps it
+  const late = setTimeout(() => kid.kill(), 15_000);
+  const ended = await new Promise((ok) => kid.on('exit', ok));
+  clearTimeout(late);
+  assert.equal(ended, 7);
 });
 
 test('each account kind selects the right runtime before saving', async () => {

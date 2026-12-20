@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, release, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const flag = (name) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? null : process.argv[i + 1]; };
@@ -28,6 +28,12 @@ const dir = (n) => { const p = join(root, n); mkdirSync(p, { recursive: true });
 const env = { ...process.env, ACM_HOME: dir('acm'), ACM_CLAUDE_BASE: dir('claude'), ACM_CODEX_BASE: dir('codex'), ACM_GEMINI_BASE: join(root, 'gemini'), ACM_CLAUDE_GLOBAL_JSON: join(root, 'claude.json') };
 writeFileSync(env.ACM_CLAUDE_GLOBAL_JSON, '{}');
 const project = dir('du an thử');
+// a "claude" that does nothing, so the old version does not install the real one (on Windows that hung, before 1.5.1)
+const bin = dir('bin');
+writeFileSync(join(bin, 'claude.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
+if (OS === 'win32') writeFileSync(join(bin, 'claude.cmd'), '@ECHO off\r\n"%dp0%\\claude.mjs" %*\r\n'); else writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+const PATH = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+env[PATH] = `${bin}${delimiter}${env[PATH]}`;
 
 function install(file) {
   const f = resolve(file);
@@ -119,6 +125,11 @@ try {
   await step('Thoát: không còn tiến trình nào của ACVX', async () => { await quit(kid); });
   await step('Quay về bản cũ: vẫn đọc được dữ liệu', async () => { install(flag('old')); kid = await open(); await same('Chat tạo ở bản mới'); await quit(kid); return installed(); });
   await step('Lên lại bản mới', async () => { install(flag('new')); kid = await open(); await same('Chat tạo ở bản mới'); return installed(); });
+  await step('Thêm tài khoản khi máy chưa có CLI: ACVX tự cài rồi lưu tài khoản', async () => {
+    assert.ok(spawnSync(OS === 'win32' ? 'where' : 'which', ['codex'], { env }).status !== 0, 'máy này đã có codex');
+    await Promise.race([api('profiles', { name: 'codex-moi', kind: 'codex' }), sleep(240_000).then(() => { throw new Error('treo quá 4 phút'); })]);
+    assert.ok((await api('overview')).profiles.some((p) => p.name === 'codex-moi'));
+  });
   if (OS === 'darwin') await step('Cửa sổ thật trên macOS: gõ bằng bàn phím và gửi, chụp màn hình', async () => {
     await quit(kid);
     const replay = spawn(process.execPath, [fileURLToPath(new URL('./ui-replay.mjs', import.meta.url)), '--port', '4317', '--chats', '10', '--home', join(root, 'replay')], { stdio: 'ignore' });
@@ -131,7 +142,7 @@ try {
       shot('mac-mo');
       keys('key code 36'); // closes what is new
       await sleep(1500);
-      keys('click at {520, 560}'); // the message box, with the mouse
+      execFileSync('osascript', ['-l', 'JavaScript', '-e', "ObjC.import('CoreGraphics'); for (const t of [1, 2]) { $.CGEventPost(0, $.CGEventCreateMouseEvent(null, t, { x: 520, y: 560 }, 0)); delay(0.1); }"], { timeout: 20_000 }); // the message box, with the mouse
       await sleep(800);
       keys('keystroke "dai thu ban phim"\ndelay 0.5\nkey code 36');
       const { id } = (await api('chats'))[0];

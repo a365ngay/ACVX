@@ -43,10 +43,14 @@ export function canAutoInstall(providerId, env = process.env) {
   try { resolveBin('bash', env); resolveBin('curl', env); return true; } catch { return false; }
 }
 
-/** Run an installer in this terminal (its output shows); resolves with the exit code. */
-function runVisible({ command, prefix }, args, env) {
+/**
+ * Run an installer in this terminal (its output shows); resolves with the exit code.
+ * It gets our stdin only when that is a terminal: in the desktop app it is a pipe we are reading, and on
+ * Windows a child given such a pipe stops for ever before it runs its first line.
+ */
+export function runVisible({ command, prefix = [] }, args, env) {
   return new Promise((ok, fail) => {
-    const child = spawn(command, [...prefix, ...args], { env, stdio: 'inherit', windowsHide: false });
+    const child = spawn(command, [...prefix, ...args], { env, stdio: [process.stdin.isTTY ? 'inherit' : 'ignore', 'inherit', 'inherit'], windowsHide: false });
     child.on('error', fail);
     child.on('exit', (c) => ok(c ?? 1));
   });
@@ -120,11 +124,7 @@ export async function installCli(providerId, { env = process.env, log = console.
   const { prefix, custom } = installPrefix(npm, env);
   const args = ['install', '-g', desc.npmPackage, ...(custom ? ['--prefix', prefix] : [])];
   log(`Đang cài ${desc.label}: npm ${args.join(' ')}`);
-  const code = await new Promise((ok, fail) => {
-    const child = spawn(npm.command, [...npm.prefix, ...args], { env, stdio: 'inherit', windowsHide: false });
-    child.on('error', fail);
-    child.on('exit', (c) => ok(c ?? 1));
-  });
+  const code = await runVisible(npm, args, env);
   if (code !== 0) throw new Error(`Cài ${desc.label} không thành công (npm mã ${code})`);
   try {
     resolveBin(desc.bin, env);
