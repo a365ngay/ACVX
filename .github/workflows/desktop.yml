@@ -59,12 +59,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-24.04]
-        part: [install, window]
+        part: [install, install from 1.4.30, window]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
       ACVX_TEST_COMPUTER: '1'
-      OLD: 1.4.33
+      OLD: ${{ matrix.part == 'install from 1.4.30' && '1.4.30' || '1.5.0' }}
       ONLY: ${{ inputs.only }}
     defaults:
       run:
@@ -94,7 +94,7 @@ jobs:
           mkdir -p old && curl -fsSL --retry 3 -o "old/$old" "https://github.com/a365ngay/ACVX/releases/download/v${OLD}/$old"
           echo "NEW_PACKAGE=$new" >> "$GITHUB_ENV"; echo "OLD_PACKAGE=old/$old" >> "$GITHUB_ENV"
       - name: Install, upgrade, way back, remove
-        if: matrix.part == 'install'
+        if: startsWith(matrix.part, 'install')
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} node tools/desktop-check.mjs --new "$NEW_PACKAGE" --old "$OLD_PACKAGE" --shots shots
       - name: The app's own window (WebView2)
         if: matrix.part == 'window' && runner.os == 'Windows'
