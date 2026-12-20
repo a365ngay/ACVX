@@ -153,6 +153,7 @@ try {
       const { id } = (await api('chats'))[0];
       await until(async () => (await api(`chats/${id}`)).transcript.some((m) => m.role === 'user' && m.text.includes('dai thu ban phim')), 'tin nhắn tới được agent', 30_000).finally(() => shot('mac-gui'));
       await sleep(6000); shot('mac-tra-loi');
+      await sleep(3000); shot('mac-tra-loi-sau'); // where the chat rests once nothing moves any more
       // three permission cards at once, the first answered with the keyboard alone
       keys('keystroke "ba the"\ndelay 0.5\nkey code 36');
       await sleep(3000); shot('mac-the');
