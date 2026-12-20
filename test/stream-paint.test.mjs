@@ -81,8 +81,8 @@ function scrollBox() {
     addEventListener(type, fn) { on[type] = fn; },
   };
   const near = (b) => b.scrollHeight - b.scrollTop - b.clientHeight < 120;
-  return {
-    view, follow: followBottom(view, near),
+  const box = {
+    view, card: null, follow: followBottom(view, near, () => box.card),
     size(h) { height = h; set(top); },
     box(h) { tall = h; set(top); },
     event() { if (moved) { moved = false; on.scroll(); } },
@@ -90,6 +90,7 @@ function scrollBox() {
     user(v) { set(v); this.event(); },
     atEnd: () => top === limit(),
   };
+  return box;
 }
 
 test('the view stays at the end when a long reply replaces its draft', () => {
@@ -167,6 +168,29 @@ test('a clock that ticks does not pull back who looks a little further up; a not
   b.follow.toEnd(); b.event();
   b.size(5018); changed(); nextFrame();
   assert.ok(b.atEnd());
+});
+
+test('a card you are in stays in sight when more is written under it; once answered, the chat goes to its end', (t) => {
+  let changed;
+  globalThis.MutationObserver = class { constructor(fn) { changed = fn; } observe() {} };
+  t.after(() => { delete globalThis.MutationObserver; });
+  const b = scrollBox();
+  b.size(5000); b.follow.toEnd(); b.event();
+  b.card = 4700; // where the card begins; 300 px of it and what follows are in sight
+  b.size(5100); b.follow.keep(); b.event();
+  assert.ok(b.atEnd(), 'it still fits: as before');
+  b.size(5600); b.follow.keep(); b.event();
+  assert.equal(b.view.scrollTop, 4700);
+  b.size(5900); changed(); nextFrame(); b.event();
+  assert.equal(b.view.scrollTop, 4700);
+  b.follow.resized();
+  assert.equal(b.view.scrollTop, 4700);
+  b.card = null;
+  b.follow.keep();
+  assert.ok(b.atEnd());
+  b.card = 4700;
+  b.follow.toEnd();
+  assert.ok(b.atEnd(), 'the button that goes to the end does');
 });
 
 test('one block taller than the screen does not stop following', () => {
