@@ -205,3 +205,30 @@ test('mute and unmute through the local API', async (t) => {
   const back = await (await post(`${key}/${e.id}/unmute`)).json();
   assert.equal(back.projects.find((p) => p.key === key).entries[0].muted, undefined);
 });
+
+test('probe: you change the same lines meanwhile: yours stay, nothing is merged, learned or called done', async () => {
+  const dir = repo();
+  const chat = createChat(cfg, { cwd: dir });
+  chat.team = normalizeTeam({ enabled: true, probe: true, reviewRounds: 0 }, cfg);
+  const cwds = [];
+  const r = await runTeam(cfg, chat, 'Sửa API đặt hàng', {
+    runTurn: async ({ prompt, cwd }) => {
+      if (prompt.includes('agent LẬP KẾ HOẠCH')) return { ok: true, vendorSessionId: 'p', text: plan([{ id: 't1', title: 'API', role: 'coder', kind: 'backend', detail: 'sửa api', probe: true, probeWhy: 'task rủi ro nhất của lượt' }]) };
+      if (prompt.includes('vừa được hai agent làm độc lập')) {
+        writeFileSync(join(dir, 'app.js'), "export const v = 'của bạn';\n");
+        return { ok: true, vendorSessionId: 's', text: json({ pick: 'B', why: 'có test tái hiện', borrow: [], experience: EXPERIENCE }) };
+      }
+      if (prompt.includes('agent REVIEW')) return { ok: true, vendorSessionId: 'r', text: json({ ok: true, summary: 'Ổn' }) };
+      cwds.push(cwd);
+      writeFileSync(join(cwd, 'app.js'), `export const v = '${prompt.includes('CÁCH LÀM A') ? 'A' : 'B'}';\n`);
+      return { ok: true, vendorSessionId: 'w', text: 'xong' };
+    },
+  });
+  assert.equal(readFileSync(join(dir, 'app.js'), 'utf8'), "export const v = 'của bạn';\n");
+  assert.notEqual(r.outcome, 'passed');
+  const kept = cwds.filter((c) => existsSync(c));
+  assert.equal(kept.length, 1, 'the chosen version is kept to look at');
+  assert.equal(readFileSync(join(kept[0], 'app.js'), 'utf8'), "export const v = 'B';\n");
+  assert.match(readChatTranscript(cfg, chat.id).at(-1).text, /CHƯA được gộp/);
+  assert.equal(listExperiences(cfg, dir).length, 0);
+});

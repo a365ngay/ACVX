@@ -734,6 +734,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     if (pick) merge = await lock(() => applyWorktree(chat.cwd, pick.wt.path, pick.wt.base, { env })).catch((e) => ({ applied: false, error: e.message }));
     await cleanup(merge && !merge.applied ? pick : null);
     if (merge && !merge.applied) {
+      probeXp = null; // it never got into the project: no test and no review there can bear it out
       keepWorktree(pick.wt.path, 'conflict');
       ui.warn?.(`${task.id}: bản ${pick.label} không gộp được vào dự án (${merge.error}). Giữ worktree ${pick.wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
     }
