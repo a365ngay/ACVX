@@ -50,7 +50,7 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 25 | G7 | đã sửa, chờ kiểm chứng | U; chưa đo lợi ích với agent thật |
 | 26 | G7 | đã sửa, chờ kiểm chứng | Mô phỏng 1.000 và 10.000 seed; chưa có đối chứng thật, auto-mute vẫn tắt |
 | 27 | G7 | đạt | U: 120 dự án, quyền quên, sửa; UI thật |
-| 28 | G7 | đang làm | Báo cáo đã viết; gate chưa đủ, chưa phát hành |
+| 28 | G7 | đang làm | T trên CI: nâng cấp từ 1.4.30 và 1.5.0, gỡ, cài lại; U: công tắc; ma trận đã lập. Còn gate G3, G6, G7 và chạy lại trên commit 1.6.0 |
 
 ## Chi tiết từng PR
 
@@ -402,8 +402,30 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 1. **Phạm vi.** Nền `640a3e4` trên nhánh `leftovers`, toàn bộ thay đổi nằm ở commit `65556bf`. Windows 11, Node 24.19.0, Claude 2.1.336, Codex 0.177.1. Các phần đã xong được phát hành theo yêu cầu của chủ dự án dưới số 1.4.33 (commit `e9e610a`, tag `v1.4.33`, đã công khai), không phải 1.6.0.
 2. **Test Windows, chạy local 2026-12-20.** 590 bài: 584 đạt, 0 hỏng, 6 bỏ qua; `remote` 18/18. Lần chạy trước đó, chạy cùng lúc ba nhóm và `remote` khi máy đang bận, có 3 bài hỏng (hai bài quá giờ, một bài đo thời gian); chạy riêng 2 lần và chạy lại toàn bộ với ít luồng hơn đều đạt. Sáu bài bỏ qua chỉ dành cho macOS/Linux (quyền tệp: 4, tiến trình: 2). CI trên commit `65556bf` đạt cả 10 job: Windows, macOS, Ubuntu với Node 24, Ubuntu với Node 22.16, và `remote`.
 3. **Số đo.** Ảnh chụp đầu tiên của 10.000 tệp: 20.440 → 3.302 ms. Heap khi soak ngắn: 131 → 44 MB. Trang nhảy khi bấm "Hiện thêm": 13.745 → 1 px. Dừng trong UI với agent giả: khoảng 205 ms.
-4. **Dữ liệu.** Thử đi v1.4.29 và v1.4.30 → bản hiện tại → quay lại ở mức mã nguồn: đọc được. Bộ cài chưa thử.
-5. **Cách quay lại.** Chép `~/.acm` trước khi cài, cài đè bản cũ. Công tắc tắt từng phần ghi trong README.
+4. **Dữ liệu.** Mức mã nguồn: v1.4.29 và v1.4.30 → bản hiện tại → quay lại đọc được. Bộ cài thật của 1.5.1 (commit `c82762e`, run 50643185422) kiểm trên Windows, macOS, Ubuntu ở run 50644045349, **nâng cấp từ 1.4.30 và từ 1.5.0**: cài đè, mở, quay về bản cũ, lên lại, gỡ, **cài lại**, gỡ lần nữa. Chat, quyền của chat, tài khoản thử, nhóm dự án, chế độ nhóm agent, chế độ token và lựa chọn gợi ý còn nguyên sau mỗi bước. CLI và key là giả. Chưa kiểm bằng bộ cài: bài học đã lưu, key trong kho bí mật khi quay về bản cũ, chat có nội dung dài.
+5. **Cách quay lại.** Chép `~/.acm` trước khi cài, cài đè bản cũ. Công tắc tắt từng phần ghi trong README. `test/switches.test.mjs` (agent giả, server thật): tắt gợi ý tin tiếp theo, thẻ câu hỏi, hoàn tác, tự chạy tiếp sau khi app bị ngắt; phần đó dừng từ lượt kế, chat vẫn chạy, nội dung cũ và các điểm hoàn tác cũ còn nguyên; ba công tắc đầu được bật lại và chạy lại. Các công tắc khác có bài ở `turn-speed`, `turn-timing`, `plan`, `secret-store`, `learning`, `team-probe`.
+
+**Ma trận hỗ trợ** (T: cửa sổ cài thật trên CI; C: CLI thật; M: agent giả)
+
+| | Windows | macOS | Ubuntu 24.04 |
+|---|---|---|---|
+| Bộ cài, nâng cấp, quay lại, gỡ | T | T | T |
+| Cửa sổ và bàn phím | T (WebView2) | T cho bài ngắn, Safari cho bài dài | T (WebKitGTK) |
+| Claude | C (2.1.336) | M | M |
+| Codex | C (0.177.1) | M | M |
+| Gemini, Antigravity | M | M | M |
+| ZCode | M | không tuyên bố | không tuyên bố |
+
+| Agent | Cách nối | Quyền "hỏi trước" mặc định |
+|---|---|---|
+| Claude | tiến trình giữ sẵn (3, 5 phút), có thẻ duyệt | hỏi |
+| Codex | app server giữ sẵn (2, 5 phút) | sandbox; hỏi khi bật `askApproval` |
+| Gemini | mỗi lượt một tiến trình | từ chối, không hỏi được |
+| Antigravity, ZCode | mỗi lượt một tiến trình | như "sửa tệp", có ghi rõ trên giao diện |
+
+Mặc định không đổi: nhóm agent, thử hai cách, đối chứng và tự tắt bài học, Tự học cá nhân, kho bí mật đều tắt; kinh nghiệm thực thi chỉ ghi nhận.
+
+**Còn thiếu để phát hành 1.6.0:** kết quả soak 8 giờ (G3); chạy lại toàn bộ kiểm tra trên commit của 1.6.0; quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật, ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
 
 | Gate | Kết luận |
 |---|---|
