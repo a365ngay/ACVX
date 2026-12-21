@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { serverText, serverTexts } from '../src/web/public/server-text.js';
+import { serverText, serverTexts, teamReport } from '../src/web/public/server-text.js';
 import { budgetNote } from '../src/team-budget.mjs';
 import { literals, serverSays, untranslated, VIETNAMESE } from '../tools/i18n-scan.mjs';
 import { languages, messages, resolveLanguage, tr } from '../src/web/public/i18n.js';
@@ -71,6 +71,43 @@ test('what the server says in Vietnamese is in English for the other languages',
   const says = serverSays();
   assert.ok(says.size > 150);
   assert.deepEqual([...says].filter(([t]) => !serverTexts.has(t) && !known.has(t)).map(([t, f]) => `${f}: ${t}`), []);
+});
+
+test('what ACVX writes in a team report is in the page language; what the agents wrote is not touched', () => {
+  const report = [
+    '**Nhóm agent** — Review: còn 2 điểm cần sửa.',
+    '**Ngân sách:** 16/16 lượt gọi · 31.5/30 phút (vượt) · 9000/8000 token (vượt 1000), 2 lượt không báo số token. Dừng giao việc vì đã dùng 16/16 lượt gọi của nhóm',
+    'Kế hoạch: Split the parser: a then b',
+    '- ✓ t1 · Parse the header — Claude 1',
+    '- ✗ t2 · Fix — the footer: twice — chưa chạy',
+    '- ✗ t3 · Docs — Codex 2: Không còn tài khoản rảnh cho Codex.',
+    '- ✗ t4 · Build — Codex 1: lỗi',
+    '**Đánh giá của Kiểm tra hồi quy:** The footer is still wrong',
+    '**Góp ý không bắt buộc:**\n- Add a test for empty input',
+    '- [t2] Handle a missing footer',
+    '**Thử hai cách làm (t1):** giữ bản B — shorter and its test passes',
+    '**Thử hai cách làm (t3):** chưa chọn được, giữ cả hai bản — A: /w/a · B: /w/b',
+    '**2 kinh nghiệm cũ đi kèm kết quả kém hơn** so với các lần không dùng. Chưa đủ để kết luận nó là nguyên nhân nên ACVX không tự tắt; bạn có thể tạm tắt trong Cài đặt → Nâng cao → Tự học.',
+    '**Tự tắt 1 kinh nghiệm cũ** vì trong phép thử có đối chứng, các lần dùng nó kết quả kém hơn. Bật lại trong Cài đặt → Nâng cao → Tự học nếu muốn.',
+    '**Kiểm tra đã chạy:** test HỎNG, build/lint đạt, nhưng chỉ chạy một phần, test đã đạt trước lần sửa cuối, chưa chạy lại',
+    '**Đã dùng kinh nghiệm cũ của dự án:**\n- Khi the build is slow: run one package',
+    '**Kinh nghiệm rút ra (chỉ ghi nhận, chưa áp dụng):** Khi tests hang: kill the server first (tin cậy: high)',
+  ].join('\n\n') + '\n\n---\n**Chi tiết từng agent**\n\n### t1 · Parse the header (Claude 1)\nKhông tìm thấy file a.js, đã tạo mới.';
+  for (const code of Object.keys(languages)) {
+    const shown = teamReport(report, code);
+    if (code === 'vi') { assert.equal(shown, report); continue; }
+    const [mine, theirs] = shown.split('\n---\n');
+    assert.doesNotMatch(mine, /[ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i, code); // only Vietnamese has these: é is French too
+    assert.match(mine, /^\*\*Agent team\*\* — Review: fixes needed: 2\.$/m);
+    assert.match(mine, /^\*\*Budget:\*\* 16\/16 calls · 31\.5\/30 minutes \(over\) · 9000\/8000 tokens \(1000 over\), 2 calls gave no token count\. No more tasks were handed out: 16\/16 of the team's calls are used$/m);
+    assert.match(mine, /^- ✗ t2 · Fix — the footer: twice — did not run$/m, 'a title with its own dash and colon');
+    assert.ok(mine.includes(`- ✗ t4 · Build — Codex 1: ${serverText('lỗi', code)}\n`), 'in the language itself where the catalog has it');
+    assert.match(mine, /^\*\*Checks run:\*\* test FAILED, build\/lint passed, but only part of it ran, test passed before the last fix and was not run again$/m);
+    assert.ok(mine.includes('Split the parser: a then b') && mine.includes('kill the server first (confidence: high)'));
+    assert.equal(theirs, '**What each agent did**\n\n### t1 · Parse the header (Claude 1)\nKhông tìm thấy file a.js, đã tạo mới.', 'an agent writes in its own words');
+  }
+  assert.equal(serverText('nhóm agent', 'fr'), 'agent team');
+  assert.equal(teamReport('**Nhóm agent** — Review: đạt.', 'en'), '**Agent team** — Review: passed.');
 });
 
 test('the phone page: every text translated, errors of the PC too', () => {

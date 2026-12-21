@@ -11,7 +11,7 @@ import { chatUsage } from './changes.js';
 import { initBrowserPane } from './browserpane.js';
 import { draftText, followBottom, framePainter } from './stream-paint.js';
 import { followTurn } from './stream-read.js';
-import { serverText } from './server-text.js';
+import { serverText, teamReport } from './server-text.js';
 import { approvalKeys } from './approval-focus.js';
 import { changeNote, changeOf } from './step-state.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
@@ -1576,6 +1576,7 @@ function messageEl(e, { last = false, reply = null, todosOpen = false } = {}) {
       h('div', { class: 'msg-actions' }, h('span', { class: 'msg-time' }, fmtTime(e.ts)), copyButton(() => e.text)));
   }
   const prov = e.provider ?? providerOf(e.profile);
+  if (prov === 'team') e = { ...e, text: teamReport(e.text), profile: serverText(e.profile) }; // written by ACVX in Vietnamese
   const parsed = extractAsk(e.text);
   const asks = [];
   let body;
