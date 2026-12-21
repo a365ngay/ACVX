@@ -2371,14 +2371,17 @@ async function send({ answers = null, attach = false } = {}) {
       box.append(line);
     } else if (ev.type === 'todos') {
       ensureLive(currentProfile);
-      if (todoEl && todoEl.isConnected) todoEl.update(ev.todos, ev.title);
-      else { todoEl = todoCard(ev.todos, ev.title); live.insertBefore(todoEl, act.el); }
+      // one checklist per turn, updated in place. Not "on the page": while another chat is open this
+      // turn's blocks are kept off the page, and a second card made then showed up beside the first
+      if (todoEl) todoEl.update(ev.todos, ev.title);
+      else todoEl = todoCard(ev.todos, ev.title);
+      if (todoEl.parentNode !== live) live.insertBefore(todoEl, act.el); // a block dropped or replaced since
       const now = ev.todos.find((t) => t.status === 'in_progress');
       if (now) setActivity(now.text.slice(0, 80));
     } else if (ev.type === 'background' && Array.isArray(ev.tasks)) {
-      if (!bgEl?.isConnected && !ev.tasks.length) { /* nothing was shown: nothing to clear */ } else {
+      if (!bgEl && !ev.tasks.length) { /* nothing was shown: nothing to clear */ } else {
         ensureLive(currentProfile);
-        if (bgEl?.isConnected) bgEl.update(ev.tasks);
+        if (bgEl) bgEl.update(ev.tasks); // stays where it came, also while this chat is not on screen
         else { bgEl = backgroundCard(ev.tasks); seg = null; liveBody.append(bgEl); }
         setActivity(ev.tasks.length ? tf`Chờ ${ev.tasks.length} tác vụ chạy ngầm` : tr('Đang tổng hợp kết quả'));
       }

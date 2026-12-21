@@ -6,6 +6,7 @@
  *   "bước"    every way a step can end, steps of the same name, a long diff, one never reported on
  *   "ba thẻ"  three requests at once
  *   "lỗi"     fails    "chậm"  works for 60 s, until you press Stop
+ *   "việc"    a task list that moves on every 3 s (open another chat meanwhile: the list stays one)
  *   node tools/ui-replay.mjs [--port 4399] [--chats 10] [--home folder]
  * With --home the data stays there, so a restart (or a kill) can be looked at too.
  */
@@ -42,6 +43,12 @@ async function runTurn({ prompt, onEvent, onPreview, approval, signal, inject })
   let n = 0;
   const step = async (name, detail, ms = 40) => { const id = `s${n += 1}`; onEvent({ type: 'tool', id, name, detail }); await sleep(ms, signal); onEvent({ type: 'tool-end', id, status: signal.aborted ? 'stopped' : 'ok', ms, output: 'đã xong' }); };
   if (inject) inject.fn = (t, id) => { onEvent({ type: 'inject', id, text: t }); return true; };
+  if (/(^|\s)việc/.test(text)) {
+    const list = (k) => ['Đọc mã', 'Sửa', 'Kiểm tra'].map((t, i) => ({ text: t, status: i < k ? 'completed' : i === k ? 'in_progress' : 'pending' }));
+    for (let k = 0; k <= 3 && !signal.aborted; k += 1) { onEvent({ type: 'todos', title: 'Danh sách đi dần', todos: list(k) }); if (k < 3) await sleep(3000, signal); }
+    onEvent({ type: 'text', text: 'Xong cả ba việc.' });
+    return { ok: !signal.aborted, text: 'Xong cả ba việc.', vendorSessionId: 'replay', cost: 0, tokens: { input: 10, output: 20, total: 30 }, ...(signal.aborted ? { error: { kind: 'aborted', message: 'Đã dừng' } } : {}) };
+  }
   onEvent({ type: 'todos', todos: [{ text: 'Đọc mã', status: 'completed' }, { text: 'Sửa', status: 'in_progress' }] });
   const done = (reply) => (signal.aborted ? { ok: false, text: reply, error: { kind: 'aborted', message: 'Đã dừng' } } : { ok: true, text: reply, vendorSessionId: 'replay', cost: 0, tokens: { input: 10, output: 20, total: 30 } });
   if (/(^|\s)lỗi/.test(text)) return { ok: false, text: '', error: { kind: 'error', message: 'Lỗi mô phỏng' } };
