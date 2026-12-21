@@ -440,8 +440,9 @@ test('a controlling phone sees tool steps, picks agent, model and effort, and ma
   assert.ok((await phone.request('flush')).error);
 
   // a turn cut off on the PC that waits for you: the phone sees why, without its text, and goes on with it
-  assert.ok((await phone.request('resume')).error, 'nothing to go on with');
+  // the turn the queue started has ended first: no reply overlaps its end
   await wait(async () => { await delay(200); return !(await phone.request('read')).turn; });
+  assert.ok((await phone.request('resume')).error, 'nothing to go on with');
   const cut = loadChat(cfg, chat.id);
   cut.interrupted = { text: 'resume me please', at: Date.now(), auto: 1, ask: 'step', steps: ['Bash'] };
   saveChat(cfg, cut);
