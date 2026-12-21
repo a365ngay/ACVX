@@ -69,7 +69,9 @@ test('P6 two synthetic weeks, resume after missed schedule, revoke and roll back
   const path=join(pending,readdirSync(pending)[0]);
   writeFileSync(path,JSON.stringify({...JSON.parse(readFileSync(path)),at:next}));
   operate(store,'tick',{},next);
-  const result=operate(store,'tick',{},next+7*86400000);
+  // a week is reported on the Monday after it, from 08:00: run between midnight and 08:00 on a Monday, the second
+  // week would not be due yet. 8 hours later it is, whatever the time now (this failed on CI in UTC)
+  const result=operate(store,'tick',{},next+7*86400000+8*3600000);
   assert.deepEqual(result.reports.map(r=>r.turns),[1,212]);
   assert.equal(result.reports[0].topics.length,1);
   const {mode,epoch,trial,muted,reports}=result.settings;
