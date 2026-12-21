@@ -205,9 +205,11 @@ export function createView({ send, notice, query }) {
     }
     if (todos?.length) {
       const done = todos.filter(t => t.status === 'completed').length;
-      out.push(el('section', { className: 'todos' }, el('p', { className: 'todos-head', textContent: tf`Việc cần làm · ${done}/${todos.length}` }),
-        el('ul', {}, todos.map(t => el('li', { className: 'todo ' + t.status },
-          el('span', { className: 'sr-only', textContent: t.status === 'completed' ? tr('xong: ') : t.status === 'in_progress' ? tr('đang làm: ') : tr('chưa làm: ') }),
+      // over, with steps left unticked: not known whether they were done, none shows as running
+      const shown = t => (list.ended && t.status !== 'completed' ? 'unknown' : t.status);
+      out.push(el('section', { className: 'todos' }, el('p', { className: 'todos-head', textContent: tf`Việc cần làm · ${done}/${todos.length}` + (list.ended ? ' · ' + tr('chưa cập nhật') : '') }),
+        el('ul', {}, todos.map(t => el('li', { className: 'todo ' + shown(t) },
+          el('span', { className: 'sr-only', textContent: shown(t) === 'completed' ? tr('xong: ') : shown(t) === 'in_progress' ? tr('đang làm: ') : shown(t) === 'unknown' ? tr('chưa rõ: ') : tr('chưa làm: ') }),
           t.text))),
         list.ended ? el('p', { className: 'media-note', textContent: tr('Lượt đã kết thúc. Đây là lần cập nhật cuối của agent, có thể chưa khớp với việc đã làm.') }) : null));
     }
