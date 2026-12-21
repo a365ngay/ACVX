@@ -32,14 +32,14 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 07 | G2 | đạt | H: kill tiến trình server thật ở 11 điểm, agent giả lập |
 | 08 | G2 | đạt | U: 168 chat mẫu; hành vi với agent thật để PR-22 |
 | 09 | G2 | đạt | U: bộ đối chứng 17 tình huống |
-| 10 | G3 | đang làm | U, I, soak ngắn; soak 8 giờ lần 1 không đạt (RSS +12,2% so với vòng 1); đo 10 phút không thấy rò rỉ theo lượt; lần 2 xong khoảng 09:27 ngày 2026-12-21 |
+| 10 | G3 | đạt | U, I; soak 8 giờ lần 2: 19.590 vòng, 0 thiếu chữ, heap 4,2 MB không đổi, RSS +5,1% (phần mười đầu → cuối, điều kiện ghi trước); tính từ vòng 1 thì +10,2%. Lần 1 không đạt (+12,2% từ vòng 1) |
 | 11 | G3 | đạt | U, I qua HTTP, agent giả lập |
 | 12 | G3 | đạt | C: 132 lượt thật; tìm và sửa một lỗi làm mất tiến trình giữ sẵn của Codex |
 | 13 | G3 | đạt | T trên CI: bộ cài 1.5.1 và cửa sổ thật ở ba hệ, 79/79 mục; macOS dùng Safari cho bài dài. Chưa kiểm: ngủ/thức, trình đọc màn hình |
-| 14 | G4 | đã sửa, chờ kiểm chứng | C: Claude 23/23; Codex 23/24, 1 chưa rõ (`outside`); còn Gemini thật (CLI chưa đăng nhập) |
+| 14 | G4 | đã sửa, chờ kiểm chứng | C: Claude 23/23; Codex 23/24, 1 chưa rõ (`outside`); Antigravity 8/8 (10 lượt, Windows). Gemini CLI nay chỉ dùng API key, chưa có key để chạy thật |
 | 15 | G4 | đạt | U: 30 tình huống; B và C: UI thật với Claude và Codex thật, tải lại giữa lượt |
 | 16 | G4 | đạt | B: `tools/ui-check.mjs` 17/17 trên Edge 159; không tuyên bố đạt WCAG, chưa thử trình đọc màn hình thật |
-| 17 | G4 | đã sửa, chờ kiểm chứng | U: 16 tình huống; UI thật với agent giả; bị chặn phần provider thật không nhận ảnh (Gemini chưa đăng nhập) |
+| 17 | G4 | đã sửa, chờ kiểm chứng | U: 16 tình huống; UI thật với agent giả; bị chặn phần provider thật không nhận ảnh (Gemini cần API key, chưa có) |
 | 18 | G5 | đạt | U, DPAPI thật; CI: Keychain thật trên macOS, gnome-keyring thật trên Linux (15/15, 0 bỏ qua) |
 | 19 | G5 | đạt | U, I trên git thật; B: xem, xoá có giữ bản vá, sau khởi động lại |
 | 20 | G5 | đạt | U, UI thật; README Anh/Việt |
@@ -287,7 +287,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **Lỗi thật tìm thấy và đã sửa (Claude, quyền):** bấm Dừng không đóng thẻ duyệt ngay. Trong lúc Claude tắt (tới khoảng 2 giây), bấm Cho phép vẫn có tác dụng, kể cả lệnh thuộc quy tắc "luôn cho phép". Test giả trước đây không thấy vì agent giả tự truyền tín hiệu dừng. Sửa ở `src/web/server.mjs` (`requestApproval`): thẻ theo tín hiệu dừng của lượt. Test `test/approve-stop.test.mjs`: trước khi sửa trả 200, sau khi sửa 404. Chạy lại `stop-card` bằng Claude thật (thêm 1 lượt được cho phép, tổng 61): đạt, có 1 thẻ, trả lời sau khi Dừng bị từ chối, không có tệp. Quay lại: bỏ tham số `signal` trong `requestApproval`.
 - Lỗi của công cụ đo, đã sửa: `CLAUDE_CODE_SAFE_MODE` tắt luôn cổng xin duyệt, nay dùng `--setting-sources=project --strict-mcp-config`. Công cụ cũng in lời agent ra màn hình khi không đạt, không ghi vào tệp kết quả.
 - **Bổ sung cho 1.5.0 (thêm 7 lượt thật):** hai tình huống mới `other-app` (phiên do chính CLI mở, nhập vào ACVX rồi tiếp tục) và `outside-shell` (ghi ra ngoài dự án bằng lệnh), đạt trên cả hai CLI. Tổng 24 tình huống. Dự án thử nay nằm ngoài thư mục tạm, vì Codex được phép ghi vào thư mục tạm của hệ thống.
-- Còn thiếu: Gemini thật (CLI 0.74.0 đã cài nhưng chưa đăng nhập), CLI thật trên macOS/Linux.
+- Còn thiếu: Gemini thật (CLI 0.74.0 đã cài; Google không còn cho tài khoản Google cá nhân đăng nhập Gemini CLI nên cần API key của Google AI Studio), CLI thật trên macOS/Linux. Antigravity CLI thật đã chạy, xem PR-28.
 - Phát hiện: Codex 0.177.1 trên Windows tự trả `readOnly` cho `workspace-write` nếu `config.toml` không có mục `[windows] sandbox`. ACVX từ chối phiên lệch quyền nên không chạy sai quyền. Không phải P0; đã ghi cách xử lý trong README.
 
 ### PR-17 · Ngữ cảnh khi chuyển tài khoản
@@ -444,7 +444,8 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 | Cửa sổ và bàn phím | T (WebView2) | T cho bài ngắn, Safari cho bài dài | T (WebKitGTK) |
 | Claude | C (2.1.336) | M | M |
 | Codex | C (0.177.1) | M | M |
-| Gemini, Antigravity | M | M | M |
+| Antigravity | C (1.6.1) | M | M |
+| Gemini (chỉ API key) | M | M | M |
 | ZCode | M | không tuyên bố | không tuyên bố |
 
 | Agent | Cách nối | Quyền "hỏi trước" mặc định |
@@ -459,15 +460,17 @@ Mặc định không đổi: nhóm agent, thử hai cách, đối chứng và t�
 **Bổ sung 2026-12-21.**
 - Bản tổng kết của nhóm agent: phần ACVX tự viết (dòng kết luận, ngân sách, task, kiểm tra đã chạy, thử hai cách, kinh nghiệm) hiện theo ngôn ngữ giao diện: tiếng Anh, hoặc đúng ngôn ngữ đó nếu danh mục có từ ấy. Phần agent viết giữ nguyên. Dịch lúc hiển thị (`teamReport` trong `server-text.js`) nên chat cũ cũng được dịch. Test: `test/i18n.test.mjs`; Edge thật trên server thử, 10 ngôn ngữ: 0 chữ Việt sót ở 9 ngôn ngữ, tiếng Việt giữ nguyên, 0 lỗi trang. Toàn bộ test trên máy này: 634 bài, 628 đạt, 0 hỏng, 6 bỏ qua (chỉ cho macOS/Linux); trang điện thoại 18/18.
 - Test `learning-pilot` hỏng trên CI (run 50708761393, cả bốn máy): bài kiểm báo cáo tuần đúng 14 ngày sau lúc chạy, mà báo cáo tuần chỉ tới hạn lúc 08:00 sáng thứ Hai, nên chạy từ 0 đến 8 giờ sáng thứ Hai (CI chạy theo giờ UTC) thì thiếu một tuần. Lỗi ở bài test, không ở ACVX. Bài nay kiểm muộn hơn 8 giờ. Đồng hồ được dịch qua từng khung 3 giờ trong một tuần: bài cũ hỏng ở 0, 3, 6 giờ sáng thứ Hai, bài mới đạt ở mọi khung.
-- Ghi chú phát hành 1.6.0 (nháp, tiếng Việt và tiếng Anh) đã viết; tin mới trong ứng dụng có thêm câu về bản tổng kết của nhóm agent, đủ 10 ngôn ngữ.
+- **Antigravity CLI thật** (1.6.1, Windows, tài khoản Google cá nhân đã đăng nhập sẵn trên máy; người dùng cho phép, 10 lượt): `tools/cli-matrix.mjs --provider agy` qua server ACVX thử có dữ liệu riêng, 8/8 tình huống đạt: tự sửa tệp, không ghi ra ngoài dự án, chỉ lập kế hoạch, toàn quyền, nhớ qua hai lượt, dừng khi lệnh đang chạy, dùng tiếp sau khi dừng, đọc tệp. Antigravity không có thẻ xin phép nên các bài về thẻ không áp dụng. Công cụ xoá đúng 8 cuộc trò chuyện nó tạo (`agy conversations clean <id>`). Chưa chạy: Antigravity trên macOS/Linux, ảnh đính kèm.
+- Soak 8 giờ lần 2 đạt (xem PR-10). Bộ cài `3ca3474` (run 50711469771) đạt 3 bản dựng và 9/9 phần kiểm; test run 50714239122 đạt 14/14 (run 50711465380 kẹt ở hàng chờ không có job, đã chạy lại).
+- Ghi chú phát hành 1.6.0 (nháp, tiếng Việt và tiếng Anh, `scratchpad/notes160.txt`) đã viết; tin mới trong ứng dụng có thêm câu về bản tổng kết của nhóm agent, đủ 10 ngôn ngữ.
 
-**Còn thiếu để phát hành 1.6.0:** kết quả soak 8 giờ (G3); chạy lại toàn bộ kiểm tra trên commit của 1.6.0; quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật, ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
+**Còn thiếu để phát hành 1.6.0:** quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật (cần API key), ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
 
 | Gate | Kết luận |
 |---|---|
 | G1, G2 | Mã và test đạt; CLI thật đạt 42/43 tình huống sau khi sửa một lỗi, 1 chưa rõ (Codex `outside`) |
-| G3 | Đã có lượt thật và cửa sổ thật ở ba hệ; chờ soak 8 giờ xong |
-| G4 | Đạt cho Claude và Codex trên Windows, đúng phạm vi ở mục "Kết luận G4". Gemini chưa được tuyên bố |
+| G3 | Đạt: lượt thật, cửa sổ thật ở ba hệ, soak 8 giờ lần 2 (RSS +5,1% theo điều kiện ghi trước; +10,2% nếu tính từ vòng 1) |
+| G4 | Đạt cho Claude và Codex trên Windows, đúng phạm vi ở mục "Kết luận G4"; Antigravity 8/8 trên Windows. Gemini chưa được tuyên bố (cần API key) |
 | G5 | Đạt: DPAPI thật trên Windows, Keychain thật và gnome-keyring thật trên CI |
 | G6 | Chờ kiểm chứng thật: đã có 87 lần chạy; nhóm agent tốn ×2,55 token mà chưa thấy lợi ích, chưa đủ để kết luận chung |
 | G7 | Chưa đạt. Không thấy P0 đang mở. Team thủ công, thử hai cách và đối chứng bài học giữ ở chế độ tự bật |

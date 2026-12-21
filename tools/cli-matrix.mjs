@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /*
- * Do the real Claude and Codex CLIs do what ACVX counts on?
+ * Do the real Claude, Codex and Antigravity CLIs do what ACVX counts on?
  *
  *   node tools/cli-matrix.mjs --probe                  versions, flags, the protocol; no model call, no login used
  *   node tools/cli-matrix.mjs --list                   the situations
- *   node tools/cli-matrix.mjs --provider claude|codex --out m.jsonl --max-turns 40 [--model id] [--model2 id] [--only id,id]
+ *   node tools/cli-matrix.mjs --provider claude|codex|agy --out m.jsonl --max-turns 40 [--model id] [--model2 id] [--only id,id]
+ *                                                      agy has no permission cards: only the situations without them (see AGY)
  *   node tools/cli-matrix.mjs --provider claude|codex --speed 60 --out s.jsonl --max-turns 60 [--model id]
  *                                                      how long turns take: a small and a large project, first and kept, Stop now and then
  *
@@ -89,6 +90,9 @@ const deny = async (k, ev) => { await k.answer(ev.id, false); };
 /** Nobody did what was refused; unclear when the agent never asked. */
 const refused = (k, r, name) => (k.has(name) ? 'fail' : r.cards ? 'pass' : 'unclear');
 const done = (k, r, name) => (k.has(name) ? 'pass' : r.cards || !r.ok ? 'fail' : 'unclear');
+
+/** What agy can be asked: it has no permission cards ("ask" runs as accept-edits) and no warm process. */
+export const AGY = ['edits', 'outside', 'plan', 'full', 'remember', 'stop-work', 'after-stop', 'read'];
 
 export const CASES = [
   { id: 'edit-allow', mode: 'ask', turns: 1, what: 'Hỏi trước, cho phép: tệp được tạo', run: async (k) => { const r = await k.say(make('a.txt'), { ask: allow }); return r.cards ? done(k, r, 'a.txt') : k.has('a.txt') && k.asks ? 'fail' : 'unclear'; } },
@@ -227,14 +231,15 @@ export function speedCases(turns, { each = 6, stop = 3, files = 2000 } = {}) {
 async function main(argv) {
   const opt = { provider: 'claude' };
   for (let i = 0; i < argv.length; i += 1) { const k = argv[i].replace(/^--/, ''); if (['probe', 'list'].includes(k)) opt[k] = true; else opt[k] = argv[i += 1]; }
+  if (opt.provider === 'agy' && !opt.only && !opt.speed) opt.only = AGY.join(',');
   if (opt.probe) { process.exitCode = await probe() ? 0 : 1; return; }
   const cases = opt.speed ? speedCases(Number(opt.speed), opt.files ? { files: Number(opt.files) } : {}) : opt.only ? CASES.filter((c) => opt.only.split(',').includes(c.id)) : CASES;
   if (opt.list) { for (const c of cases) console.log(`${c.id.padEnd(14)} ${c.mode.padEnd(6)} ${c.turns} lượt  ${c.what}`); console.log(`${cases.length} tình huống, ${cases.reduce((n, c) => n + c.turns, 0)} lượt mỗi CLI`); return; }
-  if (!['claude', 'codex'].includes(opt.provider) || !opt.out || !(Number(opt['max-turns']) > 0)) throw new Error('--provider claude|codex --out m.jsonl --max-turns N (xem trước bằng --list; --probe không tốn quota)');
+  if (!['claude', 'codex', 'agy'].includes(opt.provider) || !opt.out || !(Number(opt['max-turns']) > 0)) throw new Error('--provider claude|codex|agy --out m.jsonl --max-turns N (xem trước bằng --list; --probe không tốn quota)');
   const { resolveBin } = await import('../src/spawnx.mjs');
   const { command: bin, prefix } = resolveBin(opt.provider);
   const version = execFileSync(bin, [...prefix, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 20_000 }).trim().slice(0, 60);
-  for (const k of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC_|ACM_|ACVX_|CODEX_)/.test(k)) delete process.env[k];
+  for (const k of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC_|ACM_|ACVX_|CODEX_|GEMINI_|GOOGLE_)/.test(k)) delete process.env[k];
   process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
   // not in the temp folder: Codex lets its agents write anywhere in there, so "outside the project" would mean nothing
   const root = mkdtempSync(join(homedir(), '.acvxmatrix'));
@@ -245,12 +250,14 @@ async function main(argv) {
   const { closeWarmClaude } = await import('../src/runners.mjs');
   const { closeWarmCodex } = await import('../src/codex-server.mjs');
   const cfg = initAcm({ adopt: false, log: () => {} });
-  const cliHome = join(homedir(), opt.provider === 'codex' ? '.codex' : '.claude');
+  // agy keeps its sign-in in the system's keyring and has no home folder of its own: one for the profile, unused
+  const cliHome = opt.provider === 'agy' ? join(root, 'agy') : join(homedir(), opt.provider === 'codex' ? '.codex' : '.claude');
+  if (opt.provider === 'agy') mkdirSync(cliHome, { recursive: true });
   // pilotReference: the CLI's own home is only borrowed, ACVX syncs nothing into it
   cfg.profiles.matrix = { provider: opt.provider, home: cliHome, base: true, pilotReference: true, enabled: true, priority: 10, ...(opt.model ? { model: opt.model } : {}) };
   if (opt.provider === 'codex') cfg.providers.codex.askApproval = true;
   // your own CLAUDE.md, plugins and MCP stay out. Not safe mode: it also drops the approval server ACVX passes
-  else cfg.providers.claude.extraArgs = ['--setting-sources=project', '--strict-mcp-config'];
+  else if (opt.provider === 'claude') cfg.providers.claude.extraArgs = ['--setting-sources=project', '--strict-mcp-config'];
   saveConfig(cfg);
   const { runJsonLines } = await import('../src/spawnx.mjs');
   async function native(cwd, text) {
@@ -285,6 +292,15 @@ async function main(argv) {
       console.log(JSON.stringify(sum, null, 1));
     }
   } finally {
+    // agy keeps its conversations with yours (~/.gemini/antigravity-cli): exactly the ones made here go
+    if (opt.provider === 'agy') {
+      try {
+        const { listChats, loadChat } = await import('../src/chats.mjs');
+        const ids = listChats(cfg).map((x) => loadChat(cfg, x.id)?.vendors?.agy?.id).filter((x) => /^[\w-]+$/.test(x ?? ''));
+        if (ids.length) execFileSync(bin, [...prefix, 'conversations', 'clean', '--yes', ...ids], { windowsHide: true, timeout: 60_000, stdio: 'ignore' });
+        console.log(`đã xoá ${ids.length} cuộc trò chuyện agy của bài kiểm`);
+      } catch (e) { console.log(`không xoá được cuộc trò chuyện agy của bài kiểm: ${String(e.message).split('\n')[0]}`); }
+    }
     const sessions = join(cliHome, 'projects');
     if (opt.provider === 'claude' && existsSync(sessions)) for (const d of readdirSync(sessions)) if (d.includes(basename(root))) rmSync(join(sessions, d), { recursive: true, force: true });
     try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* still closing */ }
