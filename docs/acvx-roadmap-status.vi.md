@@ -32,7 +32,7 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 07 | G2 | đạt | H: kill tiến trình server thật ở 11 điểm, agent giả lập |
 | 08 | G2 | đạt | U: 168 chat mẫu; hành vi với agent thật để PR-22 |
 | 09 | G2 | đạt | U: bộ đối chứng 17 tình huống |
-| 10 | G3 | đang làm | U, I, soak ngắn; soak 8 giờ đang chạy, xong khoảng 01:14 ngày 2026-12-21 |
+| 10 | G3 | đang làm | U, I, soak ngắn; soak 8 giờ lần 1 không đạt (RSS +12,2% so với vòng 1); đo 10 phút không thấy rò rỉ theo lượt; lần 2 xong khoảng 09:27 ngày 2026-12-21 |
 | 11 | G3 | đạt | U, I qua HTTP, agent giả lập |
 | 12 | G3 | đạt | C: 132 lượt thật; tìm và sửa một lỗi làm mất tiến trình giữ sẵn của Codex |
 | 13 | G3 | đạt | T trên CI: bộ cài 1.5.1 và cửa sổ thật ở ba hệ, 79/79 mục; macOS dùng Safari cho bài dài. Chưa kiểm: ngủ/thức, trình đọc màn hình |
@@ -50,7 +50,7 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 25 | G7 | đã sửa, chờ kiểm chứng | U; C: 24 lượt, nhóm và một agent cùng đạt 12/12, nhóm tốn ×2,55 token; chưa đo riêng việc thử hai cách |
 | 26 | G7 | đã sửa, chờ kiểm chứng | Mô phỏng 1.000 và 10.000 seed; chưa có đối chứng thật, auto-mute vẫn tắt |
 | 27 | G7 | đạt | U: 120 dự án, quyền quên, sửa; UI thật |
-| 28 | G7 | đang làm | T trên CI: nâng cấp từ 1.4.30 và 1.5.0, gỡ, cài lại; U: công tắc; ma trận đã lập. Còn gate G3, G6, G7 và chạy lại trên commit 1.6.0 |
+| 28 | G7 | đang làm | T trên CI: bộ cài 1.6.0 `a139fc1` (run 50708765219) 3 bản dựng, 9/9 phần kiểm, gồm nâng cấp từ 1.4.30 và 1.5.1; U: công tắc; ma trận đã lập. Còn gate G3, G6, G7 |
 
 ## Chi tiết từng PR
 
@@ -455,6 +455,11 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 | Antigravity, ZCode | mỗi lượt một tiến trình | như "sửa tệp", có ghi rõ trên giao diện |
 
 Mặc định không đổi: nhóm agent, thử hai cách, đối chứng và tự tắt bài học, Tự học cá nhân, kho bí mật đều tắt; kinh nghiệm thực thi chỉ ghi nhận.
+
+**Bổ sung 2026-12-21.**
+- Bản tổng kết của nhóm agent: phần ACVX tự viết (dòng kết luận, ngân sách, task, kiểm tra đã chạy, thử hai cách, kinh nghiệm) hiện theo ngôn ngữ giao diện: tiếng Anh, hoặc đúng ngôn ngữ đó nếu danh mục có từ ấy. Phần agent viết giữ nguyên. Dịch lúc hiển thị (`teamReport` trong `server-text.js`) nên chat cũ cũng được dịch. Test: `test/i18n.test.mjs`; Edge thật trên server thử, 10 ngôn ngữ: 0 chữ Việt sót ở 9 ngôn ngữ, tiếng Việt giữ nguyên, 0 lỗi trang. Toàn bộ test trên máy này: 634 bài, 628 đạt, 0 hỏng, 6 bỏ qua (chỉ cho macOS/Linux); trang điện thoại 18/18.
+- Test `learning-pilot` hỏng trên CI (run 50708761393, cả bốn máy): bài kiểm báo cáo tuần đúng 14 ngày sau lúc chạy, mà báo cáo tuần chỉ tới hạn lúc 08:00 sáng thứ Hai, nên chạy từ 0 đến 8 giờ sáng thứ Hai (CI chạy theo giờ UTC) thì thiếu một tuần. Lỗi ở bài test, không ở ACVX. Bài nay kiểm muộn hơn 8 giờ. Đồng hồ được dịch qua từng khung 3 giờ trong một tuần: bài cũ hỏng ở 0, 3, 6 giờ sáng thứ Hai, bài mới đạt ở mọi khung.
+- Ghi chú phát hành 1.6.0 (nháp, tiếng Việt và tiếng Anh) đã viết; tin mới trong ứng dụng có thêm câu về bản tổng kết của nhóm agent, đủ 10 ngôn ngữ.
 
 **Còn thiếu để phát hành 1.6.0:** kết quả soak 8 giờ (G3); chạy lại toàn bộ kiểm tra trên commit của 1.6.0; quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật, ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
 
