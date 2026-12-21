@@ -16,6 +16,7 @@ import { TURN_BYTES_MAX, createTurnLog } from './turn-log.mjs';
 import { HttpError, nullable, readBody, sendJson, str } from './http.mjs';
 import { pickFolder, pickPackFile } from './pickers.mjs';
 import { RESUME_SHOWN, followRun, recordCutChanges, recoverInterrupted, requestOf } from './recover.mjs';
+import { stepNote } from '../step-ledger.mjs';
 import { isSending, isUnknown, markItem, readyItems, settleSending, turnMessage } from '../delivery.mjs';
 import { createRemote } from './remote-view.mjs';
 import { learnUndone } from './undone.mjs';
@@ -1475,7 +1476,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!it?.text || running.has(chatId)) return false;
     const when = new Date(it.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
     const asked = requestOf(it);
-    const text = `[acm] Lượt trước (gửi lúc ${when}) bị ngắt giữa chừng vì acm đã tắt. Yêu cầu của lượt đó:\n\n${asked.slice(0, 190_000)}\n\nHãy kiểm tra những gì đã làm xong (file đã sửa, lệnh đã chạy) rồi làm tiếp phần còn lại, đừng làm lại từ đầu.`;
+    const why = it.why === 'quota' ? 'tài khoản hết quota' : it.why === 'auth' ? 'tài khoản mất đăng nhập' : 'acm đã tắt';
+    // the steps with no result, by name only (their command lines are not kept on disk)
+    const doubt = stepNote({ open: (it.steps ?? []).map((name) => ({ name })) });
+    const text = `[acm] Lượt trước (gửi lúc ${when}) bị ngắt giữa chừng vì ${why}. Yêu cầu của lượt đó:\n\n${asked.slice(0, 190_000)}\n\n${doubt ? `${doubt}\n\n` : ''}Hãy kiểm tra những gì đã làm xong (file đã sửa, lệnh đã chạy) rồi làm tiếp phần còn lại, đừng làm lại từ đầu.`;
     const files = keptFiles(c, chatId, [...(it.attachments ?? []), ...(it.added ?? []).flatMap((m) => m.attachments ?? [])]).map((f) => f.id).slice(0, 20);
     const req = { acmBody: { text, attachments: files }, acmResume: { text: asked, auto: it.auto ?? 0, shown: RESUME_SHOWN }, headers: { host }, socket: { localPort } };
     streamTurn(req, null, c, chat).catch(() => {});

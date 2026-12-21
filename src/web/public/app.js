@@ -1268,7 +1268,7 @@ function renderChatHead() {
   }
   // a turn cut off because acm stopped mid-turn (not resumed by itself): offer to go on with it
   if (chat.interrupted?.text && !chat.running && !S.streaming) {
-    if (chat.interrupted.ask) next.append(h('span', { class: 'hint' }, chat.interrupted.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn')));
+    if (chat.interrupted.ask) next.append(h('span', { class: 'hint' }, chat.interrupted.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : `${tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn')}${chat.interrupted.steps?.length ? `: ${chat.interrupted.steps.join(', ')}` : ''}`));
     next.append(h('button', {
       class: 'btn small primary', type: 'button', title: tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
       onclick: async (e) => {

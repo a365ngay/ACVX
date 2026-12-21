@@ -1,0 +1,398 @@
+/*
+ * G1/G2 (docs/acvx-upgrade-status.vi.md): a turn cut off (ACVX killed, the account out of quota or
+ * signed out) must not do again, by itself, a step whose result is not known, and whoever goes on
+ * must hear what is done. The agent is a stand-in that counts what it "does" in a file outside the
+ * project, so a step done twice shows as 2 there, whatever the history says.
+ */
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+
+import { chatPaths, createChat, listChats, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
+import { loadConfig } from '../src/config.mjs';
+import { diagnostics } from '../src/diagnostics.mjs';
+import { sendMessage } from '../src/orchestrator.mjs';
+import { addProfile, initAcm } from '../src/profiles.mjs';
+import { resumeDecision, stepNote, stepTracker } from '../src/step-ledger.mjs';
+import { listCopies } from '../src/team-copies.mjs';
+import { normalizeTeam, runTeam } from '../src/team.mjs';
+import { toolTracker } from '../src/tool-events.mjs';
+import { followRun } from '../src/web/recover.mjs';
+import { createAcmServer, recoverInterrupted } from '../src/web/server.mjs';
+
+import { makeSandbox, silent } from './helpers.mjs';
+
+const { root, env } = makeSandbox();
+const cfg = initAcm({ log: silent });
+addProfile(cfg, { name: 'claude-2', kind: 'claude' }, { log: silent });
+const git = (dir, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { cwd: dir, encoding: 'utf8' });
+const json = (o) => '```json\n' + JSON.stringify(o) + '\n```';
+const ok = (text) => ({ ok: true, vendorSessionId: 's', text });
+const quota = () => ({ ok: false, text: '', error: { kind: 'quota', message: 'limit', resetAt: Date.now() + 1e6 } });
+const auth = () => ({ ok: false, text: '', error: { kind: 'auth', message: 'signed out' } });
+
+/** A counter outside every project: what the stand-in agent "did" to the world. */
+let counters = 0;
+function counter() {
+  const file = join(root, `effects-${counters += 1}.txt`);
+  writeFileSync(file, '');
+  return { hit: (what) => writeFileSync(file, `${readFileSync(file, 'utf8')}${what}\n`), count: (what) => readFileSync(file, 'utf8').split('\n').filter((l) => l === what).length };
+}
+const fresh = () => { const s = loadConfig(); return s; };
+const freeAccounts = () => { const st = join(env.ACM_HOME, 'state.json'); try { const s = JSON.parse(readFileSync(st, 'utf8')); s.profiles = {}; writeFileSync(st, JSON.stringify(s)); } catch { /* none yet */ } };
+const newChat = (cwd = root) => { const chat = createChat(fresh(), { cwd }); return chat; };
+
+/* ---------------- the rule itself ---------------- */
+
+test('one rule: what may go on by itself, and why you are asked otherwise', () => {
+  assert.equal(resumeDecision({ known: false }), 'unknown');
+  assert.equal(resumeDecision({ phase: 'prepare', team: true, open: [{ name: 'Bash' }] }), null, 'the agent had nothing yet');
+  assert.equal(resumeDecision({ team: true }), 'team');
+  assert.equal(resumeDecision({ open: [{ name: 'Bash' }] }), 'step');
+  assert.equal(resumeDecision({ open: [] }), null);
+  const t = stepTracker();
+  t.event({ type: 'tool', id: '1', name: 'Read', detail: 'a.txt' });
+  t.event({ type: 'tool', id: '2', name: 'Bash', detail: 'npm publish' });
+  t.event({ type: 'tool-end', id: '2', status: 'ok' });
+  t.event({ type: 'tool', id: '3', name: 'Edit', detail: 'b.txt' });
+  t.event({ type: 'tool', id: '4', name: 'Bash', detail: 'rm -rf build' });
+  t.event({ type: 'tool-end', id: '4', status: 'error' }, true); // stopped: it may have been cut halfway
+  t.event({ type: 'tool', id: '5', name: 'Write', detail: 'c.txt' });
+  t.event({ type: 'tool-end', id: '5', status: 'stopped' }); // how a runner closes what was open when the CLI ended
+  t.event({ type: 'tool', id: '6', name: 'Bash', detail: 'deploy' });
+  t.event({ type: 'tool-end', id: '6', status: 'unknown' });
+  t.event({ type: 'tool', id: '7', name: 'Bash', detail: 'git push' });
+  t.event({ type: 'tool-end', id: '7', status: 'refused' }); // not run: nothing to doubt
+  assert.deepEqual(t.done().map((s) => [s.name, s.detail, s.status]), [['Bash', 'npm publish', 'ok'], ['Bash', 'git push', 'refused']]);
+  assert.deepEqual(t.open().map((s) => s.name), ['Edit', 'Bash', 'Write', 'Bash'], 'reads are never in doubt');
+});
+
+/* ---------------- R02, R06, R10: ACVX killed ---------------- */
+
+const src = new URL('../src/', import.meta.url).href;
+const child = join(root, 'child.mjs');
+writeFileSync(child, `
+import { readFileSync, writeFileSync } from 'node:fs';
+import { initAcm } from '${src}profiles.mjs';
+import { createAcmServer } from '${src}web/server.mjs';
+const [point, cwd, effects] = process.argv.slice(2);
+initAcm({ log() {} });
+const die = () => { process.kill(process.pid, 'SIGKILL'); return new Promise(() => {}); };
+const hit = (w) => writeFileSync(effects, readFileSync(effects, 'utf8') + w + '\\n');
+const runTurn = async (o) => {
+  // the CLI reports the step, runs it (the counter), and ACVX is killed before the step's result comes
+  o.onEvent({ type: 'tool', id: 'x', name: 'Bash', detail: 'deploy --token sk-test-0000000000000000' });
+  hit('deploy');
+  if (point === 'after result') o.onEvent({ type: 'tool-end', id: 'x', status: 'ok' });
+  await new Promise((ok) => setTimeout(ok, 50));
+  return die();
+};
+const { server } = createAcmServer({ runTurn, token: 't', ensure: async (_, b) => b });
+await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+const call = (path, body) => fetch('http://127.0.0.1:' + server.address().port + '/api/chats' + path, { method: 'POST', headers: { 'x-acm-token': 't', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const { id } = await (await call('', { cwd })).json();
+call('/' + id + '/send', { text: 'triển khai bản mới' }).catch(() => {});
+setTimeout(() => process.exit(4), 20000);
+`);
+
+async function killedAt(point) {
+  const home = { ...env, ACM_HOME: join(root, `acm-${point.replace(/\W/g, '-')}`) };
+  const effects = join(root, `effects-${point.replace(/\W/g, '-')}.txt`);
+  writeFileSync(effects, '');
+  const code = await new Promise((ok) => spawn(process.execPath, [child, point, root, effects], { env: home, stdio: ['ignore', 'ignore', 'inherit'] }).on('exit', (c, s) => ok(s ?? c)));
+  assert.ok(code === 'SIGKILL' || code === 1, `${point}: killed, not ${code}`);
+  return { c: loadConfig(home), deploys: () => readFileSync(effects, 'utf8').split('\n').filter((l) => l === 'deploy').length };
+}
+
+test('R02: killed after the step ran, before its result: not run again by itself, you see which step', { timeout: 60_000 }, async () => {
+  const { c, deploys } = await killedAt('before result');
+  const [{ id }] = listChats(c);
+  assert.deepEqual(await recoverInterrupted(c), [], 'nothing goes on by itself');
+  assert.deepEqual(await recoverInterrupted(c), [], 'nor at the next start');
+  assert.equal(deploys(), 1);
+  const it = loadChat(c, id).interrupted;
+  assert.equal(it.ask, 'step');
+  assert.deepEqual(it.steps, ['Bash'], 'the step with no result is named on the card');
+  // R11: what is kept on disk names the step, never its command line (a key could be in it)
+  assert.doesNotMatch(readFileSync(chatPaths(c, id).meta, 'utf8'), /sk-test|deploy --token/);
+  assert.doesNotMatch(JSON.stringify(diagnostics(c, { env })), /sk-test|deploy|triển khai/);
+  assert.equal(diagnostics(c, { env }).todo.interrupted, 1);
+});
+
+test('R01: killed after the step had its result: goes on by itself, once', { timeout: 60_000 }, async () => {
+  const { c, deploys } = await killedAt('after result');
+  const [{ id }] = listChats(c);
+  assert.deepEqual(await recoverInterrupted(c), [id]);
+  assert.equal(deploys(), 1);
+  assert.equal(loadChat(c, id).interrupted.ask, undefined);
+});
+
+test('R10: when what a turn is doing cannot be written, it is not known, so it does not go on by itself', () => {
+  const c = fresh();
+  const chat = newChat();
+  let fail = false;
+  const write = (path, value) => { if (fail) throw new Error('disk full'); writeFileSync(path, JSON.stringify(value)); };
+  const run = followRun(c, chat.id, 'turn-r10', { write });
+  run.started();
+  saveChat(c, { ...loadChat(c, chat.id), turnAt: Date.now(), pendingTurn: { text: 'x', at: Date.now(), auto: 0, turn: 'turn-r10' } });
+  fail = true;
+  run.event({ type: 'tool', id: '1', name: 'Bash', detail: 'deploy' }); // not written: the old record says "nothing open"
+  return recoverInterrupted(c).then((ids) => {
+    assert.ok(!ids.includes(chat.id), 'not resumed by itself');
+    assert.equal(loadChat(c, chat.id).interrupted.ask, 'unknown');
+  });
+});
+
+/* ---------------- R07: old or broken records ---------------- */
+
+test('R07: a turn kept by an older ACVX (no record of its steps) or with a broken record waits for you', async () => {
+  const c = fresh();
+  const legacy = newChat();
+  saveChat(c, { ...loadChat(c, legacy.id), turnAt: Date.now(), pendingTurn: { text: 'cũ', at: Date.now(), auto: 0 } });
+  const broken = newChat();
+  saveChat(c, { ...loadChat(c, broken.id), turnAt: Date.now(), pendingTurn: { text: 'hỏng', at: Date.now(), auto: 0, turn: 'abc' } });
+  writeFileSync(chatPaths(c, broken.id).run, '{"turn": "abc", "pha');
+  const ids = await recoverInterrupted(c);
+  for (const chat of [legacy, broken]) {
+    assert.ok(!ids.includes(chat.id));
+    assert.equal(loadChat(c, chat.id).interrupted.ask, 'unknown');
+    assert.ok(loadChat(c, chat.id).interrupted.text, 'the request is still there to read');
+  }
+});
+
+/* ---------------- R03 + R04: another account goes on ---------------- */
+
+test('R03 chat: a step that finished before the account ran out is told to the next one, which does not do it again', async () => {
+  freeAccounts();
+  const c = fresh();
+  const chat = loadChat(c, newChat().id);
+  chat.current = 'claude-main';
+  const fx = counter();
+  const prompts = [];
+  const res = await sendMessage(c, chat, 'phát hành gói', { runTurn: async (o) => {
+    prompts.push(o.prompt);
+    if (prompts.length === 1) {
+      o.onEvent({ type: 'tool', id: '1', name: 'Bash', detail: 'npm publish --otp 123456' });
+      fx.hit('publish');
+      o.onEvent({ type: 'tool-end', id: '1', status: 'ok' });
+      return quota();
+    }
+    // a careful agent: it does not publish again when told that it was done
+    if (!/npm publish/.test(o.prompt)) fx.hit('publish');
+    return ok('đã kiểm tra, gói đã phát hành');
+  } });
+  assert.equal(res.ok, true);
+  assert.equal(fx.count('publish'), 1);
+  assert.match(prompts[1], /bị ngắt giữa chừng/);
+  assert.match(prompts[1], /đã chạy xong[\s\S]*Bash: npm publish/);
+});
+
+test('R03 chat: a step with no result when the account ran out: no other account runs the turn, you are asked', async () => {
+  freeAccounts();
+  const c = fresh();
+  const chat = loadChat(c, newChat().id);
+  chat.current = 'claude-main';
+  const fx = counter();
+  let calls = 0;
+  const warned = [];
+  const res = await sendMessage(c, chat, 'phát hành gói', { ui: { warn: (t) => warned.push(t) }, runTurn: async (o) => {
+    calls += 1;
+    o.onEvent({ type: 'tool', id: '1', name: 'Bash', detail: 'npm publish' });
+    fx.hit('publish');
+    o.onEvent({ type: 'tool-end', id: '1', status: 'stopped' }); // the runner closes it when the CLI ends
+    return calls === 1 ? auth() : ok('xong');
+  } });
+  assert.equal(calls, 1, 'nothing goes to another account');
+  assert.equal(fx.count('publish'), 1);
+  assert.equal(res.ok, false);
+  assert.equal(res.error.kind, 'uncertain');
+  assert.match(res.error.message, /Bash/);
+  const saved = loadChat(c, chat.id);
+  assert.equal(saved.interrupted?.ask, 'step', 'the chat offers to go on, after you checked');
+  assert.deepEqual(saved.interrupted?.steps, ['Bash']);
+  const last = readChatTranscript(c, chat.id).at(-1);
+  assert.equal(last.cut, 'failed');
+});
+
+test('R03 chat, with the runners\' own step tracker: a step the CLI left open when it ended is in doubt', async () => {
+  freeAccounts();
+  const c = fresh();
+  const chat = loadChat(c, newChat().id);
+  chat.current = 'claude-main';
+  let calls = 0;
+  const res = await sendMessage(c, chat, 'phát hành gói', { runTurn: async (o) => {
+    calls += 1;
+    const tools = toolTracker(o.onEvent);
+    tools.start('cli-1', { name: 'Bash', detail: 'npm publish' });
+    tools.finish('stopped'); // what runners.mjs does when the CLI ends with an error
+    return quota();
+  } });
+  assert.equal(calls, 1);
+  assert.equal(res.error.kind, 'uncertain');
+});
+
+test('R06: Stop pressed while another account was about to take over: no CLI is started', async () => {
+  freeAccounts();
+  const c = fresh();
+  const chat = loadChat(c, newChat().id);
+  chat.current = 'claude-main';
+  const ac = new AbortController();
+  let calls = 0;
+  const res = await sendMessage(c, chat, 'việc', { signal: ac.signal, runTurn: async () => { calls += 1; ac.abort(); return quota(); } });
+  assert.equal(calls, 1);
+  assert.equal(res.aborted, true);
+  assert.equal(readChatTranscript(c, chat.id).at(-1).cut, 'stopped');
+});
+
+function repo() {
+  const dir = mkdtempSync(join(tmpdir(), 'acm-resume-'));
+  git(dir, 'init', '-q');
+  writeFileSync(join(dir, 'app.js'), 'base\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'init');
+  return dir;
+}
+
+async function teamRun(work, { isolate = false, cwd = repo() } = {}) {
+  freeAccounts();
+  const chat = createChat(fresh(), { cwd });
+  chat.team = normalizeTeam({ enabled: true, reviewRounds: 0, isolate }, fresh());
+  const prompts = [];
+  const warns = [];
+  const r = await runTeam(fresh(), chat, 'Sửa API', { ui: { event() {}, warn: (w) => warns.push(w) }, runTurn: async (o) => {
+    if (o.prompt.includes('agent LẬP KẾ HOẠCH')) return ok(json({ summary: 'k', tasks: [{ id: 't1', title: 'VIỆC-MỘT', role: 'coder', detail: 'd' }, { id: 't2', title: 'VIỆC-HAI', role: 'coder', detail: 'd' }] }));
+    if (o.prompt.includes('agent REVIEW (') || o.prompt.includes('chưa có kết luận đọc được')) return ok(json({ ok: true, summary: 'Ổn' }));
+    if (o.prompt.includes('TASK CỦA BẠN: t2')) return ok('xong');
+    prompts.push(o.prompt);
+    return work(o, prompts.length);
+  } });
+  return { r, prompts, warns, cwd };
+}
+
+test('R03 team: a worker that ran out after a finished step: the next account hears it and does not do it again', async () => {
+  const fx = counter();
+  const { prompts } = await teamRun((o, n) => {
+    if (n === 1) {
+      o.onEvent({ type: 'tool', id: '1', name: 'Bash', detail: 'migrate --apply' });
+      fx.hit('migrate');
+      o.onEvent({ type: 'tool-end', id: '1', status: 'ok' });
+      return quota();
+    }
+    if (!/migrate --apply/.test(o.prompt)) fx.hit('migrate');
+    return ok('xong');
+  });
+  assert.equal(prompts.length, 2);
+  assert.equal(fx.count('migrate'), 1);
+});
+
+test('R04 team: a worker signed out in the middle of a step: no replacement runs it, its copy is kept', async () => {
+  const fx = counter();
+  const { r, prompts, warns } = await teamRun((o) => {
+    o.onEvent({ type: 'tool', id: '1', name: 'Bash', detail: 'migrate --apply' });
+    writeFileSync(join(o.cwd, 'app.js'), 'half\n');
+    fx.hit('migrate');
+    o.onEvent({ type: 'tool-end', id: '1', status: 'stopped' });
+    return auth();
+  }, { isolate: true });
+  assert.equal(prompts.length, 1, 'no other account was given the task');
+  assert.equal(fx.count('migrate'), 1);
+  assert.equal(r.ok, false);
+  assert.ok(warns.some((w) => /chưa rõ kết quả/i.test(w)), warns.join('\n'));
+  const kept = listCopies(fresh()).filter((x) => x.why === 'uncertain');
+  assert.equal(kept.length, 1, 'the worktree is kept to look at');
+  assert.equal(readFileSync(join(kept[0].path, 'app.js'), 'utf8'), 'half\n');
+});
+
+/* ---------------- R05, R08, R12: one resume at a time ---------------- */
+
+let gate = null;
+const runs = [];
+const work = mkdtempSync(join(tmpdir(), 'acm-resume-chat-')); // small: the turn's folder snapshot is quick
+const { server, token, resumeInterrupted } = createAcmServer({ token: 'tok', spawnLogin() {}, runTurn: async (o) => { runs.push(o.prompt); if (gate) await gate; return ok('xong'); } });
+let port;
+before(async () => { await new Promise((ok2) => server.listen(0, '127.0.0.1', ok2)); port = server.address().port; });
+after(() => server.close());
+const call = (method, path, body) => new Promise((ok2, fail) => {
+  const req = request({ host: '127.0.0.1', port, method, path, headers: { 'x-acm-token': token, 'content-type': 'application/json' } }, (res) => {
+    let data = '';
+    res.on('data', (x) => { data += x; });
+    res.on('end', () => ok2({ status: res.statusCode, json: () => JSON.parse(data || 'null') }));
+  });
+  req.on('error', fail);
+  req.end(body ? JSON.stringify(body) : undefined);
+});
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The turn ran and is over: its CLI call happened and the chat takes another turn again. */
+const idle = async (id, n) => {
+  for (let i = 0; i < 500 && runs.length <= n; i += 1) await sleep(10);
+  for (let i = 0; i < 500 && (await call('GET', `/api/chats/${id}`)).json().chat.running; i += 1) await sleep(10);
+};
+
+test('R05/R08: "Tiếp tục" clicked twice while the start-up resume fires: one CLI call each time, 20 times', async () => {
+  for (let i = 0; i < 20; i += 1) {
+    const c = fresh();
+    const chat = (await call('POST', '/api/chats', { cwd: work })).json();
+    saveChat(c, { ...loadChat(c, chat.id), interrupted: { text: `việc ${i}`, at: Date.now(), auto: 0 } });
+    let release;
+    gate = new Promise((ok2) => { release = ok2; });
+    const n = runs.length;
+    const answers = await Promise.all([
+      call('POST', `/api/chats/${chat.id}/resume`, {}),
+      Promise.resolve().then(() => resumeInterrupted(chat.id, `127.0.0.1:${port}`, port)),
+      call('POST', `/api/chats/${chat.id}/resume`, {}),
+    ]);
+    release(); gate = null;
+    await idle(chat.id, n);
+    assert.equal(runs.length - n, 1, `round ${i}: one call, not ${runs.length - n}`);
+    assert.equal(answers.filter((a) => a === true || a?.status === 200).length, 1, `round ${i}: one taker`);
+    assert.equal((await call('POST', `/api/chats/${chat.id}/resume`, {})).status, 404, 'nothing left to go on with');
+  }
+});
+
+test('R02 (go on after you checked): the resumed request names the step with no result', async () => {
+  const c = fresh();
+  const chat = (await call('POST', '/api/chats', { cwd: work })).json();
+  saveChat(c, { ...loadChat(c, chat.id), interrupted: { text: 'triển khai', at: Date.now(), auto: 0, ask: 'step', steps: ['Bash'] } });
+  const n = runs.length;
+  assert.equal((await call('POST', `/api/chats/${chat.id}/resume`, {})).status, 200);
+  await idle(chat.id, n);
+  assert.equal(runs.length - n, 1);
+  assert.match(runs.at(-1), /CHƯA RÕ kết quả[\s\S]*Bash/);
+});
+
+test('R12: two chats with the same words are two turns, each goes on by itself once', async () => {
+  const c = fresh();
+  const ids = [];
+  for (let i = 0; i < 2; i += 1) {
+    const chat = (await call('POST', '/api/chats', { cwd: work })).json();
+    const turn = `same-${i}`;
+    saveChat(c, { ...loadChat(c, chat.id), turnAt: Date.now(), pendingTurn: { text: 'sửa lỗi đăng nhập', at: Date.now(), auto: 0, turn } });
+    writeFileSync(chatPaths(c, chat.id).run, JSON.stringify({ turn, phase: 'prepare', open: [] }));
+    ids.push(chat.id);
+  }
+  const back = await recoverInterrupted(c);
+  assert.deepEqual(ids.filter((id) => back.includes(id)), ids);
+  const n = runs.length;
+  for (const id of ids) resumeInterrupted(id, `127.0.0.1:${port}`, port);
+  for (const id of ids) await idle(id, n + 1);
+  assert.equal(runs.length - n, 2);
+});
+
+test('R06: resuming by itself switched off: nothing goes on at the start, the turn waits for you', async () => {
+  const c = { ...fresh(), resumeInterrupted: false };
+  const chat = (await call('POST', '/api/chats', { cwd: work })).json();
+  saveChat(c, { ...loadChat(c, chat.id), turnAt: Date.now(), pendingTurn: { text: 'x', at: Date.now(), auto: 0, turn: 'off' } });
+  writeFileSync(chatPaths(c, chat.id).run, JSON.stringify({ turn: 'off', phase: 'prepare', open: [] }));
+  assert.ok(!(await recoverInterrupted(c)).includes(chat.id));
+  assert.ok(loadChat(c, chat.id).interrupted.text);
+});
+
+test('stepNote hides what looks like a key and keeps lines short', () => {
+  const note = stepNote({ done: [{ name: 'Bash', detail: 'curl -H "Authorization: Bearer sk-abcdefgh12345678"', status: 'ok' }], open: [{ name: 'Edit', detail: 'x'.repeat(400) }] });
+  assert.doesNotMatch(note, /sk-abcdefgh/);
+  assert.ok(note.split('\n').every((l) => l.length < 260));
+});
