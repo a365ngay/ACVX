@@ -75,19 +75,28 @@ async function timedTable() {
 
 /**
  * The processes below `root` (not itself): pid -> { start, at }. `known`: from an earlier call; those
- * still running count even when their parent is gone, as it is after a command was ended.
+ * still running count even when their parent is gone, as it is after a command was ended. The first
+ * call also keeps `root` in it, with its start time: once root is gone, a process the system gives
+ * its number to, and what that one starts, are never taken for root's.
  */
 export async function processesBelow(root, known = new Map()) {
   const table = await timedTable();
   if (!table.size) throw new Error('No process list');
+  return belowIn(table, root, known);
+}
+
+/** The same from a list already read. */
+export function belowIn(table, root, known = new Map(), self = process.pid) {
+  if (!known.has(root)) known.set(root, table.get(root) ?? { start: null }); // not there at the first look: never trusted later
+  const top = table.get(root)?.start === known.get(root).start ? table.get(root) : undefined;
   const found = new Map();
-  for (const [pid, k] of known) if (table.get(pid)?.start === k.start) found.set(pid, table.get(pid));
+  for (const [pid, k] of known) if (pid !== root && table.get(pid)?.start === k.start) found.set(pid, table.get(pid));
   for (let size = -1; size !== found.size;) {
     size = found.size;
     for (const [pid, p] of table) {
-      const parent = p.parent === root ? table.get(root) : found.get(p.parent);
+      const parent = p.parent === root ? top : found.get(p.parent);
       // a parent younger than its child is another process that got the number later
-      if (pid !== root && pid !== process.pid && parent && parent.at <= p.at + 1000) found.set(pid, p);
+      if (pid !== root && pid !== self && parent && parent.at <= p.at + 1000) found.set(pid, p);
     }
   }
   return found;

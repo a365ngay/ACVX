@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 
-import { processTable, stopTree } from '../src/proc-tree.mjs';
+import { belowIn, processTable, stopTree } from '../src/proc-tree.mjs';
 import { runCodexTurn } from '../src/runners.mjs';
 import { killTree, runJsonLines } from '../src/spawnx.mjs';
 
@@ -92,4 +92,20 @@ test('the process table knows this process, its parent and when it started', pos
   assert.equal(me.parent, process.ppid);
   assert.ok(me.start);
   assert.equal(processTable().get(process.pid).start, me.start);
+});
+
+test('once the CLI is gone, a process that got its number later is not taken for it, nor what that one started', () => {
+  const row = (parent, at) => ({ parent, start: String(at), at });
+  const known = new Map();
+  // Codex (100) runs a command (200)
+  let found = belowIn(new Map([[100, row(1, 1000)], [200, row(100, 2000)]]), 100, known, 1);
+  assert.deepEqual([...found.keys()], [200]);
+  for (const [pid, p] of found) known.set(pid, p);
+  // Codex was ended; the system gave 100 to another program (start 9000), which started 300; the command 200 is still there
+  found = belowIn(new Map([[100, row(1, 9000)], [200, row(100, 2000)], [300, row(100, 9100)]]), 100, known, 1);
+  assert.deepEqual([...found.keys()], [200]);
+  // a CLI not there at the first look is never trusted later under its number
+  const fresh = new Map();
+  belowIn(new Map([[1, row(0, 0)]]), 100, fresh, 1);
+  assert.deepEqual([...belowIn(new Map([[100, row(1, 9000)], [300, row(100, 9100)]]), 100, fresh, 1).keys()], []);
 });
