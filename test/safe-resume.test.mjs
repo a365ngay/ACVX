@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -145,6 +145,20 @@ test('R10: when what a turn is doing cannot be written, it is not known, so it d
     assert.ok(!ids.includes(chat.id), 'not resumed by itself');
     assert.equal(loadChat(c, chat.id).interrupted.ask, 'unknown');
   });
+});
+
+test('R10: the turn\'s record could not be written and not removed either: the chat\'s own file says not to trust it', async () => {
+  const c = fresh();
+  const chat = newChat();
+  saveChat(c, { ...loadChat(c, chat.id), turnAt: Date.now(), pendingTurn: { text: 'x', at: Date.now(), auto: 0, turn: 't-r10b', ledgerBroken: true } });
+  writeFileSync(chatPaths(c, chat.id).run, JSON.stringify({ turn: 't-r10b', phase: 'run', open: [] })); // stale: "nothing open"
+  assert.ok(!(await recoverInterrupted(c)).includes(chat.id));
+  assert.equal(loadChat(c, chat.id).interrupted.ask, 'unknown');
+  let told = 0;
+  const run = followRun(c, chat.id, 't-r10c', { write: () => { throw new Error('disk full'); }, onBroken: () => { told += 1; } });
+  assert.equal(run.broken, true);
+  assert.equal(run.writable(), false);
+  assert.ok(told >= 2);
 });
 
 /* ---------------- R07: old or broken records ---------------- */
@@ -310,9 +324,10 @@ test('R04 team: a worker signed out in the middle of a step: no replacement runs
 /* ---------------- R05, R08, R12: one resume at a time ---------------- */
 
 let gate = null;
+let approvalProbe = null;
 const runs = [];
 const work = mkdtempSync(join(tmpdir(), 'acm-resume-chat-')); // small: the turn's folder snapshot is quick
-const { server, token, resumeInterrupted } = createAcmServer({ token: 'tok', spawnLogin() {}, runTurn: async (o) => { runs.push(o.prompt); if (gate) await gate; return ok('xong'); } });
+const { server, token, resumeInterrupted } = createAcmServer({ token: 'tok', spawnLogin() {}, runTurn: async (o) => { runs.push(o.prompt); if (approvalProbe) await approvalProbe(o); if (gate) await gate; return ok('xong'); } });
 let port;
 before(async () => { await new Promise((ok2) => server.listen(0, '127.0.0.1', ok2)); port = server.address().port; });
 after(() => server.close());
@@ -351,6 +366,26 @@ test('R05/R08: "Tiếp tục" clicked twice while the start-up resume fires: one
     assert.equal(answers.filter((a) => a === true || a?.status === 200).length, 1, `round ${i}: one taker`);
     assert.equal((await call('POST', `/api/chats/${chat.id}/resume`, {})).status, 404, 'nothing left to go on with');
   }
+});
+
+test('R10: a step that needs your approval is refused while what the turn does cannot be written', async () => {
+  const c = fresh();
+  const chat = (await call('POST', '/api/chats', { cwd: work })).json();
+  const runFile = chatPaths(c, chat.id).run;
+  let answer = null;
+  approvalProbe = async (o) => {
+    // the disk refuses: the record's path is taken by a folder, so it can be neither written nor removed
+    rmSync(runFile, { force: true });
+    mkdirSync(runFile);
+    answer = await o.approval.ask({ tool: 'Bash', detail: 'deploy', input: { command: 'deploy' } });
+  };
+  const n = runs.length;
+  await call('POST', `/api/chats/${chat.id}/send`, { text: 'triển khai' });
+  await idle(chat.id, n);
+  approvalProbe = null;
+  assert.equal(answer?.allow, false);
+  assert.match(answer.message, /không ghi được trạng thái lượt/);
+  rmSync(runFile, { recursive: true, force: true });
 });
 
 test('R02 (go on after you checked): the resumed request names the step with no result', async () => {

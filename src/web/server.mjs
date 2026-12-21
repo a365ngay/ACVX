@@ -16,7 +16,9 @@ import { TURN_BYTES_MAX, createTurnLog } from './turn-log.mjs';
 import { HttpError, nullable, readBody, sendJson, str } from './http.mjs';
 import { pickFolder, pickPackFile } from './pickers.mjs';
 import { RESUME_SHOWN, followRun, recordCutChanges, recoverInterrupted, requestOf } from './recover.mjs';
-import { stepNote } from '../step-ledger.mjs';
+import { isReadStep, stepNote } from '../step-ledger.mjs';
+
+const LEDGER_DENIED = 'ACVX không ghi được trạng thái lượt xuống đĩa nên không cho chạy bước này (nếu ACVX tắt giữa chừng sẽ không biết bước đã chạy hay chưa). Kiểm tra dung lượng và quyền ghi thư mục dữ liệu của ACVX rồi thử lại.';
 import { isSending, isUnknown, markItem, readyItems, settleSending, turnMessage } from '../delivery.mjs';
 import { createRemote } from './remote-view.mjs';
 import { learnUndone } from './undone.mjs';
@@ -244,6 +246,14 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const detail = asShown(own ? own.detail : approvalDetail(tool, input));
     const more = own ? { ...(own.outside ? { outside: true } : {}), ...(own.unsure ? { unsure: true } : {}), ...(own.ends ? { ends: true } : {}), ...(own.reason ? { reason: asShown(own.reason) } : {}), ...(own.where ? { where: asShown(own.where) } : {}) } : {};
     if (signal.aborted) return Promise.resolve({ allow: false, message: 'Lượt đã kết thúc.' });
+    // ACVX runs this step only once it can write that the turn is at it: else, after a crash, it
+    // could not tell that the step may have run, and might do it again by itself
+    if (turn.run && !isReadStep(tool) && !turn.run.writable()) {
+      turn.approval?.record?.({ type: 'approval', tool, detail, allow: false, note: LEDGER_DENIED });
+      if (body.tool_use_id) turn.approval?.denied?.add(String(body.tool_use_id));
+      turn.emit({ type: 'warn', text: LEDGER_DENIED });
+      return Promise.resolve({ allow: false, message: LEDGER_DENIED });
+    }
     const record = (d) => turn.approval?.record?.({ type: 'approval', tool, detail, ...(more.outside ? { outside: true } : {}), ...d }); // into the turn's saved steps
     if (rule && chat?.allowRules?.includes(rule)) { record({ allow: true, auto: true }); return Promise.resolve({ allow: true, auto: true }); }
     // you allow what you see: the change itself, not only the name of the file
@@ -1635,7 +1645,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       turn: turn.id, ...(turn.concurrent ? { concurrent: true } : {}),
     };
     delete chat.interrupted;
-    const run = followRun(c, chat.id, turn.id);
+    // what the turn is doing could not be written: the chat's file says so, for the next start
+    const run = followRun(c, chat.id, turn.id, { onBroken: () => keepPending((p) => { p.ledgerBroken = true; }) });
     try { saveChat(c, chat); } catch { /* recovery only */ }
     /** Change what is kept for recovery, on disk and in the copy the turn saves. */
     const keepPending = (change) => {
@@ -1685,8 +1696,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let approveToken = approveTokens.get(chat.id);
     if (!approveToken) { approveToken = randomBytes(24).toString('hex'); approveTokens.set(chat.id, approveToken); }
     const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null, denied: new Set() };
-    turnsByToken.set(approveToken, { chatId: chat.id, emit, approval, signal: controller.signal });
-    approval.ask = (what, signal) => requestApproval({ chatId: chat.id, emit, approval, signal: controller.signal }, { tool_name: what.tool, input: what.input }, what, signal);
+    turnsByToken.set(approveToken, { chatId: chat.id, emit, approval, signal: controller.signal, run });
+    approval.ask = (what, signal) => requestApproval({ chatId: chat.id, emit, approval, signal: controller.signal, run }, { tool_name: what.tool, input: what.input }, what, signal);
     let relayToken = null;
     // Checkpoint: the folder before the turn, so its changes can be shown and undone afterwards.
     let pre = null;
@@ -1775,7 +1786,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
             const t = relayToken;
             browser.approvalRelay = true;
             browser.lease = { keep: (p) => relay.keep(t, p), release: (p) => relay.release(t, p) };
-            turnsByToken.set(relayToken, { chatId: chat.id, emit, approval, signal: controller.signal, browserOnly: true });
+            turnsByToken.set(relayToken, { chatId: chat.id, emit, approval, signal: controller.signal, run, browserOnly: true });
           }
         } catch (e) {
           ui.warn(`Không mở được ${b.name}: ${e.message}. Lượt này chạy không có trình duyệt.`);
