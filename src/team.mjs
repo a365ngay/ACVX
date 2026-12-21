@@ -12,6 +12,7 @@ import { attemptOf, keepUsage, usageByAccount, usageTotal } from './usage.mjs';
 import { checkWatcher } from './team-evidence.mjs';
 import { KIND_CHECKS, PROBE_PLAN_NOTE, PROBE_VARIANTS, STRATEGY_SWITCH, TASK_KINDS, needsPreview, normalizeKind, parseSelection, selectorPrompt } from './team-probe.mjs';
 import { applyWorktree, createWorktree, folderLock, keepWorktree, removeWorktree, worktreeBlocker, worktreePatch } from './worktree.mjs';
+import { stepNames, stepNote, stepTracker } from './step-ledger.mjs';
 
 /*
  * Agent team mode for one chat. One user message becomes:
@@ -340,6 +341,8 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
   let interrupted = false;
   let first = null; // another account may not be allowed more than the first
   let acted = false;
+  const ranSteps = []; // steps that may change something and ended, over every try (step-ledger.mjs)
+  let said = '';
   for (;;) {
     if (signal?.aborted) return { ok: false, aborted: true };
     ctx.refresh();
@@ -379,12 +382,13 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
     busy.set(profile.name, (busy.get(profile.name) ?? 0) + 1);
     let res;
     const ranAt = Date.now();
+    const steps = stepTracker();
     const keep = (r) => { const a = attemptOf(r, { profile: profile.name, provider: profile.provider, what, ms: Date.now() - ranAt }); ctx.attempts.push(a); ctx.spend.used(a.tokens); };
     try {
       res = await runTurn({
         cfg, profile, settings, vendorSessionId: resume,
-        prompt: interrupted ? `(Lần chạy trước bị ngắt vì tài khoản hết quota. Kiểm tra phần đã làm dở rồi làm tiếp.)\n${task}` : task,
-        cwd: cwd ?? chat.cwd, signal, onEvent: ownSession(cfg, chat, (ev) => { if (ev?.type === 'tool') acted = true; onEvent?.(ev); }), attachments: ctx.attachments ?? [],
+        prompt: interrupted ? `(Lần chạy trước bị ngắt vì tài khoản hết quota. Kiểm tra phần đã làm dở rồi làm tiếp.)\n${[stepNote({ done: ranSteps }), said ? `Agent trước đã viết (phần cuối):\n${said.slice(-1500)}` : ''].filter(Boolean).map((x) => `${x}\n\n`).join('')}${task}` : task,
+        cwd: cwd ?? chat.cwd, signal, onEvent: ownSession(cfg, chat, (ev) => { if (ev?.type === 'tool') acted = true; steps.event(ev, signal?.aborted); onEvent?.(ev); }), attachments: ctx.attachments ?? [],
         // edits and commands outside the role's list are asked on acm's card (never for read-only roles)
         ...(readOnly || !ctx.approval ? {} : { approval: ctx.approval }),
       });
@@ -408,6 +412,15 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
       markLimited(cfg, state, profile.name, res.error);
       ctx.save();
       tried.add(profile.name);
+      const open = steps.open();
+      if (open.length) {
+        // a step with no result: another account would do it again without knowing. This task stops.
+        const message = `${label}: ${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'} khi bước ${stepNames(open).join(', ')} chưa rõ kết quả. Không chuyển tài khoản khác để tránh chạy lại bước này; kiểm tra rồi giao lại task.`;
+        ui.warn?.(message);
+        return { ok: false, uncertain: true, profile: profile.name, text: res.text ?? '', error: { kind: 'uncertain', message } };
+      }
+      ranSteps.push(...steps.done());
+      if (res.text) said = String(res.text);
       if (res.text || acted) interrupted = true;
       if (session?.profile === profile.name) session = { ...session, profile: null };
       ui.warn?.(`${label}: ${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'}, chuyển tài khoản khác`);
@@ -695,7 +708,14 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       l.r = await runAgent(ctx, { what: 'work', agent: l.agent, prompt, label: `${role.label} ${task.id}${l.label}`, onEvent: tagged(task.id, `${task.id}${l.label}`), cwd: l.wt.path, commands: role.commands });
       if (l.r.ok) l.diff = (await worktreePatch(l.wt.path, l.wt.base, { env }).catch(() => Buffer.alloc(0))).toString('utf8');
     }));
-    const cleanup = async (keep = null) => { for (const l of lanes) if (l !== keep) await removeWorktree(chat.cwd, l.wt.path, { env }).catch(() => {}); };
+    const cleanup = async (keep = null) => {
+      for (const l of lanes) {
+        if (l === keep) continue;
+        // a lane cut off in a step with no result stays for you to look at
+        if (l.r?.uncertain) { keepWorktree(l.wt.path, 'uncertain'); continue; }
+        await removeWorktree(chat.cwd, l.wt.path, { env }).catch(() => {});
+      }
+    };
     if (signal?.aborted || lanes.some((l) => l.r.aborted)) { await cleanup(); return { id: task.id, title: task.title, role: task.role, ok: false, aborted: true }; }
     const done = lanes.filter((l) => l.r.ok);
     let pick = done[0] ?? null;
@@ -798,13 +818,17 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
           keepWorktree(wt.path, 'conflict');
           ui.warn?.(`${task.id}: thay đổi không gộp được vào dự án (${merge.error}). Giữ nguyên worktree ${wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
         }
+      } else if (r.uncertain) {
+        // what the cut-off step did is in this copy: it stays for you to look at
+        keepWorktree(wt.path, 'uncertain');
+        ui.warn?.(`${task.id}: giữ nguyên worktree ${wt.path} để bạn kiểm tra phần việc dở. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
       } else {
         await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {});
       }
     }
     const ok = r.ok && (!merge || merge.applied);
     const mergeNote = merge && !merge.applied ? `\n\n[acm] Thay đổi của task này CHƯA được gộp vào dự án vì xung đột: ${merge.error}. Worktree: ${wt.path}${merge.patchFile ? `; bản vá: ${merge.patchFile}` : ''}.` : '';
-    const out = { id: task.id, title: task.title, role: task.role, ok, aborted: r.aborted, ...(r.budget ? { budget: true } : {}), profile: r.profile, text: (r.text ?? '') + mergeNote, error: r.error?.message ?? (merge && !merge.applied ? `không gộp được: ${merge.error}` : undefined), ...(merge?.files ? { files: merge.files.slice(0, 50) } : {}) };
+    const out = { id: task.id, title: task.title, role: task.role, ok, aborted: r.aborted, ...(r.budget ? { budget: true } : {}), ...(r.uncertain ? { uncertain: true } : {}), profile: r.profile, text: (r.text ?? '') + mergeNote, error: r.error?.message ?? (merge && !merge.applied ? `không gộp được: ${merge.error}` : undefined), ...(merge?.files ? { files: merge.files.slice(0, 50) } : {}) };
     emit({ phase: 'task', id: task.id, status: ok ? 'done' : r.aborted ? 'aborted' : 'failed', profile: r.profile, error: out.error, fix: !!fixText, ...(wt ? { worktree: true } : {}) });
     return out;
   };
@@ -911,7 +935,10 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     for (const f of fixes) byTask.set(f.task, [...(byTask.get(f.task) ?? []), f.detail]);
     // tasks that were blocked get their first run now, after the fixes they wait for
     const blocked = new Set(plan.tasks.filter((t) => results.get(t.id)?.blocked).map((t) => t.id));
-    const batch = plan.tasks.filter((t) => byTask.has(t.id) || blocked.has(t.id));
+    // a task cut off in a step with no result is not given again: you check it first
+    const doubt = plan.tasks.filter((t) => byTask.has(t.id) && results.get(t.id)?.uncertain);
+    if (doubt.length) ui.warn?.(`Không giao lại ${doubt.map((t) => t.id).join(', ')} ở vòng sửa: có bước chưa rõ kết quả, cần bạn kiểm tra trước.`);
+    const batch = plan.tasks.filter((t) => (byTask.has(t.id) && !results.get(t.id)?.uncertain) || blocked.has(t.id));
     const fixTasks = batch.map((t) => ({ ...t, after: blocked.has(t.id) ? t.after.filter((a) => batch.some((b) => b.id === a)) : [] }));
     const firstRun = (t, deps) => {
       const planned = plan.tasks.find((x) => x.id === t.id);

@@ -4,7 +4,7 @@ import { request } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
-import { loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
+import { chatPaths, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { createAcmServer, recoverInterrupted } from '../src/web/server.mjs';
@@ -55,8 +55,9 @@ test('after a restart, a cut-off turn becomes interrupted, is resumed with its r
   const c = loadConfig();
   const chat = (await call('POST', '/api/chats', { cwd: process.cwd() })).json();
   const full = loadChat(c, chat.id);
-  Object.assign(full, { turnAt: Date.now(), pendingTurn: { text: 'viết báo cáo tuần', at: Date.now(), auto: 0 } });
+  Object.assign(full, { turnAt: Date.now(), pendingTurn: { text: 'viết báo cáo tuần', at: Date.now(), auto: 0, turn: 'week' } });
   saveChat(c, full);
+  writeFileSync(chatPaths(c, chat.id).run, JSON.stringify({ turn: 'week', phase: 'run', open: [] }));
   // an old one (over a day) is kept but not resumed by itself; one already resumed once neither
   const old = (await call('POST', '/api/chats', { cwd: process.cwd() })).json();
   saveChat(c, { ...loadChat(c, old.id), pendingTurn: { text: 'cũ', at: Date.now() - 2 * 86_400_000, auto: 0 } });

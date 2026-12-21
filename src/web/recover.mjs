@@ -4,6 +4,7 @@ import { rmSync } from 'node:fs';
 
 import { snapshot, turnChanges } from '../checkpoint.mjs';
 import { readJson, writeJsonAtomic } from '../fsx.mjs';
+import { resumeDecision, stepNames, stepTracker } from '../step-ledger.mjs';
 import { appendChatTranscript, chatPaths, listChats, loadChat, readChatTail, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
 import { isSending, settleSending } from '../delivery.mjs';
 import { readTranscript } from '../history/parse.mjs';
@@ -16,39 +17,45 @@ export const RESUME_SHOWN = '↻ Tiếp tục lượt bị ngắt';
 /*
  * What a turn is doing, in its own small file, so a restart can tell whether going on by itself is
  * safe: `prepare` (the agent has nothing yet), `run`, and the steps that may change something and are
- * not over. Written before the agent goes on, only when that changes.
+ * not over. Written before the agent goes on, only when that changes. When it cannot be written, the
+ * file is taken away: an old record must not say "nothing open" while a step is (step-ledger.mjs).
  */
-const READS = /^(read|grep|glob|ls|notebookread|todowrite|websearch|webfetch|read_file|read_many_files|list_directory|search_file_content|grep_search|view_file|list_dir|update_plan)$/i;
-
-export function followRun(c, chatId, turnId) {
+export function followRun(c, chatId, turnId, { write = writeJsonAtomic } = {}) {
   const { run } = chatPaths(c, chatId);
-  const open = new Map();
+  const steps = stepTracker();
   let phase = 'prepare';
-  const save = () => { try { writeJsonAtomic(run, { turn: turnId, phase, open: [...new Set(open.values())].slice(0, 10) }); } catch { /* then it is not known: you are asked */ } };
+  let last = null;
+  const save = () => {
+    const open = stepNames(steps.open());
+    const now = JSON.stringify([phase, open]);
+    if (now === last) return;
+    try { write(run, { turn: turnId, phase, open }); last = now; } catch {
+      last = null;
+      try { rmSync(run, { force: true }); } catch { /* then the old record stays: see the status doc */ }
+    }
+  };
   save();
   return {
     started() { if (phase === 'prepare') { phase = 'run'; save(); } },
     /** `cut`: the turn is being stopped, so a step that ends now may have been cut off halfway. */
     event(ev, cut = false) {
-      if (ev?.type === 'tool' && !READS.test(ev.name ?? '')) { open.set(`${ev.task ?? ''}/${ev.id}`, String(ev.name).slice(0, 80)); save(); }
-      else if (ev?.type === 'tool-end' && !(cut && ev.status !== 'ok') && open.delete(`${ev.task ?? ''}/${ev.id}`)) save();
-      else if (ev?.type === 'background') {
-        if (ev.tasks?.length) open.set('background', 'background'); else if (!open.delete('background')) return;
-        save();
-      }
+      if (!['tool', 'tool-end', 'background'].includes(ev?.type)) return;
+      steps.event(ev, cut);
+      save();
     },
     over() { rmSync(run, { force: true }); },
   };
 }
 
-/** May a turn that was cut off go on by itself? The reason when not. */
+/** May a turn that was cut off go on by itself? { ask: null } when it may, else why not and the steps in doubt. */
 function whyAsk(c, chat, p) {
-  if (!p.turn) return null; // kept by an older ACVX, which did not note this
-  const run = readJson(chatPaths(c, chat.id).run);
-  if (run?.turn !== p.turn) return 'unknown';
-  if (run.phase === 'prepare') return null;
-  if (p.team) return 'team'; // it would start again from the plan
-  return run.open?.length ? 'step' : null;
+  // kept by an older ACVX, which did not note what the turn was doing: it is not known
+  if (!p.turn) return { ask: resumeDecision({ known: false }), steps: [] };
+  let run = null;
+  try { run = readJson(chatPaths(c, chat.id).run); } catch { /* unreadable: not known */ }
+  if (run?.turn !== p.turn) return { ask: resumeDecision({ known: false }), steps: [] };
+  const open = stepNames(Array.isArray(run.open) ? run.open : []);
+  return { ask: resumeDecision({ phase: run.phase, team: Boolean(p.team), open }), steps: open };
 }
 
 /** What you asked in a turn that was cut off, with the messages the agent took in meanwhile. */
@@ -85,34 +92,40 @@ async function cutTurnReplies(c, chat, p) {
 export async function recoverInterrupted(c, now = Date.now()) {
   const out = [];
   for (const chat of listChats(c)) {
-    try { await recoverQueue(c, chat); } catch { /* the queue stays as it is */ }
-    if (!chat.turnAt && !chat.pendingTurn) continue;
-    const full = loadChat(c, chat.id);
-    delete full.turnAt;
-    const p = full.pendingTurn;
-    let ask = null;
-    if (p) {
-      // ACVX ended after the turn was in the history: it is over
-      const told = p.turn ? readChatTranscript(c, chat.id).slice(-60) : [];
-      const at = told.findIndex((e) => e.turn === p.turn);
-      // the updater stopped it: the history has it as far as it got, and it goes on after the update
-      const toGoOn = at >= 0 && !p.stopped && told.slice(at).some((e) => e.cut === 'stopped' || (p.update && e.cut));
-      if (at < 0 || toGoOn) {
-        ask = whyAsk(c, chat, p);
-        if (!toGoOn) try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
-        const { session, turn, queueIds, update, pre, concurrent, ...rest } = p;
-        if (!p.stopped) full.interrupted = { ...rest, stoppedAt: now, ...(ask ? { ask } : {}) };
-      }
-      // the folder as it was before the turn: recordCutChanges tells what the turn changed in it
-      if (p.pre && !(full.checkpoints ?? []).some((x) => x.pre === p.pre)) full.cutTurn = { pre: p.pre, idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(p.concurrent) };
-      delete full.pendingTurn;
-    }
-    saveChat(c, full);
-    rmSync(chatPaths(c, chat.id).run, { force: true });
-    const it = full.interrupted;
-    if (it && !ask && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000) out.push(full.id);
+    // one chat that cannot be read back does not keep the others from it
+    try { if (await recoverOne(c, chat, now)) out.push(chat.id); } catch { /* left as it is: asked about at the next start */ }
   }
   return out;
+}
+
+async function recoverOne(c, chat, now) {
+  try { await recoverQueue(c, chat); } catch { /* the queue stays as it is */ }
+  if (!chat.turnAt && !chat.pendingTurn) return false;
+  const full = loadChat(c, chat.id);
+  delete full.turnAt;
+  const p = full.pendingTurn;
+  let ask = null;
+  let steps = [];
+  if (p) {
+    // ACVX ended after the turn was in the history: it is over
+    const told = p.turn ? readChatTranscript(c, chat.id).slice(-60) : [];
+    const at = told.findIndex((e) => e.turn === p.turn);
+    // the updater stopped it: the history has it as far as it got, and it goes on after the update
+    const toGoOn = at >= 0 && !p.stopped && told.slice(at).some((e) => e.cut === 'stopped' || (p.update && e.cut));
+    if (at < 0 || toGoOn) {
+      ({ ask, steps } = whyAsk(c, chat, p));
+      if (!toGoOn) try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
+      const { session, turn, queueIds, update, pre, concurrent, ...rest } = p;
+      if (!p.stopped) full.interrupted = { ...rest, stoppedAt: now, ...(ask ? { ask } : {}), ...(ask && steps.length ? { steps } : {}) };
+    }
+    // the folder as it was before the turn: recordCutChanges tells what the turn changed in it
+    if (p.pre && !(full.checkpoints ?? []).some((x) => x.pre === p.pre)) full.cutTurn = { pre: p.pre, idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(p.concurrent) };
+    delete full.pendingTurn;
+  }
+  saveChat(c, full);
+  rmSync(chatPaths(c, chat.id).run, { force: true });
+  const it = full.interrupted;
+  return Boolean(it && !ask && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000);
 }
 
 /**
