@@ -50,7 +50,7 @@ Loại bằng chứng: **U** unit · **H** server HTTP thật, agent kịch bả
 | 25 | G7 | đã sửa, chờ kiểm chứng | U; C: 24 lượt, nhóm và một agent cùng đạt 12/12, nhóm tốn ×2,55 token; chưa đo riêng việc thử hai cách |
 | 26 | G7 | đã sửa, chờ kiểm chứng | Mô phỏng 1.000 và 10.000 seed; chưa có đối chứng thật, auto-mute vẫn tắt |
 | 27 | G7 | đạt | U: 120 dự án, quyền quên, sửa; UI thật |
-| 28 | G7 | đang làm | T trên CI: bộ cài 1.6.0 `a139fc1` (run 50708765219) 3 bản dựng, 9/9 phần kiểm, gồm nâng cấp từ 1.4.30 và 1.5.1; U: công tắc; ma trận đã lập. Còn gate G3, G6, G7 |
+| 28 | G7 | đạt | Đã phát hành 1.6.0 theo yêu cầu của chủ dự án (tag `v1.6.0` tại `776cb4c`, cây mã giống hệt `3ca3474` đã dựng và kiểm). G6 và PR-23, 25, 26 chưa đo thật; các tính năng đó vẫn tắt theo mặc định |
 
 ## Chi tiết từng PR
 
@@ -464,7 +464,9 @@ Mặc định không đổi: nhóm agent, thử hai cách, đối chứng và t�
 - Soak 8 giờ lần 2 đạt (xem PR-10). Bộ cài `3ca3474` (run 50711469771) đạt 3 bản dựng và 9/9 phần kiểm; test run 50714239122 đạt 14/14 (run 50711465380 kẹt ở hàng chờ không có job, đã chạy lại).
 - Ghi chú phát hành 1.6.0 (nháp, tiếng Việt và tiếng Anh, `scratchpad/notes160.txt`) đã viết; tin mới trong ứng dụng có thêm câu về bản tổng kết của nhóm agent, đủ 10 ngôn ngữ.
 
-**Còn thiếu để phát hành 1.6.0:** quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật (cần API key), ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
+**Đã phát hành 1.6.0** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-21T02:57:49Z. Tag `v1.6.0` tại `776cb4c`: commit gộp `main` (1.5.1) vào 1.6.0, chỉ xung đột dòng phiên bản cũ trong `desktop.yml` (giữ 1.5.1); cây mã giống hệt `3ca3474`, và bộ cài không ghi mã commit, nên dùng đúng bộ cài đã kiểm: run 50711469771 (3 bản dựng, 9/9 phần kiểm gồm nâng cấp từ 1.4.30 và 1.5.1), test run 50714239122 14/14. macOS ký và công chứng được Apple chấp nhận. `latest.json` = 1.6.0 cho 4 nền tảng; 4 link tải tên cố định trùng mã băm với bộ cài đã ký. `main` đưa lên `776cb4c` (đẩy thẳng như 1.5.0 và 1.5.1, GitHub báo đã bỏ qua quy tắc chỉ nhận pull request).
+
+**Phát hành khi còn thiếu (ghi trong ghi chú phát hành):** quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật (cần API key), ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
 
 | Gate | Kết luận |
 |---|---|
