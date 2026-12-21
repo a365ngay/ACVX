@@ -487,3 +487,40 @@ test('gemini accounts are API-key only: no key is refused, a key turns Google si
   const kind = ok.json().kinds.find((k) => k.id === 'gemini');
   assert.equal(kind.auth, 'key');
 });
+
+test('Rẽ nhánh / Thử lại / Sửa: a new chat with the earlier messages, the old one untouched, a new agent session given them', async () => {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  for (const [text, reply] of [['tin một', 'đáp một'], ['tin hai', 'đáp hai']]) {
+    script.push({ text: reply });
+    await call('POST', `/api/chats/${chat.id}/send`, { body: { text } });
+  }
+  const { transcript } = (await call('GET', `/api/chats/${chat.id}`)).json();
+  assert.deepEqual(transcript.map((e) => e.role), ['user', 'assistant', 'user', 'assistant']);
+  const branch = (at, keep, ts = transcript[at].ts) => call('POST', `/api/chats/${chat.id}/branch`, { body: { at, ts, keep } });
+
+  // a message that is not yours, or not the one the page showed, is refused
+  assert.equal((await branch(1, 'before')).status, 409);
+  assert.equal((await branch(2, 'before', '2000-01-01T00:00:00.000Z')).status, 409);
+  assert.equal((await branch(9, 'before', 'x')).status, 409);
+
+  // Rẽ nhánh from your first message keeps it and its reply
+  const fork = (await branch(0, 'reply')).json();
+  assert.notEqual(fork.chat.id, chat.id);
+  assert.deepEqual((await call('GET', `/api/chats/${fork.chat.id}`)).json().transcript.map((e) => e.text), ['tin một', 'đáp một']);
+
+  // Thử lại / Sửa on the second: the branch holds what came before, and the message comes back to be sent
+  const retry = (await branch(2, 'before')).json();
+  assert.equal(retry.message.text, 'tin hai');
+  assert.equal(retry.chat.cwd, chat.cwd);
+  assert.deepEqual((await call('GET', `/api/chats/${retry.chat.id}`)).json().transcript.map((e) => e.text), ['tin một', 'đáp một']);
+  let seen;
+  script.push({ text: 'đáp mới', onRun: (opts) => { seen = opts; } });
+  await call('POST', `/api/chats/${retry.chat.id}/send`, { body: { text: 'tin hai, đã sửa' } });
+  assert.ok(!seen.vendorSessionId, 'the branch starts a new agent session');
+  assert.match(seen.prompt, /tin một/, 'and the agent is given the earlier messages');
+  assert.match(seen.prompt, /tin hai, đã sửa/);
+  assert.deepEqual((await call('GET', `/api/chats/${retry.chat.id}`)).json().transcript.map((e) => e.text), ['tin một', 'đáp một', 'tin hai, đã sửa', 'đáp mới']);
+
+  // the chat it came from is as it was
+  assert.deepEqual((await call('GET', `/api/chats/${chat.id}`)).json().transcript.map((e) => e.text), ['tin một', 'đáp một', 'tin hai', 'đáp hai']);
+});

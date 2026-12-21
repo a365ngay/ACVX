@@ -51,6 +51,22 @@ export function createChat(cfg, { cwd, title = null, profile = null }) {
   return chat;
 }
 
+/**
+ * A new chat holding the first `upto` messages of another (Rẽ nhánh, Thử lại, Sửa tin). The old chat
+ * is left as it was. The branch has no agent session of its own: its next turn starts a new one and is
+ * given these messages as context, for every agent alike.
+ */
+export function branchChat(cfg, chat, upto, { title = null } = {}) {
+  const entries = readChatTranscript(cfg, chat.id).slice(0, Math.max(0, upto));
+  const branch = createChat(cfg, { cwd: chat.cwd, title: title ?? chat.title });
+  for (const k of ['current', 'pinned', 'overrides', 'permission', 'team', 'allowRules', 'browser']) if (chat[k] !== undefined) branch[k] = structuredClone(chat[k]);
+  branch.branchOf = { id: chat.id, upto: entries.length };
+  saveChat(cfg, branch);
+  // no `imported`/`vendors` link either: a native session is not followed into the branch
+  if (entries.length) appendChatTranscript(cfg, branch.id, entries);
+  return branch;
+}
+
 export function saveChat(cfg, chat) {
   chat.updatedAt = new Date().toISOString();
   writeJsonAtomic(chatPaths(cfg, chat.id).meta, chat);

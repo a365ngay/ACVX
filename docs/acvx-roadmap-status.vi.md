@@ -476,6 +476,11 @@ Mặc định không đổi: nhóm agent, thử hai cách, đối chứng và t�
 
 **Đã phát hành 1.6.2** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-21T05:18:06Z. Tag `v1.6.2` tại `2156e7d` = 1.6.1 + sửa tin chờ gửi + một danh sách việc mỗi lượt + phiên bản và tin mới (thêm một câu cho mỗi ngôn ngữ; kiểm nâng cấp từ 1.6.1). Bộ cài run 50731224016 đạt 12/12; test run 50731220773 đạt 14/14; test máy 628 đạt, 0 hỏng, 9 bỏ qua. Tám gói tải về khớp mã băm của CI; Apple công chứng xong; bản nháp khớp danh sách tệp của 1.6.1; `latest.json` báo 1.6.2; bốn liên kết tải cố định khớp SHA256 của tệp đã ký. `main` = `2156e7d`.
 
+**Sau 1.6.2 (ngoài lộ trình, trên `leftovers`, chưa phát hành):** theo yêu cầu của chủ dự án.
+- Dưới mỗi tin của bạn có bốn nút như ứng dụng Claude: Rẽ nhánh, Thử lại, Sửa, Sao chép. Chủ dự án đã chọn cách làm chung cho mọi agent: Rẽ nhánh, Thử lại và Sửa tạo một chat mới chứa các tin trước đó (Rẽ nhánh giữ cả câu trả lời của tin đó), còn chat cũ giữ nguyên. Chat mới không gắn phiên agent nào, nên lượt kế tiếp mở phiên mới và được chuyển các tin trước đó làm ngữ cảnh. Vì vậy Claude, Codex, Gemini, Antigravity và các tài khoản API đều dùng được. Thử lại và Sửa gửi lại tin (đã sửa) cùng tệp đính kèm; tệp được chép sang chat mới, còn liên kết thì giữ là liên kết. Tệp agent đã sửa không tự quay lại: muốn hoàn tác thì dùng mốc như trước. Chat nhánh có biểu tượng nhánh trong danh sách. Không cắt lịch sử của chat cũ, vì trang Tự học ghi vị trí byte trong file lịch sử. Server có `POST /api/chats/<id>/branch`; route này từ chối tin không phải của bạn hoặc đã đổi (409).
+- Nút xoá chat trên thanh tiêu đề của chat đang mở. Trước đây chỉ có trong danh sách bên trái và chỉ hiện khi rê chuột. Nút bị khoá khi lượt đang chạy; chat xoá vào thùng rác như trước.
+- Kiểm: test web mới (hỏng khi không có route), i18n 9/9, bản thử trong trình duyệt (Sửa → chat nhánh, chuyển ngữ cảnh, gửi tin đã sửa; Rẽ nhánh; nút xoá bị khoá giữa lượt, xoá được khi dừng). Chưa kiểm với CLI thật.
+
 **Phát hành khi còn thiếu (ghi trong ghi chú phát hành):** quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật (cần API key), ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
 
 | Gate | Kết luận |

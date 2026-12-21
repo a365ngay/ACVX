@@ -449,7 +449,7 @@ export function projectItems(cfg, cwd, { limit = 300, includeHidden = false } = 
   for (const it of loose) if (copiesOf.has(it.id)) it.copies = copiesOf.get(it.id);
   const items = [
     ...chats.map((c) => ({
-      type: 'chat', id: c.id, title: c.title, ts: c.updatedAt, current: c.current,
+      type: 'chat', id: c.id, title: c.title, ts: c.updatedAt, current: c.current, branch: Boolean(c.branchOf),
       providers: Object.keys(c.vendors ?? {}), sessions: covered.get(c.id) ?? [],
     })),
     ...loose,

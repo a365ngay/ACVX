@@ -576,6 +576,9 @@ function enhanceCode(body) {
   }
 }
 
+/** A chat made with Rẽ nhánh / Thử lại / Sửa: it can have the same name as the one it came from. */
+const branchMark = (c) => (c.branch ? h('span', { class: 'branch-mark', title: tr('Nhánh rẽ từ một chat khác'), 'aria-label': tr('Nhánh rẽ từ một chat khác') }, icon('branch', { size: 12 })) : null);
+
 async function removeChat(id, title) {
   if (!await askYes(tf`Xoá chat "${title || id}"?\n\nChat được chuyển vào thùng rác của ACVX (khôi phục được). Phiên gốc của Claude/Codex/Gemini vẫn giữ nguyên.`)) return;
   await guard(async () => {
@@ -1004,7 +1007,7 @@ function projectBody(p) {
         onclick: () => guard(() => openChat(it.id)),
         onkeydown: (e) => { if (e.key === 'Enter') guard(() => openChat(it.id)); },
       },
-      h('span', { class: 'item-title' }, runMark(it) ?? h('i', { class: `dot ${prov ?? ''}` }), it.title || tr('Chat chưa đặt tên'),
+      h('span', { class: 'item-title' }, runMark(it) ?? h('i', { class: `dot ${prov ?? ''}` }), branchMark(it), it.title || tr('Chat chưa đặt tên'),
         it.running ? null : itemAction(tr('Xoá chat'), 'trash', () => removeChat(it.id, it.title))),
       runText(it) ? h('span', { class: 'item-sub live' }, sub) : null));
     } else {
@@ -1083,7 +1086,7 @@ function drawChatList(list) {
       onclick: () => guard(() => openChat(c.id)),
       onkeydown: (e) => { if (e.key === 'Enter') guard(() => openChat(c.id)); },
     },
-    h('span', { class: 'item-title' }, runMark(c) ?? h('i', { class: `dot ${prov ?? ''}` }), c.title || tr('Chat chưa đặt tên'),
+    h('span', { class: 'item-title' }, runMark(c) ?? h('i', { class: `dot ${prov ?? ''}` }), branchMark(c), c.title || tr('Chat chưa đặt tên'),
       c.running ? null : itemAction(tr('Xoá chat'), 'trash', () => removeChat(c.id, c.title))),
     h('span', { class: `item-sub${runText(c) ? ' live' : ''}` }, [runText(c), ago(c.updatedAt), c.cwd].filter(Boolean).join(' · '))));
   }
@@ -1237,6 +1240,7 @@ function renderChatHead() {
   if (S.browsers) renderBrowserBtn(); else loadBrowsers().then(renderBrowserBtn);
   $('#chat-head').hidden = !chat;
   if (!chat) return;
+  $('#chat-delete').disabled = Boolean(chat.running || S.streams?.has(chat.id));
   if (document.activeElement !== $('#chat-title')) $('#chat-title').value = chat.title ?? '';
   $('#chat-cwd').textContent = chat.cwd;
   $('#chat-cwd').title = chat.cwd;
@@ -1392,7 +1396,7 @@ function renderTranscript() {
     const next = all[at + 1];
     if (e.handoff) box.append(contextLine(e.handoff, e.profile));
     if (e.lessons?.length) box.append(h('details', { class: 'relay info' }, h('summary', {}, tf`Đã nhắc agent ${e.lessons.length} điều học từ chat của bạn`), h('ul', {}, e.lessons.map((t) => h('li', {}, t)))));
-    box.append(messageEl(e, { last: at === all.length - 1, reply: next?.role === 'user' ? next : null, todosOpen: leftOpen(all, at) }));
+    box.append(messageEl(e, { last: at === all.length - 1, reply: next?.role === 'user' ? next : null, todosOpen: leftOpen(all, at), at }));
     for (const cp of cps.get(at) ?? []) box.append(checkpointCard(cp));
     if (e.role === 'assistant') lastAgent = src === 'acm' ? e.profile : 'imported';
   }
@@ -1568,12 +1572,19 @@ function approvalRecord(f, profile) {
     f.detail ? h('pre', { class: 'appr-detail' }, f.detail) : null);
 }
 
-function messageEl(e, { last = false, reply = null, todosOpen = false } = {}) {
+function messageEl(e, { last = false, reply = null, todosOpen = false, at = null } = {}) {
   if (e.role === 'user') {
-    return h('div', { class: 'msg user' },
+    // like the Claude app: branch from here, send it again, edit it, copy it. A saved message only (`at`)
+    const act = (label, name, fn) => h('button', { class: 'btn ghost icon msg-act', type: 'button', title: label, 'aria-label': label, onclick: fn }, icon(name, { size: 14 }));
+    const el = h('div', { class: 'msg user' },
       attachmentsEl(e.attachments),
       h('div', { class: 'msg-body' }, e.text),
-      h('div', { class: 'msg-actions' }, h('span', { class: 'msg-time' }, fmtTime(e.ts)), copyButton(() => e.text)));
+      h('div', { class: 'msg-actions' }, h('span', { class: 'msg-time' }, fmtTime(e.ts)),
+        at === null || !e.ts ? null : act(tr('Rẽ nhánh từ đây'), 'branch', () => branchFrom(at, e, 'fork')),
+        at === null || !e.ts ? null : act(tr('Thử lại'), 'retry', () => branchFrom(at, e, 'retry')),
+        at === null || !e.ts ? null : act(tr('Sửa'), 'pencil', () => editSent(el, at, e)),
+        copyButton(() => e.text)));
+    return el;
   }
   const prov = e.provider ?? providerOf(e.profile);
   if (prov === 'team') e = { ...e, text: teamReport(e.text), profile: serverText(e.profile) }; // written by ACVX in Vietnamese
@@ -1617,6 +1628,49 @@ function messageEl(e, { last = false, reply = null, todosOpen = false } = {}) {
     h('div', { class: 'msg-who' }, h('i', { class: dotOf({ provider: prov, kind: e.kind }) }), e.profile ?? appName(prov)),
     body,
     h('div', { class: 'msg-actions' }, copyButton(() => parsed.clean), h('span', { class: 'msg-time' }, `${fmtTime(e.ts)}${e.ms ? ` · ${fmtDuration(e.ms)}` : ''}`)));
+}
+
+/** Edit one of your sent messages in place; saving sends it in a branch (see branchFrom). */
+function editSent(el, at, e) {
+  if (el.querySelector('.msg-edit')) return;
+  const body = el.querySelector('.msg-body');
+  const box = h('textarea', { class: 'queue-edit', rows: Math.min(12, Math.max(2, e.text.split('\n').length)), 'aria-label': tr('Sửa tin') });
+  box.value = e.text;
+  const done = () => { form.remove(); body.hidden = false; };
+  const save = () => { const t = box.value.trim(); if (!t) return toast(tr('Tin nhắn trống'), true); if (t === e.text.trim()) return done(); branchFrom(at, e, 'edit', t); };
+  box.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') { ev.preventDefault(); done(); }
+    else if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); save(); }
+  });
+  const form = h('div', { class: 'msg-edit' }, box, h('div', { class: 'queue-edit-row' },
+    h('button', { class: 'btn small primary', type: 'button', onclick: save }, tr('Gửi')),
+    h('button', { class: 'btn small ghost', type: 'button', onclick: done }, tr('Huỷ'))));
+  body.hidden = true;
+  body.after(form);
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+}
+
+/**
+ * Rẽ nhánh / Thử lại / Sửa: a new chat with the messages before this one (Rẽ nhánh: and its reply).
+ * The chat you were in stays as it was. Thử lại and Sửa then send the message (as edited) there; the
+ * agent starts a new session and is given the earlier messages, whichever agent it is.
+ */
+async function branchFrom(at, e, how, text = e.text) {
+  if (S.streaming) return toast(tr('Đợi lượt đang chạy xong'), true);
+  const from = S.chat?.id;
+  if (!from) return;
+  await guard(async () => {
+    const r = await api(`chats/${encodeURIComponent(from)}/branch`, { method: 'POST', body: { at, ts: e.ts, keep: how === 'fork' ? 'reply' : 'before' } });
+    await openChat(r.chat.id);
+    loadChats().catch(() => {});
+    if (how === 'fork') { toast(tr('Đã rẽ nhánh sang chat mới · chat cũ vẫn giữ nguyên')); return; }
+    if (S.chat?.id !== r.chat.id) return;
+    $('#input').value = text;
+    S.pending.set(r.chat.id, (r.message.attachments ?? []).filter((a) => a?.id).map((a) => ({ ...a })));
+    renderAttachments();
+    await send();
+  });
 }
 
 function fmtDuration(ms) {
@@ -1981,6 +2035,7 @@ function syncComposer() {
   const st = S.streams.get(S.chat?.id);
   const on = Boolean(st);
   S.streaming = on; // "the open chat is running"
+  $('#chat-delete').disabled = on || Boolean(S.chat?.running); // stopped first, as in the list on the left
   syncNextHint();
   const stop = $('#btn-stop');
   const hadFocus = document.activeElement === stop;
@@ -4157,6 +4212,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '/' && !mod && !e.altKey && !typing(e.target)) { e.preventDefault(); $('#input').focus(); return; }
   if (e.key === 'Escape' && S.streaming && !typing(e.target) && !document.querySelector('.perm-menu:not([hidden])')) { $('#btn-stop').click(); }
 });
+$('#chat-delete').addEventListener('click', () => { if (S.chat) removeChat(S.chat.id, S.chat.title); });
 $('#chat-title').addEventListener('change', (e) => guard(async () => {
   const r = await api(`chats/${encodeURIComponent(S.chat.id)}`, { method: 'PATCH', body: { title: e.target.value } });
   S.chat = r.chat;
