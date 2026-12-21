@@ -248,7 +248,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (signal.aborted) return Promise.resolve({ allow: false, message: 'Lượt đã kết thúc.' });
     // ACVX runs this step only once it can write that the turn is at it: else, after a crash, it
     // could not tell that the step may have run, and might do it again by itself
-    if (turn.run && !isReadStep(tool) && !turn.run.writable()) {
+    if (turn.run && !isReadStep(tool, typeof input.command === 'string' ? input.command : typeof input.CommandLine === 'string' ? input.CommandLine : null) && !turn.run.writable()) {
       turn.approval?.record?.({ type: 'approval', tool, detail, allow: false, note: LEDGER_DENIED });
       if (body.tool_use_id) turn.approval?.denied?.add(String(body.tool_use_id));
       turn.emit({ type: 'warn', text: LEDGER_DENIED });

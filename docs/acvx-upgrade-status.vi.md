@@ -53,8 +53,8 @@ Ca không mô phỏng được: CLI thật mất kết nối giữa chừng (tí
 - ~~T2~~ Đã xử lý (1.6.4): `runTeam` ghi `chat.interrupted {ask:'team', why, steps:['t1: Bash'], text: pendingTurn.text}` khi có task `uncertain` (không ghi nếu bạn bấm Dừng). Chat hiện gợi ý kèm tên bước và nút "Tiếp tục lượt bị ngắt"; không tự chạy lại. Tiếp tục = chạy lại cả lượt nhóm, có ghi chú bước nghi ngờ. Test: R03/R04 trong `safe-resume` (kiểm ngược trên `team.mjs` cũ: đỏ).
 - ~~T3~~ Đã xử lý (1.6.4): điện thoại có quyền điều khiển nhận `interrupted {at, ask, steps}` (không kèm nội dung tin) và lệnh mới `resume` (cùng đường với nút trên PC, kiểm tra chat không chạy và còn lượt bị ngắt). Trang điện thoại hiện ô lý do + nút "Tiếp tục lượt bị ngắt". Điện thoại chỉ xem không thấy và không gọi được. Thêm bản dịch còn thiếu "Bị ngắt". Test: `remote/remote.test.mjs` (chạy riêng `cd remote && npm test`: 18/18, 2 lần). Chưa xem giao diện điện thoại bằng mắt.
 - ~~T4~~ Đã xử lý (lượt 2): ghi lỗi → `onBroken` đánh dấu `pendingTurn.ledgerBroken` trong file chat (file khác). Còn lại: cả hai file cùng không ghi được.
-- **T5** Phân loại "chỉ đọc" theo tên công cụ (`READS`): lệnh shell chỉ đọc của Codex vẫn bị coi có tác động → hỏi nhiều hơn cần (an toàn, có thể gây phiền).
-- **T6** `desktop.yml` (chạy tay) chỉ chạy 2 file test trước khi build; không đảm bảo SHA đã qua `Tests`. Đề xuất thêm điều kiện, chưa sửa.
+- ~~T5~~ Đã xử lý (sau 1.6.4): công cụ chạy lệnh (shell, Bash, PowerShell…) được xét theo cả dòng lệnh (`readOnlyCommand` trong `src/step-ledger.mjs`). Chỉ coi là chỉ đọc khi mọi phần (tách ở `|`, `&&`, `||`, `;`) là lệnh xem (cat, rg, ls, git status/diff/log…, sed -n, find không -exec/-delete…) và không có chuyển hướng, `$(...)`, backtick, `&`, here-doc, xuống dòng, không bị cắt; `git -c` bị coi là có tác động. Áp dụng cho bản ghi bước (lượt bị cắt khi đang đọc thì tự tiếp tục được) và cho phần từ chối khi không ghi được trạng thái. Test: `test/step-ledger.test.mjs`.
+- ~~T6~~ Đã xử lý (sau 1.6.4): job `tested` đầu `desktop.yml` dừng build nếu commit chưa có lần chạy `Tests` thành công (đã thử truy vấn trên dữ liệu thật: `21b9f1b` → 1, `bda6409` → 0). Test: `test/desktop-update.test.mjs`. Chưa chạy workflow thật với job mới.
 - **G3 việc đầu tiên**: định nghĩa bản ghi kết quả kiểm chứng (lệnh test/build được phép, mã thoát, phạm vi, thời điểm, hash nội dung) gắn vào checkpoint hiện có (`checkpoint.mjs` `turnChanges`), dựa trên `team-evidence.mjs` `checkWatcher` đã có.
 
 ## Lượt 2 (cùng ngày) — T1, T4 và chuẩn bị 1.6.4
@@ -79,3 +79,8 @@ Claude Code 2.1.336 không còn `TodoWrite`, nên ACVX yêu cầu agent tự g�
 ## Đã phát hành 1.6.4 (2026-12-21)
 
 Theo yêu cầu của chủ dự án: các commit được đặt lên `main` (push thẳng, tài khoản chủ dự án vượt luật PR), tag `v1.6.4` tại `21b9f1b`. CI lần đầu đỏ ở test điện thoại mới (`resume` đầu tiên không có trả lời khi lượt từ hàng chờ còn đang kết thúc), đã sửa thứ tự chờ trong test; nguyên nhân gốc phía desktop (khung tin bị bỏ khi đang xử lý khung trước, hoặc mã thử thách lệch) chưa xác định chắc — theo dõi nếu lặp lại. Xem `docs/acvx-roadmap-status.vi.md` cho số run.
+
+## Sau 1.6.4 — T5, T6
+
+- `npm test`: 662 test, 656 đạt, 0 lỗi, 6 skip. `remote` 18/18. `git diff --check` sạch.
+- Còn mở: phần dư T4 (file chat và `.run` cùng không ghi được), chế độ toàn quyền không qua duyệt của ACVX, nguyên nhân gốc của lần test điện thoại không có trả lời trên CI.

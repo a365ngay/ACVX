@@ -36,3 +36,12 @@ test('update feed requires all signed installers and rejects tampering', t => {
   write('ACVX.app.tar.gz', 'changed');
   assert.throws(run, /Invalid updater signature/);
 });
+
+test('installers are built only from a commit that passed the full Tests workflow', () => {
+  const yml = readFileSync(new URL('../.github/workflows/desktop.yml', import.meta.url), 'utf8');
+  const gate = yml.slice(yml.indexOf('  tested:'), yml.indexOf('  package:'));
+  assert.match(gate, /workflows\/test\.yml\/runs\?head_sha=\$\{\{ github\.sha \}\}&status=success/);
+  assert.match(gate, /exit 1/);
+  const pkg = yml.slice(yml.indexOf('  package:'), yml.indexOf('  check:'));
+  assert.match(pkg, /needs: tested/);
+});
