@@ -44,7 +44,7 @@ function read(cfg, name) {
     task: typeof note.task === 'string' ? note.task : null, chat: typeof note.chat === 'string' ? note.chat : null,
     base: typeof note.base === 'string' ? note.base : null,
     at: Number.isFinite(note.at) ? note.at : info?.birthtimeMs || info?.mtimeMs || 0,
-    why: ['undecided', 'conflict'].includes(note.why) ? note.why : null, ...(info ? {} : { gone: true }),
+    why: ['undecided', 'conflict', 'uncertain'].includes(note.why) ? note.why : null, ...(info ? {} : { gone: true }),
     patch: existsSync(`${path}.patch`), busy: running(note.pid),
   };
 }

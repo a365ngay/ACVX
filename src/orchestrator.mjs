@@ -10,6 +10,7 @@ import { dropDuplicateChats, projectAccounts } from './projects.mjs';
 import { kindLabel } from './providers.mjs';
 import { blockingWindow, fetchQuota, maxUsed } from './quota.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
+import { stepNames, stepNote, stepTracker } from './step-ledger.mjs';
 import { NATIVE_TODOS, PLAN_NOTE, PLAN_NOTE_COMPACT, splitPlan } from './plan.mjs';
 
 /* ---------------- picking an account ---------------- */
@@ -262,7 +263,7 @@ export function buildPrompt(cfg, chat, transcript, providerId, userText, { inter
       + (cfg.ui?.nextSuggest === false ? '' : `\n\n${NEXT_NOTE}`) + plan + `\n\n${UI_PREVIEW_NOTE}`)
     + saverNote(cfg, chat);
   const body = (interrupted
-    ? `(Lượt trước bị ngắt giữa chừng vì tài khoản hết quota/đăng nhập. Kiểm tra lại những gì đã làm dở rồi hoàn thành yêu cầu.)\n${userText}`
+    ? `(Lượt trước bị ngắt giữa chừng vì tài khoản hết quota/đăng nhập. Kiểm tra lại những gì đã làm dở rồi hoàn thành yêu cầu.)\n${typeof interrupted === 'string' ? `${interrupted}\n\n` : ''}${userText}`
     : userText) + (attachments.length ? `\n\n${attachmentNote(attachments)}` : '') + ask;
   if (vendor) {
     const missed = tailOnly ? transcript : transcript.slice(vendor.synced ?? transcript.length);
@@ -445,7 +446,8 @@ function keepFailed(cfg, chat, { entries, message }, userText) {
 async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true } = {}) {
   const { state, save } = openState(env);
   const tried = new Set();
-  let interrupted = false;
+  let interrupted = false; // or, once a try was cut off after steps ran, what the next one is told (step-ledger.mjs)
+  const ranSteps = []; // steps that may change something and ended, over every try of this turn
   let resumeRetried = false;
   let first = null; // what the turn began with: another account may not be allowed more
   let failed = null; // the last try that did not work: { entries, message }
@@ -483,7 +485,9 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     // Parts of the turn: a message you sent mid-turn (event 'inject') starts a new part, so the
     // history keeps it where the agent took it in: you, agent, you, agent.
     const segs = [{ flow: recordFlow(), text: '', at: Date.now() }];
+    const steps = stepTracker();
     const onEvent = (ev) => {
+      steps.event(ev, signal?.aborted);
       if (ev?.type === 'text' && typeof ev.text === 'string' && ev.text.includes('```acm-plan')) {
         // an acm-plan block (see plan.mjs): shown as the turn's checklist, not as reply text
         const { text, plan } = splitPlan(ev.text);
@@ -513,6 +517,16 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     if (approval) approval.record = (ev) => segs.at(-1).flow.add(ev); // your Allow / Deny answers are saved with the turn
     // a resumed native session: remember it now, so a turn cut off by acm stopping can be read back
     if (vendor?.id && noteTurnSession(chat, profile, vendor.id)) saveTurnChat(cfg, chat);
+    // Stop pressed while the turn moved to this account: no CLI is started. (The first try goes to
+    // the runner as before: it ends at once and the turn keeps your message as stopped.)
+    if (signal?.aborted && failed) {
+      failed.entries.at(-1).cut = 'stopped';
+      appendChatTranscript(cfg, chat.id, failed.entries);
+      chat.title ??= titleFrom(userText);
+      saveTurnChat(cfg, chat);
+      save();
+      return { ok: false, aborted: true, profile: profile.name };
+    }
     const ranAt = Date.now();
     const res = await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, onPreview: ui.preview, signal, approval, browser, attachments, attachDir: attachmentsDir(cfg, chat.id), inject });
 
@@ -590,9 +604,28 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       markLimited(cfg, state, profile.name, res.error);
       save();
       tried.add(profile.name);
-      if (res.text || segs.some((s) => s.flow.entry(0).flow?.length)) interrupted = true; // it may have done something without a word
-      const next = pickProfile(cfg, state, { ...chat, current: chat.current ?? profile.name }, { exclude: tried });
       const why = kind === 'auth' ? 'mất đăng nhập' : `hết quota${resetAt ? ` (reset ${fmtTime(resetAt)})` : ''}`;
+      const open = steps.open();
+      if (open.length) {
+        // a step that may change something has no result: another account would do it again
+        // without knowing. The turn stops here; you check, then go on with "Tiếp tục lượt bị ngắt".
+        const names = stepNames(open);
+        const message = `${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'} khi bước ${names.join(', ')} chưa có kết quả. ACVX dừng, không chuyển sang tài khoản khác để tránh chạy lại bước này. Kiểm tra tác động của nó rồi bấm "Tiếp tục lượt bị ngắt".`;
+        ui.warn?.(message);
+        chat.interrupted = {
+          text: userText, at: Date.now(), auto: 1, ask: 'step', steps: names, why: kind,
+          ...(attachments.length ? { attachments: attachments.map((a) => a.id).filter(Boolean).slice(0, 20) } : {}),
+        };
+        keepFailed(cfg, chat, failed, userText);
+        return { ok: false, profile: profile.name, error: { kind: 'uncertain', message } };
+      }
+      ranSteps.push(...steps.done());
+      if (res.text || segs.some((s) => s.flow.entry(0).flow?.length)) {
+        // it may have done something without a word; what it did and said is told to the next one
+        const said = String(res.text ?? '').trim();
+        interrupted = [stepNote({ done: ranSteps }), said ? `Agent trước đã viết (phần cuối):\n${said.slice(-1500)}` : ''].filter(Boolean).join('\n\n') || true;
+      }
+      const next = pickProfile(cfg, state, { ...chat, current: chat.current ?? profile.name }, { exclude: tried });
       ui.warn?.(`${profile.name} ${why}${next ? ` → chuyển sang ${next.name}` : ''}`);
       // Keep stickiness on the platform that failed so same-platform accounts are tried first.
       if (!chat.current) chat.current = profile.name;

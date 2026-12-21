@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 
-import { loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
+import { chatPaths, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { createAcmServer, recoverInterrupted } from '../src/web/server.mjs';
@@ -77,7 +77,7 @@ test('undo switched off: an earlier turn is still undone', async () => {
 });
 
 test('going on by itself after a crash: off, the request waits for you and is not lost', async () => {
-  const cut = () => { const c = loadConfig(env); const chat = loadChat(c, id); delete chat.interrupted; chat.turnAt = new Date().toISOString(); chat.pendingTurn = { at: Date.now(), text: 'việc dở' }; saveChat(c, chat); };
+  const cut = () => { const c = loadConfig(env); const chat = loadChat(c, id); delete chat.interrupted; chat.turnAt = new Date().toISOString(); chat.pendingTurn = { at: Date.now(), text: 'việc dở', turn: 'dở' }; saveChat(c, chat); writeFileSync(chatPaths(c, id).run, JSON.stringify({ turn: 'dở', phase: 'run', open: [] })); };
   cut();
   assert.deepEqual(await recoverInterrupted(loadConfig(env)), [id]);
   set((c) => { c.resumeInterrupted = false; });

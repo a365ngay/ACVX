@@ -173,6 +173,7 @@ test('another account does not get wider rights than the turn began with, and he
     seen.push([o.profile.name, o.settings.permissionMode, /bị ngắt giữa chừng/.test(o.prompt)]);
     if (seen.length > 1) return { ok: true, text: 'xong', vendorSessionId: 'v' };
     o.onEvent({ type: 'tool', id: '1', name: 'Bash', detail: 'x' });
+    o.onEvent({ type: 'tool-end', id: '1', status: 'ok' }); // with no result the turn would stop here (safe-resume.test.mjs)
     return { ok: false, text: '', error: { kind: 'quota', message: 'limit', resetAt: Date.now() + 1e6 } };
   } });
   assert.equal(res.ok, true);
