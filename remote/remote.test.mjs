@@ -180,11 +180,17 @@ async function setup(t, relayToken) {
     await delay(50);
     const ws = await dial(t, origin, shared.room);
     let challenge;
-    let lastFrame;
+    let lastFrame, sentAt = 0;
+    // The Relay drops a side that sends over 16 frames in a second; the phone app paces itself, and so does this one
+    const send = async frame => {
+      await delay(Math.max(0, sentAt + 80 - Date.now()));
+      sentAt = Date.now();
+      ws.send(frame);
+    };
     async function request(op, fields = {}) {
       const id = nonce();
       lastFrame = await seal(key, 'phone', { op, id, challenge, ...fields });
-      ws.send(lastFrame);
+      await send(lastFrame);
       const [event] = await once(ws, 'message', { signal: AbortSignal.timeout(2500) })
         .catch(() => assert.fail('No reply to ' + op + ' after ' + calls.length + ' agent runs'));
       assert.ok(!event.data.includes('hello'));
@@ -194,7 +200,7 @@ async function setup(t, relayToken) {
       challenge = answer.challenge;
       return answer;
     }
-    return { request, ws, replay: () => ws.send(lastFrame), id: invite.id, room: shared.room, key };
+    return { request, ws, replay: () => send(lastFrame), id: invite.id, room: shared.room, key };
   }
   return { cfg, base, app, chat, other, origin, api, pair, calls, env, decisions, uploads };
 }
@@ -266,7 +272,7 @@ test('control sends once, rejects replay, follows a running turn and stops only 
   const phone = await pair(true);
   await phone.request('hello');
   await phone.request('send', { text: 'short', chat: other.id });
-  phone.replay();
+  await phone.replay();
   await wait(() => readChatTranscript(cfg, chat.id).some(m => m.text === 'answer'));
   await wait(async () => {
     await delay(300);
