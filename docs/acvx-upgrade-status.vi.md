@@ -75,3 +75,7 @@ Claude Code 2.1.336 không còn `TodoWrite`, nên ACVX yêu cầu agent tự g�
 - `npm test`: 658 test, 652 đạt, 0 lỗi, 6 skip. `remote` (chạy riêng): 18/18 ×2. `git diff --check` sạch.
 - `remote/remote.test.mjs` không nằm trong `npm test` gốc nhưng CI `Tests` có job `remote` riêng chạy nó.
 - Còn mở: T5 (phân loại chỉ đọc theo tên công cụ), T6 (`desktop.yml`), phần dư T4 (cả hai file cùng không ghi được), chế độ toàn quyền không qua duyệt của ACVX.
+
+## Đã phát hành 1.6.4 (2026-12-21)
+
+Theo yêu cầu của chủ dự án: các commit được đặt lên `main` (push thẳng, tài khoản chủ dự án vượt luật PR), tag `v1.6.4` tại `21b9f1b`. CI lần đầu đỏ ở test điện thoại mới (`resume` đầu tiên không có trả lời khi lượt từ hàng chờ còn đang kết thúc), đã sửa thứ tự chờ trong test; nguyên nhân gốc phía desktop (khung tin bị bỏ khi đang xử lý khung trước, hoặc mã thử thách lệch) chưa xác định chắc — theo dõi nếu lặp lại. Xem `docs/acvx-roadmap-status.vi.md` cho số run.
