@@ -171,6 +171,7 @@ Toàn bộ suite trên Windows: 497 test, 491 đạt, 0 hỏng, 6 bỏ qua (POSI
 - **Soak 8 giờ lần 1 (2026-12-20 17:13 → 21 01:14): KHÔNG ĐẠT.** 18.602 vòng, 0 vòng thiếu chữ, nhưng `rssGrowthPercent` 12,2 trong khi điều kiện đặt trước là dưới 10 (360,7 → 404,6 MB, tính từ vòng 1). Mã `turn-log.mjs` và `follower.mjs` của bài này giống bản 1.5.1.
 - **Tìm nguồn:** công cụ giữ kết quả mọi vòng (khoảng 270 byte mỗi vòng), giải thích 4,9 MB heap. Không giữ nữa thì 18.737 vòng lượt 2.000 sự kiện trong 10 phút có heap 4,8 → 4,8 MB, RSS theo từng phần mười 117,4 → 121,6 MB; 2.172 vòng lượt 20.000 sự kiện có RSS 257,5 → 258,7 MB. Không thấy rò rỉ theo lượt. Các bậc RSS ở giờ 2,7, 3,3 và 7,7 của bài 8 giờ chưa rõ nguồn; nhiều khả năng là Node giữ bộ nhớ đã cấp, chưa chứng minh. So phần mười đầu với phần mười cuối, bài 8 giờ tăng khoảng 6%.
 - **Công cụ:** nay không giữ kết quả, báo thêm `rssGrowthTenthsPercent` (trung vị phần mười đầu so với phần mười cuối). **Lần 2, điều kiện ghi trước khi chạy:** `rssGrowthTenthsPercent` dưới 10 và `broken` bằng 0; kết quả ở `outputs/soak-1.5.1-b/soak.jsonl`. Việc thay điều kiện cần người dùng chấp nhận.
+- **Quyết định ngày 2026-12-21:** người dùng chọn phát hành 1.5.1 khi soak lần 1 chưa đạt, dựa trên các đo ở trên; soak lần 2 vẫn chạy (bắt đầu 01:27, xong khoảng 09:27). PR-10 và G3 giữ trạng thái chưa đạt cho tới khi lần 2 đạt.
 - **Rủi ro và rollback:** không ghi được đĩa thì phần cũ bị lược và có báo.
 - **Tiếp theo:** PR-11.
 
