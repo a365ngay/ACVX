@@ -83,4 +83,5 @@ Theo yêu cầu của chủ dự án: các commit được đặt lên `main` (p
 ## Sau 1.6.4 — T5, T6
 
 - `npm test`: 662 test, 656 đạt, 0 lỗi, 6 skip. `remote` 18/18. `git diff --check` sạch.
-- Còn mở: phần dư T4 (file chat và `.run` cùng không ghi được), chế độ toàn quyền không qua duyệt của ACVX, nguyên nhân gốc của lần test điện thoại không có trả lời trên CI.
+- Còn mở: phần dư T4 (file chat và `.run` cùng không ghi được), chế độ toàn quyền không qua duyệt của ACVX.
+- Test điện thoại không có trả lời trên CI: đã tìm ra nguyên nhân gốc. Tái hiện trong Docker Linux (Node 24) được 3/6 lần; log cho thấy relay cắt phía điện thoại vì gửi 17 khung trong 1 giây (giới hạn 16). Máy CI nhanh nên test gửi dồn. App điện thoại thật gửi theo nhịp 300 ms nên không bị. Đã sửa test: giãn tối thiểu 80 ms giữa các khung; Docker Linux 10/10 đạt, Windows 18/18.
