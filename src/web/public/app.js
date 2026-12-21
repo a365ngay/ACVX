@@ -458,15 +458,19 @@ function todoCard(todos, title = null, ended = false) {
     todos = list;
     if (newTitle) title = newTitle;
     const done = list.filter((t) => t.status === 'completed').length;
+    // the turn is over and the agent left steps unticked: whether they were done is not known,
+    // so none of them shows as still running (the agent's last word is all ACVX has)
+    const stale = ended && openSteps(list);
+    const shown = (t) => (stale && t.status !== 'completed' ? 'unknown' : t.status);
     // replaceChildren would print a null child as the text "null"
     el.replaceChildren(...[
-      h('div', { class: 'todos-head' }, icon('listChecks', { size: 14 }), h('span', {}, tr('Việc cần làm')), h('span', { class: 'hint' }, `${done}/${list.length}`)),
+      h('div', { class: 'todos-head' }, icon('listChecks', { size: 14 }), h('span', {}, tr('Việc cần làm')), h('span', { class: 'hint' }, `${done}/${list.length}${stale ? ` · ${tr('chưa cập nhật')}` : ''}`)),
       title ? h('div', { class: 'todos-title' }, title) : null,
-      h('ul', {}, list.map((t) => h('li', { class: `todo ${t.status}` },
-        h('span', { class: 'todo-box', 'aria-hidden': 'true' }, t.status === 'completed' ? icon('check', { size: 11 }) : t.status === 'in_progress' ? h('i', { class: 'todo-dot' }) : null),
-        h('span', { class: 'sr-only' }, t.status === 'completed' ? tr('xong: ') : t.status === 'in_progress' ? tr('đang làm: ') : tr('chưa làm: ')),
+      h('ul', {}, list.map((t) => h('li', { class: `todo ${shown(t)}` },
+        h('span', { class: 'todo-box', 'aria-hidden': 'true' }, shown(t) === 'completed' ? icon('check', { size: 11 }) : shown(t) === 'in_progress' ? h('i', { class: 'todo-dot' }) : null),
+        h('span', { class: 'sr-only' }, shown(t) === 'completed' ? tr('xong: ') : shown(t) === 'in_progress' ? tr('đang làm: ') : shown(t) === 'unknown' ? tr('chưa rõ: ') : tr('chưa làm: ')),
         h('span', { class: 'todo-text' }, t.text)))),
-      ended && openSteps(list) ? h('div', { class: 'todos-note hint', role: 'note' }, tr('Lượt đã kết thúc. Đây là lần cập nhật cuối của agent, có thể chưa khớp với việc đã làm.')) : null,
+      stale ? h('div', { class: 'todos-note hint', role: 'note' }, tr('Lượt đã kết thúc. Đây là lần cập nhật cuối của agent, có thể chưa khớp với việc đã làm.')) : null,
     ].filter(Boolean));
   };
   /** The turn is over: say so if steps are still open, never tick them for the agent. */
