@@ -882,6 +882,8 @@ kbd { font: 12px/1.4 var(--mono, ui-monospace, monospace); padding: 1px 6px; bor
 .queue-item { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-soft); font-size: 13px; }
 .queue-item > svg { color: var(--mute); flex: none; }
 .queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-edit-row { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 6px; }
+.queue-edit { flex: 1; min-width: 0; resize: vertical; font: inherit; color: var(--ink); background: var(--desk); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 6px; }
 
 /* ---------------- "@" / "/" suggestions ---------------- */
 .composer-box { position: relative; }

@@ -221,6 +221,11 @@ test('messages sent while a turn runs wait in the queue and go out as the next t
   const left = (await call('DELETE', `/api/chats/${chat.id}/queue?id=${b.item.id}`)).json().queued;
   assert.deepEqual(left.map((q) => q.text), ['thêm một', 'thêm hai']);
   assert.deepEqual((await call('GET', `/api/chats/${chat.id}`)).json().chat.queued.map((q) => q.text), ['thêm một', 'thêm hai']);
+  // a waiting message can be changed in place: same place in the queue, same id
+  const edited = (await call('PATCH', `/api/chats/${chat.id}/queue`, { body: { id: a.item.id, text: '  thêm một, đã sửa ' } })).json().queued;
+  assert.deepEqual(edited.map((q) => [q.id === a.item.id, q.text]), [[true, 'thêm một, đã sửa'], [false, 'thêm hai']]);
+  assert.equal((await call('PATCH', `/api/chats/${chat.id}/queue`, { body: { id: a.item.id, text: ' ' } })).status, 400, 'not emptied');
+  assert.equal((await call('PATCH', `/api/chats/${chat.id}/queue`, { body: { id: b.item.id, text: 'đã bỏ' } })).status, 404, 'no longer waiting');
   // the next turn starts as soon as this one ends: make it wait so it can be followed
   let release2;
   script.push({ text: 'xong 2', gate: new Promise((ok) => { release2 = ok; }) });
@@ -236,7 +241,7 @@ test('messages sent while a turn runs wait in the queue and go out as the next t
   release2();
   const events = (await next).text.trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(events[0].type, 'user');
-  assert.equal(events[0].text, 'thêm một\n\nthêm hai');
+  assert.equal(events[0].text, 'thêm một, đã sửa\n\nthêm hai', 'what goes out is what you changed it to');
   assert.equal(events.at(-1).result.ok, true);
 });
 

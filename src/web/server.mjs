@@ -1401,6 +1401,20 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         queueChanged(chat.id);
         return sendJson(res, 200, { queued: readQueue(c, chat.id) });
       }
+      // change a waiting message in place (same id, same place, same files); what the agent has been given cannot be changed
+      if (c2 === 'queue' && method === 'PATCH') {
+        const body = await readBody(req);
+        const id = str(body.id, 40);
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!text) throw new HttpError(400, 'Tin nhắn trống');
+        const q = readQueue(c, chat.id);
+        const item = q.find((x) => x.id === id);
+        if (!item || isUnknown(item) || (running.has(chat.id) && isSending(item))) throw new HttpError(404, 'Tin này không còn chờ gửi');
+        if (q.reduce((n, x) => n + (x === item ? 0 : x.text.length), 0) + text.length > 190_000) throw new HttpError(413, 'Hàng chờ quá dài');
+        writeQueue(c, chat.id, q.map((x) => (x === item ? { ...x, text } : x)));
+        queueChanged(chat.id);
+        return sendJson(res, 200, { queued: readQueue(c, chat.id) });
+      }
       // left in the queue (you stopped the turn, or acm restarted): send it now
       if (c2 === 'queue-send' && method === 'POST') {
         if (running.has(chat.id)) {
