@@ -5,7 +5,7 @@
  * its Read tool; Codex gets pictures with --image and reads other files by path.
  */
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 
 import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
@@ -217,6 +217,21 @@ export function linkAttachments(cfg, chatId, paths) {
   }
   writeJsonAtomic(linksFile(cfg, chatId), links);
   return resolveAttachments(cfg, chatId, ids);
+}
+
+/** Give a new chat (a branch) the attachments of another chat that these ids name: links stay links, files are copied. */
+export function copyAttachments(cfg, fromChat, toChat, ids) {
+  const want = [...new Set(ids)].filter((id) => ID.test(String(id)));
+  if (!want.length) return;
+  const from = attachmentsDir(cfg, fromChat);
+  const to = ensureDir(attachmentsDir(cfg, toChat));
+  const old = readLinks(cfg, fromChat);
+  const links = readLinks(cfg, toChat);
+  for (const id of want) {
+    if (Object.hasOwn(old, id)) links[id] = old[id];
+    else if (existsSync(join(from, id))) cpSync(join(from, id), join(to, id), { recursive: true, errorOnExist: false });
+  }
+  if (Object.keys(links).length) writeJsonAtomic(linksFile(cfg, toChat), links);
 }
 
 function describe(id, path, name, linked) {

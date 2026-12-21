@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { chatPaths, chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
+import { branchChat, chatPaths, chatsDir, createChat, deleteChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_KINDS, BROWSER_MCP_NAME, REAL_BROWSERS, setExtBrowsers, addBrowser, allBrowsers, browserMcp, browserPoint, findBrowserExe, forgetContexts, profileContext, realProfiles, browserStatus, removeBrowser, routeViaExtension, startBrowser, startChrome, debugEndpoint } from '../chrome.mjs';
 import { PERMISSION_MODES, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees } from '../config.mjs';
 import { followPage, holdsBack } from './follower.mjs';
@@ -45,7 +45,7 @@ import { earliestRecovery, handoffEntries, pickProfile, poolProfiles, refreshQuo
 import { accountIdentity, addProfileWithCli, checkApiKey, cleanBaseUrl, deleteApiKey, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, removeProfile, renameProfile, saveApiKey, sealsKeys, securePrivateFiles, usesApiKey, validProfileName } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { readXlsx } from '../xlsx.mjs';
-import { attachmentNote, attachmentPath, linkAttachments, resolveAttachments, saveAttachmentStream, saveFolderFileStream, startFolder } from '../attachments.mjs';
+import { attachmentNote, attachmentPath, copyAttachments, linkAttachments, resolveAttachments, saveAttachmentStream, saveFolderFileStream, startFolder } from '../attachments.mjs';
 import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, snapshotAllowed, turnChanges, undo as cpUndo } from '../checkpoint.mjs';
 import { officePart, readDocx, readPptx } from '../office.mjs';
 import { cleanUrl, createBrowserLog } from '../browser-log.mjs';
@@ -1078,7 +1078,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
     if (a === 'chats' && !b) {
       const c = cfg();
-      if (method === 'GET') return sendJson(res, 200, listChats(c).map((x) => ({ id: x.id, title: x.title, cwd: x.cwd, current: x.current, updatedAt: x.updatedAt, running: running.has(x.id), external: externalOf(x.id) })));
+      if (method === 'GET') return sendJson(res, 200, listChats(c).map((x) => ({ id: x.id, title: x.title, branch: Boolean(x.branchOf), cwd: x.cwd, current: x.current, updatedAt: x.updatedAt, running: running.has(x.id), external: externalOf(x.id) })));
       if (method === 'POST') {
         const body = await readBody(req);
         const cwd = resolve(str(body.cwd, 1000) || process.cwd());
@@ -1174,6 +1174,21 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (running.has(chat.id)) throw new HttpError(409, 'Chat đang chạy, dừng nó trước');
         relay.forget(chat.id);
         return sendJson(res, 200, deleteChat(c, chat.id));
+      }
+      if (c2 === 'branch' && method === 'POST') {
+        // Rẽ nhánh / Thử lại / Sửa tin: a new chat with the messages before (or up to the end of the reply
+        // to) one of your messages. `at` and `ts` name that message, so a list that changed since is refused.
+        const body = await readBody(req);
+        const entries = readChatTranscript(c, chat.id);
+        const at = Number(body.at);
+        const e = Number.isSafeInteger(at) ? entries[at] : null;
+        if (!e || e.role !== 'user' || e.ts !== body.ts) throw new HttpError(409, 'Tin này đã đổi, mở lại chat rồi thử lại');
+        let upto = at;
+        if (body.keep === 'reply') for (upto = at + 1; upto < entries.length && entries[upto].role !== 'user'; upto += 1) { /* through the reply */ }
+        const branch = branchChat(c, chat, upto);
+        const ids = entries.slice(0, Math.max(upto, at + 1)).flatMap((x) => (Array.isArray(x.attachments) ? x.attachments.map((a) => a?.id) : []));
+        copyAttachments(c, chat.id, branch.id, ids);
+        return sendJson(res, 200, { chat: chatView(c, branch), message: { text: e.text, attachments: e.attachments ?? [] } });
       }
       if (c2 === 'painted' && method === 'POST') {
         const { ms, turn: of } = await readBody(req);

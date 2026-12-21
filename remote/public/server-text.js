@@ -74,6 +74,7 @@ const TEXTS = [
   ['Có tin chưa rõ agent đã nhận chưa: chọn Gửi lại hoặc Bỏ qua cho tin đó trước', 'It is not known whether the agent got one of the messages: choose Send again or Skip for it first'],
   ['Tin này không còn chờ xác nhận', 'This message no longer waits for your decision'],
   ['Tin này không còn chờ gửi', 'This message is no longer waiting to be sent'],
+  ['Tin này đã đổi, mở lại chat rồi thử lại', 'This message has changed; open the chat again and retry'],
   ['Tin nhắn trống', 'Empty message'],
   ['Hàng chờ đã đủ {} tin, đợi lượt này xong', '{} messages are waiting already, let this turn finish'],
   ['Hàng chờ quá dài', 'The waiting messages are too long'],
