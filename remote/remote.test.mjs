@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { makeSandbox, silent } from '../test/helpers.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { appendChatTranscript, createChat, loadChat, readChatTranscript, readQueue, writeQueue } from '../src/chats.mjs';
+import { appendChatTranscript, createChat, loadChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../src/chats.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -438,6 +438,27 @@ test('a controlling phone sees tool steps, picks agent, model and effort, and ma
   assert.ok(calls.at(-1).includes('second'));
   await wait(() => !readQueue(cfg, chat.id).length);
   assert.ok((await phone.request('flush')).error);
+
+  // a turn cut off on the PC that waits for you: the phone sees why, without its text, and goes on with it
+  assert.ok((await phone.request('resume')).error, 'nothing to go on with');
+  await wait(async () => { await delay(200); return !(await phone.request('read')).turn; });
+  const cut = loadChat(cfg, chat.id);
+  cut.interrupted = { text: 'resume me please', at: Date.now(), auto: 1, ask: 'step', steps: ['Bash'] };
+  saveChat(cfg, cut);
+  const shown = await phone.request('read');
+  assert.deepEqual(shown.interrupted, { at: cut.interrupted.at, ask: 'step', steps: ['Bash'] });
+  const runs = calls.length;
+  assert.ok(!(await phone.request('resume')).error);
+  await wait(() => calls.length === runs + 1);
+  assert.ok(calls.at(-1).includes('resume me please'));
+  assert.ok(calls.at(-1).includes('Bash'), 'the agent hears which step is in doubt');
+  const after = await wait(async () => {
+    await delay(200);
+    const r = await phone.request('read');
+    return !r.turn && r;
+  });
+  assert.equal(after.interrupted, undefined);
+  assert.ok((await phone.request('resume')).error, 'only once');
   await api('/revoke', { id: phone.id });
 });
 

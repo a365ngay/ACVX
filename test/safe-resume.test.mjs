@@ -284,12 +284,12 @@ async function teamRun(work, { isolate = false, cwd = repo() } = {}) {
     prompts.push(o.prompt);
     return work(o, prompts.length);
   } });
-  return { r, prompts, warns, cwd };
+  return { r, prompts, warns, cwd, chat };
 }
 
 test('R03 team: a worker that ran out after a finished step: the next account hears it and does not do it again', async () => {
   const fx = counter();
-  const { prompts } = await teamRun((o, n) => {
+  const { prompts, chat } = await teamRun((o, n) => {
     if (n === 1) {
       o.onEvent({ type: 'tool', id: '1', name: 'Bash', detail: 'migrate --apply' });
       fx.hit('migrate');
@@ -301,11 +301,12 @@ test('R03 team: a worker that ran out after a finished step: the next account he
   });
   assert.equal(prompts.length, 2);
   assert.equal(fx.count('migrate'), 1);
+  assert.equal(loadChat(fresh(), chat.id).interrupted, undefined, 'nothing is left in doubt');
 });
 
 test('R04 team: a worker signed out in the middle of a step: no replacement runs it, its copy is kept', async () => {
   const fx = counter();
-  const { r, prompts, warns } = await teamRun((o) => {
+  const { r, prompts, warns, chat } = await teamRun((o) => {
     o.onEvent({ type: 'tool', id: '1', name: 'Bash', detail: 'migrate --apply' });
     writeFileSync(join(o.cwd, 'app.js'), 'half\n');
     fx.hit('migrate');
@@ -319,6 +320,12 @@ test('R04 team: a worker signed out in the middle of a step: no replacement runs
   const kept = listCopies(fresh()).filter((x) => x.why === 'uncertain');
   assert.equal(kept.length, 1, 'the worktree is kept to look at');
   assert.equal(readFileSync(join(kept[0].path, 'app.js'), 'utf8'), 'half\n');
+  // T2: the chat offers "Tiếp tục" for the turn and waits for you, naming the step in doubt
+  const it = loadChat(fresh(), chat.id).interrupted;
+  assert.equal(it?.ask, 'team');
+  assert.equal(it.text, 'Sửa API');
+  assert.equal(it.why, 'auth');
+  assert.deepEqual(it.steps, ['t1: Bash']);
 });
 
 /* ---------------- R05, R08, R12: one resume at a time ---------------- */

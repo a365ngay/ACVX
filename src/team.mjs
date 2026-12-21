@@ -417,7 +417,7 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
         // a step with no result: another account would do it again without knowing. This task stops.
         const message = `${label}: ${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'} khi bước ${stepNames(open).join(', ')} chưa rõ kết quả. Không chuyển tài khoản khác để tránh chạy lại bước này; kiểm tra rồi giao lại task.`;
         ui.warn?.(message);
-        return { ok: false, uncertain: true, profile: profile.name, text: res.text ?? '', error: { kind: 'uncertain', message } };
+        return { ok: false, uncertain: true, steps: stepNames(open), why: kind, profile: profile.name, text: res.text ?? '', error: { kind: 'uncertain', message } };
       }
       ranSteps.push(...steps.done());
       if (res.text) said = String(res.text);
@@ -828,7 +828,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     }
     const ok = r.ok && (!merge || merge.applied);
     const mergeNote = merge && !merge.applied ? `\n\n[acm] Thay đổi của task này CHƯA được gộp vào dự án vì xung đột: ${merge.error}. Worktree: ${wt.path}${merge.patchFile ? `; bản vá: ${merge.patchFile}` : ''}.` : '';
-    const out = { id: task.id, title: task.title, role: task.role, ok, aborted: r.aborted, ...(r.budget ? { budget: true } : {}), ...(r.uncertain ? { uncertain: true } : {}), profile: r.profile, text: (r.text ?? '') + mergeNote, error: r.error?.message ?? (merge && !merge.applied ? `không gộp được: ${merge.error}` : undefined), ...(merge?.files ? { files: merge.files.slice(0, 50) } : {}) };
+    const out = { id: task.id, title: task.title, role: task.role, ok, aborted: r.aborted, ...(r.budget ? { budget: true } : {}), ...(r.uncertain ? { uncertain: true, steps: r.steps ?? [], why: r.why } : {}), profile: r.profile, text: (r.text ?? '') + mergeNote, error: r.error?.message ?? (merge && !merge.applied ? `không gộp được: ${merge.error}` : undefined), ...(merge?.files ? { files: merge.files.slice(0, 50) } : {}) };
     emit({ phase: 'task', id: task.id, status: ok ? 'done' : r.aborted ? 'aborted' : 'failed', profile: r.profile, error: out.error, fix: !!fixText, ...(wt ? { worktree: true } : {}) });
     return out;
   };
@@ -1008,6 +1008,16 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     { ts: now, role: 'assistant', text: `${summary}\n\n---\n**Chi tiết từng agent**\n\n${details}`, profile: 'nhóm agent', provider: 'team', cost: used.cost, tokens: used.tokens, ms: Date.now() - startedAt, usage: usageByAccount(ctx.attempts), attempts: ctx.attempts, team: { outcome, plan, review, results: [...results.values()].map(({ text, ...r }) => r) } },
   ], ctx.experience);
   chat.title ??= titleFrom(request);
+  // a task stopped in a step with no result: the chat offers "Tiếp tục" for the turn, and waits for you
+  const doubtful = [...results.values()].filter((r) => r.uncertain);
+  if (doubtful.length && !signal?.aborted) {
+    const p = chat.pendingTurn;
+    chat.interrupted = {
+      text: p?.text ?? request, at: Date.now(), auto: 1, ask: 'team', why: doubtful[0].why ?? 'quota',
+      steps: doubtful.flatMap((r) => (r.steps?.length ? r.steps : ['?']).map((s) => `${r.id}: ${s}`)).slice(0, 20),
+      ...(p?.attachments?.length ? { attachments: p.attachments.slice(0, 20) } : {}),
+    };
+  }
   saveChat(cfg, chat);
   // not passed is a conclusion, not a reason to run the work again
   const executionOk = [...results.values()].every((r) => r.ok);
