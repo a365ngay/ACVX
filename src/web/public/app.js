@@ -2022,6 +2022,28 @@ function drawQueue(box, list) {
   });
   const idle = !S.streaming;
   const handed = list.filter((q) => q.inject).length;
+  // one waiting message changed in place; the draft lives in S so a redraw (queue news) keeps it
+  if (S.queueEdit && (S.queueEdit.chatId !== chatId || !list.some((q) => q.id === S.queueEdit.id))) S.queueEdit = null;
+  const canEdit = (q) => q.state !== 'unknown' && !(q.inject && !idle);
+  const save = (q) => guard(async () => {
+    const text = S.queueEdit?.text.trim();
+    if (!text) { toast(tr('Tin nhắn trống'), true); return; }
+    const d = await api(`chats/${encodeURIComponent(chatId)}/queue`, { method: 'PATCH', body: { id: q.id, text } });
+    S.queueEdit = null;
+    if (S.chat?.id === chatId) { S.chat.queued = d.queued; renderQueue(); }
+  });
+  const editor = (q) => {
+    const area = h('textarea', { class: 'queue-edit', rows: 2, 'aria-label': tr('Sửa tin đang chờ'), 'data-focus-key': `q:edit:${q.id}`,
+      oninput: (e) => { S.queueEdit.text = e.target.value; },
+      onkeydown: (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); S.queueEdit = null; renderQueue(); }
+        else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); save(q); }
+      } });
+    area.value = S.queueEdit.text;
+    return h('div', { class: 'queue-edit-row' }, area,
+      h('button', { type: 'button', class: 'btn small primary', 'data-focus-key': `q:save:${q.id}`, onclick: () => save(q) }, tr('Lưu')),
+      h('button', { type: 'button', class: 'btn small ghost', 'data-focus-key': `q:cancel:${q.id}`, onclick: () => { S.queueEdit = null; renderQueue(); } }, tr('Huỷ')));
+  };
   const unsure = list.some((q) => q.state === 'unknown'); // what comes after it waits too, so the order stays
   box.replaceChildren(
     h('div', { class: 'queue-head' },
@@ -2048,7 +2070,7 @@ function drawQueue(box, list) {
       h('button', { type: 'button', class: 'btn small ghost', 'data-focus-key': 'q:all', onclick: () => drop('all') }, tr('Bỏ hết'))),
     ...list.map((q) => h('div', { class: 'queue-item', title: q.text },
       icon('message', { size: 13 }),
-      h('span', { class: 'queue-text' }, q.text.replace(/\s+/g, ' ')),
+      S.queueEdit?.id === q.id ? editor(q) : h('span', { class: 'queue-text' }, q.text.replace(/\s+/g, ' ')),
       q.attachments?.length ? h('span', { class: 'attach-size' }, tf`${q.attachments.length} tệp`) : null,
       q.inject && !idle ? h('span', { class: 'attach-size', title: tr('Đã chuyển cho agent: bước đang làm bị ngắt và agent đọc tin này ngay, trong cùng lượt') }, tr('đang chèn')) : null,
       q.state === 'unknown' ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `q:again:${q.id}`, title: tr('Tin này đã chuyển cho agent nhưng không có xác nhận. Gửi lại có thể làm agent nhận hai lần.'), onclick: () => guard(async () => {
@@ -2059,6 +2081,11 @@ function drawQueue(box, list) {
         renderQueue();
         if (d.started) attachTurn(chatId);
       }) }, tr('Gửi lại')) : null,
+      canEdit(q) && S.queueEdit?.id !== q.id ? h('button', { type: 'button', class: 'attach-x', 'data-focus-key': `q:pen:${q.id}`, 'aria-label': tf`Sửa tin "${q.text.slice(0, 40)}"`, title: tr('Sửa'), onclick: () => {
+        S.queueEdit = { chatId, id: q.id, text: q.text };
+        renderQueue();
+        box.querySelector('.queue-edit')?.focus();
+      } }, icon('pencil', { size: 12 })) : null,
       // already handed to the agent: it cannot be taken back
       q.inject && !idle ? null : h('button', { type: 'button', class: 'attach-x', 'data-focus-key': `q:${q.id}`, 'aria-label': tf`Bỏ tin "${q.text.slice(0, 40)}" khỏi hàng chờ`, onclick: () => drop(q.id) }, icon('x', { size: 12 })))));
 }
