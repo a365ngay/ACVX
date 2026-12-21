@@ -50,8 +50,8 @@ Ca không mô phỏng được: CLI thật mất kết nối giữa chừng (tí
 ### Tồn đọng / việc tiếp theo
 
 - ~~T1~~ Đã xử lý (lượt 2): `requestApproval` gọi `run.writable()` trước khi cho bước có tác động chạy; không ghi được → từ chối, báo lý do.
-- **T2** Lượt Team có task `uncertain` không tạo thẻ "Tiếp tục" ở chat; người dùng xem bản sao trong Cài đặt → Nâng cao → Nhóm agent rồi gửi lại.
-- **T3** Giao diện điện thoại (`remote/`) không hiển thị lượt bị ngắt/nút tiếp tục (có từ trước).
+- ~~T2~~ Đã xử lý (1.6.4): `runTeam` ghi `chat.interrupted {ask:'team', why, steps:['t1: Bash'], text: pendingTurn.text}` khi có task `uncertain` (không ghi nếu bạn bấm Dừng). Chat hiện gợi ý kèm tên bước và nút "Tiếp tục lượt bị ngắt"; không tự chạy lại. Tiếp tục = chạy lại cả lượt nhóm, có ghi chú bước nghi ngờ. Test: R03/R04 trong `safe-resume` (kiểm ngược trên `team.mjs` cũ: đỏ).
+- ~~T3~~ Đã xử lý (1.6.4): điện thoại có quyền điều khiển nhận `interrupted {at, ask, steps}` (không kèm nội dung tin) và lệnh mới `resume` (cùng đường với nút trên PC, kiểm tra chat không chạy và còn lượt bị ngắt). Trang điện thoại hiện ô lý do + nút "Tiếp tục lượt bị ngắt". Điện thoại chỉ xem không thấy và không gọi được. Thêm bản dịch còn thiếu "Bị ngắt". Test: `remote/remote.test.mjs` (chạy riêng `cd remote && npm test`: 18/18, 2 lần). Chưa xem giao diện điện thoại bằng mắt.
 - ~~T4~~ Đã xử lý (lượt 2): ghi lỗi → `onBroken` đánh dấu `pendingTurn.ledgerBroken` trong file chat (file khác). Còn lại: cả hai file cùng không ghi được.
 - **T5** Phân loại "chỉ đọc" theo tên công cụ (`READS`): lệnh shell chỉ đọc của Codex vẫn bị coi có tác động → hỏi nhiều hơn cần (an toàn, có thể gây phiền).
 - **T6** `desktop.yml` (chạy tay) chỉ chạy 2 file test trước khi build; không đảm bảo SHA đã qua `Tests`. Đề xuất thêm điều kiện, chưa sửa.
@@ -69,3 +69,9 @@ Ca không mô phỏng được: CLI thật mất kết nối giữa chừng (tí
 ### Quan sát ngoài phạm vi: checklist đứng ở 0/4 dù lượt "Xong"
 
 Claude Code 2.1.336 không còn `TodoWrite`, nên ACVX yêu cầu agent tự gửi khối `acm-plan` và gửi lại mỗi khi đổi bước (`src/plan.mjs` `PLAN_NOTE`; `NATIVE_TODOS` chỉ còn codex, gemini). Ở chat fsel_game, agent gửi khối một lần ở đầu lượt rồi không gửi lại, nên thẻ giữ trạng thái đầu và ACVX hiện ghi chú "Đây là lần cập nhật cuối của agent…". Lượt không bị lỗi (xong sau 12 phút, đổi 5 tệp). **Đã sửa trong 1.6.4:** kiểm 8 phiên Claude gần nhất (desktop, cli, sdk-cli 2.1.321–2.1.336) thì không phiên nào gọi `TaskCreate`/`TaskUpdate`, nên không thêm đường đọc này (chưa có dữ liệu thật để kiểm). Thay vào đó: lượt kết thúc mà còn bước chưa đánh dấu xong thì trên máy tính lẫn điện thoại, các bước đó hiện là "chưa rõ" (ô viền chấm, chữ nhạt, đọc màn hình: "chưa rõ:"), tiêu đề thêm "· chưa cập nhật". ACVX không tự đánh dấu xong thay agent. Test: `live-cards` (2 test mới; kiểm ngược trên `app.js` cũ thì đỏ). `npm test`: 658 test, 652 đạt, 0 lỗi, 6 skip.
+
+## Lượt 3 — T2, T3 vào 1.6.4
+
+- `npm test`: 658 test, 652 đạt, 0 lỗi, 6 skip. `remote` (chạy riêng): 18/18 ×2. `git diff --check` sạch.
+- `remote/remote.test.mjs` không nằm trong `npm test` gốc nhưng CI `Tests` có job `remote` riêng chạy nó.
+- Còn mở: T5 (phân loại chỉ đọc theo tên công cụ), T6 (`desktop.yml`), phần dư T4 (cả hai file cùng không ghi được), chế độ toàn quyền không qua duyệt của ACVX.

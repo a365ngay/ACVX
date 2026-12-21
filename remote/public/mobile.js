@@ -35,7 +35,7 @@ function notice(message = '') {
 function status(text, live = false) {
   $('status').textContent = text;
   $('status').toggleAttribute('data-live', live);
-  for (const id of ['send', 'stop', 'allow', 'deny', 'push', 'chats', 'agent', 'flush', 'unqueue', 'newchat']) $(id).disabled = !live;
+  for (const id of ['send', 'stop', 'allow', 'deny', 'push', 'chats', 'agent', 'flush', 'unqueue', 'resume-go', 'newchat']) $(id).disabled = !live;
 }
 $('forget').onclick = async () => {
   if (!confirm(tr('Xoá kết nối trên điện thoại này? Bạn cũng có thể thu hồi quyền trên PC.'))) return;
@@ -70,7 +70,7 @@ $('suggest').onclick = () => {
 };
 function lockSwitch(locked) {
   $('text').readOnly = locked;
-  for (const id of ['pick', 'send', 'stop', 'allow', 'deny', 'chats', 'agent', 'flush', 'unqueue', 'newchat']) $(id).disabled = locked;
+  for (const id of ['pick', 'send', 'stop', 'allow', 'deny', 'chats', 'agent', 'flush', 'unqueue', 'resume-go', 'newchat']) $(id).disabled = locked;
 }
 $('newchat').onclick = () => {
   if (features.hasDraft()) return notice(tr('Gửi hoặc xoá bản nháp trước khi mở chat mới.'));
