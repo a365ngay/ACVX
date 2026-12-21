@@ -271,6 +271,38 @@ const TEXTS = [
   ['Chỉ còn một tài khoản và quota đã dùng nhiều: nhóm chạy tối đa {} task cùng lúc.', 'Only one account is left and much of its quota is used: the team runs up to {} tasks at once.'],
   ['Chỉ còn một tài khoản và quota đã dùng nhiều: nhóm không thử hai cách làm.', 'Only one account is left and much of its quota is used: the team does not try two approaches.'],
   ['Chưa biết các tài khoản còn bao nhiêu quota. Thử hai cách làm tốn gấp đôi cho task đó.', 'It is not known how much quota the accounts have left. Trying two approaches costs double for that task.'],
+  // the report a team writes at the end of its turn (team.mjs), line by line: see teamReport
+  ['nhóm agent', 'agent team'],
+  ['**Nhóm agent** — {}', '**Agent team** — {}'],
+  ['Review: đạt.', 'Review: passed.'],
+  ['Review: còn {} điểm cần sửa.', 'Review: fixes needed: {}.'],
+  ['Review: chưa kiểm chứng.', 'Review: not verified.'],
+  ['**Ngân sách:** {}', '**Budget:** {}'],
+  ['{}. Dừng giao việc vì {}', '{}. No more tasks were handed out: {}'],
+  ['{}/{} lượt gọi', '{}/{} calls'],
+  ['{}/{} phút', '{}/{} minutes'],
+  ['{}/{} phút (vượt)', '{}/{} minutes (over)'],
+  ['{}/{} token', '{}/{} tokens'],
+  ['{}/{} token (vượt {})', '{}/{} tokens ({} over)'],
+  ['{}, {} lượt không báo số token', '{}, {} calls gave no token count'],
+  ['Kế hoạch: {}', 'Plan: {}'],
+  ['chưa chạy', 'did not run'],
+  ['lỗi', 'error'],
+  ['**Đánh giá của {}:** {}', '**Review by {}:** {}'],
+  ['**Góp ý không bắt buộc:**', '**Optional suggestions:**'],
+  ['**Thử hai cách làm ({}):** giữ bản {}', '**Two approaches ({}):** kept version {}'],
+  ['**Thử hai cách làm ({}):** giữ bản {} — {}', '**Two approaches ({}):** kept version {} — {}'],
+  ['**Thử hai cách làm ({}):** chưa chọn được, giữ cả hai bản — {}', '**Two approaches ({}):** neither was chosen, both versions are kept — {}'],
+  ['**Thử hai cách làm ({}):** không bản nào hoàn tất', '**Two approaches ({}):** neither version finished'],
+  ['**{} kinh nghiệm cũ đi kèm kết quả kém hơn** so với các lần không dùng. Phép thử có đối chứng cho kết quả này; bạn có thể tạm tắt trong Cài đặt → Nâng cao → Tự học.', '**{} earlier lessons came with worse results** than the runs without them. A controlled trial found this; you can turn them off for now in Settings → Advanced → Learning.'],
+  ['**{} kinh nghiệm cũ đi kèm kết quả kém hơn** so với các lần không dùng. Chưa đủ để kết luận nó là nguyên nhân nên ACVX không tự tắt; bạn có thể tạm tắt trong Cài đặt → Nâng cao → Tự học.', '**{} earlier lessons came with worse results** than the runs without them. That is not enough to say they are the cause, so ACVX leaves them on; you can turn them off for now in Settings → Advanced → Learning.'],
+  ['**Tự tắt {} kinh nghiệm cũ** vì trong phép thử có đối chứng, các lần dùng nó kết quả kém hơn. Bật lại trong Cài đặt → Nâng cao → Tự học nếu muốn.', '**{} earlier lessons were turned off**: in a controlled trial, the runs that used them did worse. Turn them back on in Settings → Advanced → Learning if you like.'],
+  ['**Kiểm tra đã chạy:** {}', '**Checks run:** {}'],
+  ['**Đã dùng kinh nghiệm cũ của dự án:**', '**Earlier lessons of this project that were used:**'],
+  ['- Khi {}: {}', '- When {}: {}'],
+  ['**Kinh nghiệm rút ra:** Khi {}: {} (tin cậy: {})', '**Lesson learned:** When {}: {} (confidence: {})'],
+  ['**Kinh nghiệm rút ra (chỉ ghi nhận, chưa áp dụng):** Khi {}: {} (tin cậy: {})', '**Lesson learned (only recorded, not applied):** When {}: {} (confidence: {})'],
+  ['**Chi tiết từng agent**', '**What each agent did**'],
   // the server itself
   ['index worker thoát mã {}', 'the index worker ended with code {}'],
   ['Nội dung quá lớn', 'The content is too large'],
@@ -299,4 +331,30 @@ export function serverText(text, lang = locale()) {
     return en.replaceAll('{}', () => { const v = m[i++]; return v.slice(0, v.length - v.trimStart().length) + serverText(v.trimStart(), lang); });
   }
   return text;
+}
+
+const CHECKS = [[' đạt, nhưng chỉ chạy một phần', ' passed, but only part of it ran'], [' đã đạt trước lần sửa cuối, chưa chạy lại', ' passed before the last fix and was not run again'], [' HỎNG', ' FAILED'], [' đạt', ' passed']];
+
+/**
+ * The report a team writes at the end of its turn (team.mjs), saved in Vietnamese: what ACVX itself says in it, in
+ * the page's language. What the agents wrote (the plan, the review, the details of each agent) stays as it is.
+ */
+export function teamReport(text, lang = locale()) {
+  if (lang === 'vi' || typeof text !== 'string') return text;
+  const cut = text.indexOf('\n---\n**Chi tiết từng agent**');
+  const head = cut < 0 ? text : text.slice(0, cut);
+  const lines = head.split('\n').map((line) => {
+    // a task: "- ✓ id · title — account", "- ✗ id · title — account: why"; the title is the planner's and may hold a dash itself
+    const task = /^(- [✓✗] .* — )([^:\n]*?)(?:: (.*))?$/.exec(line);
+    if (task) return `${task[1]}${task[2] === 'chưa chạy' ? serverText(task[2], lang) : task[2]}${task[3] === undefined ? '' : `: ${serverText(task[3], lang)}`}`;
+    const checks = /^\*\*Kiểm tra đã chạy:\*\* (.*)$/.exec(line);
+    if (checks) return serverText('**Kiểm tra đã chạy:** {}', lang).replace('{}', CHECKS.reduce((s, [vi, en]) => s.replaceAll(vi, en), checks[1]));
+    const budget = /^\*\*Ngân sách:\*\* (.*?)(?:\. Dừng giao việc vì (.*))?$/.exec(line);
+    if (budget) {
+      const parts = budget[1].split(' · ').map((p) => serverText(p, lang)).join(' · ');
+      return `**Budget:** ${parts}${budget[2] === undefined ? '' : `. No more tasks were handed out: ${serverText(budget[2], lang)}`}`;
+    }
+    return /^\*\*|^Review:|^Kế hoạch:|^- Khi /.test(line) ? serverText(line, lang) : line;
+  });
+  return lines.join('\n') + (cut < 0 ? '' : `\n---\n${serverText('**Chi tiết từng agent**', lang)}${text.slice(cut + '\n---\n**Chi tiết từng agent**'.length)}`);
 }
