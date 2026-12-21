@@ -12,7 +12,7 @@ Tài liệu bàn giao giữa các phiên làm việc. Kế hoạch gốc: `ACVX-
 | Kiểm chứng | Baseline `npm test`: 638 test, 632 đạt, 0 lỗi, 6 skip (Windows), 84 s. Sau sửa: 654 test, 648 đạt, 0 lỗi, 6 skip (giống baseline), 91 s. `test/safe-resume.test.mjs` trước sửa: 15 test, 2 đạt, 13 lỗi; sau sửa: 16/16 đạt, chạy lặp 3 lần + 1 lần trong bộ đầy đủ (R05 lặp 20 vòng mỗi lần). `git diff --check`: sạch. |
 | Phạm vi chưa xác minh | macOS/Linux và Node 22.16 (chỉ chạy Windows + Node 24; CI `test.yml` sẽ phủ khi mở PR). CLI thật (Claude/Codex/Gemini/agy/zcli) — chỉ có CLI giả và `toolTracker` thật của runner. UI desktop sau restart chưa kiểm tra bằng mắt; giao diện điện thoại (remote) không hiển thị thẻ "Tiếp tục". |
 | Quay lui | `git checkout next-1.6.0 -- src test remote` rồi `git clean` 2 file mới (hoặc bỏ nhánh). Đã thử: dữ liệu do bản mới ghi (`interrupted.ask/steps/why`, bản sao Team `why: "uncertain"`) được bản 1.6.3 đọc bình thường; bản cũ không tự chạy lại lượt có `ask`, nút "Tiếp tục" vẫn chạy (chỉ không liệt kê tên bước). Không có migration schema. |
-| Kết luận | **G1: Đạt** (baseline, ca tái hiện lặp lại được, phân loại từng đường). **G2: Đạt cho các ca áp dụng R01–R12 với CLI giả**, xem ma trận. Chưa đạt phần "không phát lệnh khi không lưu được ý định" ở đường duyệt công cụ (xem Tồn đọng T1). Đề nghị review trước G3. |
+| Kết luận | **G1: Đạt** (baseline, ca tái hiện lặp lại được, phân loại từng đường). **G2: Đạt cho các ca áp dụng R01–R12 với CLI giả**, xem ma trận (T1, T4 đã xử lý ở lượt 2). Đề nghị review trước G3. |
 
 ### Phát hiện
 
@@ -41,7 +41,7 @@ Tài liệu bàn giao giữa các phiên làm việc. Kế hoạch gốc: `ACVX-
 | R07 | Đạt — bản ghi cũ/hỏng → `ask: unknown`, các chat khác vẫn phục hồi | `safe-resume` R07 |
 | R08 | Đạt (cùng ca R05; quyền duyệt công cụ không đổi) | `safe-resume` R05/R08 |
 | R09 | Đạt (có sẵn) | `team-spending` "limits: retries…" |
-| R10 | Đạt một phần — lỗi ghi → xoá bản ghi → `unknown`. Chưa chặn duyệt công cụ khi không ghi được (T1) | `safe-resume` R10 |
+| R10 | Đạt — lỗi ghi → xoá bản ghi và đánh dấu `pendingTurn.ledgerBroken` trong file chat → `unknown`; duyệt công cụ (thẻ Allow và luật "luôn cho phép") bị từ chối khi không ghi được. Giới hạn: bước không qua duyệt của ACVX (chế độ toàn quyền) vẫn do CLI tự chạy | `safe-resume` R10 ×3 |
 | R11 | Đạt — chỉ lưu tên bước, không lưu dòng lệnh; che chuỗi giống khoá trong lời bàn giao | `safe-resume` R02, stepNote |
 | R12 | Đạt (có sẵn) | `safe-resume` R12 |
 
@@ -49,10 +49,23 @@ Ca không mô phỏng được: CLI thật mất kết nối giữa chừng (tí
 
 ### Tồn đọng / việc tiếp theo
 
-- **T1** Đường duyệt công cụ của ACVX (`requestApproval`) chưa từ chối khi bản ghi bước không ghi được (yêu cầu 2 của kế hoạch). Đề xuất: `followRun` trả `broken`, approval trả `allow:false` kèm lý do.
+- ~~T1~~ Đã xử lý (lượt 2): `requestApproval` gọi `run.writable()` trước khi cho bước có tác động chạy; không ghi được → từ chối, báo lý do.
 - **T2** Lượt Team có task `uncertain` không tạo thẻ "Tiếp tục" ở chat; người dùng xem bản sao trong Cài đặt → Nâng cao → Nhóm agent rồi gửi lại.
 - **T3** Giao diện điện thoại (`remote/`) không hiển thị lượt bị ngắt/nút tiếp tục (có từ trước).
-- **T4** Nếu cả ghi lẫn xoá `.run` đều lỗi, bản ghi cũ vẫn còn (rủi ro còn lại của F4).
+- ~~T4~~ Đã xử lý (lượt 2): ghi lỗi → `onBroken` đánh dấu `pendingTurn.ledgerBroken` trong file chat (file khác). Còn lại: cả hai file cùng không ghi được.
 - **T5** Phân loại "chỉ đọc" theo tên công cụ (`READS`): lệnh shell chỉ đọc của Codex vẫn bị coi có tác động → hỏi nhiều hơn cần (an toàn, có thể gây phiền).
 - **T6** `desktop.yml` (chạy tay) chỉ chạy 2 file test trước khi build; không đảm bảo SHA đã qua `Tests`. Đề xuất thêm điều kiện, chưa sửa.
 - **G3 việc đầu tiên**: định nghĩa bản ghi kết quả kiểm chứng (lệnh test/build được phép, mã thoát, phạm vi, thời điểm, hash nội dung) gắn vào checkpoint hiện có (`checkpoint.mjs` `turnChanges`), dựa trên `team-evidence.mjs` `checkWatcher` đã có.
+
+## Lượt 2 (cùng ngày) — T1, T4 và chuẩn bị 1.6.4
+
+- Commit `f7e899b` (G1/G2) đã push lên `origin/acvx-g1-g2-resume`.
+- T1, T4 xử lý như trên; thêm 2 test R10. Kiểm ngược: bỏ phần chặn thì thẻ duyệt treo chờ người bấm (test không qua).
+- Nâng phiên bản 1.6.4 theo đúng mẫu commit phát hành 1.6.3: `package.json`, `src-tauri/{tauri.conf.json,Cargo.toml,Cargo.lock}`, tin mới trong `src-tauri/src/intro.js` (thêm 1 câu × 10 ngôn ngữ), bài kiểm nâng cấp trong `desktop.yml` chạy từ 1.6.3.
+- `npm test`: 656 test, 650 đạt, 0 lỗi, 6 skip (Windows). `git diff --check` sạch.
+- **Chưa phát hành.** Còn: CI `Tests` qua pull request (14 job), chạy `desktop.yml` (build + kiểm nâng cấp từ 1.6.3, 12 job), review độc lập, rồi mới tag `v1.6.4`, ký/công chứng, `latest.json`. Không có `gh` trên máy này nên các bước GitHub do chủ dự án bấm.
+- Ghi chú phát hành cần nêu: failover dừng khi bước chưa có kết quả; lượt dở của bản ACVX rất cũ phải xác nhận; bước bị từ chối khi không ghi được trạng thái; chưa thử CLI thật, macOS/Linux tại máy.
+
+### Quan sát ngoài phạm vi: checklist đứng ở 0/4 dù lượt "Xong"
+
+Claude Code 2.1.336 không còn `TodoWrite`, nên ACVX yêu cầu agent tự gửi khối `acm-plan` và gửi lại mỗi khi đổi bước (`src/plan.mjs` `PLAN_NOTE`; `NATIVE_TODOS` chỉ còn codex, gemini). Ở chat fsel_game, agent gửi khối một lần ở đầu lượt rồi không gửi lại, nên thẻ giữ trạng thái đầu và ACVX hiện ghi chú "Đây là lần cập nhật cuối của agent…". Lượt không bị lỗi (xong sau 12 phút, đổi 5 tệp). Hướng sửa đề xuất (chưa làm): đọc công cụ `TaskCreate`/`TaskUpdate` của Claude Code mới nếu chế độ headless có, hoặc khi lượt kết thúc mà khối chưa gửi lại thì hiện thẻ ở trạng thái "không rõ" thay vì 0/N.

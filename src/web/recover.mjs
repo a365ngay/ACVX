@@ -20,22 +20,33 @@ export const RESUME_SHOWN = '↻ Tiếp tục lượt bị ngắt';
  * not over. Written before the agent goes on, only when that changes. When it cannot be written, the
  * file is taken away: an old record must not say "nothing open" while a step is (step-ledger.mjs).
  */
-export function followRun(c, chatId, turnId, { write = writeJsonAtomic } = {}) {
+export function followRun(c, chatId, turnId, { write = writeJsonAtomic, onBroken = null } = {}) {
   const { run } = chatPaths(c, chatId);
   const steps = stepTracker();
   let phase = 'prepare';
   let last = null;
-  const save = () => {
+  let broken = false; // the last write failed: what is on disk may not be what the turn is doing
+  const save = (force = false) => {
     const open = stepNames(steps.open());
     const now = JSON.stringify([phase, open]);
-    if (now === last) return;
-    try { write(run, { turn: turnId, phase, open }); last = now; } catch {
+    if (now === last && !force) return true;
+    try { write(run, { turn: turnId, phase, open }); last = now; broken = false; return true; } catch {
       last = null;
-      try { rmSync(run, { force: true }); } catch { /* then the old record stays: see the status doc */ }
+      broken = true;
+      try { rmSync(run, { force: true }); } catch { /* the old record stays: onBroken marks the turn instead */ }
+      // the chat's own file is another file: the next start reads there that the record is not to be trusted
+      try { onBroken?.(); } catch { /* both gone: nothing more to do */ }
+      return false;
     }
   };
   save();
   return {
+    /**
+     * Before ACVX lets a step that may change something run (the approval card, a rule you set):
+     * can what the turn is doing be written right now? false: the step is not allowed.
+     */
+    writable: () => save(true),
+    get broken() { return broken; },
     started() { if (phase === 'prepare') { phase = 'run'; save(); } },
     /** `cut`: the turn is being stopped, so a step that ends now may have been cut off halfway. */
     event(ev, cut = false) {
@@ -43,14 +54,15 @@ export function followRun(c, chatId, turnId, { write = writeJsonAtomic } = {}) {
       steps.event(ev, cut);
       save();
     },
-    over() { rmSync(run, { force: true }); },
+    over() { try { rmSync(run, { force: true }); } catch { /* not a file any more: the next start does not trust it */ } },
   };
 }
 
 /** May a turn that was cut off go on by itself? { ask: null } when it may, else why not and the steps in doubt. */
 function whyAsk(c, chat, p) {
   // kept by an older ACVX, which did not note what the turn was doing: it is not known
-  if (!p.turn) return { ask: resumeDecision({ known: false }), steps: [] };
+  // kept by an older ACVX, or this one could not write what the turn was doing: not known
+  if (!p.turn || p.ledgerBroken) return { ask: resumeDecision({ known: false }), steps: [] };
   let run = null;
   try { run = readJson(chatPaths(c, chat.id).run); } catch { /* unreadable: not known */ }
   if (run?.turn !== p.turn) return { ask: resumeDecision({ known: false }), steps: [] };

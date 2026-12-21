@@ -77,7 +77,7 @@ Test cũ phải sửa (do đổi hành vi có chủ đích, giữ ý định ban
 
 - **CLI thật chưa kiểm**: chỉ dùng CLI giả + `toolTracker` thật. Nếu một CLI báo quota **giữa** bước (trước `tool-end ok`), failover sẽ dừng thường xuyên hơn; cần đo trên CLI thật.
 - `READS` theo tên: công cụ MCP và shell chỉ đọc bị coi có tác động → hỏi nhiều hơn cần.
-- T1 (approval khi không ghi được ledger), T2 (Team không có nút tiếp tục), T3 (mobile), T4 (ghi + xoá `.run` cùng lỗi), T6 (`desktop.yml`) — xem `docs/acvx-upgrade-status.vi.md`.
+- T2 (Team không có nút tiếp tục), T3 (mobile), T6 (`desktop.yml`) — xem `docs/acvx-upgrade-status.vi.md`. T1 và T4 đã xử lý ở lượt 2 (commit sau `f7e899b`).
 - macOS/Linux, Node 22.16, UI desktop sau restart: chưa kiểm chứng tại máy này.
 
 ## 7. Quay lui
@@ -87,6 +87,6 @@ Test cũ phải sửa (do đổi hành vi có chủ đích, giữ ý định ban
 ## 8. Câu hỏi cho reviewer
 
 1. Chấp nhận việc dừng failover khi bước chưa có kết quả (an toàn hơn, nhưng có thể gián đoạn nhiều hơn) hay cần ngưỡng/tùy chọn?
-2. Có nên chặn duyệt công cụ khi không ghi được ledger (T1) ngay trong đợt này?
+2. Đã chặn duyệt công cụ khi không ghi được ledger (T1): reviewer xác nhận thông báo và phạm vi (bước chỉ đọc vẫn được phép)?
 3. Dữ liệu `pendingTurn` thiếu `turn` nay phải hỏi — có chấp nhận cho người nâng cấp từ bản rất cũ?
 4. Thứ tự G3: bắt đầu từ bản ghi kết quả kiểm chứng gắn checkpoint (`checkpoint.mjs` `turnChanges`, `team-evidence.mjs` `checkWatcher`).
