@@ -12,8 +12,24 @@ permissions:
   contents: read
   actions: read
 jobs:
+  # Installers are built only from a commit the full test workflow passed on every system
+  tested:
+    if: inputs.run_id == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: This commit passed Tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/test.yml/runs?head_sha=${{ github.sha }}&status=success&per_page=1" --jq '.total_count')
+          if [ "${n:-0}" -lt 1 ]; then
+            echo "::error::${{ github.sha }} has no successful Tests run. Push it to main or open a pull request, wait for Tests, then build."
+            exit 1
+          fi
   package:
     if: inputs.run_id == ''
+    needs: tested
     strategy:
       fail-fast: false
       matrix:

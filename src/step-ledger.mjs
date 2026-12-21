@@ -11,7 +11,60 @@
 /** Steps that only read: going on after one cut off in the middle cannot do anything twice. */
 export const READS = /^(read|grep|glob|ls|notebookread|todowrite|websearch|webfetch|read_file|read_many_files|list_directory|search_file_content|grep_search|view_file|list_dir|update_plan)$/i;
 
-export const isReadStep = (name) => READS.test(String(name ?? ''));
+/** Tools that run a command line: one is read-only only when its whole command is (readOnlyCommand). */
+const SHELLS = /^(bash|shell|powershell|local_shell|run_shell_command|runcommand|run_command|exec_command)$/i;
+
+/*
+ * Commands that only look at things. A command line counts as read-only only if every part of it
+ * (split at |, &&, || and ;) is one of these and nothing in it writes: no redirection, no command
+ * substitution, no background, nothing cut short. Anything else is treated as able to change something.
+ */
+const LOOK = new Set(['cat', 'head', 'tail', 'ls', 'dir', 'pwd', 'cd', 'echo', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'find',
+  'sed', 'awk', 'sort', 'cut', 'tr', 'nl', 'stat', 'file', 'du', 'df', 'which', 'where', 'type', 'tree', 'diff', 'cmp',
+  'basename', 'dirname', 'realpath', 'readlink', 'true', 'date', 'whoami', 'uname', 'jq', 'git',
+  'get-childitem', 'get-content', 'select-string', 'get-location', 'test-path', 'get-item', 'resolve-path', 'gci', 'gc', 'sls']);
+const GIT_LOOK = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'grep', 'blame', 'describe', 'shortlog', 'cat-file', 'merge-base', 'ls-tree']);
+
+function words(part) {
+  const out = [];
+  for (const m of part.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3]);
+  return out;
+}
+
+function lookOnly(w) {
+  const [cmd, ...args] = w;
+  const name = String(cmd ?? '').toLowerCase().replace(/\.exe$/, '');
+  if (!LOOK.has(name)) return false;
+  if (name === 'find') return !args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/.test(a));
+  if (name === 'sed') return args.includes('-n') && !args.some((a) => /^(-i|--in-place)/.test(a) || /(^|[;}\s])w\s|\/w(\s|$)|\be\b/.test(a));
+  if (name === 'awk') return !args.some((a) => /system\s*\(|print\s*>|\|\s*"|getline/.test(a));
+  if (name === 'sort') return !args.some((a) => /^(-o|--output)/.test(a));
+  if (name === 'git') {
+    let i = 0;
+    // -c can set a pager or a diff tool that runs a program: not a look
+    while (args[i] === '-C' || args[i] === '--no-pager') i += args[i] === '--no-pager' ? 1 : 2;
+    const sub = args[i];
+    if (GIT_LOOK.has(sub)) return !args.slice(i + 1).some((a) => /^--output(=|$)|^-o$/.test(a));
+    if (sub === 'branch') return args.slice(i + 1).every((a) => /^(-a|-r|-v|-vv|--list|--show-current|--all|--remotes|--contains|--merged|--no-merged)$/.test(a));
+    if (sub === 'remote') { const rest = args.slice(i + 1); return !rest.length || ['-v', 'show', 'get-url'].includes(rest[0]); }
+    if (sub === 'config') return args.slice(i + 1).some((a) => /^(--get|--get-all|--list|-l)$/.test(a));
+    return false;
+  }
+  return true;
+}
+
+/** Whether a whole command line only reads. Unsure (too long, cut short, anything unusual) means no. */
+export function readOnlyCommand(command) {
+  const line = String(command ?? '').trim();
+  if (!line || line.length > 400 || /…$/.test(line)) return false;
+  // writes or runs something hidden: redirection, substitution, backgrounding, here-docs, new lines
+  if (/[>`\n\r]|<\(|\$\(|<<|(^|[^&])&($|[^&])/.test(line)) return false;
+  const parts = line.split(/\|\||&&|;|\|/).map((p) => p.trim());
+  return parts.every((p) => p && lookOnly(words(p)));
+}
+
+/** A step that cannot change anything: a read tool, or a command line that only reads. */
+export const isReadStep = (name, detail = null) => READS.test(String(name ?? '')) || (SHELLS.test(String(name ?? '')) && detail != null && readOnlyCommand(detail));
 
 const SECRET = /(sk-[\w-]{8,}|gh[pousr]_[\w]{8,}|xox[abpr]-[\w-]{8,}|AKIA[\w]{12,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|\b(?:bearer|token|apikey|api_key|password|passwd|secret)\b\s*[:=]?\s*["']?[^\s"']{6,})/gi;
 
@@ -37,7 +90,7 @@ export function stepTracker() {
   const done = [];
   return {
     event(ev, cut = false) {
-      if (ev?.type === 'tool' && !isReadStep(ev.name)) open.set(`${ev.task ?? ''}/${ev.id}`, { name: String(ev.name ?? '').slice(0, 80), detail: stepDetail(ev.detail) });
+      if (ev?.type === 'tool' && !isReadStep(ev.name, ev.detail)) open.set(`${ev.task ?? ''}/${ev.id}`, { name: String(ev.name ?? '').slice(0, 80), detail: stepDetail(ev.detail) });
       else if (ev?.type === 'tool-end') {
         const key = `${ev.task ?? ''}/${ev.id}`;
         const step = open.get(key);
