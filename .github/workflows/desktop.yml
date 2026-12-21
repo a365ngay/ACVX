@@ -64,7 +64,7 @@ jobs:
     timeout-minutes: 20
     env:
       ACVX_TEST_COMPUTER: '1'
-      OLD: ${{ matrix.part == 'install from 1.4.30' && '1.4.30' || '1.6.1' }}
+      OLD: ${{ matrix.part == 'install from 1.4.30' && '1.4.30' || '1.6.2' }}
       ONLY: ${{ inputs.only }}
     defaults:
       run:
