@@ -95,7 +95,7 @@ export function desktopRemote({ env, describe, act, media, create, activity, ttl
         } else if (request.op !== 'hello' && request.op !== 'read') {
           if (request.op === 'approve') {
             if (!record.approval || typeof request.allow !== 'boolean' || request.always) throw Error();
-          } else if (!record.control || !['send', 'stop', 'settings', 'unqueue', 'flush', 'resend', 'upload', 'diff', 'undo'].includes(request.op)) throw Error();
+          } else if (!record.control || !['send', 'stop', 'settings', 'unqueue', 'flush', 'resend', 'resume', 'upload', 'diff', 'undo'].includes(request.op)) throw Error();
           const image = request.op === 'send' && request.image != null ? remoteImage(request.image) : null;
           extra = await act(scope, request, image);
         }

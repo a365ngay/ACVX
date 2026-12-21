@@ -28,7 +28,7 @@ const REMOTE_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', w
   mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg' };
 const REMOTE_CHUNK = 384 * 1024;
 
-export function createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, port }) {
+export function createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, resumeInterrupted = () => false, port }) {
   // Remote devices receive a narrow projection of one chat. Never forward
   // HTTP requests, file handles, account settings or raw tool/approval events.
   const recent = new WeakMap();
@@ -156,7 +156,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       const queue = readQueue(c, chat.id);
       const pending = canApprove && [...approvals.entries()].find(([, a]) => a.chatId === chat.id);
       const approval = pending ? { id: pending[0], tool: pending[1].tool, input: pending[1].input, truncated: pending[1].truncated } : null;
-      const version = [chat.id, chat.updatedAt, turn?.startedAt, turn?.log.count, approval?.id, queue.map(q => q.id + (q.inject ? '+' : q.state ? '?' : '')).join(','), control ? 'c' : ''].join('/');
+      const version = [chat.id, chat.updatedAt, chat.interrupted?.at, turn?.startedAt, turn?.log.count, approval?.id, queue.map(q => q.id + (q.inject ? '+' : q.state ? '?' : '')).join(','), control ? 'c' : ''].join('/');
       if (known === version) return { version };
       const messages = [];
       let left = 32000, stepsLeft = 24000;
@@ -208,6 +208,10 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       return { version, title, messages, approval, queued: queue.length, turn: turn?.startedAt ?? null,
         agent: chat.current || 'Tự chọn', partial: !left || messages.length >= 60 || history.entries.length > 60,
         ...(turn ? { live: { status, background } } : {}),
+        // a cut-off turn the PC offers to go on with: why it waits and the steps in doubt, by name only
+        ...(control && chat.interrupted?.text && !running.has(chat.id) ? { interrupted: {
+          at: chat.interrupted.at ?? null, ...(chat.interrupted.ask ? { ask: String(chat.interrupted.ask) } : {}),
+          steps: (chat.interrupted.steps ?? []).slice(0, 10).map(s => String(s).slice(0, 80)) } } : {}),
         ...(control ? {
           queue: queue.slice(0, 20).map(q => ({ id: q.id, text: String(q.text ?? '').slice(0, 300), inject: Boolean(q.inject), ...(q.state === 'unknown' ? { unknown: true } : {}), files: q.attachments?.length ?? 0 })),
           options: remoteOptions(c, chat),
@@ -228,6 +232,11 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       if (request.op === 'stop') {
         if (!request.turn || turns.get(chat.id)?.startedAt !== request.turn) throw Error();
         running.get(chat.id)?.abort();
+        return;
+      }
+      if (request.op === 'resume') {
+        // the same as "Tiếp tục lượt bị ngắt" on the PC
+        if (running.has(chat.id) || !chat.interrupted?.text || !resumeInterrupted(chat.id, `127.0.0.1:${port()}`, port())) throw Error();
         return;
       }
       if (request.op === 'settings') {

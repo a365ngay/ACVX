@@ -112,7 +112,7 @@ article.user .files .media { max-width:70% } article.user .md-img { max-height:2
 article.user .msg-copy { margin-left:auto; color:#a9cfc6 }
 /* Agent picker and queue */
 #agent { display:block; max-width:100%; margin-top:8px; min-height:36px; padding:4px 12px; font-size:13px; font-weight:500; color:#c7d1ce; background:#182020; border-radius:999px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-#queue { margin-top:8px; border:1px solid var(--line); border-radius:12px; padding:8px 10px; background:#151b1b }
+#queue, #resume { margin-top:8px; border:1px solid var(--line); border-radius:12px; padding:8px 10px; background:#151b1b }
 .queue-head { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
 .queue-head span { flex:1; min-width:120px; font-size:13px; color:var(--muted) }
 .queue-head button { min-height:36px; padding:4px 12px; font-size:13px }

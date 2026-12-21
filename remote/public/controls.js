@@ -104,6 +104,15 @@ export function controls(request) {
       return li;
     }));
   }
+  // a turn cut off on the PC: why it waits, and the same "go on" as there
+  function paintResume() {
+    const it = !data?.turn && data?.interrupted;
+    $('resume').hidden = !it;
+    if (!it) return;
+    const why = it.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : it.ask ? tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn') : tr('Bị ngắt');
+    $('resume-info').textContent = why + (it.steps?.length ? ': ' + it.steps.join(', ') : '');
+  }
+  $('resume-go').onclick = () => request('resume');
   $('flush').onclick = () => {
     if (data?.turn && !confirm(tr('Dừng lượt đang chạy rồi gửi các tin đang chờ?'))) return;
     request('flush', { turn: data?.turn });
@@ -117,11 +126,12 @@ export function controls(request) {
       paintButton();
       paintSheet();
       paintQueue();
+      paintResume();
       if (!options && $('picker').open) $('picker').close();
     },
     reset() {
       data = options = null;
-      $('agent').hidden = $('queue').hidden = true;
+      $('agent').hidden = $('queue').hidden = $('resume').hidden = true;
       if ($('picker').open) $('picker').close();
     },
   };

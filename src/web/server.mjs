@@ -440,7 +440,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
   /* ---------- routes ---------- */
 
-  const remote = createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, port: () => server.address().port });
+  const remote = createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, resumeInterrupted, port: () => server.address().port });
 
   async function api(req, res, url) {
     const parts = url.pathname.split('/').filter(Boolean).slice(1) // drop "api"
