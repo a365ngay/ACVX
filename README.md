@@ -10,230 +10,93 @@
 
 macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365ngay/ACVX/releases/latest/download/SHA256SUMS-desktop.txt)
 
-### Your AI coding agents, all accounts, one window. Agents that learn how you work, and a quota limit that no longer stops you.
+### One workspace for your AI coding agents.
 
-**ACVX** is a free, open-source command center for AI coding agents. Chat with Claude Code, Codex, Gemini, Antigravity,
-ZCode, GLM and DeepSeek in one window, using the accounts you already pay for. When one account hits its limit, ACVX
-moves to the next account or platform and re-sends your message with full context, so you just keep working. Every
-conversation from every agent and IDE lands in one searchable history, and ACVX learns from the corrections you make
-so your agents stop repeating the same mistakes.
+**ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-## Why ACVX
+**Current release: [v1.6.3](https://github.com/a365ngay/ACVX/releases/tag/v1.6.3)** · MIT · Local-first · Windows / macOS / Linux
 
-- **Quota limits stop being your problem.** Add as many accounts as you like. When one runs out or logs out, ACVX
-  switches account, then platform, and carries on with full context. No copy-paste, no restart.
-- **Agents that learn from you.** ACVX reads the corrections you gave in past chats, turns them into per-project
-  lessons you can review, and adds the relevant ones to later turns. Your agents remember how you work and stop
-  repeating mistakes you already fixed. Opt-in, runs on your own accounts.
-- **Every agent in one window.** Pick agent, model and effort per message. See every account's 5-hour and weekly quota
-  at a glance.
-- **Never lose a conversation again.** Claude, Codex, Gemini, ZCode, Antigravity, VS Code and Cursor history in one
-  place, grouped by project, searchable and resumable with any account.
-- **A dev team in one message.** Plan → parallel work → review & test → fix, with Claude and Codex in different roles on
-  the same task.
-- **Use what you already pay for.** ACVX runs the official CLIs with your own sign-ins. No extra subscription, no ACVX
-  fee.
-- **Undo anything the AI did.** Per-turn diffs and one-click undo of a file or a whole turn, Git history untouched.
-- **Clear costs.** A cap on the context handed to another agent, an 80% budget warning and cost reports by day, account and project.
-- **Local-first and open source.** MIT-licensed, data on your machine, a server that only listens on `127.0.0.1`.
+## Why ACVX?
 
-## How ACVX compares
+- **One workspace, many agents:** switch tools without juggling terminals and applications.
+- **Account routing:** move to eligible accounts when quota or sign-in errors occur, with controlled context handoffs and permissions.
+- **Project-centered history:** find conversations from multiple CLIs and IDEs and continue with a suitable agent.
+- **Control your code:** inspect diffs, approve tools, undo eligible changes and isolate team work with Git worktrees.
+- **Learning from feedback:** keep project-specific lessons that you can inspect, edit, disable or forget.
+- **No extra ACVX subscription:** use your existing subscriptions or API keys; provider charges and limits still apply.
 
-Claude Code, Codex, Cursor and Copilot are great agents. ACVX is the layer **above** them that none of them provide on
-their own.
+## Features
 
-| Situation | ❌ Without ACVX | ✅ With ACVX |
-| --- | --- | --- |
-| **Quota runs out mid-task** | Work stops. Switch account, paste the context again | Switches account, then platform, and **re-sends with full context**, automatically |
-| **Several agents and accounts** | A terminal or app per agent, quota tracked in your head | **One window**, switch per message, a live quota card for every account |
-| **Finding last week's chat** | Spread across up to 7 apps and IDEs | **One history**, by project, searchable, resume with any account |
-| **A big task** | You orchestrate and copy output between tools | **Agent team** plans, works in parallel, reviews and fixes, mixing providers |
-| **Paying for AI** | Another tool, often another subscription | **Your existing sign-ins**, ACVX itself is free |
-| **The agent repeats a mistake you already corrected** | Explain it again, in every new chat and on every account | **Self-learning** turns your corrections into project lessons and reminds your agents in later turns |
-| **Skills and MCP servers** | Set up again for every tool and account | **Set up once**, shared everywhere |
-| **Away from your desk** | The work waits for you | **Schedules**, phone access, turns keep running after you close the window |
+### 🤖 Agents and account routing
 
-<sub>Each platform's own subscription or API credits still apply. ACVX itself is free and MIT-licensed.</sub>
+| Agent | Connection |
+| --- | --- |
+| Claude Code | Claude CLI sign-in |
+| Codex | Codex CLI sign-in |
+| Antigravity | Personal Google account; one per OS user |
+| Gemini | API key |
+| ZCode | ZCode sign-in (Windows) |
+| GLM, DeepSeek | API key through Claude Code |
+| Custom | Anthropic-compatible API through Claude Code |
 
-<sub>Formerly *acm* (AI Control Multi-agent). The CLI is still `acm` (alias `acvx`), data lives in `~/.acm` and
-environment variables keep the `ACM_` prefix. Running from source needs Node.js ≥ 22.16. Written from scratch; the
-failover idea was inspired by *happier*, no code is shared.</sub>
-
-```
-                 ACVX chat  (the only place you chat)
-                     │
-        ┌────────────┴─────────────┐  orchestrator: picks an account, catches quota/login errors,
-        │       orchestrator       │  switches account → switches platform, re-sends the message
-        └──┬──────────┬──────────┬─┘
-   claude -p   claude -p    codex exec   ...   (each account = its own home folder,
-   claude-main claude-2     codex-main          holding only the login)
-        │          │            │
-        └──────────┴────────────┴──►  ~/.acm/shared   ← ONE shared path for every agent
-                                       claude/projects  (Claude history, all accounts)
-                                       claude/skills, agents, commands, plugins, hooks, rules
-                                       codex/sessions, archived_sessions, memories, skills, ...
-                                       chats/           (ACVX's own cross-platform history)
-                                       index.sqlite     (full-text index of all history)
-```
-
-**Source version 1.4.25 · Focus** · [Latest published installers](https://github.com/a365ngay/ACVX/releases/latest)
-
-ACVX Desktop checks for updates at startup and every six hours. You can also choose **Check for updates…** from the tray menu. Once you confirm, ACVX downloads the update, verifies its signature and stops active chats before installing. Finish any active login first. Eligible chats resume after restart when automatic recovery is enabled. Updates require signed artifacts and `latest.json` on GitHub Releases. Pushing to `main` alone does not publish an update.
-
-## New in 1.4.25
-
-- Agent teams can try two ways on the hardest task, after Harness²'s probe step. Turn on **Try two approaches** in a team's advanced options: the planner marks at most one hard task, two agents solve it in separate git worktrees (one process-first, one domain-first), and the reviewer keeps the better patch.
-- A task sent back a second time gets an explicit instruction to change strategy instead of repeating the same approach.
-- Each lesson now tracks whether it helps: how often runs that used it pass review first time, compared with runs that did not. A lesson that does clearly worse after three uses is muted automatically. Mute or unmute any lesson in Settings → Learning.
-- The planner labels each task (bug fix, UI, backend, docs, media). Workers get a check that fits the kind, and teams with only bug-fix or backend tasks skip the UI preview note.
-
-## New in 1.4.24
-
-- Agent teams learn from their own fix rounds, after Google Research's Harness². When a review follows a fix, the reviewer compares before and after, marks each change as helped, hurt, no effect or confounded, and keeps at most one lesson backed by that evidence. Nothing extra runs.
-- Lessons stay per project and are only recorded by default. Set **Execution experience** to *Record and apply* in a team's advanced options to show the planner up to three matching lessons, as reference data rather than instructions.
-- Settings → Learning lists each project's agent-team experience with its evidence. Delete one entry or a whole project there.
-
-## New in 1.4.23
-
-- An account whose workspace is out of credits ("Add credits to continue") now hands the chat to the next account, like any other quota limit.
-- Codex turns no longer stay "running" after Codex has finished.
-- Reopening ACVX after an update or patch replaces a backend that still runs older code. Running chats are saved and resume. The tray menu adds **Restart ACVX**.
-
-## New in 1.4.22
-
-- ACVX installs a missing CLI when you add an account if a supported installer is available. If installation fails, you can retry without creating a duplicate account.
-
-## New in 1.4.21
-
-- **Own domain for phone access (optional).** In **Settings → Advanced → Phone → Own domain**, enter a hostname on Cloudflare and a tunnel token to get a fixed address, so phones stay paired after a restart. Without it, ACVX keeps using the temporary trycloudflare.com address.
-- After turning access on, ACVX checks the public address and warns when this PC cannot reach it. A rejected tunnel token is reported at once.
-
-## New in 1.4.20
-
-- **Settings → Advanced → Phone → Turn on phone access** runs the relay on this PC behind a Cloudflare quick tunnel, with no server of your own. ACVX downloads `cloudflared` when needed and turns access back on after a restart if you left it on. The address changes each time it starts, so pair the phone again then.
-
-## New in 1.4.19
-
-- Learning can use another signed-in Codex or Claude account when the original account is out of quota or needs sign-in. Off by default.
-
-## New in 1.4.18
-
-- Learning runs once daily at 08:00 local time or when ACVX opens afterward. Use **Run now** to process the queue while chatting.
-- Progress refreshes automatically and explains waits. AI suggestions require a concrete action grounded in user feedback.
-
-## New in 1.4.17
-
-- Personal learning is off by default. Choose accounts and history, review suggestions and see weekly summaries.
-- Opting into AI sends filtered feedback to Codex or Claude through the original account. This uses account quota, with up to 100 calls per day.
-
-## New in 1.4.16
-
-- Chat with ZCode using your existing ZCode sign-in.
-- Confirmed updates interrupt running chats. Eligible turns resume automatically after restart.
-
-## New in 1.4.15
-
-- **Gemini runs on an API key only**: Google no longer serves personal Google sign-ins in Gemini CLI, so a Gemini account now takes a [Google AI Studio](https://aistudio.google.com/apikey) key and has no Google sign-in button. A chat on a Gemini account without a key moves straight to the next account. Use **Antigravity** for a personal Google account.
-- **Antigravity install fix**: adding an Antigravity account no longer fails with “code 2316632107” when Antigravity CLI is already installed but its winget shortcut is missing.
-- **Update button on the home screen**: when a new version is ready, an **Update to x.y.z** button shows at the top of the sidebar, so you see it without opening Settings.
-
-## New in 1.4.14
-
-- **Antigravity accounts**: Google no longer serves personal Google sign-ins in Gemini CLI, so ACVX adds **Antigravity CLI**, Google's successor, as its own agent: use it for a personal Google account, and Gemini only with an API key. Chat, resume, models and the weekly quota work like the other platforms. One Antigravity account per computer user, because its sign-in lives in the OS keyring.
-- **CLIs install themselves**: adding an account for a platform that is not installed yet installs its CLI in the sign-in window (npm for Gemini CLI, winget for Antigravity), then opens the login. A command installed while ACVX is running is found without a restart.
-- **App updates in Settings**: see the current version, get a badge when a new build is out and update with one button.
-
-## New in 1.4.13
-
-- **Calmer chat layout**, closer to Claude Code and Codex: the message box floats as a rounded card, command logs sit in a framed block, each section of the **This chat** panel is its own card and account cards in Settings are rounder. Every control stays where it was, and your theme colours are unchanged.
-
-## New in 1.4.12
-
-- **History from more IDEs**: chats from **Antigravity** (app and IDE), **VS Code** (Copilot Chat) and **Cursor** join the shared history, with their own filters, accent-insensitive search and live updates. ACVX only reads their data.
-- Antigravity stores chats encrypted, so ACVX reads them through Antigravity itself while the app or IDE is open. While it is closed those chats wait and load the next time it runs.
-
-## New in 1.4.11
-
-- **ZCode history**: chats from Z.ai's ZCode app join the shared history, with their own filter and accent-insensitive search. ACVX only reads ZCode's data, updates as you chat in ZCode, and a chat opened from a ZCode session keeps receiving new messages.
-- **N files changed** cards in a chat start closed. A card you open stays open as the chat updates.
-
-## New in 1.4.10
-
-- Paired devices and future schedules no longer block updates. ACVX still waits for active turns and sign-ins to finish.
-- Switching chats or sidebar tabs moves an untouched new chat to Trash. Drafts and attachments are kept.
-
-## New in 1.4.9
-
-- **View changes** below the composer opens a per-turn review panel with unified and side-by-side diffs. Preview a running turn, open a file in VS Code on Windows or undo a file or a completed turn. ACVX preserves later edits and disables undo when it detects overlapping chats in the same folder.
-- **Settings → Context & cost** offers three modes. Normal keeps existing settings. Balanced (default) and Most compact cap history transferred between sessions at 12,000 and 6,000 characters respectively. Override the mode per chat, get a warning at 80% of your token budget or opt into a lightweight model per account for short requests like `Translate: …`. Each CLI manages its own cache and context.
-- **The composer status bar** shows the mode, context usage, tokens, cost when available and the latest change counts. Select the token count for details.
-- **Mobile pairing** uses two columns on wide screens and preselects running chats when opened. Select up to 10 additional chats, with a total limit of 20 per device.
-
-## Features in ACVX 1.4.25
-
-### 🤖 Many agents, many accounts
-
-- Chat with **Claude Code, Codex, Antigravity, Gemini, ZCode, GLM, DeepSeek** and a custom Anthropic-compatible API in one window; switch agent, model and effort right in the chat.
-- **Many accounts** per platform, signed in through the web. Each account has a 5-hour/weekly quota card with reset times and pauses itself when used up.
-- **Automatic failover when a quota runs out or a login expires**: another account on the same platform first, then another platform, re-sending the message with its context.
-- Route *By priority*, *Least used* or *Resets soonest*, assign accounts per project, and let ACVX install a missing CLI when you add an account.
-- Sessions stay warm between turns (Claude, GLM, DeepSeek; Codex through `codex app-server`) for faster replies.
+- Choose agent, model and effort per chat; manage multiple accounts where supported, with quota and reset information when available.
+- Route by priority, least used or soonest reset; restrict accounts per project.
+- Failover prefers the same platform, then another platform if enabled. Handoffs have bounded context, disclose omissions and let you edit retained constraints. Messages with uncertain delivery are not automatically resent.
+- Reuse warm Claude and Codex processes when appropriate; install missing CLIs when a supported installer is available.
 
 ### 💬 Chat and change control
 
-- Keep sending messages and files while the agent works. **Stop** keeps your message and what the agent already did.
-- Attach up to 10 items with no size limit (📎, paste, drag and drop; whole folders too, up to 5000 files each). `@` inserts a project file, `/` picks a skill.
-- **View changes**: per-file unified or side-by-side diffs, open in VS Code, and **Undo** a file or a whole turn from separate checkpoints. The project's `.git` is untouched, and undo is disabled when overlapping chats edit the same folder.
-- To-do checklists, subagent steps, background tasks and **Allow/Deny** cards when the agent needs permission.
-- Turns run in the server: closing the window doesn't stop them, and a turn cut off by a crash or restart resumes when ACVX opens again. Windows notifications when a turn finishes, fails or needs you.
+- Streaming replies, task lists, subagent steps, background tasks, tool status and Allow/Deny cards; permission behavior depends on the CLI.
+- Send messages and files while agents work, edit queued messages before delivery, and stop a turn while preserving completed work.
+- **Branch, Retry and Edit:** create a separate chat from earlier messages without changing the original. Branch includes the reply; Retry and Edit resend the message with its attachments. The agent starts a new session with prior context. Files are not automatically reverted.
+- Attach up to 10 items, drag folders (up to 5,000 files each), use `@` for project files and `/` for skills.
+- Inspect unified or side-by-side diffs, open files in VS Code and undo eligible files or turns through separate checkpoints. Delete idle chats to recoverable Trash.
+- Closing the window need not stop a turn. Recover eligible interrupted work and ask for confirmation when recovery is uncertain. Windows notifications for completion, failure or approval.
 
-### 📂 Projects and one shared history
+### 📂 Projects and shared history
 
-- **New chat** starts in a recent project or any folder. The **Projects** tab groups ACVX chats and native sessions of every account by folder; rename and reorder groups.
-- **One shared history** across accounts and platforms (Claude, Codex, Gemini, ZCode, Antigravity, VS Code and Cursor), updated in real time, with accent-insensitive full-text search. Open an old session and continue with any account.
-- Export/import to another machine: remap project paths, merge instead of overwrite.
+- Group ACVX chats and history from Claude, Codex, Gemini, Antigravity, ZCode, VS Code (Copilot Chat) and Cursor by project folder.
+- Accent-insensitive full-text search, live indexing, reopen sessions or transfer context to another agent. Native session resumption depends on provider support.
+- Export/import data, remap project paths and merge history across machines without exporting logins or API keys.
 
 ### 👥 Agent teams
 
-- One message runs as a team: **plan → work in parallel → review & test → fix**, each role on its own agent or account.
-- Built-in presets: Default, *Jira: BA → Dev → Test*, *Bug fix*, *UI*, *Website*, *Slides*, *Video*; save your own.
-- *Always one agent*, *Decide per message* or *Always use a team*; force it with `/team` or `/solo`. Tasks start as soon as the plan names them, each optionally in its own git worktree.
-- Teams keep **execution experience** per project: which changes helped after each fix round, reviewable and deletable in Settings → Learning.
-- Optionally **try two approaches** on the hardest task in separate worktrees and keep the better one.
+```text
+Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
+```
 
-### ⚡ Automation and costs
+- Assign roles to different agents or accounts; use Default, Jira BA → Dev → Test, Bug fix, UI, Website, Slides, Video or custom presets.
+- Isolate tasks in Git worktrees when configured; inspect retained copies, preserve patches before deletion and resolve conflicts.
+- Limit calls, with soft time and token budgets. Distinguish passed, failed and unverified outcomes; missing review is not success.
+- Optionally try two approaches on a difficult task and review the evidence. If neither is good enough, retain both copies for inspection.
+- Teams and two-approach trials are off by default. Teams suit complex work and can cost more than solo runs on small tasks.
 
-- **Schedules**: send a message every day, on chosen weekdays, or every N minutes.
-- **Skill & MCP library**: finds installed skills and MCP servers and shares them with every account.
-- **Context & cost**: Normal, Balanced or Most compact, per-chat override, a warning at 80% of your budget and an optional lightweight model for short requests. The status bar shows context, tokens and cost.
+### 🧠 Controlled learning
 
-**Measured, 20 December 2026.** The same 20 small tasks (bug fixes, backend, UI, docs) with Claude Haiku 5.5. The first three modes ran 3 times, the team once. New tokens are input not read from the cache plus output; failed runs are paid for too.
+- Personal Learning extracts lessons from feedback in selected history, daily or on demand; it may use your Claude or Codex quota.
+- Team execution experience records which changes helped, hurt, had no effect or were confounded after fix rounds.
+- Inspect evidence, edit, delete, disable or forget project-specific lessons; apply relevant lessons only when enabled.
+- Controlled lesson trials and automatic muting are experimental, off by default. Learning does not fine-tune the underlying model or guarantee that mistakes never recur.
 
-| Mode | Passed | New tokens / success | USD equivalent / success | Seconds / task |
-|---|---|---|---|---|
-| Plain Claude Code | 57/60 | 13,246 | $0.0056 | 23 |
-| ACVX | 58/60 | 13,478 | $0.0059 | 25 |
-| ACVX, Most compact | 60/60 | 12,521 | $0.0055 | 25 |
-| ACVX + agent team | 20/20 | 42,927 | $0.0158 | 69 |
+### ⚡ Automation, context and costs
 
-Most compact does not clearly save against Normal (−4%, 95% interval −12% to +7%). On small tasks a team costs about three times as much. Measure it yourself: `node tools/acvx-eval.mjs --out result.json --model claude-haiku-5-5` (uses your quota).
-
-- **Personal learning** (off by default): learns from your feedback, suggests concrete, evidence-based improvements and runs daily or on demand; it can optionally fall back to another signed-in account.
-- **Reports**: turns, agent time and API-equivalent cost by day, account and project.
+- Schedule messages daily, on weekdays or at intervals; share skills and MCP servers across compatible accounts.
+- Normal, Balanced and Most compact context modes, an 80% budget warning and optional lightweight models for short requests.
+- Reports for runs, time, tokens and API-equivalent costs when available, including failed, stopped and retried runs; missing usage is not treated as zero cost.
 
 ### 🛠️ Browser, desktop and phone
 
-- **Browser control** (own profile, remote debugging or the extension) with an orange frame, the agent's cursor and an "acm" tab group.
-- **Windows desktop control** through MCP (screenshots, clicks, Vietnamese typing) with a visible overlay that pauses when you take the mouse back.
-- Phone access with [ACVX Remote](remote/README.md) to follow and steer running chats (experimental).
+- Browser control via a separate profile, remote debugging or extension.
+- Windows desktop control through MCP with a visible overlay and pausing when the user takes over.
+- [ACVX Remote](remote/README.md) (experimental): pair a phone, follow chats, send messages/images, stop turns and approve tools with separate grants; Cloudflare tunnel or dedicated relay, optional push notifications.
 
-### 🎨 App, privacy and security
+### 🔐 Local-first, security and experience
 
-- **Tauri 2** desktop app for Windows, macOS and Linux with a bundled Node.js runtime and a tray icon.
-- 10 languages, 7 light/dark themes, accent colour, text size, density and reduced motion.
-- Signed self-updates with progress in the window; eligible chats resume after the restart.
-- Your data stays in `~/.acm`; original Claude/Codex data is linked through junctions, never moved or copied.
-- The server listens on `127.0.0.1` only and every API call needs a per-run token, so other web pages cannot drive your agents.
+- Tauri 2, bundled Node.js, 10 languages, 7 themes, appearance controls and signature-verified updates.
+- Local backend on `127.0.0.1`, per-run token and data in `~/.acm`. Content needed for inference is still sent to the selected provider.
+- Optional OS secret storage (DPAPI, Keychain, Linux keyring), off by default; API keys are excluded from transfers.
+- Local diagnostics exclude chat content, keys, paths and account names.
+- Release reports document real Claude, Codex and Antigravity CLI checks on Windows. Real Gemini CLI, screen readers and sleep/wake are not fully verified; macOS/Linux CLI checks use simulated agents. See [Releases](https://github.com/a365ngay/ACVX/releases) for version history.
 
 ## Screenshots
 
