@@ -25,7 +25,7 @@ import { createChecks, followChecks } from './checks.mjs';
 import { suggestChecks } from '../verify.mjs';
 import { learnUndone } from './undone.mjs';
 import { suggestAgent } from '../suggest.mjs';
-import { copyDiff, copyPath, deleteCopy, listCopies } from '../team-copies.mjs';
+import { copyDiff, copyPath, deleteCopy, listCopies, restoreCopy, restorePlan } from '../team-copies.mjs';
 import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
 import { allExperiences, editExperience, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
@@ -930,6 +930,29 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!b && method === 'GET') return sendJson(res, 200, { copies: listCopies(c) });
       if (!copyPath(c, b)) throw new HttpError(404, 'Không còn bản sao này');
       if (c2 === 'diff' && method === 'GET') return sendJson(res, 200, await copyDiff(c, b, { env }));
+      if (c2 === 'restore' && method === 'GET') return sendJson(res, 200, await restorePlan(c, b, { env }));
+      if (c2 === 'restore' && method === 'POST') {
+        const { files } = await readBody(req);
+        const { project, chat: of } = await restorePlan(c, b, { env });
+        const free = () => { if ([...turns.values()].some((t) => t.cwd === normCwd(project))) throw new HttpError(409, 'Đang có lượt chạy trong thư mục dự án. Chờ xong rồi đưa vào.'); };
+        free();
+        // a change like a turn's: shown in the chat it came from, and undone from there
+        let owner = null;
+        try { const found = of ? loadChat(c, of) : null; if (found && normCwd(found.cwd) === normCwd(project)) owner = found; } catch { /* that chat is gone */ }
+        const pre = owner && c.checkpoints?.enabled !== false && snapshotAllowed(project) ? await cpSnapshot(c, project, `acm: trước khi đưa bản sao ${b} vào`, { env }).catch(() => null) : null;
+        free(); // the snapshot took a moment
+        const done = await restoreCopy(c, b, { env, files });
+        let undo = false;
+        if (pre) {
+          try {
+            const post = await cpSnapshot(c, project, `acm: sau khi đưa bản sao ${b} vào`, { env });
+            const cp = await turnChanges(c, project, pre, post, { ok: true, copy: b, idx: readChatTranscript(c, of).length - 1 });
+            const fresh = loadChat(c, of);
+            if (cp) { fresh.checkpoints = [...(fresh.checkpoints ?? []), cp].slice(-50); saveChat(c, fresh); undo = true; }
+          } catch { /* the files are in; only the way back is missing, which the answer says */ }
+        }
+        return sendJson(res, 200, { ...done, undo, copies: listCopies(c) });
+      }
       if (!c2 && method === 'DELETE') {
         const gone = await deleteCopy(c, b, { env, files: Number(url.searchParams.get('files') ?? 0) }); // none told: only one without changes goes
         return sendJson(res, 200, { copies: listCopies(c), saved: gone.saved ?? null });

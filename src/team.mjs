@@ -10,9 +10,10 @@ import { runTurn as defaultRunTurn } from './runners.mjs';
 import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, lessonsFor, listExperiences, parseExperience, recordExperience, recordOutcome } from './team-experience.mjs';
 import { budgetNote, normalizeLimits, spending, teamBudget } from './team-budget.mjs';
 import { attemptOf, keepUsage, usageByAccount, usageTotal } from './usage.mjs';
-import { checkWatcher } from './team-evidence.mjs';
+import { EDITS, checkWatcher } from './team-evidence.mjs';
 import { KIND_CHECKS, PROBE_PLAN_NOTE, PROBE_VARIANTS, STRATEGY_SWITCH, TASK_KINDS, needsPreview, normalizeKind, parseSelection, selectorPrompt } from './team-probe.mjs';
-import { applyWorktree, createWorktree, folderLock, keepWorktree, removeWorktree, worktreeBlocker, worktreePatch } from './worktree.mjs';
+import { fileLedger, inProject, overlap } from './team-files.mjs';
+import { applyWorktree, createWorktree, folderLock, keepWorktree, removeWorktree, setAside, worktreeBlocker, worktreePatch } from './worktree.mjs';
 import { stepNames, stepNote, stepTracker } from './step-ledger.mjs';
 
 /*
@@ -497,7 +498,7 @@ function workerPrompt(chat, team, request, plan, task, role, workdir = null) {
   ].filter(Boolean).join('\n\n');
 }
 
-function reviewerPrompt(chat, team, request, plan, results, round, askExperience = false) {
+function reviewerPrompt(chat, team, request, plan, results, round, askExperience = false, shared = []) {
   const reviewer = team.roles.find((r) => r.kind === 'reviewer');
   return [
     `[acm · nhóm agent] Bạn là agent REVIEW (${reviewer.label}) của nhóm, thư mục ${chat.cwd}.${round ? ` Đây là lần review lại sau khi đã sửa (vòng ${round + 1}).` : ''}`,
@@ -506,6 +507,7 @@ function reviewerPrompt(chat, team, request, plan, results, round, askExperience
     plan.summary ? `Kế hoạch: ${plan.summary}` : '',
     `Kết quả các agent báo lại:\n${results.map((r) => `### ${r.id} · ${r.title} (${r.profile ?? '?'}) — ${r.ok ? 'xong' : r.blocked ? 'CHƯA CHẠY (tự chạy khi task nó phụ thuộc được sửa xong)' : 'LỖI'}\n${String(r.text ?? r.error ?? '').slice(-4000)}`).join('\n\n')}`,
     'Kiểm tra KẾT QUẢ THẬT trong thư mục (đọc file đã sửa, git diff nếu có, chạy build/test liên quan). Test chạy trong bản sao riêng của từng agent không tính: kiểm tra trên dự án sau khi gộp. Không tự sửa code: lỗi nào cũng ghi thành việc cần sửa, gắn vào task gây ra nó.',
+    shared.length ? `Các tệp sau do nhiều task cùng sửa trong lúc chạy song song. Mở từng tệp, kiểm tra thay đổi của MỌI task còn đủ và khớp nhau; thiếu phần nào thì ghi vào "fixes":\n${shared.map((s) => `- ${s.path}: ${s.tasks.join(', ')}`).join('\n')}` : '',
     // only when a task can produce something visual: a fix or an API change has nothing to preview
     ...(needsPreview(plan.tasks) ? [UI_PREVIEW_NOTE,
       'Nếu có bản xem trước phù hợp, đưa các dòng Markdown vào trường "summary" của JSON, sau phần đánh giá, cách nhau bằng dòng trống. Có thể dùng lại tệp agent khác đã tạo nếu kiểm tra thấy tệp còn tồn tại trong dự án.'] : []),
@@ -589,13 +591,15 @@ export function parseTaskLines(text) {
 /**
  * Runs tasks as they come, respecting "after", at most `parallel` at a time. Tasks can be added
  * until close(): a task waiting on an id nobody added yet waits; once closed, such ids are dropped.
+ * `clash(a, b)`: these two must not run at the same time; the later one waits for the other.
  * A dependency cycle runs what is left anyway. `finished` resolves with Map(id → result).
  */
-export function taskScheduler(parallel, runOne) {
+export function taskScheduler(parallel, runOne, clash = () => false) {
   const room = typeof parallel === 'function' ? parallel : () => parallel; // may shrink while it runs
   const done = new Map();
   const pending = [];
   const ids = new Set();
+  const running = new Set();
   let active = 0;
   let closed = false;
   let resolveAll;
@@ -605,12 +609,14 @@ export function taskScheduler(parallel, runOne) {
     for (const t of [...pending]) {
       if (active && active >= room()) break;
       if (!t.after.every((a) => done.has(a))) continue;
+      if ([...running].some((o) => clash(t, o))) continue;
       pending.splice(pending.indexOf(t), 1);
       active++;
+      running.add(t);
       Promise.resolve()
         .then(() => runOne(t, t.after.map((a) => done.get(a))))
         .catch((e) => ({ id: t.id, title: t.title, role: t.role, ok: false, error: e.message }))
-        .then((r) => { done.set(t.id, r); active--; pump(); });
+        .then((r) => { done.set(t.id, r); active--; running.delete(t); pump(); });
     }
     if (!closed || active) return;
     if (pending.length) { for (const t of pending) t.after = []; pump(); return; }
@@ -625,8 +631,8 @@ export function taskScheduler(parallel, runOne) {
 }
 
 /** Run a fixed list of tasks (fix rounds). */
-function runTasks(tasks, parallel, runOne) {
-  const s = taskScheduler(parallel, runOne);
+function runTasks(tasks, parallel, runOne, clash) {
+  const s = taskScheduler(parallel, runOne, clash);
   for (const t of tasks) s.add(t);
   return s.close();
 }
@@ -644,6 +650,36 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   const emit = (ev) => ui.event?.({ type: 'team', ...ev });
   const checks = checkWatcher();
   const tagged = (task, lane = task) => (ev) => { checks.event(lane, ev); ui.event?.({ ...ev, task }); };
+  // two tasks on one file: kept apart when the plan names it, said out loud when it happens anyway
+  const ledger = fileLedger();
+  const sameFile = (a, b) => overlap([...a.files, ...ledger.of(a.id)], [...b.files, ...ledger.of(b.id)]);
+  const tellShared = (found) => {
+    for (const s of found) {
+      ui.warn?.(s.merged ? `${s.tasks.join(', ')} cùng sửa ${s.path}. Đã gộp các thay đổi, nhưng những agent đó không thấy phần của nhau. Hãy xem lại tệp này.`
+        : `${s.tasks.join(', ')} cùng sửa ${s.path} trong một thư mục. Thay đổi trước có thể đã bị ghi đè. Hãy xem lại tệp này.`);
+    }
+  };
+  /** Follows a task that works in the project folder itself: which files its steps change. */
+  const following = (task) => {
+    const pass = tagged(task);
+    const editing = new Map(); // running step -> the file it names
+    return (ev) => {
+      pass(ev);
+      if (ev?.type === 'tool' && EDITS.test(ev.name ?? '')) editing.set(ev.id, ev.detail);
+      if (ev?.type !== 'tool-end') return;
+      const named = editing.get(ev.id);
+      editing.delete(ev.id);
+      if (ev.status === 'refused' || ev.status === 'error') return;
+      const files = ev.files?.length ? ev.files.flatMap((f) => [f.path, f.to]) : [named];
+      tellShared(ledger.change(task, files.filter(Boolean).map((f) => inProject(f, chat.cwd))));
+    };
+  };
+  /** The copy of a task that did not finish: what is in it can still be brought in later. */
+  const putAside = async (id, wt) => {
+    const n = await setAside(chat.cwd, wt.path, wt.base, { env }).catch(() => null);
+    if (n) ui.warn?.(`${id}: phần việc dở được giữ lại (${n} tệp). Xem, đưa vào dự án hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
+    else if (n === null) ui.warn?.(`${id}: phần việc dở được giữ lại. Xem, đưa vào dự án hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
+  };
   const roleOf = (id) => team.roles.find((r) => r.id === id);
   const planner = team.roles.find((r) => r.kind === 'planner');
   const reviewer = team.roles.find((r) => r.kind === 'reviewer');
@@ -695,7 +731,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     const other = workers.find((w) => w.id !== role.id && w.agent !== role.agent);
     const lanes = [{ label: 'A', agent: role.agent }, { label: 'B', agent: other?.agent ?? role.agent }];
     for (const l of lanes) {
-      try { l.wt = await lock(() => createWorktree(cfg, chat.cwd, `${task.id}-${l.label.toLowerCase()}`, { env, task: `${task.title} · ${l.label}`, chat: chat.id })); checks.alone(`${task.id}${l.label}`); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), làm một cách như thường.`); break; }
+      try { l.wt = await lock(() => { ledger.start(task.id); return createWorktree(cfg, chat.cwd, `${task.id}-${l.label.toLowerCase()}`, { env, task: `${task.title} · ${l.label}`, chat: chat.id }); }); checks.alone(`${task.id}${l.label}`); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), làm một cách như thường.`); break; }
     }
     if (lanes.some((l) => !l.wt)) {
       for (const l of lanes) if (l.wt) await removeWorktree(chat.cwd, l.wt.path, { env }).catch(() => {});
@@ -709,15 +745,17 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       l.r = await runAgent(ctx, { what: 'work', agent: l.agent, prompt, label: `${role.label} ${task.id}${l.label}`, onEvent: tagged(task.id, `${task.id}${l.label}`), cwd: l.wt.path, commands: role.commands });
       if (l.r.ok) l.diff = (await worktreePatch(l.wt.path, l.wt.base, { env }).catch(() => Buffer.alloc(0))).toString('utf8');
     }));
-    const cleanup = async (keep = null) => {
+    /** `stopped`: nobody got to judge the versions, so also a finished one is kept. */
+    const cleanup = async (keep = null, stopped = false) => {
       for (const l of lanes) {
         if (l === keep) continue;
         // a lane cut off in a step with no result stays for you to look at
         if (l.r?.uncertain) { keepWorktree(l.wt.path, 'uncertain'); continue; }
+        if (stopped || !lanes.some((x) => x.r?.ok)) { await putAside(`${task.id}${l.label}`, l.wt); continue; }
         await removeWorktree(chat.cwd, l.wt.path, { env }).catch(() => {});
       }
     };
-    if (signal?.aborted || lanes.some((l) => l.r.aborted)) { await cleanup(); return { id: task.id, title: task.title, role: task.role, ok: false, aborted: true }; }
+    if (signal?.aborted || lanes.some((l) => l.r.aborted)) { await cleanup(null, true); return { id: task.id, title: task.title, role: task.role, ok: false, aborted: true }; }
     const done = lanes.filter((l) => l.r.ok);
     let pick = done[0] ?? null;
     let selection = null;
@@ -727,7 +765,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       const second = team.roles.find((r) => r.agent !== reviewer.agent)?.agent ?? reviewer.agent;
       for (const agent of [reviewer.agent, second]) {
         const sv = await runAgent(ctx, { what: 'choose', agent, readOnly: true, label: `${reviewer.label} · chọn ${task.id}`, onEvent: tagged(task.id, null), prompt });
-        if (sv.aborted) { await cleanup(); return { id: task.id, title: task.title, role: task.role, ok: false, aborted: true }; }
+        if (sv.aborted) { await cleanup(null, true); return { id: task.id, title: task.title, role: task.role, ok: false, aborted: true }; }
         if (!sv.ok) continue;
         const raw = extractJson(sv.text);
         selection = parseSelection(raw, ['A', 'B']);
@@ -766,7 +804,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       borrow.length && loser ? `Điểm nên lấy thêm từ bản ${loser.label} (review quyết định có giao sửa không):\n- ${borrow.join('\n- ')}` : '',
       merge && !merge.applied ? `Thay đổi CHƯA được gộp vào dự án vì xung đột: ${merge.error}. Worktree: ${pick.wt.path}${merge.patchFile ? `; bản vá: ${merge.patchFile}` : ''}.` : '',
     ].filter(Boolean).join('\n');
-    if (pick && merge?.applied) checks.merged(`${task.id}${pick.label}`);
+    if (pick && merge?.applied) { checks.merged(`${task.id}${pick.label}`); tellShared(ledger.change(task.id, merge.files ?? [], { merged: true })); }
     for (const l of lanes) checks.move(`${task.id}${l.label}`, l === pick ? task.id : null); // the other version is gone
     const info = { task: task.id, pick: pick?.label ?? null, why: selection?.why ?? '', borrow, agents: lanes.map((l) => l.r.profile ?? null) };
     probeInfo.push(info);
@@ -798,7 +836,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     const fresh = !keepSession || (fixText && !sessions.has(task.id));
     let wt = null;
     if (iso && !fixText) {
-      try { wt = await iso.lock(() => createWorktree(cfg, chat.cwd, task.id, { env, task: task.title, chat: chat.id })); checks.alone(task.id); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), chạy chung thư mục.`); }
+      try { wt = await iso.lock(() => { ledger.start(task.id); return createWorktree(cfg, chat.cwd, task.id, { env, task: task.title, chat: chat.id }); }); checks.alone(task.id); } catch (e) { ui.warn?.(`${task.id}: không tạo được worktree (${e.message}), chạy chung thư mục.`); }
     }
     // a fix after isolated work: the task's own session lived in a worktree that is gone now,
     // so a fresh agent gets the task again with what review asked for
@@ -807,14 +845,15 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       : fixText
         ? `${workerPrompt(chat, team, request, plan, { ...task, deps: depText }, role)}\n\nTask này đã được làm một lần. Agent review yêu cầu sửa:\n${fixText}`
         : workerPrompt(chat, team, request, plan, { ...task, deps: depText }, role, wt?.path ?? null);
-    const r = await runAgent(ctx, { what: fixText ? 'fix' : 'work', agent: role.agent, prompt, session: fresh ? undefined : sessions.get(task.id), label: `${role.label} ${task.id}`, onEvent: tagged(task.id), cwd: wt?.path ?? null, commands: role.commands });
+    if (!wt) ledger.start(task.id);
+    const r = await runAgent(ctx, { what: fixText ? 'fix' : 'work', agent: role.agent, prompt, session: fresh ? undefined : sessions.get(task.id), label: `${role.label} ${task.id}`, onEvent: wt ? tagged(task.id) : following(task.id), cwd: wt?.path ?? null, commands: role.commands });
     if (r.model) models.add(r.model);
     if (r.ok && keepSession) sessions.set(task.id, r.session);
     let merge = null;
     if (wt) {
       if (r.ok) {
         merge = await iso.lock(() => applyWorktree(chat.cwd, wt.path, wt.base, { env })).catch((e) => ({ applied: false, error: e.message }));
-        if (merge.applied) { checks.merged(task.id); await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {}); }
+        if (merge.applied) { checks.merged(task.id); tellShared(ledger.change(task.id, merge.files ?? [], { merged: true })); await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {}); }
         else {
           keepWorktree(wt.path, 'conflict');
           ui.warn?.(`${task.id}: thay đổi không gộp được vào dự án (${merge.error}). Giữ nguyên worktree ${wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
@@ -824,7 +863,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
         keepWorktree(wt.path, 'uncertain');
         ui.warn?.(`${task.id}: giữ nguyên worktree ${wt.path} để bạn kiểm tra phần việc dở. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
       } else {
-        await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {});
+        await putAside(task.id, wt);
       }
     }
     const ok = r.ok && (!merge || merge.applied);
@@ -833,7 +872,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     emit({ phase: 'task', id: task.id, status: ok ? 'done' : r.aborted ? 'aborted' : 'failed', profile: r.profile, error: out.error, fix: !!fixText, ...(wt ? { worktree: true } : {}) });
     return out;
   };
-  const sched = taskScheduler(() => budget().parallel, (t, deps) => work(t, deps));
+  const sched = taskScheduler(() => budget().parallel, (t, deps) => work(t, deps), sameFile);
   const brief = ({ id, title, role, files, after }) => ({ id, title, role, files, after });
   const addTask = (raw) => {
     if (planClosed || plan.tasks.length >= team.maxTasks) return;
@@ -897,7 +936,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   for (let round = 0; ; round++) {
     emit({ phase: 'review', status: 'running', round, label: reviewer.label });
     ui.status?.(`Nhóm agent · ${reviewer.label} đang kiểm tra${round ? ` (vòng ${round + 1})` : ''}`);
-    const rv = await runAgent(ctx, { what: 'review', agent: reviewer.agent, prompt: reviewerPrompt(chat, team, request, plan, [...results.values()], round, round > 0 && xpMode !== 'off'), session: sessions.get('review'), label: reviewer.label, onEvent: tagged('review'), commands: reviewer.commands });
+    const rv = await runAgent(ctx, { what: 'review', agent: reviewer.agent, prompt: reviewerPrompt(chat, team, request, plan, [...results.values()], round, round > 0 && xpMode !== 'off', ledger.shared()), session: sessions.get('review'), label: reviewer.label, onEvent: tagged('review'), commands: reviewer.commands });
     if (rv.aborted) return finish({ ok: false, aborted: true });
     if (!rv.ok) { emit({ phase: 'review', status: 'failed', error: rv.error?.message }); review = { ok: null, summary: `Không review được: ${rv.error?.message}`, fixes: [] }; break; }
     sessions.set('review', rv.session);
@@ -955,7 +994,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       emit({ phase: 'strategy', id: t.id, count: n });
       return `${text}\n\n${STRATEGY_SWITCH}`;
     };
-    for (const [id, r] of await runTasks(fixTasks, () => budget().parallel, (t, deps) => (blocked.has(t.id) ? firstRun(t, deps) : work(t, [], fixText(t))))) {
+    for (const [id, r] of await runTasks(fixTasks, () => budget().parallel, (t, deps) => (blocked.has(t.id) ? firstRun(t, deps) : work(t, [], fixText(t))), sameFile)) {
       results.set(id, blocked.has(id) ? r : { ...r, text: `${results.get(id)?.text ?? ''}\n\n[Sau khi sửa]\n${r.text ?? r.error ?? ''}` });
     }
     if (signal?.aborted) return finish({ ok: false, aborted: true });
@@ -980,7 +1019,9 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   const off = told.filter((e) => e.muted);
   const worse = told.filter((e) => !e.muted);
   const sure = worse.some((e) => e.confirmed);
+  const both = ledger.shared();
   const xpLines = [
+    both.length ? `**Nhiều task cùng sửa một tệp, nên xem lại:**\n${both.map((s) => `- ${s.path} (${s.tasks.join(', ')})${s.merged ? '' : ': có thể đã ghi đè'}`).join('\n')}` : '',
     probeInfo.length ? probeInfo.map((p) => `**Thử hai cách làm (${p.task}):** ${p.pick ? `giữ bản ${p.pick}${p.why ? ` — ${p.why}` : ''}` : p.kept ? `chưa chọn được, giữ cả hai bản — ${p.kept.map((k) => `${k.label}: ${k.path}`).join(' · ')}` : 'không bản nào hoàn tất'}`).join('\n') : '',
     worse.length ? `**${worse.length} kinh nghiệm cũ đi kèm kết quả kém hơn** so với các lần không dùng. ${sure ? 'Phép thử có đối chứng cho kết quả này;' : 'Chưa đủ để kết luận nó là nguyên nhân nên ACVX không tự tắt;'} bạn có thể tạm tắt trong Cài đặt → Nâng cao → Tự học.` : '',
     off.length ? `**Tự tắt ${off.length} kinh nghiệm cũ** vì trong phép thử có đối chứng, các lần dùng nó kết quả kém hơn. Bật lại trong Cài đặt → Nâng cao → Tự học nếu muốn.` : '',

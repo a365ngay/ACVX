@@ -187,3 +187,15 @@ Phần ghi chú chỉ là một phần nhỏ của token một lượt, nên m�
 | Chưa xác minh | Việc giao cho mỗi agent có thể khó dễ khác nhau, nên tỉ lệ là quan sát, không phải thí nghiệm. Codex không báo chi phí nên không so được chi phí với Codex. Chưa có trên trang điện thoại |
 | Quay lui | Không lưu dữ liệu mới, cài lại bản cũ là xong |
 | Kết luận | Đạt tiêu chí của 1.7.2 |
+
+## 1.8.0 — nhóm agent: không ghi đè âm thầm, giữ phần việc dở
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24, git thật, agent giả |
+| Phát hiện | (1) Khi mỗi task có bản sao riêng, thay đổi trùng chỗ đã không bị ghi đè (bản vá không khớp thì giữ bản sao). (2) Khi các task chạy chung thư mục (mặc định, dự án không dùng git, hoặc vòng sửa), hai worker có thể ghi đè nhau mà không ai biết: planner được dặn chia file khác nhau nhưng không có gì kiểm tra. (3) Task lỗi hoặc bị dừng thì bản sao bị xoá, mất phần việc dở |
+| Thay đổi | Hai task mà kế hoạch ghi cùng tệp thì chạy nối tiếp. ACVX theo dõi các bước sửa file: nếu hai task vẫn cùng sửa một tệp trong lúc chạy song song thì báo ngay, nhắc agent review mở tệp đó kiểm tra phần của mọi task, và ghi vào bản tổng kết. Task lỗi hoặc bị dừng: phần đã đổi được giữ thành bản vá, không giữ cả bản sao nên không tốn đĩa. Trang Nhóm agent có nút "Đưa vào dự án": tệp nào khớp thì đưa trọn, tệp dự án đã đổi ở cùng chỗ thì nêu tên và để nguyên; hoàn tác được trong chat gốc |
+| Kiểm chứng | `npm test`: 723 test, 717 đạt, 0 lỗi, 6 skip. `test/team-files.test.mjs` (12 bài): cùng tệp chạy nối tiếp, cùng sửa thì báo, trùng chỗ không ghi đè, bấm Dừng vẫn giữ phần dở, tệp nhị phân và CRLF giữ nguyên byte, đưa vào rồi hoàn tác qua trang |
+| Chưa xác minh | Trong thư mục dùng chung, tệp bị đổi bởi lệnh (script, trình định dạng) không nêu tên nên không phát hiện được; dùng bản sao riêng cho từng task thì có. Chưa chạy với CLI thật |
+| Quay lui | Bản 1.7.x vẫn liệt kê được bản vá còn giữ nhưng ghi "thư mục không còn" và nút xoá của bản cũ sẽ bỏ luôn bản vá: hãy đưa vào dự án hoặc chép `worktrees/*.patch` trước khi quay lui |
+| Kết luận | Đạt phần Team của 1.8.x |

@@ -42,7 +42,7 @@ function changesOf(cfg, chat) {
   for (const cp of chat.checkpoints ?? []) {
     const e = entries[cp.idx];
     // a team's change is nobody's own; two chats at once in a folder: not sure whose it is
-    if (!e || e.role !== 'assistant' || !e.profile || e.provider === 'team' || cp.concurrent) continue;
+    if (!e || e.role !== 'assistant' || !e.profile || e.provider === 'team' || cp.concurrent || cp.copy) continue;
     const state = cp.checks?.length ? verdict(cp.checks).state : null;
     rows.push({
       profile: e.profile, at: Date.parse(cp.at),

@@ -139,6 +139,12 @@ export async function applyWorktree(cwd, path, base, { env = process.env } = {})
   }
 }
 
+/** Try a patch on the project (`check`), or as already being there (`reverse`): true when it fits. Without `check` it is applied, or throws. */
+export async function applyPatch(cwd, patch, { check = false, reverse = false, env = process.env } = {}) {
+  const args = ['apply', ...(check ? ['--check'] : []), ...(reverse ? ['-R'] : []), '--whitespace=nowarn', '-'];
+  try { await git(cwd, args, { input: patch, env }); return true; } catch (e) { if (check) return false; throw e; }
+}
+
 /** The same for reading, as text. `base` unknown: the commit the task started from is looked up. */
 export async function worktreeChanges(path, base = null, { env = process.env } = {}) {
   const from = base ?? await startOf(path, env);
@@ -150,6 +156,23 @@ export async function worktreeChanges(path, base = null, { env = process.env } =
 export function keepWorktree(path, why = null) {
   const { pid, ...note } = readJson(copyNote(path), null) ?? {};
   try { writeJsonAtomic(copyNote(path), { ...note, ...(why ? { why } : {}) }); } catch { /* it then counts as in use until ACVX closes */ }
+}
+
+/**
+ * A task that did not finish: the copy goes (it is as big as the project), what the agent changed in
+ * it stays as a patch that can still be brought in (team-copies.mjs). Returns the number of files, 0
+ * when it changed nothing. When no patch can be made, or the folder is in use, the copy itself stays.
+ */
+export async function setAside(cwd, path, base, { env = process.env } = {}) {
+  let patch;
+  try { patch = await worktreePatch(path, base, { env }); } catch { keepWorktree(path, 'unfinished'); return null; }
+  if (!patch.length) { await removeWorktree(cwd, path, { env }); return 0; }
+  const { pid, ...note } = readJson(copyNote(path), null) ?? {};
+  const file = `${path}.patch`;
+  writeFileSync(file, patch, { mode: 0o600 });
+  await removeWorktree(cwd, path, { env }).catch(() => {});
+  if (existsSync(path)) { rmSync(file, { force: true }); keepWorktree(path, 'unfinished'); } else writeJsonAtomic(copyNote(path), { cwd, ...note, why: 'unfinished' });
+  return (patch.toString('latin1').match(/^diff --git /gm) ?? []).length;
 }
 
 /** Take the project's linked folders out of a copy. false: one is left, so the copy must not be removed. */

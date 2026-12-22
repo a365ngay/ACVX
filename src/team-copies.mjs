@@ -5,15 +5,20 @@
  * lists them, shows what is in them and deletes one when you say so. What was changed in it is then
  * kept as a patch in worktrees/removed, which `git apply` brings back. Once the project itself is gone
  * git can read nothing here, so the folder is moved there whole.
+ *
+ * What a task that did not finish had changed is only a patch here, without a folder (setAside). From
+ * either, the changes can be brought into the project: the files that still fit, each one whole or not
+ * at all; a file the project has changed meanwhile is named and left alone.
  */
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { readJson } from './fsx.mjs';
-import { copyNote, copiesDir, pruneWorktrees, unlinkShared, worktreeChanges, worktreePatch } from './worktree.mjs';
+import { readJson, writeJsonAtomic } from './fsx.mjs';
+import { applyPatch, copyNote, copiesDir, pruneWorktrees, unlinkShared, worktreeChanges, worktreePatch } from './worktree.mjs';
 
 const NAME = /^[\w-]{1,24}-[0-9a-f]{6}$/;
 const MAX_DIFF = 200_000;
+const MAX_FILES = 500; // looked at one by one when the whole does not fit
 
 const inUse = () => Object.assign(new Error('Nhóm agent đang làm việc trong bản sao này.'), { status: 409 });
 
@@ -44,7 +49,9 @@ function read(cfg, name) {
     task: typeof note.task === 'string' ? note.task : null, chat: typeof note.chat === 'string' ? note.chat : null,
     base: typeof note.base === 'string' ? note.base : null,
     at: Number.isFinite(note.at) ? note.at : info?.birthtimeMs || info?.mtimeMs || 0,
-    why: ['undecided', 'conflict', 'uncertain'].includes(note.why) ? note.why : null, ...(info ? {} : { gone: true }),
+    why: ['undecided', 'conflict', 'uncertain', 'unfinished'].includes(note.why) ? note.why : null,
+    ...(info ? {} : existsSync(`${path}.patch`) ? { patchOnly: true } : { gone: true }),
+    ...(Number.isFinite(note.restored) ? { restored: note.restored } : {}),
     patch: existsSync(`${path}.patch`), busy: running(note.pid),
   };
 }
@@ -56,6 +63,21 @@ export function listCopies(cfg) {
   return [...new Set(names.map((n) => n.replace(/\.json$/, '')))].map((n) => read(cfg, n)).filter(Boolean).sort((a, b) => b.at - a.at).map(({ base, ...c }) => c);
 }
 
+/** A patch cut up by file: [{ path, patch }]. Inside a file's part no line can start like its first one. */
+function byFile(patch) {
+  const s = patch.toString('latin1'); // one character per byte: what is in the files is not touched
+  const at = [...s.matchAll(/^diff --git /gm)].map((m) => m.index);
+  return at.map((from, i) => {
+    const part = s.slice(from, at[i + 1]);
+    const head = part.slice(11, part.indexOf('\n')); // "a/NAME b/NAME": nothing is ever a rename here
+    const name = head.startsWith('"') ? head.slice(3, (head.length - 1) / 2 - 1) : head.slice(2, (head.length - 1) / 2);
+    return { path: Buffer.from(name, 'latin1').toString('utf8'), patch: Buffer.from(part, 'latin1') };
+  });
+}
+
+/** One file's part to look at: what is in a picture or a program says nothing. */
+const readable = (patch) => patch.toString('utf8').replace(/^GIT binary patch\n[\s\S]*$/m, 'Binary file\n');
+
 /** Its project is not where it was: what changed cannot be told any more. */
 const lost = (c) => !c.project || !existsSync(join(c.project, '.git'));
 
@@ -65,6 +87,11 @@ export async function copyDiff(cfg, name, { env = process.env } = {}) {
   if (!c) return null;
   if (c.busy) throw inUse();
   if (c.gone) return { text: '', cut: false, files: 0 };
+  if (c.patchOnly) {
+    const parts = byFile(readFileSync(`${c.path}.patch`));
+    const text = parts.map((p) => readable(p.patch)).join('');
+    return { text: text.slice(0, MAX_DIFF), cut: text.length > MAX_DIFF, files: parts.length };
+  }
   if (lost(c)) return { text: '', cut: false, files: 0, lost: true };
   const text = await worktreeChanges(c.path, c.base, { env });
   return { text: text.slice(0, MAX_DIFF), cut: text.length > MAX_DIFF, files: (text.match(/^diff --git /gm) ?? []).length };
@@ -84,8 +111,8 @@ export async function deleteCopy(cfg, name, { env = process.env, files } = {}) {
     try { now = (await copyDiff(cfg, name, { env })).files; } catch (e) { throw Object.assign(new Error(`Không xem được trong bản sao có gì nên chưa xoá: ${e.message}`), { status: 409 }); }
     if (now !== files) throw Object.assign(new Error(`Bản sao này đang có ${now} tệp đã đổi. Xem lại rồi hãy xoá.`), { status: 409 });
   }
-  const whole = !c.gone && lost(c);
-  const patch = c.gone || whole ? null : await worktreePatch(c.path, c.base, { env }).catch((e) => { throw Object.assign(new Error(`Không giữ lại được thay đổi nên chưa xoá: ${e.message}`), { status: 409 }); });
+  const whole = !c.gone && !c.patchOnly && lost(c);
+  const patch = c.gone || whole ? null : c.patchOnly ? readFileSync(`${c.path}.patch`) : await worktreePatch(c.path, c.base, { env }).catch((e) => { throw Object.assign(new Error(`Không giữ lại được thay đổi nên chưa xoá: ${e.message}`), { status: 409 }); });
   const kept = join(copiesDir(cfg), 'removed');
   const saved = whole ? join(kept, name) : patch?.length ? join(kept, `${name}.patch`) : null;
   if (saved) mkdirSync(kept, { recursive: true });
@@ -97,6 +124,45 @@ export async function deleteCopy(cfg, name, { env = process.env, files } = {}) {
   for (const f of [`${c.path}.patch`, copyNote(c.path)]) rmSync(f, { force: true });
   if (c.project && existsSync(c.project)) await pruneWorktrees(c.project, { env });
   return { saved };
+}
+
+/**
+ * How a copy's changes fit into the project now: { project, chat, files: [{ path, state }] }, state
+ * 'fits', 'there' (it has them already) or 'clash' (it changed at the same place). null: no such copy.
+ */
+async function fitting(cfg, name, env) {
+  const c = read(cfg, name);
+  if (!c) return null;
+  if (c.busy) throw inUse();
+  if (c.gone || lost(c)) throw Object.assign(new Error('Không còn dự án gốc hoặc bản sao nên không đưa vào được.'), { status: 409 });
+  const patch = c.patchOnly ? readFileSync(`${c.path}.patch`) : await worktreePatch(c.path, c.base, { env });
+  const parts = byFile(patch);
+  if (parts.length > MAX_FILES) throw Object.assign(new Error(`Bản sao đổi quá ${MAX_FILES} tệp nên không đưa vào tự động được. Dùng git apply với bản vá.`), { status: 409 });
+  const all = parts.length > 0 && await applyPatch(c.project, patch, { check: true, env });
+  for (const p of parts) {
+    p.state = all || await applyPatch(c.project, p.patch, { check: true, env }) ? 'fits'
+      : await applyPatch(c.project, p.patch, { check: true, reverse: true, env }) ? 'there' : 'clash';
+  }
+  return { ...c, parts };
+}
+
+export async function restorePlan(cfg, name, { env = process.env } = {}) {
+  const c = await fitting(cfg, name, env);
+  return c && { project: c.project, chat: c.chat, files: c.parts.map(({ path, state }) => ({ path, state })) };
+}
+
+/**
+ * Bring what fits into the project; the copy stays until you delete it. `files`: how many you were
+ * told would go in; with another number now nothing is done. Returns restorePlan's answer as it was.
+ */
+export async function restoreCopy(cfg, name, { env = process.env, files } = {}) {
+  const c = await fitting(cfg, name, env);
+  if (!c) return null;
+  const fits = c.parts.filter((p) => p.state === 'fits');
+  if (files !== fits.length) throw Object.assign(new Error('Dự án vừa thay đổi nên số tệp đưa vào được đã khác. Xem lại rồi hãy làm.'), { status: 409 });
+  if (fits.length) await applyPatch(c.project, Buffer.concat(fits.map((p) => p.patch)), { env });
+  try { writeJsonAtomic(copyNote(c.path), { ...readJson(copyNote(c.path), {}), restored: Date.now() }); } catch { /* it is in the project; only the mark is missing */ }
+  return { project: c.project, chat: c.chat, files: c.parts.map(({ path, state }) => ({ path, state })) };
 }
 
 export const copyPath = (cfg, name) => read(cfg, name)?.path ?? null;

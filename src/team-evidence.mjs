@@ -50,7 +50,7 @@ export function checkScope(command) {
   return { kind, dir, family: verb ? `${family} ${verb}` : family, wide, text: step };
 }
 
-const EDITS = /^(edit|write|multiedit|notebookedit|apply_patch|filechange|file_change|write_file|replace|replace_file_content|write_to_file|create_file)$/i;
+export const EDITS = /^(edit|write|multiedit|notebookedit|apply_patch|filechange|file_change|write_file|replace|replace_file_content|write_to_file|create_file)$/i;
 
 /**
  * Follows the steps of a run. `review`: the lane of the agent that checks everyone's work.
