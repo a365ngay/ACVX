@@ -248,6 +248,7 @@ export function createView({ send, notice, query }) {
   function checkpointEl(cp, { control, running }) {
     const card = el('details', { className: 'cp' + (cp.undone ? ' undone' : '') });
     const state = [cp.outcome === 'unverified' ? tr('chưa kiểm chứng') : cp.outcome === 'failed' ? tr('chưa đạt') : '',
+      cp.check && !cp.undone ? tr(cp.check.label) + (cp.check.why ? ' (' + tr(cp.check.why) + ')' : '') : '',
       cp.undone ? tr('đã hoàn tác') + (cp.undone.conflicts ? tf`, giữ ${cp.undone.conflicts} tệp đã sửa tiếp` : '') : ''].filter(Boolean).join(' · ');
     card.append(el('summary', {},
       el('span', { className: 'cp-title', textContent: tf`${cp.ok || cp.outcome ? tr('Đã đổi') : tr('Lượt dừng giữa chừng đã đổi')} ${cp.files} tệp` }),

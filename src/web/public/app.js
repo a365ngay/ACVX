@@ -20,6 +20,7 @@ import { normQuestions, extractAsk, answersFor, askCard } from './ask.js';
 import { leftOpen, openSteps } from './todos.js';
 import { modePicker, saveChatSaver, settingsSaver } from './saver.js';
 import { diffEl, checkpointCard } from './checkpoints.js';
+import { editProjectCheck } from './checks.js';
 import { chatTasks, drawTasks, errorsText, stepsSummary, stopButton } from './tasks.js';
 import { money, tokNum, tok, tokTitle, renderStats } from './stats.js';
 import { scheduleSettings } from './schedules.js';
@@ -3053,6 +3054,8 @@ function renderChatSettings() {
   box.append(h('p', { class: 'hint proj-acc-hint' },
     pa ? tf`Dự án: ${pa.only ? tr('chỉ dùng') : tr('ưu tiên')} ${pa.use.join(', ')}. ` : tr('Dự án: theo thứ tự chung.') + ' ',
     h('button', { type: 'button', class: 'linkish', onclick: () => editProjectAccounts(chat.cwd, pa) }, tr('Đổi…'))));
+  box.append(h('p', { class: 'hint proj-acc-hint' }, tr('Kiểm chứng:'), ' ', chat.projectCheck ? h('span', { class: 'mono' }, chat.projectCheck.command) : tr('chưa đặt lệnh kiểm tra.'), ' ',
+    h('button', { type: 'button', class: 'linkish', onclick: () => editProjectCheck(chat.cwd, renderMessages) }, tr('Đổi…'))));
   box.append(teamSettings(chat));
   box.append(scheduleSettings(chat));
   const vendors = Object.entries(chat.vendors ?? {});

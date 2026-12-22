@@ -85,3 +85,42 @@ Theo yêu cầu của chủ dự án: các commit được đặt lên `main` (p
 - `npm test`: 662 test, 656 đạt, 0 lỗi, 6 skip. `remote` 18/18. `git diff --check` sạch.
 - Còn mở: phần dư T4 (file chat và `.run` cùng không ghi được), chế độ toàn quyền không qua duyệt của ACVX.
 - Test điện thoại không có trả lời trên CI: đã tìm ra nguyên nhân gốc. Tái hiện trong Docker Linux (Node 24) được 3/6 lần; log cho thấy relay cắt phía điện thoại vì gửi 17 khung trong 1 giây (giới hạn 16). Máy CI nhanh nên test gửi dồn. App điện thoại thật gửi theo nhịp 300 ms nên không bị. Đã sửa test: giãn tối thiểu 80 ms giữa các khung; Docker Linux 10/10 đạt, Windows 18/18.
+
+## 1.6.5 — checklist đứng yên, bước chỉ đọc (T5), chốt chặn phát hành (T6)
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24, Claude Code 2.1.336; CI `Tests` 14 job (Windows, macOS, Ubuntu; Node 22.16 và 24) |
+| Phát hiện | 20 lượt Claude thật có checklist (tới 85 thao tác): agent gửi danh sách lúc đầu và nhiều nhất một lần lúc cuối, không gửi giữa chừng. ACVX không đánh rơi khối nào. Khi rà lại T5: hàm phân loại đọc dòng lệnh **đã rút gọn để hiển thị** (một dòng, cắt ở 100–200 ký tự), nên `cat a` + xuống dòng + `rm b` bị coi là chỉ đọc, và `npm test … \| tail` bị cắt trước dấu `\|` thì bị coi là test đạt |
+| Thay đổi | Hook `PostToolUse` nhắc agent gửi lại checklist mỗi 5 thao tác (`src/plan.mjs` `planWatch`, `src/runners.mjs`); thẻ checklist tự đếm "đã chạy thêm N thao tác", không phụ thuộc agent. Lệnh được xét trên nguyên văn ngay tại runner (`tool-events.mjs` gửi kèm `look` và `check`); không có nguyên văn thì không coi là chỉ đọc. Luật chỉ đọc chặt hơn (khối lệnh PowerShell, `sed` ghi file, `awk -f`, `rg --pre`, tuỳ chọn git chạy chương trình…). Đếm số test từ kết quả in ra (`test-counts.mjs`): không có test nào chạy thì không tính là đạt, có test bị bỏ qua thì là một phần |
+| Kiểm chứng | `npm test`: 668 test, 662 đạt, 0 lỗi, 6 skip; điện thoại 18/18. Claude thật (Opus, bài làm từng bước): có nhắc 4/4 lượt cập nhật giữa chừng, không nhắc 3/4 và 1/4 đứng yên suốt 28 thao tác. Mẫu nhỏ, chỉ cho thấy hướng |
+| Chưa xác minh | Khi Opus gọi nhiều công cụ cùng lúc, checklist vẫn không được cập nhật giữa lượt (2/2 có nhắc, 2/2 không nhắc); chỉ bộ đếm thao tác nhúc nhích. Antigravity và ZCode không có hook, chỉ có bộ đếm |
+| Quay lui | Tắt "thẻ kế hoạch" (`ui.planCards: false`) là tắt cả hook; hoặc cài lại 1.6.4 (không đổi định dạng dữ liệu) |
+| Kết luận | Đạt |
+
+## 1.6.6 — G3: kiểm chứng kết quả bằng lệnh test/build thật
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24. Runner giả trong test; giao diện xem trên trang thật với `ACM_HOME` tách riêng |
+| Phát hiện | Nhóm agent đã có bằng chứng test (`team-evidence.mjs`), chat một agent thì chưa: thẻ thay đổi không nói gì về việc đã kiểm hay chưa |
+| Thay đổi | Xem dưới |
+| Kiểm chứng | `npm test`: 680 test, 674 đạt, 0 lỗi, 6 skip; điện thoại 18/18; xem bằng mắt trên trang (máy tính và khổ 375 px): đặt lệnh, chạy, tự chạy sau lượt, sửa tay một file |
+| Chưa xác minh | Chưa chạy với CLI thật; thẻ trên điện thoại chỉ kiểm bằng test, chưa xem bằng mắt |
+| Quay lui | Bỏ lệnh kiểm tra của dự án là tắt phần chủ động. Bản 1.6.5 đọc được dữ liệu 1.6.6: trường mới `checks` trong checkpoint và `check` trong `projects.json` bị bỏ qua |
+| Kết luận | Đạt các tiêu chí của G3 |
+
+Hai nguồn bằng chứng, không bao giờ là lời agent nói:
+
+1. **Test/build agent tự chạy** trong lượt, theo dõi bằng `checkWatcher`.
+2. **Lệnh kiểm tra của dự án** do bạn đặt (thẻ thay đổi hoặc bảng cài đặt chat). ACVX chạy khi bạn bấm "Kiểm chứng", hoặc tự chạy sau mỗi lượt nếu bạn bật. ACVX chỉ gợi ý lệnh đọc từ `package.json`, `go.mod`…, không tự đặt và không tự chạy lệnh nào bạn chưa lưu.
+
+Mỗi lần chạy lưu cùng chat: lệnh (che chuỗi giống khoá), mã thoát, phạm vi (`wide`), thời điểm, thời gian chạy, số test, và mã snapshot của nội dung đã kiểm. Phần in ra chỉ giữ trong bộ nhớ.
+
+| Tiêu chí G3 | Cách đáp ứng | Test (`test/verify.test.mjs`) |
+|---|---|---|
+| Phân biệt đạt / một phần / chưa kiểm chứng / thất bại | `judgeRun`, `verdict` | "passed, partly passed, unverified and failed…", "the project's own check is the last word…" |
+| Sửa file sau test làm kết quả cũ hết hiệu lực | So snapshot lúc kiểm với thư mục hiện tại: khi mở chat, khi quay lại cửa sổ, và khi có lượt mới; file do lệnh shell đổi cũng tính | "the tests an agent ran are kept…", "the project's check runs on the newest change…" |
+| Quá giờ hoặc test bị bỏ qua không tính là đạt | Quá giờ, bị dừng, không khởi động được, 0 test → chưa kiểm chứng; có test bị bỏ qua → một phần | "a run tells how it ended…", `test-counts.test.mjs` |
+
+Giới hạn đã biết: file bị `.gitignore` bỏ qua (và `dist/`, `node_modules/`, `*.log`…) không nằm trong snapshot nên đổi chúng không làm kết quả hết hiệu lực. Lệnh kiểm tra ghi đè lên file được theo dõi thì kết quả là "chưa kiểm chứng: tệp thay đổi trong lúc kiểm tra". Với công cụ test mà ACVX không đọc được số lượng, kết quả dựa vào mã thoát.
