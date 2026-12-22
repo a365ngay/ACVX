@@ -25,46 +25,67 @@ const LOOK = new Set(['cat', 'head', 'tail', 'ls', 'dir', 'pwd', 'cd', 'echo', '
   'get-childitem', 'get-content', 'select-string', 'get-location', 'test-path', 'get-item', 'resolve-path', 'gci', 'gc', 'sls']);
 const GIT_LOOK = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'grep', 'blame', 'describe', 'shortlog', 'cat-file', 'merge-base', 'ls-tree']);
 
-function words(part) {
-  const out = [];
-  for (const m of part.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3]);
-  return out;
-}
+// sed: only "print these lines"; its other commands can write files and run programs
+const SED_LOOK = /^(?:(?:\d+|\$|\/[^/]*\/)(?:,(?:\d+|\$|\+\d+|\/[^/]*\/))?!?[pq=]?\s*;?\s*)+$/;
 
-function lookOnly(w) {
-  const [cmd, ...args] = w;
+function lookOnly([cmd, ...args]) {
   const name = String(cmd ?? '').toLowerCase().replace(/\.exe$/, '');
   if (!LOOK.has(name)) return false;
-  if (name === 'find') return !args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/.test(a));
-  if (name === 'sed') return args.includes('-n') && !args.some((a) => /^(-i|--in-place)/.test(a) || /(^|[;}\s])w\s|\/w(\s|$)|\be\b/.test(a));
-  if (name === 'awk') return !args.some((a) => /system\s*\(|print\s*>|\|\s*"|getline/.test(a));
-  if (name === 'sort') return !args.some((a) => /^(-o|--output)/.test(a));
+  const flag = (re) => args.some((a) => re.test(a));
+  if (name === 'find') return !flag(/^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/);
+  if (name === 'sed') {
+    const rest = args.filter((a) => !/^(-n|-E|-r|-e|-nE|-ne|-nr|--quiet|--silent)$/.test(a));
+    return rest.length < args.length && !rest.some((a) => a.startsWith('-')) && SED_LOOK.test(rest[0] ?? '') && (!args.includes('-e') || args.filter((a) => a === '-e').length === 1);
+  }
+  if (name === 'awk') return !flag(/system\s*\(|\||getline|@load|@include/) && !flag(/^-(?:[filE]|-(?:file|include|load|exec))/);
+  if (name === 'sort') return !flag(/^(-\w*o|--output|--compress-program|-T)/);
+  if (name === 'tree') return !flag(/^(-o|--output)/);
+  if (name === 'rg') return !flag(/^--(pre|hostname-bin)(=|$)/);
+  if (name === 'file') return !flag(/^(-C|--compile)$/);
+  if (name === 'date') return args.every((a) => /^(\+.*|-u|-R|-I\w*|--utc|--iso-8601.*)$/.test(a));
   if (name === 'git') {
     let i = 0;
     // -c can set a pager or a diff tool that runs a program: not a look
     while (args[i] === '-C' || args[i] === '--no-pager') i += args[i] === '--no-pager' ? 1 : 2;
-    const sub = args[i];
-    if (GIT_LOOK.has(sub)) return !args.slice(i + 1).some((a) => /^--output(=|$)|^-o$/.test(a));
-    if (sub === 'branch') return args.slice(i + 1).every((a) => /^(-a|-r|-v|-vv|--list|--show-current|--all|--remotes|--contains|--merged|--no-merged)$/.test(a));
-    if (sub === 'remote') { const rest = args.slice(i + 1); return !rest.length || ['-v', 'show', 'get-url'].includes(rest[0]); }
-    if (sub === 'config') return args.slice(i + 1).some((a) => /^(--get|--get-all|--list|-l)$/.test(a));
+    const [sub, ...rest] = args.slice(i);
+    if (GIT_LOOK.has(sub)) return !rest.some((a) => /^(--output|--ext-diff|--open-files-in-pager|--textconv|--filters)(=|$)|^-[oO]/.test(a));
+    if (sub === 'branch') return rest.every((a) => /^(-a|-r|-v|-vv|--list|--show-current|--all|--remotes)$/.test(a));
+    if (sub === 'remote') return !rest.length || (rest[0] === '-v' && rest.length === 1) || ['show', 'get-url'].includes(rest[0]);
+    if (sub === 'config') return /^(--get|--get-all|--list|-l)$/.test(rest[0] ?? '') && !rest.slice(1).some((a) => a.startsWith('-'));
     return false;
   }
   return true;
 }
 
-/** Whether a whole command line only reads. Unsure (too long, cut short, anything unusual) means no. */
+/**
+ * Whether a whole command line only reads, in bash, PowerShell and cmd alike. Give it the command as
+ * the agent wrote it: shortened or put on one line, a second command can no longer be seen.
+ * Unsure (too long, cut short, anything unusual) means no.
+ */
 export function readOnlyCommand(command) {
-  const line = String(command ?? '').trim();
-  if (!line || line.length > 400 || /…$/.test(line)) return false;
-  // writes or runs something hidden: redirection, substitution, backgrounding, here-docs, new lines
-  if (/[>`\n\r]|<\(|\$\(|<<|(^|[^&])&($|[^&])/.test(line)) return false;
-  const parts = line.split(/\|\||&&|;|\|/).map((p) => p.trim());
-  return parts.every((p) => p && lookOnly(words(p)));
+  let line = String(command ?? '').trim();
+  if (!line || line.length > 2000 || /…$/.test(line) || /[\r\n]/.test(line)) return false;
+  // where a quote ends differs between shells once one is escaped
+  if (/\\["']/.test(line)) return false;
+  // output thrown away writes nothing
+  line = line.replace(/\s\d?>(?:&\d|\s*\/dev\/null|\s*\$null)(?=\s|$)/g, ' ');
+  // writes or runs something hidden: redirection, substitution, here-docs
+  if (/[>`]|<\(|\$\(|<<|@\(/.test(line)) return false;
+  const quoted = [];
+  let odd = false;
+  line = line.replace(/"([^"]*)"|'([^']*)'/g, (_, d, s) => {
+    if (s !== undefined && /[|;&]/.test(s)) odd = true; // cmd does not know this quote
+    quoted.push(d ?? s);
+    return `\u0001${quoted.length - 1}\u0001`;
+  });
+  // a quote left open, a group or script block, something in the background
+  if (odd || /["'(){}]/.test(line) || /(^|[^&])&($|[^&])/.test(line)) return false;
+  const word = (w) => w.replace(/\u0001(\d+)\u0001/g, (_, i) => quoted[i]);
+  return line.split(/\|\||&&|;|\|/).every((p) => p.trim() && lookOnly(p.trim().split(/\s+/).map(word)));
 }
 
-/** A step that cannot change anything: a read tool, or a command line that only reads. */
-export const isReadStep = (name, detail = null) => READS.test(String(name ?? '')) || (SHELLS.test(String(name ?? '')) && detail != null && readOnlyCommand(detail));
+/** A step that cannot change anything: a read tool, or a command (whole, as written) that only reads. */
+export const isReadStep = (name, command = null) => READS.test(String(name ?? '')) || (SHELLS.test(String(name ?? '')) && command != null && readOnlyCommand(command));
 
 const SECRET = /(sk-[\w-]{8,}|gh[pousr]_[\w]{8,}|xox[abpr]-[\w-]{8,}|AKIA[\w]{12,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|\b(?:bearer|token|apikey|api_key|password|passwd|secret)\b\s*[:=]?\s*["']?[^\s"']{6,})/gi;
 
@@ -90,7 +111,8 @@ export function stepTracker() {
   const done = [];
   return {
     event(ev, cut = false) {
-      if (ev?.type === 'tool' && !isReadStep(ev.name, ev.detail)) open.set(`${ev.task ?? ''}/${ev.id}`, { name: String(ev.name ?? '').slice(0, 80), detail: stepDetail(ev.detail) });
+      // `look`: the runner saw the whole command and it only reads (tool-events.mjs); `detail` is cut short
+      if (ev?.type === 'tool' && !ev.look && !isReadStep(ev.name)) open.set(`${ev.task ?? ''}/${ev.id}`, { name: String(ev.name ?? '').slice(0, 80), detail: stepDetail(ev.detail) });
       else if (ev?.type === 'tool-end') {
         const key = `${ev.task ?? ''}/${ev.id}`;
         const step = open.get(key);

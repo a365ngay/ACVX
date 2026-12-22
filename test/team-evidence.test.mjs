@@ -96,7 +96,8 @@ test('a lesson you turn on again after it was muted stays on', () => {
 test('only commands whose exit code tells how a check went count as one', () => {
   for (const c of ['npm test', 'cd app && npm test 2>&1', "bash -lc 'npm test'", 'npm run test:unit', 'node --test test/a.mjs', 'CI=1 npx jest a', 'python -m pytest -q', 'cargo test', './gradlew test']) assert.equal(checkKind(c), 'tests', c);
   for (const c of ['npm run build', 'npx tsc --noEmit', 'npm run lint', 'go vet ./...', 'dotnet build']) assert.equal(checkKind(c), 'build', c);
-  for (const c of ['npm test | tail -5', 'npm test; echo done', 'npm test || true', 'npm test &', 'cat src/test.js', 'ls test', 'grep -rn "npm test" .', 'git commit -m "npm test"', 'npm install test-lib', '']) assert.equal(checkKind(c), null, c);
+  for (const c of ['npm test | tail -5', 'npm test; echo done', 'npm test || true', 'npm test &', 'cat src/test.js', 'ls test', 'grep -rn "npm test" .', 'git commit -m "npm test"', 'npm install test-lib', '', 'npm test\necho done', 'npm test -- a very long li…', 'cat > x <<EOF\nnpm test\nEOF', 'node -e "x\nnpm test"']) assert.equal(checkKind(c), null, c);
+  assert.equal(checkKind('cd app; ls | head\nnpm test'), 'tests', 'the last line gives the exit code');
 });
 
 test('the last result counts, the reviewer sees everything together, a dropped version does not', () => {
