@@ -13,9 +13,14 @@ const SHELL_C = /^\S*(?:sh|shell)(?:\.exe)?["']?\s+(?:-\w+\s+)*-(?:l?c|command)\
 /** 'tests' | 'build' | null for a command whose exit code tells how the check went. */
 export function checkKind(command) {
   let s = String(command ?? '').trim();
-  s = SHELL_C.exec(s)?.[2].trim() ?? s;
+  s = (SHELL_C.exec(s)?.[2].trim() ?? s).replace(/\\\r?\n/g, ' ');
+  if (/<</.test(s)) return null;
+  // of several lines, the exit code is the last one's
+  s = s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).at(-1) ?? '';
+  if ((s.match(/"/g)?.length ?? 0) % 2 || (s.match(/'/g)?.length ?? 0) % 2) return null; // the end of a longer text
   // behind a pipe, ";" or "||" the exit code is another command's
-  if (!s || /;|\|/.test(s) || /(^|[^>&])&\s*$/.test(s)) return null;
+  // cut short: what is missing may be just that
+  if (!s || /…$/.test(s) || /;|\|/.test(s) || /(^|[^>&])&\s*$/.test(s)) return null;
   return TESTS.test(s) ? 'tests' : BUILDS.test(s) ? 'build' : null;
 }
 
@@ -74,7 +79,8 @@ export function checkWatcher({ review = 'review' } = {}) {
       if (lane === null) return; // not part of the work
       if (ev?.type === 'tool') {
         if (EDITS.test(ev.name ?? '')) edits.add(ev.id);
-        const scope = SHELL.test(ev.name ?? '') ? checkScope(ev.detail) : null;
+        // `check` comes from the whole command (tool-events.mjs); `detail` alone may be cut short
+        const scope = !SHELL.test(ev.name ?? '') ? null : ev.check === undefined ? checkScope(ev.detail) : ev.check;
         if (scope) open.set(ev.id, { ...scope, lane, stale: false });
       } else if (ev?.type === 'tool-end') {
         const c = open.get(ev.id);
@@ -83,9 +89,10 @@ export function checkWatcher({ review = 'review' } = {}) {
         if (!c) return;
         const ok = ev.status === 'ok' && !ev.exit ? true : ev.status === 'error' ? false : null; // refused, stopped, not known: says nothing
         if (ok === null) return;
+        if (ok && ev.counts && !ev.counts.passed) return; // no test ran: not a pass
         // the reviewer runs it on everything together: it answers for what each agent saw before
         seen = seen.filter((x) => !((x.lane === lane || lane === review) && answers(c, x)));
-        seen.push({ ...c, ok });
+        seen.push({ ...c, ok: ok && !ev.counts?.failed, ...(ev.counts ? { counts: ev.counts } : {}) });
       }
     },
     /** This lane works in a folder of its own from now on. */
@@ -115,7 +122,7 @@ export function checkWatcher({ review = 'review' } = {}) {
         const now = all.filter((c) => !c.ok || !c.stale);
         if (now.length) out[kind] = now.every((c) => c.ok);
         else if (all.length) stale.push(kind);
-        if (out[kind] && !now.some((c) => c.wide)) partial.push(kind);
+        if (out[kind] && !now.some((c) => c.wide && !c.counts?.skipped)) partial.push(kind);
       }
       return { ...out, ...(partial.length ? { partial } : {}), ...(stale.length ? { stale } : {}) };
     },

@@ -30,6 +30,9 @@ function oneLine(value, max = 120) {
 // the folder an agent is given access to for an attachment: a folder itself, a file's own folder
 const attachmentDir = (a) => (a.folder ? a.path : dirname(a.path));
 
+/** The command line of a step, whole: what it does is judged on this one, not on what is shown. */
+const commandOf = (input) => (typeof input?.command === 'string' ? input.command : typeof input?.CommandLine === 'string' ? input.CommandLine : null);
+
 function summarizeToolInput(name, input) {
   if (!input || typeof input !== 'object') return '';
   if (typeof input.file_path === 'string' || typeof input.notebook_path === 'string') return oneLine(input.file_path ?? input.notebook_path, 500);
@@ -488,7 +491,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
           if (c?.type !== 'tool_result') continue;
           const said = typeof c.content === 'string' ? c.content : c.content?.find?.((x) => x?.type === 'text')?.text ?? '';
           const exit = c.is_error ? /^\s*Exit code (\d+)/.exec(said)?.[1] : null;
-          tools.end(c.tool_use_id, { status: stopped.has(c.tool_use_id) ? 'stopped' : c.is_error && approval?.denied?.has(c.tool_use_id) ? 'refused' : c.is_error ? 'error' : 'ok', ...(exit ? { exit: Number(exit) } : {}) });
+          tools.end(c.tool_use_id, { status: stopped.has(c.tool_use_id) ? 'stopped' : c.is_error && approval?.denied?.has(c.tool_use_id) ? 'refused' : c.is_error ? 'error' : 'ok', ...(exit ? { exit: Number(exit) } : {}), said });
         }
         return;
       }
@@ -497,7 +500,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
         const sub = Boolean(ev.parent_tool_use_id); // a subagent's own step: shown, never part of the reply
         for (const c of ev.message?.content ?? []) {
           if (sub) {
-            if (c.type === 'tool_use') tools.start(c.id, { name: c.name, detail: summarizeToolInput(c.name, c.input), sub: true });
+            if (c.type === 'tool_use') tools.start(c.id, { name: c.name, detail: summarizeToolInput(c.name, c.input), command: commandOf(c.input), sub: true });
             continue;
           }
           if (c.type === 'tool_use') acted = true;
@@ -512,7 +515,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
             // the agent asks you to decide: acm shows it as a question card with buttons
             onEvent?.({ type: 'ask', questions: c.input.questions });
           } else if (c.type === 'tool_use') {
-            tools.start(c.id, { name: c.name, detail: summarizeToolInput(c.name, c.input) });
+            tools.start(c.id, { name: c.name, detail: summarizeToolInput(c.name, c.input), command: commandOf(c.input) });
           } else if (c.type === 'thinking' && c.thinking) {
             onEvent?.({ type: 'thinking', text: c.thinking });
           }
@@ -925,7 +928,7 @@ function runGeminiProcess({ cfg, profile, settings, vendorSessionId, prompt, cwd
           if (ev.tool_name === 'write_todos' && Array.isArray(p.todos)) {
             onEvent?.({ type: 'todos', todos: p.todos.map((t) => ({ text: String(t.description ?? t.content ?? '').slice(0, 300), status: t.status === 'cancelled' ? 'completed' : t.status })) });
           } else {
-            tools.start(ev.tool_id, { name: ev.tool_name ?? 'tool', detail: summarizeToolInput(ev.tool_name, p) });
+            tools.start(ev.tool_id, { name: ev.tool_name ?? 'tool', detail: summarizeToolInput(ev.tool_name, p), command: commandOf(p) });
           }
           break;
         }
@@ -1030,7 +1033,7 @@ export function runAgyTurn({ cfg, profile, settings, vendorSessionId, prompt, cw
             if (s.state === 'ACTIVE') {
               if (key != null && tools.has(key)) break;
               flush();
-              tools.start(key, { name, detail: summarizeToolInput(name, s.tool_info?.parameters) });
+              tools.start(key, { name, detail: summarizeToolInput(name, s.tool_info?.parameters), command: commandOf(s.tool_info?.parameters) });
             } else if (/DONE|COMPLETE|SUCCESS|ERROR|FAIL|CANCEL|INTERRUPT/.test(s.state)) {
               const how = { status: /ERROR|FAIL/.test(s.state) ? 'error' : /CANCEL|INTERRUPT/.test(s.state) ? 'stopped' : 'ok' };
               if (key != null && tools.has(key)) tools.end(key, how); else tools.endNamed(name, how);
@@ -1143,7 +1146,7 @@ export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, c
           if ((p.kind === 'scheduled' || p.kind === 'started') && !(id && tools.has(id))) {
             flush();
             const name = p.toolName ?? p.display?.name ?? 'tool';
-            tools.start(id, { name, detail: summarizeToolInput(name, p.input) });
+            tools.start(id, { name, detail: summarizeToolInput(name, p.input), command: commandOf(p.input) });
           } else if (p.kind === 'result' || p.kind === 'error') {
             tools.end(id, { status: p.kind === 'error' ? 'error' : 'ok', ms: p.duration });
           }

@@ -1,7 +1,8 @@
 /*
  * One contract for the steps of every agent, whatever its CLI calls them:
  *
- *   { type: 'tool', id, name, detail, sub? }       the step starts
+ *   { type: 'tool', id, name, detail, sub?,       the step starts; `look`: its command only reads,
+ *     look?, check? }                             `check`: it is a test or a build (from the whole command)
  *   { type: 'tool-output', id, text }              it printed this (only what a page can follow)
  *   { type: 'tool-stop', id, stop }               it can be stopped on its own (task-stop.mjs)
  *   { type: 'tool-end', id, status, ms?, exit?,    the same step is over
@@ -13,6 +14,9 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import { isReadStep } from './step-ledger.mjs';
+import { checkScope } from './team-evidence.mjs';
+import { testCounts } from './test-counts.mjs';
 import { commandText, keepChanges, keepOutput, plainText } from './tool-output.mjs';
 
 const KEEP_MAX = 128_000; // characters of output and changes kept for one turn
@@ -30,13 +34,15 @@ export function toolTracker(onEvent) {
   let liveLeft = LIVE_MAX;
 
   /** `key`: the CLI's id for the step. The same one again is the same step. */
-  function start(key, { name, detail = '', sub = false }) {
+  function start(key, { name, detail = '', sub = false, command = null }) {
     const k = key ?? Symbol(name);
     if (seen.has(k)) return;
     seen.add(k);
     const id = `${run}-${n += 1}`;
-    open.set(k, { id, name, at: Date.now() });
-    onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}) });
+    // judged on the command as it was written: `detail` is one line, and cut short
+    const check = command == null ? null : checkScope(command);
+    open.set(k, { id, name, at: Date.now(), check });
+    onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}), ...(command != null && isReadStep(name, command) ? { look: true } : {}), ...(command == null ? {} : { check }) });
   }
 
   /** A running step printed something: passed on a few times a second, up to a limit. */
@@ -78,12 +84,14 @@ export function toolTracker(onEvent) {
     return { ...o, ...(files.length ? { files } : {}) };
   }
 
-  function close(k, { status = 'ok', ms, exit, text, changes }) {
+  function close(k, { status = 'ok', ms, exit, text, changes, said }) {
     const t = open.get(k);
     open.delete(k);
     clearTimeout(t.printed?.timer);
+    // how many tests ran, where the CLI tells what was printed
+    const counts = t.check?.kind === 'tests' ? testCounts(said ?? text ?? (t.printed ? t.printed.head + t.printed.tail : '')) : null;
     const took = Number.isFinite(ms) ? ms : ms === null ? null : Date.now() - t.at;
-    onEvent?.({ type: 'tool-end', id: t.id, status, ...(took == null ? {} : { ms: Math.max(0, Math.round(took)) }), ...(Number.isInteger(exit) ? { exit } : {}), ...kept(t, text, changes) });
+    onEvent?.({ type: 'tool-end', id: t.id, status, ...(took == null ? {} : { ms: Math.max(0, Math.round(took)) }), ...(Number.isInteger(exit) ? { exit } : {}), ...(counts ? { counts } : {}), ...kept(t, text, changes) });
   }
 
   return {
@@ -96,6 +104,7 @@ export function toolTracker(onEvent) {
      * The step is over. `ms`: how long it took when the CLI says so, else it is measured here.
      * `step`: what to show when the CLI reports it only now (name, detail); its time is not known.
      * `text`: all it printed, when the CLI says so at the end. `changes`: files it changed.
+     * `said`: what it printed, only to be read here, not kept.
      */
     end(key, { step = null, ...how } = {}) {
       if (!open.has(key)) {
@@ -122,7 +131,8 @@ const CODEX_STATUS = { completed: 'ok', failed: 'error', declined: 'refused' };
 
 /** A step of Codex, from its app server (camelCase) or `codex exec --json` (snake_case). */
 export function codexStep(tools, item, over) {
-  const step = /^command_?execution$/i.test(item.type) ? { name: 'shell', detail: commandText(item.command).replace(/\s+/g, ' ').trim().slice(0, 200) }
+  const command = /^command_?execution$/i.test(item.type) ? commandText(item.command) : null;
+  const step = command !== null ? { name: 'shell', detail: command.replace(/\s+/g, ' ').trim().slice(0, 200), command }
     : /^mcp_?tool_?call$/i.test(item.type) ? { name: `${item.server}.${item.tool}`, detail: '' }
       : /^file_?change$/i.test(item.type) ? { name: 'edit', detail: (item.changes ?? []).map((c) => c.path).join(', ').slice(0, 300) } : null;
   if (!step) return;
