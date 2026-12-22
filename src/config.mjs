@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, renameSync } from 'node:fs';
+import { copyFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { copyOf, PRIVATE, readJson, readJsonOr, writeJsonAtomic } from './fsx.mjs';
@@ -71,10 +71,10 @@ function readConfig(file) {
   }
 }
 
-/** One written by an older ACVX has no copy yet. */
+/** At each start: an older ACVX, also one you went back to for a while, writes the file and not its copy. */
 export function copyConfig(env = process.env) {
   const file = configFile(env);
-  if (existsSync(file) && !existsSync(copyOf(file))) copyFileSync(file, copyOf(file));
+  if (readConfig(file)) copyFileSync(file, copyOf(file));
 }
 
 export function loadConfig(env = process.env) {

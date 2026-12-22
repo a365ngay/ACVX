@@ -97,7 +97,14 @@ test('settings that are damaged with no copy are not started over', () => {
   } finally { writeFileSync(file, good); writeFileSync(copyOf(file), copy); }
   saveConfig(loadConfig());
   assert.deepEqual(readFileSync(copyOf(file)), readFileSync(file), 'each save keeps a copy');
+  if (process.platform !== 'win32') assert.equal(statSync(copyOf(file)).mode & 0o777, 0o600, 'as private as the file');
+  // an older ACVX saved it: the copy follows at the next start, and never from a damaged one
+  writeFileSync(file, JSON.stringify({ ...loadConfig(), older: true }));
   copyConfig();
+  assert.equal(JSON.parse(readFileSync(copyOf(file), 'utf8')).older, true);
+  zeros(file);
+  copyConfig();
+  assert.equal(loadConfig().older, true);
 });
 
 test('a file that only cannot be read now is not taken for a damaged one', () => {

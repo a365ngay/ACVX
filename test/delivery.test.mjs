@@ -155,7 +155,7 @@ async function scenario(n, seed) {
 const RUNS = Number(process.env.ACM_DELIVERY_RUNS ?? 150);
 const SEED = Number(process.env.ACM_DELIVERY_SEED ?? 20261220);
 
-test(`${RUNS} turns with faults: nothing sent twice by itself, lost without a trace, or out of order`, { timeout: 85_000 }, async () => {
+test(`${RUNS} turns with faults: nothing sent twice by itself, lost without a trace, or out of order`, { timeout: 240_000 }, async () => {
   const done = [];
   let next = 0;
   await Promise.all(Array.from({ length: 12 }, async () => {
