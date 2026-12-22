@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v1.6.3](https://github.com/a365ngay/ACVX/releases/tag/v1.6.3)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v1.7.0](https://github.com/a365ngay/ACVX/releases/tag/v1.7.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -51,7 +51,9 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 - **Branch, Retry and Edit:** create a separate chat from earlier messages without changing the original. Branch includes the reply; Retry and Edit resend the message with its attachments. The agent starts a new session with prior context. Files are not automatically reverted.
 - Attach up to 10 items, drag folders (up to 5,000 files each), use `@` for project files and `/` for skills.
 - Inspect unified or side-by-side diffs, open files in VS Code and undo eligible files or turns through separate checkpoints. Delete idle chats to recoverable Trash.
+- **Verified or not:** each change card says whether the result was checked, from tests or builds that really ran and not from what the agent says: verified, partly passed, not verified or check failed. Set a check command per project.
 - Closing the window need not stop a turn. Recover eligible interrupted work and ask for confirmation when recovery is uncertain. Windows notifications for completion, failure or approval.
+- When a turn is cut off (ACVX closed, quota used up, signed out), a step that may already have run is never run again by itself: ACVX names it and waits for you. The next account is told which steps are done.
 
 ### 📂 Projects and shared history
 
@@ -75,6 +77,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 - Personal Learning extracts lessons from feedback in selected history, daily or on demand; it may use your Claude or Codex quota.
 - Team execution experience records which changes helped, hurt, had no effect or were confounded after fix rounds.
+- **Memory you write:** what agents should remember, for all projects or just one. Every account and team role gets it, also with learning off. Pause, change, move or delete entries; a reply says which ones were sent.
 - Inspect evidence, edit, delete, disable or forget project-specific lessons; apply relevant lessons only when enabled.
 - Controlled lesson trials and automatic muting are experimental, off by default. Learning does not fine-tune the underlying model or guarantee that mistakes never recur.
 
@@ -82,7 +85,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 - Schedule messages daily, on weekdays or at intervals; share skills and MCP servers across compatible accounts.
 - Normal, Balanced and Most compact context modes, an 80% budget warning and optional lightweight models for short requests.
-- Reports for runs, time, tokens and API-equivalent costs when available, including failed, stopped and retried runs; missing usage is not treated as zero cost.
+- Reports for runs, time, tokens and API-equivalent costs when available, including failed, stopped and retried runs; missing usage is not treated as zero cost. An estimate shows the tokens ACVX itself adds.
 
 ### 🛠️ Browser, desktop and phone
 
@@ -196,8 +199,8 @@ node bin/acm.mjs install-app     # creates an "ACVX" shortcut in the Start Menu 
   dots in the lists: orange = running in ACVX, green = the original session is running outside ACVX (Claude/Codex
   app or a terminal, written in the last 2 minutes).
 - **Interrupted turns resume**: if ACVX dies mid-turn (hang, reboot, kill), the request is kept. Next start, a turn
-  interrupted within the last 24 hours resumes once by itself (the agent is told to check what was done and finish).
-  Older ones show a **Resume interrupted turn** button. Disable: `acm config set resumeInterrupted false`.
+  interrupted within the last 24 hours resumes once by itself (the agent is told to check what was done and finish),
+  unless a step may or may not have run: then ACVX names it and waits. Those and older ones show a **Resume interrupted turn** button. Disable: `acm config set resumeInterrupted false`.
 - **Appearance** (⚙ Settings › Appearance): system / dark / light mode, 7 palettes (Graphite, Midnight, Ink, Amber,
   Paper, Mist, Classic — see `outputs/theme/palettes.json`), accent colour, text size, density, reduced motion.
   Saved per machine, applied before first paint (no flash), synced across open windows.
