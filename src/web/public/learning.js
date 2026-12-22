@@ -24,11 +24,12 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
     const weekly = h('input',{type:'checkbox',checked:s.reports});
     const ai = h('input',{type:'checkbox',checked:!!s.ai});
     const trial = h('input',{type:'checkbox',checked:s.trial});
+    const compare = h('input',{type:'checkbox',checked:!!s.compare});
     const anyAgent = h('input',{type:'checkbox',checked:!!s.anyAgent});
     const save = () => {
       const allowed = boxes.filter(b=>b.checked).map(b=>b.value);
       if (mode.value!=='off' && !allowed.length) throw Error(t('Hãy chọn tài khoản được phép học.','Select a profile first.'));
-      return load('settings',{mode:mode.value,profiles:allowed,epoch:s.epoch,ai:ai.checked,agentConsent:ai.checked,anyAgent:anyAgent.checked,trial:trial.checked,reports:weekly.checked,muted:s.muted});
+      return load('settings',{mode:mode.value,profiles:allowed,epoch:s.epoch,ai:ai.checked,agentConsent:ai.checked,anyAgent:anyAgent.checked,compare:compare.checked,trial:trial.checked,reports:weekly.checked,muted:s.muted});
     };
     const states = { active:t('Đang áp dụng','Active'),candidate:t('Đề xuất','Proposed'),later:t('Đã hoãn','Deferred'),
       trial:t('Đang thử','Trial'),rejected:t('Đã bỏ qua','Rejected'),suspended:t('Đã tạm ngưng','Suspended') };
@@ -77,6 +78,27 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
         h('details',{},h('summary',{},t('Bằng chứng','Evidence')),
           hint(r.own?t('Bạn tự ghi trên trang này. Không lấy từ chat nào.','You wrote this on this page. It comes from no chat.'):'Chat · '+r.sources.join(', ')),...audit.filter(a=>a.lesson===r.id).map(a=>hint(
             new Date(a.at).toLocaleString(dates)+' · v'+a.version+' · '+states[a.action]))));
+    };
+    /** Chats that had a lesson against chats that did not: counts first, a verdict only when there are enough. */
+    const worthSection = (rows,config,all) => {
+      const num = n => n===null?'—':n>=1000?(n/1000).toFixed(1)+'k':String(n);
+      const side = (label,x) => h('tr',{},h('td',{},label),...[x.chats,x.again,x.corrected,x.undone,x.failed,num(x.fresh)].map(v=>h('td',{class:'num'},String(v))));
+      const said = r => r.verdict==='confirmed_better'?t('Có ích: ít phải nhắc lại hoặc chỉnh lại hơn.','It helps: less to repeat or correct.'):
+        r.verdict==='confirmed_worse'?t('Kém đi: phải nhắc lại hoặc chỉnh lại nhiều hơn. Nên tắt.','Worse: more to repeat or correct. Better turned off.'):
+        r.looked?t('Chưa thấy khác biệt rõ.','No clear difference so far.'):
+        t('Chưa đủ dữ liệu: mới {} chat, cần {} để xét lần đầu. Chưa kết luận gì.','Not enough data: {} chats so far, {} needed for a first look. No conclusion yet.',r.shown.chats+r.held.chats,40);
+      return section(t('Bài học có giúp ích không','Do lessons help'),
+        rows.length?null:hint(config.compare?t('Đang đo. Chưa có chat nào gặp bài học được suy ra.','Measuring. No chat has met an inferred lesson yet.'):
+          t('Chưa có số liệu. Bật ô đo ở trên để bắt đầu; không bật thì mọi bài học đang bật vẫn được gửi như thường.','No numbers yet. Tick the box above to start; without it every lesson that is on is sent as usual.')),
+        ...rows.map(r=>{
+          const lesson=all.find(l=>l.id===r.lesson);
+          return h('article',{},h('strong',{},lesson?t(lesson.text,lesson.english):''),
+            h('div',{class:'speed-scroll'},h('table',{class:'stats-table'},
+              h('thead',{},h('tr',{},h('th',{}),...[t('Số chat','Chats'),t('Phải nhắc lại','Said again'),t('Có chỉnh lại','Corrected'),t('Có hoàn tác','Undone'),t('Kiểm tra hỏng','Checks failed'),t('Token mới mỗi lượt','New tokens per turn')].map(x=>h('th',{class:'num'},x)))),
+              h('tbody',{},side(t('Có gửi bài học','With the lesson'),r.shown),side(t('Không gửi','Without it'),r.held)))),
+            hint(said(r)));
+        }),
+        rows.length?hint(t('Mỗi chat tính một lần, chia ngẫu nhiên. Token là số CLI báo, không kể phần đọc từ cache.','Each chat counts once, split at random. Tokens are what the CLI reports, without cache reads.')):null);
     };
     const candidates = lessons.filter(r=>r.state==='candidate').sort((a,b)=>b.sources.length-a.sources.length);
     const safe = candidates.filter(r=>r.safe && !candidates.some(o=>o.scope===r.scope &&
@@ -351,6 +373,8 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
         boxes.length?row(...boxes.map(b=>check(b.value,b))):hint(t('Chưa có tài khoản.','No profiles yet.')),
         check(t('Tổng kết lúc 08:00 thứ Hai theo giờ máy','Monday summary at 08:00 local time'),weekly),
         check(t('Thử sở thích an toàn lặp lại ở hai chat, tối đa 7 ngày','Try safe preferences repeated across two chats for up to 7 days'),trial),
+        check(t('Đo bài học có ích không: mỗi chat bỏ ngẫu nhiên khoảng một nửa bài học được suy ra','Measure whether lessons help: each chat leaves out about half of the inferred lessons at random'),compare),
+        hint(t('Lời bạn dặn thẳng và điều bạn tự ghi luôn được gửi, không bị bỏ ra.','What you said outright and what you wrote down is always sent, never left out.')),
         pendingTurns),
       section(t('Phân tích hội thoại bằng AI','AI conversation analysis'),
         check(t('Phân tích nền bằng agent của chat gốc','Analyze in the background with the original agent'),ai),
@@ -362,6 +386,7 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
         usage,s.ai?newTurns:null,
         data.aiStats?.failed?hint(t('Kiểm tra đăng nhập và hạn mức agent. Các quy tắc cục bộ vẫn hoạt động.',
           'Check agent sign-in and quota. Local rules still work.')):null),
+      worthSection(data.compared??[],s,lessons),
       history(),
       section(t('Tổng kết tuần','Weekly review'),reports.length?report(reports[0]):hint(t('Chưa có tuần hoàn chỉnh có dữ liệu.','No completed weeks with data yet.')),
         reports.length>1?h('details',{},h('summary',{},t('Các tuần trước','Previous weeks')),...reports.slice(1).map(report)):null),

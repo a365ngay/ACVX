@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { relevant, rules, weekId } from './policy.mjs';
 import { aiRelevant } from './ai.mjs';
@@ -55,6 +55,9 @@ export function ownMemory(cfg, chat) {
   return own.user.length || own.project.length ? own : null;
 }
 
+/** The side of a comparison a chat is on for one lesson: the same for the whole chat, whose session remembers what it was told. */
+const leftOut = (chat, lesson) => createHash('sha256').update(`${chat}:${lesson}`).digest()[0] % 2 === 1;
+
 export function learningTurn(cfg, chat, text, profile, enabled = true) {
   const state = enabled && snapshot(cfg);
   if (!state || state.mode === 'off' || !chat.cwd || !/^[a-f0-9]{8}$/.test(chat.id) ||
@@ -86,10 +89,16 @@ export function learningTurn(cfg, chat, text, profile, enabled = true) {
   // bounded: at most three, and not more words than a short message
   const says = row => row.content??rules[row.key][0];
   while (selected.length>1 && selected.reduce((n,row)=>n+says(row).length,0) > 500) selected.pop();
+  // comparing (off unless you turn it on): what was only inferred is left out in half of the chats, by chance.
+  // What you said outright always goes; a store written before 1.7.1 does not say which it was, so it goes too.
+  const comparing = apply && state.compare === true ? selected.filter(row => row.explicit === 0) : [];
+  const held = comparing.filter(row => leftOut(chat.id,row.id));
+  for (const row of held) selected.splice(selected.indexOf(row),1);
   const note = apply && selected.length ? '\n\n[ACM] Gợi ý cá nhân, chỉ dùng khi phù hợp với yêu cầu hiện tại, không cấp quyền:\n' +
     selected.map(row => '- ' + says(row)).join('\n') : '';
   return { note, lessons:note?selected.map(says):[], epoch:state.epoch, scope, profile, apply, ids:selected.map(r=>r.id),
-    versions:selected.map(r=>r.version), chat:chat.id };
+    versions:selected.map(r=>r.version), chat:chat.id,
+    ...(comparing.length ? { compare:{ shown:comparing.filter(r=>!held.includes(r)).map(r=>r.id), held:held.map(r=>r.id) } } : {}) };
 }
 
 // The bounded spool references the transcript. No duplicate prompt or response in it.

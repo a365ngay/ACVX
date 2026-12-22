@@ -161,3 +161,16 @@ Phần ghi chú chỉ là một phần nhỏ của token một lượt, nên m�
 | Chưa xác minh | Chưa thử với CLI thật agent có làm theo bộ nhớ hay không. Dự án được nhận theo đường dẫn: đổi chỗ thư mục thì quy tắc không theo, đặt repo khác vào đúng đường dẫn cũ thì repo đó nhận quy tắc cũ; thư mục con là dự án khác |
 | Quay lui | Cài lại 1.6.7 hoặc cũ hơn: điều bạn tự ghi vẫn còn trong kho nhưng không được gửi cho agent |
 | Kết luận | Đạt tiêu chí của 1.7.0 |
+
+## 1.7.1 — bài học có giúp ích không
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24. Dữ liệu tổng hợp trong test |
+| Phát hiện | Nhóm agent đã có thử đối chứng cho kinh nghiệm của nhóm (`team-experience.mjs`). Bài học dùng trong chat một agent thì chưa đo gì, chỉ đếm số lượt có gợi ý |
+| Thay đổi | Ô "Đo bài học có ích không" ở trang Tự học, **mặc định tắt**. Khi bật, mỗi chat bỏ ngẫu nhiên khoảng một nửa bài học được suy ra, cố định cho cả chat vì phiên của agent nhớ điều đã được dặn. Mỗi bài học có bảng hai phía: số chat, phải nhắc lại, có chỉnh lại, có hoàn tác, kiểm tra hỏng, token mới mỗi lượt. Kết luận chỉ xét ở 40, 80 và 120 chat, dùng lại phép thử của nhóm agent; trước đó ghi rõ "Chưa đủ dữ liệu" |
+| Giữ nguyên | Lời dặn thẳng và điều bạn tự ghi không bao giờ bị bỏ ra. Không tự bật, không tự tắt bài học nào |
+| Kiểm chứng | `npm test`: 702 test, 696 đạt, 0 lỗi, 6 skip. `test/lesson-compare.test.mjs` |
+| Chưa xác minh | **Chưa có số liệu thật**, nên chưa thể nói bài học có giúp ích hay không; chế độ học vẫn là tuỳ chọn. "Phải nhắc lại" dựa vào bộ nhận diện lời dặn ngắn nên bỏ sót cách nói khác. Chat một lượt không cho biết nhiều |
+| Quay lui | Bỏ chọn ô đo. Bản 1.6.x đọc được kho (hai bảng mới bị bỏ qua) |
+| Kết luận | Đạt phần công cụ đo; kết luận về hiệu quả phải chờ dữ liệu |
