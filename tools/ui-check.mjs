@@ -411,13 +411,15 @@ async function main() {
     const long = 'nghiên cứu tài khoản của tôi và bắt đầu làm thử việc này với một cái tên thật dài';
     await p.until(() => performance.now() > 5000, 'trang mở được một lúc'); // the lists follow what changes after its first look, 3 seconds in
     const shown = await p.run(() => localStorage.getItem('acm.chat'));
-    const other = await p.run(async (title) => {
+    const renamed = await p.run(async (title) => {
       const headers = { 'x-acm-token': document.querySelector('meta[name="acm-token"]').content, 'content-type': 'application/json' };
       const list = await (await fetch('/api/chats', { headers })).json();
       const { id } = list.find((c) => c.id !== localStorage.getItem('acm.chat'));
-      for (const x of [id, localStorage.getItem('acm.chat')]) await fetch(`/api/chats/${x}`, { method: 'PATCH', headers, body: JSON.stringify({ title }) });
-      return id;
+      const two = list.filter((c) => c.id === id || c.id === localStorage.getItem('acm.chat')).map((c) => ({ id: c.id, title: c.title }));
+      for (const x of two) await fetch(`/api/chats/${x.id}`, { method: 'PATCH', headers, body: JSON.stringify({ title }) });
+      return { other: id, two };
     }, long);
+    const { other } = renamed;
     await ask('việc'); // it runs for 9 seconds
     await p.until(running, 'lượt đang chạy');
     const row = (list, id) => p.run(({ list, id }) => { // as when the pointer or the keyboard is on it
@@ -436,15 +438,24 @@ async function main() {
       for (let i = 0; i < 40 && !((await row(list, shown))?.off && (await row(list, other))?.name === long); i += 1) await sleep(150);
       const [free, busy] = [await row(list, other), await row(list, shown)];
       must(free?.name === long && free.cut && free.seen && free.opacity > 0.7 && !free.off, { list, free });
-      must(busy?.name === long && busy.cut && busy.seen && busy.opacity > 0.3 && busy.opacity < 0.6 && busy.off && /dừng/.test(busy.title), { list, busy });
+      must(busy?.name === long && busy.cut && busy.seen && busy.opacity > 0.3 && busy.opacity < 0.6 && busy.off && /dừng trước|stop it first/.test(busy.title), { list, busy }); // GitHub's computers show ACVX in English
       await shot(`dong-chat-${list.slice(1)}`);
       // pressing it says why, deletes nothing and asks nothing
       await p.run(({ list, id }) => document.querySelector(`${list} [data-focus-key="c:${id}"] .item-act`).click(), { list, id: shown });
-      must(await p.run(() => /dừng trước/.test(document.querySelector('#toasts').textContent) && !document.querySelector('dialog[open]')), 'không nói lý do');
+      must(await p.run(() => /dừng trước|stop it first/.test(document.querySelector('#toasts').textContent) && !document.querySelector('dialog[open]')), 'không nói lý do');
       must(await p.run(({ list, id }) => Boolean(document.querySelector(`${list} [data-focus-key="c:${id}"]`)), { list, id: shown }), 'chat đang chạy bị xoá');
     }
     await p.run(() => document.querySelector('#project-temp').click());
     await over();
+    // their own names again: a check further on looks for its chats by name
+    await p.run(async (two) => {
+      const headers = { 'x-acm-token': document.querySelector('meta[name="acm-token"]').content, 'content-type': 'application/json' };
+      for (const x of two) await fetch(`/api/chats/${x.id}`, { method: 'PATCH', headers, body: JSON.stringify({ title: x.title }) });
+    }, renamed.two);
+    await p.run(() => document.querySelector('#tab-chats').click());
+    const named = () => p.run((two) => two.every((x) => document.querySelector(`#chat-list [data-focus-key="c:${x.id}"] .item-name`)?.textContent === x.title), renamed.two);
+    for (let i = 0; i < 100 && !(await named()); i += 1) await sleep(150);
+    must(await named(), 'chat không về tên cũ');
     await toInput();
   });
   await check('10. Mở tin cũ hơn bằng Enter, chỗ đang đọc đứng yên', async () => {
