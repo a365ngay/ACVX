@@ -8,13 +8,14 @@ import {
   addProject, createFolder, deleteFolder, listFolders, listProjects, normCwd, projectCheck, projectItems, setFolderOrder, setHidden,
   setProjectAccounts, setProjectCheck, setProjectFolder, setProjectName, setProjectOrder, updateFolder,
 } from '../projects.mjs';
+import { relocateProject } from '../relocate.mjs';
 import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
 import { suggestChecks } from '../verify.mjs';
 import { HttpError, readBody, sendJson, str } from './http.mjs';
 import { pickFolder, pickPackFile } from './pickers.mjs';
 
 /** `route(req, res, at)`: false when the request is not one of these. */
-export function apiProjects({ cfg, env, externalOf, relay, runIndex, running }) {
+export function apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex, running }) {
   // Export / import to another machine: one job at a time, followed by the page through polling.
   const transfer = { kind: null, running: false, file: null, progress: null, result: null, error: null, startedAt: null, finishedAt: null };
   function startTransfer(kind, file, job) {
@@ -80,6 +81,11 @@ export function apiProjects({ cfg, env, externalOf, relay, runIndex, running }) 
       if (Array.isArray(body.order)) return sendJson(res, 200, { order: setProjectOrder(cfg(), body.order.slice(0, 2000).map((x) => str(x, 1000))) });
       const cwd = str(body.cwd, 1000);
       if (!cwd) throw new HttpError(400, 'Thiếu thư mục');
+      if ('path' in body) { // its folder is somewhere else now
+        const to = str(body.path, 1000)?.trim().replace(/^"(.*)"$/, '$1');
+        if (!to || !isAbsolute(to)) throw new HttpError(400, 'Cần đường dẫn đầy đủ của thư mục');
+        try { return sendJson(res, 200, await relocateProject(cfg(), cwd, to, { busy: folderBusy, env })); } catch (e) { throw new HttpError(400, e.message); }
+      }
       if ('folder' in body) {
         try { return sendJson(res, 200, { folder: setProjectFolder(cfg(), cwd, body.folder ? str(body.folder, 40) : null) }); } catch (e) { throw new HttpError(400, e.message); }
       }

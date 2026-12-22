@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readdirSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { copyOf, readJsonOr, writeJsonAtomic } from './fsx.mjs';
 import { project } from './learning/client.mjs';
@@ -66,6 +66,20 @@ const writeStore = (cfg, cwd, entries) => {
   const file = experienceFile(cfg, cwd);
   saveStore(file, { ...readStore(file), project: project(cwd), entries });
 };
+
+/** The project's folder is another one now: its lessons go along, to those the new folder may have. */
+export function moveExperience(cfg, from, to) {
+  const [a, b] = [experienceFile(cfg, from), experienceFile(cfg, to)];
+  if (a === b || !existsSync(a)) return;
+  const [was, has] = [readStore(a), readStore(b)];
+  const known = new Set(has.entries.map((e) => e.id));
+  saveStore(b, {
+    project: project(to),
+    entries: [...was.entries.filter((e) => !known.has(e.id)), ...has.entries].slice(-MAX_ENTRIES),
+    outcomes: [...was.outcomes, ...has.outcomes].slice(-MAX_OUTCOMES),
+  });
+  saveStore(a, { project: null, entries: [], outcomes: [] });
+}
 
 /*
  * Is a lesson worth its prompt space? Runs that showed it are compared with runs of the same project

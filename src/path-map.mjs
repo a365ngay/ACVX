@@ -1,0 +1,93 @@
+/*
+ * Paths that moved: to another computer (transfer.mjs) or to another place on this one (relocate.mjs).
+ */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { readJsonOr } from './fsx.mjs';
+
+export const winLike = (p) => /^[a-z]:([\\/]|$)/i.test(p) || p.startsWith('\\\\');
+
+export function cleanRoot(p) {
+  let s = String(p ?? '').trim().replace(/^"(.*)"$/, '$1');
+  if (!s) return '';
+  if (winLike(s)) s = s.replace(/\//g, '\\').replace(/\\+$/, '');
+  else s = s.replace(/\/+$/, '');
+  return s;
+}
+
+/** [{from, to}] usable for remapping: trimmed, no-op pairs dropped, longest `from` first. */
+export function normalizeMap(map) {
+  const out = [];
+  for (const m of Array.isArray(map) ? map : []) {
+    const from = cleanRoot(m?.from);
+    const to = cleanRoot(m?.to);
+    if (!from || !to) continue;
+    if (winLike(from) && winLike(to) ? from.toLowerCase() === to.toLowerCase() : from === to) continue;
+    out.push({ from, to });
+  }
+  return out.sort((a, b) => b.from.length - a.from.length);
+}
+
+/** Move a path from one root to another (case-insensitive on Windows, whole folder names only). */
+export function remapPath(p, map) {
+  if (!p || typeof p !== 'string' || !map.length) return p;
+  for (const { from, to } of map) {
+    const win = winLike(from);
+    const a = win ? p.replace(/\//g, '\\') : p;
+    const head = a.slice(0, from.length);
+    if (!(win ? head.toLowerCase() === from.toLowerCase() : head === from)) continue;
+    if (a.length > from.length && !/[\\/]/.test(a[from.length])) continue;
+    const rest = a.slice(from.length);
+    return to + (winLike(to) ? rest.replace(/\//g, '\\') : rest.replace(/\\/g, '/'));
+  }
+  return p;
+}
+
+const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const jsonInner = (s) => JSON.stringify(s).slice(1, -1);
+
+/**
+ * Remap paths written inside JSON text (transcripts): one pass, so chained maps (A->B, B->C) never
+ * apply twice. Matches the JSON-escaped form (D:\\Code) and the slash form (D:/Code).
+ */
+export function textRemapper(map) {
+  if (!map.length) return null;
+  const variants = [];
+  for (const m of map) {
+    const win = winLike(m.from);
+    variants.push({ text: jsonInner(m.from), out: jsonInner(m.to), win });
+    if (win) variants.push({ text: m.from.replace(/\\/g, '/'), out: m.to.replace(/\\/g, '/'), win });
+  }
+  variants.sort((a, b) => b.text.length - a.text.length);
+  const re = new RegExp(`(?:${variants.map((v) => reEscape(v.text)).join('|')})(?![\\p{L}\\p{N}_.-])`, 'giu');
+  return (s) => s.replace(re, (hit) => {
+    const v = variants.find((x) => (x.win ? x.text.toLowerCase() === hit.toLowerCase() : x.text === hit));
+    return v ? v.out : hit;
+  });
+}
+
+/** Claude names a project's history folder after its path: every non-alphanumeric becomes '-'. */
+export const claudeDirName = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
+
+/** Is `p` that folder or in it? However the two are written. */
+export const within = (p, root) => typeof p === 'string' && remapPath(p, [{ from: cleanRoot(root), to: '\0' }]).startsWith('\0');
+
+/**
+ * Where a path recorded at `at` is now, after the moves of project folders: [{ from, to, at }], oldest first. What was
+ * recorded in the old folder after a move belongs there: the folder may be used again.
+ */
+export function movedPath(moves, p, at = null) {
+  let now = p;
+  for (const m of moves ?? []) if (!at || String(at) < m.at) now = remapPath(now, [m]);
+  return now;
+}
+
+/** The project folders you gave a new place, oldest first (relocate.mjs writes them). */
+export const movesOf = (hub) => { const m = readJsonOr(join(hub, 'projects.json'), {})?.moved; return Array.isArray(m) ? m.filter((x) => x?.from && x.to && x.at) : []; };
+
+/** The same for a path somebody follows now: one that is there is right as it is. */
+export function pathNow(moves, p) {
+  if (!moves?.length || typeof p !== 'string' || !moves.some((m) => within(p, m.from)) || existsSync(p)) return p;
+  return movedPath(moves, p);
+}

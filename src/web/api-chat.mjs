@@ -159,11 +159,11 @@ export function apiChat({
         return sendJson(res, 200, { ok: true });
       }
       if (c2 === 'fs' && method === 'GET') {
-        const d = describe(chat.cwd, url.searchParams.get('path') ?? '');
+        const d = describe(chat.cwd, url.searchParams.get('path') ?? '', chat.moved);
         return sendJson(res, 200, { ...d, root: chat.cwd, url: d.dir ? null : fileUrl(chat.id, d.rel) });
       }
       if (c2 === 'sheet' && method === 'GET') {
-        const { abs } = resolveInside(chat.cwd, url.searchParams.get('path') ?? '');
+        const { abs } = resolveInside(chat.cwd, url.searchParams.get('path') ?? '', chat.moved);
         if (statSync(abs).size > 40 * 1024 * 1024) throw new HttpError(413, 'File Excel quá lớn để xem trước (trên 40 MB)');
         try { return sendJson(res, 200, { sheets: readXlsx(readFileSync(abs)) }); } catch (e) { throw new HttpError(422, `Không đọc được file Excel: ${e.message}`); }
       }
@@ -171,7 +171,7 @@ export function apiChat({
         // the viewer's editor (and "Add instructions"): text files inside the project only
         if (running.has(chat.id)) throw new HttpError(409, 'Agent đang chạy trong chat này, đợi xong rồi sửa');
         const body = await readBody(req);
-        return sendJson(res, 200, saveText(chat.cwd, str(body.path, 1000) ?? '', body.text, { mtime: body.mtime ?? null, create: Boolean(body.create) }));
+        return sendJson(res, 200, saveText(chat.cwd, str(body.path, 1000) ?? '', body.text, { mtime: body.mtime ?? null, create: Boolean(body.create), moved: chat.moved }));
       }
       if (c2 === 'env' && method === 'GET') {
         // the "Environment" box: instruction files, Claude memory, files the agents wrote
@@ -204,7 +204,7 @@ export function apiChat({
         return sendJson(res, 200, { files });
       }
       if (c2 === 'office' && method === 'GET') {
-        const { abs, rel } = resolveInside(chat.cwd, url.searchParams.get('path') ?? '');
+        const { abs, rel } = resolveInside(chat.cwd, url.searchParams.get('path') ?? '', chat.moved);
         if (statSync(abs).size > 80 * 1024 * 1024) throw new HttpError(413, 'File quá lớn để xem trước (trên 80 MB)');
         const imgUrl = (part) => `${fileUrl(chat.id, rel)}?part=${encodeURIComponent(part)}`;
         try {
@@ -214,7 +214,7 @@ export function apiChat({
       }
       if (c2 === 'open' && method === 'POST') {
         const body = await readBody(req);
-        const { abs } = resolveInside(chat.cwd, body.path);
+        const { abs } = resolveInside(chat.cwd, body.path, chat.moved);
         // Open with the default app (documents and media only, never programs), or show it in Explorer.
         const isDir = statSync(abs).isDirectory();
         if (!body.reveal && !isDir && !/\.(docx?|xlsx?|xlsm|pptx?|pdf|odt|ods|odp|rtf|csv|txt|md|png|jpe?g|gif|webp|bmp|svg|mp4|webm|mov|mkv|avi|mp3|wav|m4a|flac|html?)$/i.test(abs)) {

@@ -22,7 +22,7 @@ const MAX_COPY = 2000;
 const BASE = 'acm: task base';
 const ID = { GIT_AUTHOR_NAME: 'acm', GIT_AUTHOR_EMAIL: 'acm@localhost', GIT_COMMITTER_NAME: 'acm', GIT_COMMITTER_EMAIL: 'acm@localhost' };
 
-function git(cwd, args, { input = null, env = process.env, timeout = 180_000 } = {}) {
+export function git(cwd, args, { input = null, env = process.env, timeout = 180_000 } = {}) {
   return new Promise((done, fail) => {
     const child = spawn('git', ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', '-c', 'core.quotepath=false', ...args], {
       cwd, env: { ...env, ...ID, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true,

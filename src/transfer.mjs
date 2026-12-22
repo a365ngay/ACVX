@@ -21,84 +21,20 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, readJsonOr, writeJsonAtomic } from './fsx.mjs';
+import { claudeDirName, cleanRoot, movedPath, normalizeMap, remapPath, textRemapper, winLike } from './path-map.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { geminiFiles } from './history/indexer.mjs';
 import { addProfile, keyState } from './profiles.mjs';
 import { readTarGz, StopTar, writeTarGz } from './tar.mjs';
 import { SECRET } from './web/files.mjs';
 
+export { claudeDirName, normalizeMap, remapPath, textRemapper };
 export const FORMAT = 'acm-export';
 export const VERSION = 1;
 export const PACK_EXT = '.acm.tar.gz';
 const MANIFEST = 'acm-export.json';
 const CHAT_ID = /^[0-9a-zA-Z-]{1,40}$/;
 const CREDENTIALS = /^(\.credentials\.json|auth\.json|\.claude\.json)$/i;
-
-/* ---------------- paths ---------------- */
-
-const winLike = (p) => /^[a-z]:([\\/]|$)/i.test(p) || p.startsWith('\\\\');
-
-function cleanRoot(p) {
-  let s = String(p ?? '').trim().replace(/^"(.*)"$/, '$1');
-  if (!s) return '';
-  if (winLike(s)) s = s.replace(/\//g, '\\').replace(/\\+$/, '');
-  else s = s.replace(/\/+$/, '');
-  return s;
-}
-
-/** [{from, to}] usable for remapping: trimmed, no-op pairs dropped, longest `from` first. */
-export function normalizeMap(map) {
-  const out = [];
-  for (const m of Array.isArray(map) ? map : []) {
-    const from = cleanRoot(m?.from);
-    const to = cleanRoot(m?.to);
-    if (!from || !to) continue;
-    if (winLike(from) && winLike(to) ? from.toLowerCase() === to.toLowerCase() : from === to) continue;
-    out.push({ from, to });
-  }
-  return out.sort((a, b) => b.from.length - a.from.length);
-}
-
-/** Move a path from one root to another (case-insensitive on Windows, whole folder names only). */
-export function remapPath(p, map) {
-  if (!p || typeof p !== 'string' || !map.length) return p;
-  for (const { from, to } of map) {
-    const win = winLike(from);
-    const a = win ? p.replace(/\//g, '\\') : p;
-    const head = a.slice(0, from.length);
-    if (!(win ? head.toLowerCase() === from.toLowerCase() : head === from)) continue;
-    if (a.length > from.length && !/[\\/]/.test(a[from.length])) continue;
-    const rest = a.slice(from.length);
-    return to + (winLike(to) ? rest.replace(/\//g, '\\') : rest.replace(/\\/g, '/'));
-  }
-  return p;
-}
-
-const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const jsonInner = (s) => JSON.stringify(s).slice(1, -1);
-
-/**
- * Remap paths written inside JSON text (transcripts): one pass, so chained maps (A->B, B->C) never
- * apply twice. Matches the JSON-escaped form (D:\\Code) and the slash form (D:/Code).
- */
-export function textRemapper(map) {
-  if (!map.length) return null;
-  const variants = [];
-  for (const m of map) {
-    const win = winLike(m.from);
-    variants.push({ text: jsonInner(m.from), out: jsonInner(m.to), win });
-    if (win) variants.push({ text: m.from.replace(/\\/g, '/'), out: m.to.replace(/\\/g, '/'), win });
-  }
-  variants.sort((a, b) => b.text.length - a.text.length);
-  const re = new RegExp(`(?:${variants.map((v) => reEscape(v.text)).join('|')})(?![\\p{L}\\p{N}_.-])`, 'giu');
-  return (s) => s.replace(re, (hit) => {
-    const v = variants.find((x) => (x.win ? x.text.toLowerCase() === hit.toLowerCase() : x.text === hit));
-    return v ? v.out : hit;
-  });
-}
-
-/** Claude names a project's history folder after its path: every non-alphanumeric becomes '-'. */
-export const claudeDirName = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
 
 /** Where a folder belongs for the "move paths" list: drive + first folder, or the home folder. */
 export function rootOf(p, home = homedir()) {
@@ -156,11 +92,11 @@ function headText(file, bytes = 256 * 1024) {
 }
 
 /** The folder each Claude project dir was recorded for (read from its first transcripts). */
-function claudeDirCwds(projectsDir) {
+export function claudeDirCwds(projectsDir, only = () => true) {
   const out = {};
   if (!existsSync(projectsDir)) return out;
   for (const d of readdirSync(realpathSync(projectsDir), { withFileTypes: true })) {
-    if (!d.isDirectory()) continue;
+    if (!d.isDirectory() || !only(d.name)) continue;
     const dir = join(projectsDir, d.name);
     let files = [];
     try { files = readdirSync(dir).filter((f) => f.endsWith('.jsonl')).slice(0, 5); } catch { continue; }
@@ -623,12 +559,18 @@ function mergeProjects(cfg, incoming, pairs, acct, report) {
     if (Array.isArray(next.accounts?.use)) next.accounts = { ...next.accounts, use: [...new Set(next.accounts.use.map(acct))].filter((n) => cfg.profiles[n]) };
     if (next.accounts && !next.accounts.use?.length) delete next.accounts;
     delete next.permission; // what agents may do here is picked on this machine, not brought in by a pack
+    if (next.check) next.check = { ...next.check, auto: false }; // nor what ACVX runs here by itself
     if (!meta.groups[nk]) { meta.groups[nk] = next; report.projects.added += 1; } else {
       // this machine's own choices win; fill in only what it has not set
       meta.groups[nk] = { ...next, ...meta.groups[nk] };
       report.projects.merged += 1;
     }
   }
+  // projects that had another folder before, over there: their older sessions name that one (applyMoves)
+  const moves = (Array.isArray(raw.moved) ? raw.moved : []).filter((m) => typeof m?.from === 'string' && typeof m.to === 'string' && typeof m.at === 'string')
+    .map((m) => ({ from: remapPath(m.from, pairs), to: remapPath(m.to, pairs), at: m.at }))
+    .filter((m) => normCwd(m.from) !== normCwd(m.to) && !existsSync(m.from) && !meta.moved?.some((x) => x.at === m.at)); // a folder that is here is a project of its own
+  if (moves.length) meta.moved = [...(meta.moved ?? []), ...moves].sort((a, b) => a.at.localeCompare(b.at));
   const order = (Array.isArray(inc.order) ? inc.order : []).map(key).filter(Boolean);
   if (order.length) meta.order = [...new Set([...meta.order, ...order])];
   meta.hidden.groups = [...new Set([...meta.hidden.groups, ...inc.hidden.groups.map(key).filter(Boolean)])];

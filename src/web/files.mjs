@@ -7,6 +7,8 @@
 import { createReadStream, existsSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
+import { movedPath } from '../path-map.mjs';
+
 export const SECRET = /^(\.env(\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.json)?|secrets?\.(json|ya?ml|toml)|.*\.(pem|key|pfx|p12|kdbx|keystore|jks))$/i;
 const SKIP_DIR = /^(\.git|node_modules|\.venv|venv|__pycache__|\.next|dist|build|\.cache)$/i;
 
@@ -14,12 +16,12 @@ export class FileError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-/** Absolute, real path of `p` (relative to root, or absolute) if it is inside root. */
-export function resolveInside(root, p) {
+/** Absolute, real path of `p` (relative to root, or absolute) if it is inside root. `moved`: where root was before; what was said then has that path. */
+export function resolveInside(root, p, moved = null) {
   if (!root) throw new FileError(400, 'Chat này chưa có thư mục dự án');
   let realRoot;
   try { realRoot = realpathSync(root); } catch { throw new FileError(404, 'Không tìm thấy thư mục dự án'); }
-  const raw = String(p ?? '').trim().replace(/^file:\/\/\/?/i, '').replace(/^["'`]|["'`]$/g, '');
+  const raw = movedPath(moved, String(p ?? '').trim().replace(/^file:\/\/\/?/i, '').replace(/^["'`]|["'`]$/g, ''));
   const target = raw ? (isAbsolute(raw) ? raw : resolve(realRoot, raw)) : realRoot;
   let real;
   try { real = realpathSync(target); } catch { throw new FileError(404, `Không tìm thấy ${raw || 'thư mục'}`); }
@@ -44,8 +46,8 @@ export const KIND = [
 ];
 export const kindOf = (name) => KIND.find(([re]) => re.test(name))?.[1] ?? 'text';
 
-export function describe(root, p) {
-  const { abs, rel } = resolveInside(root, p);
+export function describe(root, p, moved = null) {
+  const { abs, rel } = resolveInside(root, p, moved);
   const st = statSync(abs);
   if (st.isDirectory()) {
     let entries = [];
@@ -111,7 +113,7 @@ export function sendFile(req, res, abs) {
  * Save a text file inside the project (the viewer's editor). Refuses secrets, binaries and
  * files changed on disk since you opened them (mtime check), so nobody's edits are lost.
  */
-export function saveText(root, p, text, { mtime = null, create = false } = {}) {
+export function saveText(root, p, text, { mtime = null, create = false, moved = null } = {}) {
   if (typeof text !== 'string' || text.length > 2 * 1024 * 1024) throw new FileError(413, 'Nội dung quá lớn (trên 2 MB)');
   let abs;
   if (create) {
@@ -121,7 +123,7 @@ export function saveText(root, p, text, { mtime = null, create = false } = {}) {
     abs = join(dir, name);
     if (existsSync(abs)) throw new FileError(409, 'File đã có');
   } else {
-    abs = resolveInside(root, p).abs;
+    abs = resolveInside(root, p, moved).abs;
     const st = statSync(abs);
     if (!st.isFile()) throw new FileError(400, 'Không phải file');
     if (kindOf(abs) !== 'text' && kindOf(abs) !== 'markdown' && kindOf(abs) !== 'csv' && kindOf(abs) !== 'html') throw new FileError(400, 'Chỉ sửa được file chữ');

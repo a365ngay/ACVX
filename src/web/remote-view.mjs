@@ -129,7 +129,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       } else if (typeof request.path === 'string' && request.path.length <= 500 && REMOTE_MEDIA.test(request.path)) {
         const ref = [`](${request.path})`, `](<${request.path}>)`];
         const texts = [...(turns.get(chat.id)?.log.recent(100) ?? []).map(e => e.text), ...remoteHistory(c, chat, record).entries.map(e => e.text)];
-        if (texts.some(t => typeof t === 'string' && ref.some(r => t.includes(r)))) abs = resolveInside(chat.cwd, request.path).abs;
+        if (texts.some(t => typeof t === 'string' && ref.some(r => t.includes(r)))) abs = resolveInside(chat.cwd, request.path, chat.moved).abs;
       }
       if (!abs || !REMOTE_MEDIA.test(abs)) throw Error();
       const info = statSync(abs);

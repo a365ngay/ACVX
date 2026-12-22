@@ -7,6 +7,7 @@ import { listProfiles } from './config.mjs';
 import { geminiFiles, findSession, openIndex } from './history/indexer.mjs';
 import { geminiSessionId, readTranscript, transcriptExists } from './history/parse.mjs';
 import { isExternal } from './history/sources.mjs';
+import { movedPath, movesOf } from './path-map.mjs';
 
 export function indexPath(cfg) {
   return join(cfg.hub, 'index.sqlite');
@@ -64,7 +65,7 @@ export async function importSession(cfg, idPrefix) {
   const owner = listProfiles(cfg).filter((p) => p.provider === found.provider && p.enabled !== false)
     .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))[0];
   const appTitle = found.provider === 'claude' && t.id ? claudeAppTitles().get(t.id)?.title : null;
-  const chat = createChat(cfg, { cwd: t.cwd ?? process.cwd(), title: appTitle ?? t.title, profile: null });
+  const chat = createChat(cfg, { cwd: movedPath(movesOf(cfg.hub), t.cwd, t.firstTs) ?? process.cwd(), title: appTitle ?? t.title, profile: null });
   chat.current = owner?.name ?? null;
   chat.pinned = false;
   chat.imported = { provider: found.provider, id: t.id, file: found.file, count: t.messages.length };

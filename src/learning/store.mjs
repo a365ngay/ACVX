@@ -248,6 +248,16 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
     const isOwn = id => one('SELECT kind FROM ai_details WHERE lesson=?',id)?.kind==='own';
     const place = to => typeof to!=='string' || !to || to.length>2048 ? fail() : to==='*'?'*':project(to);
     const roomFor = scope => { if (one(`SELECT count(*) n FROM lessons l JOIN ai_details d ON d.lesson=l.id WHERE d.kind='own' AND l.scope=?`,scope).n>=ownLimit) fail(); };
+    // A project's folder is another one now: what was learned there, and what you wrote down, goes along.
+    if (op === 'move') {
+      for (const pair of Array.isArray(body.pairs)?body.pairs:fail()) {
+        const [from,to]=[place(pair?.from),place(pair?.to)];
+        if (from==='*' || to==='*' || from===to) fail();
+        run('UPDATE events SET scope=? WHERE scope=?',to,from);
+        run('UPDATE OR IGNORE lessons SET scope=? WHERE scope=?',to,from);
+        settings.muted=[...new Set(settings.muted.map(p=>p===from?to:p))];
+      }
+    }
     // Your own words. Kept as a lesson whose evidence is that you wrote it, so versions before 1.7.0 read the store too.
     if (op === 'remember') {
       const text=ownText(body.text);
