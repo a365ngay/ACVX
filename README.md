@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v1.9.0](https://github.com/a365ngay/ACVX/releases/tag/v1.9.0)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v1.9.1](https://github.com/a365ngay/ACVX/releases/tag/v1.9.1)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -625,6 +625,8 @@ src/runners.mjs        one Claude (stream-json) / Codex (exec --json) turn, erro
 src/quota.mjs          quota-error detection, reset times, quota APIs
 src/chat.mjs           terminal chat UI
 src/web/server.mjs     local web server (API + NDJSON chat stream, token, account sign-in)
+src/web/api-*.mjs      the API by topic: accounts, browsers, chats, projects, teams
+src/web/flows.mjs      workflows in chats (src/workflow.mjs: their states)
 src/web/public/        web UI (plain HTML/CSS/JS, no build step; theme.js = appearance)
 src/app.mjs            Windows app: Edge app window, idle exit, icon + shortcuts
 src/tray.mjs           tray icon (hidden PowerShell NotifyIcon)

@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v1.9.0](https://github.com/a365ngay/ACVX/releases/tag/v1.9.0)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v1.9.1](https://github.com/a365ngay/ACVX/releases/tag/v1.9.1)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -623,6 +623,8 @@ src/runners.mjs        chạy 1 lượt Claude (stream-json) / Codex (exec --jso
 src/quota.mjs          nhận diện lỗi hết quota, đọc giờ reset, gọi API quota
 src/chat.mjs           giao diện chat trong terminal
 src/web/server.mjs     server web local (API + luồng chat NDJSON, token, đăng nhập tài khoản)
+src/web/api-*.mjs      API theo chủ đề: tài khoản, trình duyệt, chat, dự án, nhóm agent
+src/web/flows.mjs      quy trình trong chat (src/workflow.mjs: các trạng thái)
 src/web/public/        giao diện web (HTML/CSS/JS thuần, không build)
 src/app.mjs            app Windows: cửa sổ Edge riêng, tự tắt, icon + shortcut
 src/chats.mjs          lưu chat + lịch sử chung (~/.acm/shared/chats)
