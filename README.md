@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v1.8.0](https://github.com/a365ngay/ACVX/releases/tag/v1.8.0)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v1.8.1](https://github.com/a365ngay/ACVX/releases/tag/v1.8.1)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -58,6 +58,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 ### 📂 Projects and shared history
 
+- **Board:** what waits for you in every project, what is running and what was done lately. Allow or deny right there. Two chats that change one file while both run are told at once.
 - Group ACVX chats and history from Claude, Codex, Gemini, Antigravity, ZCode, VS Code (Copilot Chat) and Cursor by project folder.
 - Accent-insensitive full-text search, live indexing, reopen sessions or transfer context to another agent. Native session resumption depends on provider support.
 - Export/import data, remap project paths and merge history across machines without exporting logins or API keys.
