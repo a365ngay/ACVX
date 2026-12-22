@@ -15,7 +15,7 @@ import { HttpError, nullable, readBody, sendJson, str } from './http.mjs';
 const GEMINI_KEY_ONLY = 'Gemini CLI chỉ chạy bằng API key từ Google AI Studio (Google đã ngừng cho tài khoản Google cá nhân). Nhập API key, hoặc thêm tài khoản loại Antigravity.';
 
 /** `route(req, res, at)`: false when the request is not one of these. */
-export function apiAccounts({ cfg, ensure, env, logins, missingBins, overview, recheckQuota, running, startLogin, syncQuota }) {
+export function apiAccounts({ cfg, clis, ensure, env, logins, missingBins, overview, recheckQuota, running, startLogin, syncQuota }) {
   const redeeming = new Set(); // Codex accounts spending a limit-reset pass right now
   return async function route(req, res, { a, b, c2, method, url }) {
     // API keys in the system's secret store or in files; turning it on is all of them or none
@@ -67,6 +67,7 @@ export function apiAccounts({ cfg, ensure, env, logins, missingBins, overview, r
       if (kind.provider === 'gemini' && !apiKey) throw new HttpError(400, GEMINI_KEY_ONLY);
       if (kind.backend === 'custom' && !str(body.model, 100)) throw new HttpError(400, 'Dịch vụ tuỳ chỉnh cần tên model');
       const wantsLogin = Boolean(body.login && !kind.backend && !apiKey);
+      await clis.working()?.done; // being replaced, its program looks as if it were missing: it would be installed a second time
       try {
         await addProfileWithCli(c, { name, kind: kindId, apiKey: apiKey || undefined, baseUrl: str(body.baseUrl, 300) || undefined, model: kind.backend ? str(body.model, 100) || undefined : undefined }, { env, ensure, log: () => {} });
         missingBins.delete(c.providers[kind.provider]?.bin || PROVIDERS[kind.provider].bin);

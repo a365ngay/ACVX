@@ -29,6 +29,7 @@ const TEXTS = [
   ['Đang cập nhật {}. Lượt này chạy ngay khi xong.', 'Updating {}. This turn starts as soon as that is done.'],
   ['đang được một cửa sổ khác dùng', 'another window is using it'],
   ['bản mới không chạy được, đã trả lại bản cũ', 'the new version did not run, so the old one was put back'],
+  ['không cài được bản mới, bản cũ vẫn dùng được', 'the new version could not be installed; the old one still works'],
   ['không cài lại được bản cũ, hãy cài bằng npm', 'the old version could not be put back, install it with npm'],
   ['Thiếu auto', 'auto is missing'],
   ['Không tìm thấy tab (có thể đã đóng)', 'Tab not found (it may have been closed)'],

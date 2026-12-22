@@ -28,7 +28,7 @@ export function defaultSpawnLogin(name, env, onExit) {
   cmd.on('error', onExit);
 }
 
-export function createLogins({ env, spawnLogin }) {
+export function createLogins({ env, spawnLogin, updating = () => null }) {
   const logins = new Map(); // profile name -> started at
   /** What can be added as an account, and how each signs in (overview.kinds). */
   function agentKinds(c) {
@@ -70,7 +70,9 @@ export function createLogins({ env, spawnLogin }) {
     if (p) checkLoginCli(p.provider, loadConfig(env));
     if (logins.has(name)) return;
     logins.set(name, Date.now());
-    spawnLogin(name, env, () => { logins.delete(name); forgetAgyStatus(); });
+    const open = () => spawnLogin(name, env, () => { logins.delete(name); forgetAgyStatus(); });
+    const wait = updating(); // its program is being replaced: the window opens right after
+    if (wait) wait.then(open).catch(() => logins.delete(name)); else open();
   }
 
   return { agentKinds, logins, missingBins, startLogin };

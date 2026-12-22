@@ -87,7 +87,8 @@ async function installNative(desc, env, log) {
 /** Where a global prefix puts its command shims. */
 const binDir = (prefix) => (isWin ? prefix : join(prefix, 'bin'));
 
-function writable(dir) {
+/** May files be made in this folder? Tried, not asked: Windows answers from the read-only mark alone. */
+export function writable(dir) {
   const probe = join(dir, `.acm-write-${process.pid}`);
   try {
     writeFileSync(probe, '');

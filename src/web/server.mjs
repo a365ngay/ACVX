@@ -280,7 +280,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       turn.emit(ev);
     });
   }
-  const { agentKinds, logins, missingBins, startLogin } = createLogins({ env, spawnLogin });
+  const { agentKinds, logins, missingBins, startLogin } = createLogins({ env, spawnLogin, updating: () => clis.working()?.done });
   // The agents' own programs. By itself only when you turned it on, and not between two messages of yours.
   const clis = createCliUpdates({
     cfg: () => cfg(), env, busy: () => running.size > 0 || logins.size > 0,
@@ -1126,7 +1126,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
   // the requests of each part of the page; what belongs to turns, the queue and starting up stays here
   const routes = [
-    apiAccounts({ cfg, ensure, env, logins, missingBins, overview, recheckQuota, running, startLogin, syncQuota }),
+    apiAccounts({ cfg, clis, ensure, env, logins, missingBins, overview, recheckQuota, running, startLogin, syncQuota }),
     apiBrowsers({ browserLog, cfg, env, EXT_WAIT_MS, hub }),
     apiMobiles({ mobiles }),
     apiClis({ cfg, clis, env }),
@@ -1259,6 +1259,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   let prepareUpdate = () => false;
   const onPrepareUpdate = (fn) => { prepareUpdate = fn; };
   async function stopAll(waitMs = 10_000, { forUpdate = false } = {}) {
+    clis.close(); // the turns that end now must not start one
     checks.close();
     closeWarmCodex();
     closeWarmClaude();
@@ -1368,9 +1369,6 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   // Give back heap V8 kept after bursts (indexing, long transcripts): see memtrim.mjs
   const stopTrim = startMemoryTrim();
   server.on('close', stopTrim);
-  // The agents' own programs: put one back that was cut off, then look for new versions now and then.
-  clis.recover();
-  setInterval(() => { if (cfg().ui?.cliAutoUpdate === true) clis.check(); clis.tick(); }, 15_000).unref();
   // Quota: once a minute in the background, so the page only reads it (no request per page load).
   syncQuota();
   setInterval(() => syncQuota(), 60_000).unref();
@@ -1379,6 +1377,12 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
     server.listen(port, '127.0.0.1', ok);
   });
   const actual = server.address().port;
+  // The agents' own programs: put one back that was cut off, then look for new versions now and then. Only the ACVX that has the port
+  clis.recover();
+  setInterval(() => {
+    try { if (cfg().ui?.cliAutoUpdate === true) clis.check().catch(() => {}); } catch { /* the settings cannot be read right now */ }
+    clis.tick();
+  }, 15_000).unref();
   // scheduled messages: check every 30 s (a run missed while acm was closed goes now, once)
   setTimeout(() => tickSchedules(), 5000).unref();
   setInterval(() => tickSchedules(), 30_000).unref();

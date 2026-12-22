@@ -8,13 +8,13 @@
  * does not start. winget, pnpm, Homebrew and the vendors' own installers keep their copies themselves.
  */
 import { spawn } from 'node:child_process';
-import { accessSync, closeSync, constants, existsSync, openSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 
-import { findNpm } from './cli-install.mjs';
+import { findNpm, writable } from './cli-install.mjs';
 import { readJson, writeJsonAtomic } from './fsx.mjs';
 import { acmHome, defaultProviderHome } from './paths.mjs';
-import { signalTree } from './proc-tree.mjs';
+import { stopTree } from './proc-tree.mjs';
 import { PROVIDERS, provider } from './providers.mjs';
 import { forgetBins, resolveBin } from './spawnx.mjs';
 
@@ -22,6 +22,11 @@ const isWin = process.platform === 'win32';
 const HOUR = 3_600_000;
 const CHECK_EVERY = 6 * HOUR;
 const VERSION = /^\d+\.\d+\.\d+$/;
+const INSTALL_MS = 10 * 60_000;
+
+/** A file that may be cut short, or be written right now: then it says nothing. */
+const read = (file) => { try { return readJson(file, null); } catch { return null; } };
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 /** Is version a newer than b? Plain x.y.z only: a preview is never offered. */
 export function newer(a, b) {
@@ -47,7 +52,7 @@ export function npmCopy(id, bin, env = process.env) {
     // a global copy has its command beside it; one inside some project is that project's business
     if (!existsSync(isWin ? join(prefix, `${name}.cmd`) : join(prefix, 'bin', name))) continue;
     const dir = join(modules, npmPackage);
-    const version = readJson(join(dir, 'package.json'), null)?.version;
+    const version = read(join(dir, 'package.json'))?.version;
     if (version) return { dir, prefix, version };
   }
   return null;
@@ -63,10 +68,13 @@ function inUse(dir) {
   return false;
 }
 
-const writable = (dir) => { try { accessSync(dir, constants.W_OK); return true; } catch { return false; } };
+function stop(child) {
+  if (!isWin) stopTree(child.pid).catch(() => {});
+  else spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill());
+}
 
 /** Run a program to its end: { code, out }. Never rejects; code null when it did not start or took too long. */
-function run(command, args, { env, timeout }) {
+export function run(command, args, { env, timeout, started = () => {} }) {
   return new Promise((done) => {
     const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: !isWin });
     let out = '';
@@ -74,7 +82,12 @@ function run(command, args, { env, timeout }) {
     child.stdout.on('data', keep);
     child.stderr.on('data', keep);
     let late = false;
-    const timer = setTimeout(() => { late = true; signalTree(child.pid); }, timeout);
+    const timer = setTimeout(() => {
+      late = true;
+      stop(child);
+      setTimeout(() => done({ code: null, out: 'quá thời gian' }), 10_000).unref(); // also when something keeps its output open
+    }, timeout);
+    if (child.pid) started(child.pid);
     child.on('error', (e) => { clearTimeout(timer); done({ code: null, out: e.message }); });
     child.on('close', (code) => { clearTimeout(timer); done({ code: late ? null : code, out: late ? 'quá thời gian' : out }); });
   });
@@ -82,12 +95,12 @@ function run(command, args, { env, timeout }) {
 
 /** npm on this computer: `npm(['view', …])`. Its own node goes first on PATH: a package's install step needs one. */
 export function npmRunner(env = process.env) {
-  return async (args, timeout) => {
+  return async (args, timeout, started) => {
     const npm = findNpm(env);
     if (!npm) return { code: null, out: 'không tìm thấy npm' };
     const path = [dirname(npm.command), env.PATH ?? env.Path ?? ''].join(delimiter);
     const clean = Object.fromEntries(Object.entries(env).filter(([k]) => k.toLowerCase() !== 'path'));
-    return run(npm.command, [...npm.prefix, ...args], { env: { ...clean, PATH: path }, timeout });
+    return run(npm.command, [...npm.prefix, ...args], { env: { ...clean, PATH: path }, timeout, started });
   };
 }
 
@@ -101,11 +114,13 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
   const marker = join(acmHome(env), 'cli-update.json'); // there only while one is being replaced
   let current = null; // { id, done }
   let checking = null;
+  let owed = 0; // when to look again at a program that was left broken; 0: there is none
+  let closed = false;
 
   const binOf = (id) => cfg()?.providers?.[id]?.bin || PROVIDERS[id].bin;
   const copyOf = (id) => npmCopy(id, binOf(id), env);
   // the channel you gave Claude Code counts here too
-  const tagOf = (id) => (id === 'claude' && readJson(join(defaultProviderHome('claude', env), 'settings.json'), null)?.autoUpdatesChannel === 'stable' ? 'stable' : 'latest');
+  const tagOf = (id) => (id === 'claude' && read(join(defaultProviderHome('claude', env), 'settings.json'))?.autoUpdatesChannel === 'stable' ? 'stable' : 'latest');
 
   const works = async (id, version) => {
     forgetBins();
@@ -116,7 +131,13 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
     } catch { return false; }
   };
 
-  const put = (id, prefix, version) => npm(['install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', `${PROVIDERS[id].npmPackage}@${version}`], 10 * 60_000);
+  /** Install that version; `from`: the one to go back to. The marker says who is at it, for an ACVX that starts meanwhile. */
+  const put = (id, prefix, version, from) => {
+    const mark = (pid) => writeJsonAtomic(marker, { id, prefix, from, at: Date.now(), owner: process.pid, npm: pid });
+    mark(null);
+    return npm(['install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', `${PROVIDERS[id].npmPackage}@${version}`], INSTALL_MS, (pid) => { try { mark(pid); } catch { /* the first one is there */ } });
+  };
+  const settled = () => { rmSync(marker, { force: true }); owed = 0; };
 
   /** Ask npm for the newest versions; `force` also when it was asked not long ago. */
   function check(force = false) {
@@ -145,18 +166,24 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
       }
       await wait(500);
     }
-    writeJsonAtomic(marker, { id, prefix: copy.prefix, from: copy.version });
-    const r = await put(id, copy.prefix, to);
-    if (r.code === 0 && await works(id, to)) over(null);
-    else {
-      const back = await put(id, copy.prefix, copy.version);
-      over(back.code === 0 && await works(id, copy.version) ? 'bản mới không chạy được, đã trả lại bản cũ' : 'không cài lại được bản cũ, hãy cài bằng npm');
+    const r = await put(id, copy.prefix, to, copy.version);
+    if (r.code === 0 && await works(id, to)) { over(null); return settled(); }
+    if (r.code !== 0 && await works(id, copy.version)) { // no network, or npm put things back itself: nothing is broken, and later it may do
+      over('không cài được bản mới, bản cũ vẫn dùng được');
+      s.failed = null;
+      s.notBefore = Date.now() + HOUR;
+      return settled();
     }
-    rmSync(marker, { force: true });
+    await put(id, copy.prefix, copy.version, copy.version);
+    if (await works(id, copy.version)) { over('bản mới không chạy được, đã trả lại bản cũ'); return settled(); }
+    over('không cài lại được bản cũ, hãy cài bằng npm');
+    owed = Date.now() + 10 * 60_000; // the marker stays: tried again then, and when ACVX starts
   }
 
   const start = (id, work) => {
-    seen.get(id).copy = copyOf(id); // its folder is being written: this is what the page shows meanwhile
+    let copy = null;
+    try { copy = copyOf(id); } catch { /* the settings cannot be read right now */ }
+    seen.get(id).copy = copy; // its folder is being written: this is what the page shows meanwhile
     const done = work().catch((e) => { const s = seen.get(id); s.wanted = false; s.last = { at: Date.now(), error: e.message }; })
       .finally(() => { forgetBins(); current = null; });
     current = { id, done };
@@ -165,19 +192,45 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
 
   /** Start the next update there is, if nothing is running. Returns its promise, or null. */
   function tick() {
-    if (current || busy()) return null;
+    // it runs from a timer and at the end of every turn: what cannot be read now must not end either
+    try { return next(); } catch { return null; }
+  }
+  function next() {
+    if (closed || current || busy()) return null;
+    if (owed && Date.now() >= owed) return recover();
     for (const id of ids) {
       const s = seen.get(id);
       const copy = s.latest && (s.wanted || (auto() && s.failed !== s.latest)) ? copyOf(id) : null;
       if (!copy || Date.now() < s.notBefore) continue;
-      if (!newer(s.latest, copy.version) || !writable(copy.dir)) { s.wanted = false; continue; }
+      if (!newer(s.latest, copy.version) || !writable(dirname(copy.dir))) { s.wanted = false; continue; }
       return start(id, () => update(id, s.latest));
     }
     return null;
   }
 
+  /**
+   * ACVX ended while one was being replaced: put back what was there unless the command runs. Another ACVX on the
+   * same data may be the one at it, or its npm may still be going: then only once they are done.
+   */
+  function recover() {
+    const left = read(marker);
+    owed = 0;
+    if (!left || !seen.has(left.id) || !VERSION.test(left.from ?? '') || typeof left.prefix !== 'string') return null;
+    const fresh = () => Date.now() - (left.at ?? 0) < 2 * INSTALL_MS + 5 * 60_000;
+    if (left.owner && left.owner !== process.pid && fresh() && alive(left.owner)) { owed = Date.now() + 60_000; return null; }
+    return start(left.id, async () => {
+      while (left.npm && fresh() && alive(left.npm)) await wait(1000);
+      if (!await works(left.id, '')) await put(left.id, left.prefix, left.from, left.from);
+      if (await works(left.id, '')) return settled();
+      seen.get(left.id).last = { from: left.from, to: left.from, at: Date.now(), error: 'không cài lại được bản cũ, hãy cài bằng npm' };
+      owed = Date.now() + 10 * 60_000;
+    });
+  }
+
   return {
-    check, tick,
+    check, tick, recover,
+    /** ACVX is quitting: nothing more is started. */
+    close() { closed = true; },
     /** The update going on, as a promise a new turn waits for; null when there is none. */
     working: () => (current ? { id: current.id, label: PROVIDERS[current.id].label, done: current.done } : null),
     /** You asked for this one: at once, or as soon as nothing runs. */
@@ -190,15 +243,6 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
       tick();
       return true;
     },
-    /** ACVX ended while one was being replaced: put back what was there unless the command runs. */
-    recover() {
-      const left = readJson(marker, null);
-      if (!left || !seen.has(left.id) || !VERSION.test(left.from ?? '') || typeof left.prefix !== 'string') return null;
-      return start(left.id, async () => {
-        if (!await works(left.id, '')) await put(left.id, left.prefix, left.from);
-        rmSync(marker, { force: true });
-      });
-    },
     list: () => ids.flatMap((id) => {
       const s = seen.get(id);
       const copy = current?.id === id ? s.copy : copyOf(id);
@@ -206,7 +250,7 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
       if (!copy) try { resolveBin(binOf(id), env); installed = true; } catch { /* not here */ }
       if (!installed) return [];
       return [{
-        id, label: PROVIDERS[id].label, version: copy?.version ?? null, npm: Boolean(copy), locked: Boolean(copy) && !writable(copy.dir),
+        id, label: PROVIDERS[id].label, version: copy?.version ?? null, npm: Boolean(copy), locked: Boolean(copy) && current?.id !== id && !writable(dirname(copy.dir)), // npm puts the new one beside it
         newer: copy && newer(s.latest, copy.version) ? s.latest : null, checked: Boolean(s.latest),
         state: current?.id === id ? 'updating' : s.wanted ? 'waiting' : null, last: s.last,
       }];
