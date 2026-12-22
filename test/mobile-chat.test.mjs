@@ -78,12 +78,20 @@ for await (const line of createInterface({ input: process.stdin })) {
 child?.stdin.end();
 `);
 
+/* codex, which a team gives its work to: says it is done */
+const codex = cli('fake-coder', `
+process.stdin.resume();
+for (const e of [{ type: 'thread.started', thread_id: '01900000-0000-7000-8000-000000000001' }, { type: 'item.completed', item: { id: '1', type: 'agent_message', text: 'xong' } }, { type: 'turn.completed', usage: {} }]) console.log(JSON.stringify(e));
+process.stdin.on('end', () => process.exit());
+`);
+
 const login = (label) => screen(node([0, 0, 720, 1280], {}, node([40, 200, 680, 280], { as: 'Button', text: label, is: 'clickable' })));
 const p = fake.add('my_phone', { name: 'Máy của tôi', xml: login('Vào') });
 const { server, token, stopAll } = createAcmServer({ token: 'test-token', spawnLogin: () => {}, ensure: async (_, b) => b, mobileProc: fake.proc });
 let base;
 before(async () => {
   Object.assign(cfg.providers.claude, { bin: claude, keepWarm: { max: 3, idleMinutes: 5 } });
+  cfg.providers.codex.bin = codex;
   saveConfig(cfg);
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${server.address().port}`;
