@@ -548,6 +548,10 @@ table.t input, table.t select { width: 100%; }
 .dialog-form { display: grid; gap: 14px; padding: 16px 18px 18px; }
 .dialog-form .dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 0; border: 0; }
 .dialog-form h2 { font-size: 15px; margin: 0; }
+.dialog-form .carry { display: grid; gap: 10px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
+.dialog-form .carry legend { float: left; padding: 0; font-weight: 600; font-size: 13px; }
+.dialog-form .carry .field-row { flex-wrap: wrap; }
+.dialog-form .carry .field-row:empty { display: none; }
 .field-row { display: flex; gap: 8px; }
 .field-row input { flex: 1; }
 .field input { font-size: 13.5px; color: var(--ink); }

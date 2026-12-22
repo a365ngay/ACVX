@@ -28,6 +28,7 @@ import { teamSettings, teamBoard } from './team.js';
 import { appName, branchMark, copyButton, deleteAction, dotOf, fmtDuration, folderKey, itemName, providerOf, runMark, runText } from './marks.js';
 import { guaranteeOf, permOf, permissionOptions } from './permissions.js';
 import { backgroundCard, enhanceCode, runningSteps, stepBody, stopTask, tasks, todoCard, toolGroup, toolRow, zoomImage } from './steps.js';
+import { offerPack } from './carry.js';
 import { dragFolder, dragKey, editProjectAccounts, folderTree, loadProjectItems, newFolder, refreshProjects, reindex, renderIndexStatus, renderProjects, resetProjectOrder } from './project-list.js';
 import { effortsFor, modelInfo, modelSelect, renderAccounts, resetText, stateOf } from './accounts.js';
 import { openSettings, renderSettings, settingsHistory, syncUpdateButton } from './settings.js';
@@ -212,6 +213,7 @@ function newChatDialog() {
       S.openProjects.add(r.key);
       localStorage.setItem('acm.openProjects', JSON.stringify([...S.openProjects]));
       close();
+      await offerPack(r.cwd, r.pack);
       await newChat(r.cwd);
     } catch (e) { err.textContent = e.message; } finally { busy = false; }
   };
@@ -2364,6 +2366,7 @@ for (const m of ['#perm-menu', '#browser-menu', '#mobile-menu', '#agent-menu', '
       S.openProjects.add(r.key);
       localStorage.setItem('acm.openProjects', JSON.stringify([...S.openProjects]));
       toast(tf`Đã thêm dự án ${r.name ?? baseName(r.cwd)}`);
+      await offerPack(r.cwd, r.pack);
       if ($('#add-project-chat').checked) await newChat(r.cwd);
       else await refreshProjects();
     } catch (e2) { err.textContent = e2.message; }
