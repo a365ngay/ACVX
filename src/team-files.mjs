@@ -10,6 +10,8 @@
  */
 import { isAbsolute, relative, resolve } from 'node:path';
 
+import { EDITS } from './team-evidence.mjs';
+
 const fold = process.platform === 'linux' ? (s) => s : (s) => s.toLowerCase();
 
 /** A path as the project knows it, or null outside of it. */
@@ -32,6 +34,20 @@ export function overlap(a, b) {
   const mine = (a ?? []).map(named).filter(Boolean);
   const other = (b ?? []).map(named).filter(Boolean);
   return mine.some((x) => other.some((y) => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)));
+}
+
+/** Follows the steps of an agent: `onFiles(paths)` for each edit that went through. */
+export function followEdits(onFiles) {
+  const editing = new Map(); // running step -> the file it names
+  return (ev) => {
+    if (ev?.type === 'tool' && EDITS.test(ev.name ?? '')) editing.set(ev.id, ev.detail);
+    if (ev?.type !== 'tool-end') return;
+    const named = editing.get(ev.id);
+    editing.delete(ev.id);
+    if (ev.status === 'refused' || ev.status === 'error') return;
+    const files = (ev.files?.length ? ev.files.flatMap((f) => [f.path, f.to]) : [named]).filter(Boolean);
+    if (files.length) onFiles(files);
+  };
 }
 
 export function fileLedger() {

@@ -58,6 +58,7 @@ import { cleanUrl, createBrowserLog } from '../browser-log.mjs';
 import { createRelay } from '../cdp-relay.mjs';
 import { createExtHub, extensionDir, writeExtension } from '../ext-hub.mjs';
 import { act as browserAct, activateTab, closeTab, disconnect as disconnectCdp, listTabs, newTab, screenshot, setExtHub } from '../cdp.mjs';
+import { createBoard } from './board.mjs';
 import { describe, resolveInside, saveText, sendFile } from './files.mjs';
 import { projectFiles, suggest } from './complete.mjs';
 import { BACKENDS, PROVIDERS, agentKind, kindLabel, kindOf, normalizeEffort } from '../providers.mjs';
@@ -278,9 +279,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         done(d);
       }
       const full = JSON.stringify({ ...input, ...(more.outside ? { outsideSandbox: true } : {}), ...(more.reason ? { reason: more.reason } : {}) });
-      approvals.set(id, { chatId: turn.chatId, rule, finish, tool, input: full.slice(0, 6000), truncated: full.length > 6000 });
+      const ev = { type: 'approval', id, tool, detail, rule, ...more, ...(files ? { files } : { input: JSON.stringify(input).slice(0, 6000) }) };
+      approvals.set(id, { chatId: turn.chatId, rule, finish, tool, input: full.slice(0, 6000), truncated: full.length > 6000, at: Date.now(), ev });
       remote.notify(chat, 'approval');
-      turn.emit({ type: 'approval', id, tool, detail, rule, ...more, ...(files ? { files } : { input: JSON.stringify(input).slice(0, 6000) }) });
+      turn.emit(ev);
     });
   }
   const logins = new Map(); // profile name -> started at
@@ -445,6 +447,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
   /* ---------- routes ---------- */
 
+  const board = createBoard({ cfg, turns, approvals, checkOf: checks.quick });
   const remote = createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, resumeInterrupted, checkOf: checks.quick, port: () => server.address().port });
 
   async function api(req, res, url) {
@@ -1105,6 +1108,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (a === 'index' && b === 'status' && method === 'GET') {
       // cheap: the page polls this every few seconds to follow history live
       return sendJson(res, 200, { version: indexing.version, running: indexing.running, lastAt: indexing.lastAt, chats: chatsVersion(),
+        waiting: approvals.size, // steps that wait for your answer, in any chat
         // which chats run now (here or outside acm): the page refreshes its lists when this changes
         live: [...[...running.keys()].map((id) => `r:${id}`), ...activeNativeChats().filter((id) => externalOf(id)).map((id) => `x:${id}`)].sort().join(',') });
     }
@@ -1137,6 +1141,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
     }
 
+    if (a === 'board' && !b && method === 'GET') return sendJson(res, 200, board.view());
     if (a === 'trash' && !b && method === 'GET') return sendJson(res, 200, listTrash(cfg()));
     if (a === 'trash' && b === 'restore' && method === 'POST') {
       const body = await readBody(req);
@@ -1670,15 +1675,19 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     turn.stops = new Set(); // ids of the tasks of this turn that can be stopped
     turn.timing = createTiming();
     turns.set(chat.id, turn);
+    const edits = board.follow(chat, turn);
     const pump = () => { for (const page of turn.pages) page.pump(); };
     // Keep one draft for reconnects. Only completed blocks belong in the replay log.
     const emit = (ev) => {
       if (turn.draft.text && ['text', 'inject', 'status', 'done', 'tool', 'ask'].includes(ev.type)) turn.draft = { no: turn.draft.no + 1, text: '' };
       if (ev.type === 'tool-stop') turn.stops.add(ev.stop);
       if (ev.type === 'background') for (const t of ev.tasks ?? []) if (t.stop) turn.stops.add(t.stop);
+      if (ev.type === 'tool') turn.now = { name: ev.name, detail: String(ev.detail ?? '').slice(0, 200) }; // for the board
+      if (ev.type === 'todos' && !ev.task && Array.isArray(ev.todos)) turn.todos = { done: ev.todos.filter((t) => t.status === 'completed').length, all: ev.todos.length };
       // when it began: a page that opens later shows how long it has been running
       turn.log.add(ev.type === 'tool' || ev.type === 'background' ? { ...ev, at: Date.now() } : ev);
       pump();
+      edits(ev);
     };
     turn.emit = emit;
     // kept until the turn ends, so a turn cut off by acm stopping can be resumed on the next start
@@ -1757,6 +1766,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           ok: Boolean(ok), ...(outcome ? { outcome } : { checks: await watched.finish(post) }), idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(turn.concurrent),
         });
         if (!cp) return;
+        const shared = board.sharedBy(chat, turn).filter((s) => cp.list?.some((f) => f.path === s.path));
+        if (shared.length) cp.shared = shared.slice(0, 20);
         const fresh = loadChat(c, chat.id);
         fresh.checkpoints = [...(fresh.checkpoints ?? []), cp].slice(-50);
         saveChat(c, fresh);

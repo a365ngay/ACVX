@@ -86,6 +86,7 @@ const TEXTS = [
   ['ACVX tự tiếp tục lượt bị ngắt lần trước (ACVX đã tắt giữa chừng).', 'ACVX goes on with the turn that was cut off (ACVX had been closed during it).'],
   ['Đã đổi agent, model hoặc trình duyệt: dừng bước đang chạy, gửi tin này ở lượt mới với thiết lập mới', 'Agent, model or browser changed: the running step is stopped and this message goes in a new turn with the new settings'],
   ['Việc nhỏ: một agent làm', 'Small task: one agent does it'],
+  ['Chat "{}" cũng sửa {} trong lúc lượt này chạy. Xem lại tệp đó: thay đổi của một bên có thể đã bị ghi đè.', 'Chat "{}" also changed {} while this turn ran. Look at that file again: the change of one of them may have been overwritten.'],
   // changes of a turn
   ['git chạy quá lâu', 'git took too long'],
   ['Mã snapshot không hợp lệ', 'Invalid snapshot id'],

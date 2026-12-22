@@ -24,6 +24,7 @@
         <button class="btn block with-icon side-update" id="btn-update" type="button" data-icon="arrowDown" hidden><span>Cập nhật ngay</span></button>
         <button class="btn primary block with-icon new-chat" id="btn-new" type="button" data-icon="plus" title="Chat mới (Ctrl+Shift+O)">Chat mới<kbd class="kbd-chip" aria-hidden="true">Ctrl ⇧ O</kbd></button>
         <button class="side-find" id="btn-find" type="button" data-action="search" data-icon="search" data-size="15" title="Tìm trong mọi phiên (Ctrl+K)"><span>Tìm mọi phiên</span><kbd class="kbd-chip" aria-hidden="true">Ctrl K</kbd></button>
+        <button class="side-find side-board" id="btn-board" type="button" data-icon="bell" data-size="15" aria-haspopup="dialog"><span>Bảng việc</span></button>
       </div>
       <div class="tabs" role="tablist" aria-label="Danh sách">
         <button role="tab" class="tab active" id="tab-projects" data-tab="projects" aria-selected="true" aria-controls="pane-projects" type="button">Dự án</button>
@@ -201,6 +202,31 @@
         </div>
         <div class="fs-body" id="settings-body"></div>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="board" class="board-dialog" aria-labelledby="board-h">
+    <div class="board-head">
+      <h2 id="board-h">Bảng việc</h2>
+      <select id="board-project" aria-label="Dự án" hidden></select>
+      <button class="btn ghost icon" type="button" id="board-close" title="Đóng (Esc)" aria-label="Đóng" data-icon="x"></button>
+    </div>
+    <div class="board-body" id="board-body" aria-busy="true">
+      <ul class="board-shared" id="board-shared" role="status" hidden></ul>
+      <section aria-labelledby="board-h-waiting">
+        <h3 id="board-h-waiting">Chờ bạn</h3>
+        <p class="hint" id="board-none">Không có gì đang chờ bạn.</p>
+        <ul class="board-list" id="board-approvals"></ul>
+        <ul class="board-list" id="board-waiting"></ul>
+      </section>
+      <section aria-labelledby="board-h-running">
+        <h3 id="board-h-running">Đang chạy</h3>
+        <ul class="board-list" id="board-running"></ul>
+      </section>
+      <section aria-labelledby="board-h-done">
+        <h3 id="board-h-done">Vừa xong</h3>
+        <ul class="board-list" id="board-done"></ul>
+      </section>
     </div>
   </dialog>
 
