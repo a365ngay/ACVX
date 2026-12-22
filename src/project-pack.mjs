@@ -46,9 +46,11 @@ export function planProject(cfg, folder) {
     moved: moved.filter((m) => within(movedPath(moved, m.from), root)).map(({ from, to, at }) => ({ from, to, at })) };
   entries.unshift({ name: 'acm/projects.json', data: Buffer.from(JSON.stringify(meta)), size: 0 });
 
-  // Claude Code: whole folders, with their memory and what its helpers wrote
+  // Claude Code: whole folders, with their memory and what its helpers wrote. Only those named like this one are
+  // looked into: there can be thousands
   const projects = join(hub, 'claude', 'projects');
-  const claudeDirs = Object.fromEntries(Object.entries(claudeDirCwds(projects)).map(([d, cwd]) => [d, movedPath(movesOf(hub), cwd)]).filter(([, cwd]) => within(cwd, root)));
+  const head = claudeDirName(root).toLowerCase();
+  const claudeDirs = Object.fromEntries(Object.entries(claudeDirCwds(projects, (name) => name.toLowerCase().startsWith(head))).map(([d, cwd]) => [d, movedPath(movesOf(hub), cwd)]).filter(([, cwd]) => within(cwd, root)));
   if (existsSync(join(projects, claudeDirName(root)))) claudeDirs[claudeDirName(root)] ??= root; // only a memory in it
   const claude = Object.keys(claudeDirs).flatMap((d) => walk(join(projects, d), `native/claude/projects/${d}`, []));
   counts.claude = claude.filter((e) => /^[^/]+\/[^/]+\/[^/]+\/[^/]+\/[^/]+\.jsonl$/.test(e.name)).length;

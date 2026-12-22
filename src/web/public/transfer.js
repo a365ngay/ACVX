@@ -99,6 +99,7 @@ export function settingsTransfer(body) {
   });
   body.append(h('section', { 'aria-labelledby': 'xfer-out-h' },
     h('h3', { id: 'xfer-out-h' }, tr('Xuất sang máy khác')),
+    h('p', { class: 'hint' }, tr('Chỉ mang một dự án? Bấm bút chì ở dự án đó trong danh sách rồi để lịch sử vào thư mục của nó.')),
     h('p', { class: 'hint' }, tr('Gồm chat của ACVX, tên/thứ tự/tài khoản của nhóm dự án, tệp đính kèm, chat đã xoá và danh sách tài khoản. Không bao giờ gồm thông tin đăng nhập, MCP (có thể chứa khoá API) và checkpoint.')),
     h('div', { class: 'field xfer-field' }, h('label', { for: 'xfer-out' }, tr('Lưu vào')), h('span', { class: 'field-row' }, outInput, h('button', { type: 'button', class: 'btn', onclick: pickOut, disabled: busy }, tr('Chọn…')))),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: x.exportNative, onchange: (e) => { x.exportNative = e.target.checked; } }),
