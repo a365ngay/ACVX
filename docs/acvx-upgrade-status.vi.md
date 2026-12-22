@@ -300,6 +300,8 @@ Bài cài đặt trên Mac hỏng vì `tools/desktop-check.mjs` bấm vào toạ
 
 Một lượt soát độc lập trước khi phát hành tìm ra 8 điểm trong phần cập nhật CLI, đều đã sửa và có bài trong `test/cli-update.test.mjs`: npm bị treo trên Windows không bị dừng nên các lượt sau phải chờ mãi; tệp `package.json` bị cắt dở làm ACVX không mở được; cấu hình tạm không đọc được có thể làm ACVX tắt; ACVX đang thoát vẫn bắt đầu cập nhật; tải không được thì cài đè bản cũ; hai ACVX trên cùng dữ liệu phá việc của nhau; cửa sổ đăng nhập mở giữa lúc đang thay chương trình; và quyền ghi trên Windows chỉ được hỏi chứ không được thử.
 
-Kiểm chứng trên mã đã gộp: `npm test` 818 test, 809 đạt, 0 lỗi, 9 skip; trang điện thoại 18/18; `tools/ui-check.mjs` 22/22; nâng cấp và quay về từ 19 bản cũ, 45 lần tắt đột ngột và các ca tệp hỏng đều đạt.
+Bộ thử trên Linux của GitHub tìm thêm một điểm: Linux và macOS chạy một tệp rỗng như một script thành công, nên CLI bị cắt còn 0 byte vẫn bị coi là dùng được và không được sửa. Nay ACVX xét số phiên bản mà CLI trả lời.
+
+Kiểm chứng trên mã đã gộp: `npm test` 819 test, 810 đạt, 0 lỗi, 9 skip; trang điện thoại 18/18; `tools/ui-check.mjs` 22/22; nâng cấp và quay về từ 19 bản cũ, 45 lần tắt đột ngột và các ca tệp hỏng đều đạt.
 
 Quay lui: dữ liệu không đổi. Tệp `cli-update.json` trong `~/.acm` chỉ có trong lúc cập nhật; bản cũ bỏ qua nó.

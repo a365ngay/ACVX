@@ -122,12 +122,13 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
   // the channel you gave Claude Code counts here too
   const tagOf = (id) => (id === 'claude' && read(join(defaultProviderHome('claude', env), 'settings.json'))?.autoUpdatesChannel === 'stable' ? 'stable' : 'latest');
 
+  /** Does its command answer with this version (null: with any)? Its word counts, not its exit: Linux and macOS run an empty file as a script that succeeds. */
   const works = async (id, version) => {
     forgetBins();
     try {
       const { command, prefix } = resolveBin(binOf(id), env);
       const r = await run(command, [...prefix, '--version'], { env, timeout: 60_000 });
-      return r.code === 0 && r.out.includes(version);
+      return r.code === 0 && (version ? r.out.includes(version) : /\d+\.\d+\.\d+/.test(r.out));
     } catch { return false; }
   };
 
@@ -220,8 +221,8 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
     if (left.owner && left.owner !== process.pid && fresh() && alive(left.owner)) { owed = Date.now() + 60_000; return null; }
     return start(left.id, async () => {
       while (left.npm && fresh() && alive(left.npm)) await wait(1000);
-      if (!await works(left.id, '')) await put(left.id, left.prefix, left.from, left.from);
-      if (await works(left.id, '')) return settled();
+      if (!await works(left.id, null)) await put(left.id, left.prefix, left.from, left.from);
+      if (await works(left.id, null)) return settled();
       seen.get(left.id).last = { from: left.from, to: left.from, at: Date.now(), error: 'không cài lại được bản cũ, hãy cài bằng npm' };
       owed = Date.now() + 10 * 60_000;
     });
