@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { createChat } from '../src/chats.mjs';
@@ -9,7 +11,7 @@ import { importSession, openHubIndex } from '../src/sessions.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
-makeSandbox();
+const { root, claudeBase } = makeSandbox();
 const cfg = initAcm({ log: silent });
 
 test('folder keys ignore case, slash style, trailing separators and the \\\\?\\ prefix', () => {
@@ -256,4 +258,59 @@ test('nhóm: a user tree of folders (cha › con) holds projects; delete moves c
   for (const f of listFolders(cfg)) deleteFolder(cfg, f.id);
   setProjectName(cfg, 'd:\\work\\app', '');
   setProjectName(cfg, 'd:\\work\\api', '');
+});
+
+test('a project whose folder and sessions are all gone leaves the list, not the history', async () => {
+  const { setProjectName } = await import('../src/projects.mjs');
+  const make = async (name, cwd = join(root, name)) => {
+    mkdirSync(cwd, { recursive: true });
+    const dir = join(claudeBase, 'projects', `gone-${name}`);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${name}.jsonl`);
+    writeFileSync(file, `${JSON.stringify({ type: 'user', cwd, sessionId: name, timestamp: '2026-12-02T01:00:00Z', message: { role: 'user', content: `việc của ${name}` } })}\n`);
+    const db = openHubIndex(cfg);
+    try { await indexAll(db, cfg.hub); } finally { db.close(); }
+    return { cwd, file, key: normCwd(cwd) };
+  };
+  const listed = (p, more = {}) => listProjects(cfg, { includeTemp: true, ...more }).some((x) => x.key === p.key);
+
+  const a = await make('mot');
+  assert.ok(listed(a));
+  rmSync(a.cwd, { recursive: true });
+  assert.ok(listed(a), 'its session can still be read');
+  rmSync(a.file);
+  assert.ok(!listed(a));
+  assert.ok(listed(a, { includeHidden: true }));
+  const db = openHubIndex(cfg);
+  assert.equal(db.prepare('SELECT count(*) n FROM sessions WHERE id = ?').get('mot').n, 1, 'search still finds it');
+  db.close();
+  setProjectName(cfg, a.cwd, 'Của tôi');
+  assert.ok(listed(a), 'you named it');
+  setProjectName(cfg, a.cwd, '');
+  assert.ok(!listed(a));
+  mkdirSync(a.cwd);
+  assert.ok(listed(a), 'the folder is back');
+
+  const b = await make('hai');
+  rmSync(b.file); // Claude clears old sessions away: the project is still yours
+  assert.ok(listed(b));
+
+  // the only session ran in a worktree that is gone; the project is there
+  const repo = join(root, 'kho');
+  const c = await make('ba', join(repo, '.claude', 'worktrees', 'x-1'));
+  rmSync(join(repo, '.claude'), { recursive: true });
+  rmSync(c.file);
+  assert.ok(listed(c));
+  rmSync(repo, { recursive: true });
+  assert.ok(!listed(c));
+
+  // nobody can tell about a drive that is not there or a network folder
+  for (const [name, cwd] of process.platform === 'win32' ? [['bon', 'B:\\khong-co\\du-an'], ['nam', '\\\\may-khong-co\\chung\\du-an']] : [['bon', '/Volumes/khong-co/du-an'], ['nam', '/mnt/khong-co/du-an']]) {
+    const x = await make(name);
+    const other = openHubIndex(cfg);
+    other.prepare('UPDATE sessions SET cwd = ? WHERE id = ?').run(cwd, name);
+    other.close();
+    rmSync(x.file);
+    assert.ok(listed({ key: normCwd(cwd) }), cwd);
+  }
 });

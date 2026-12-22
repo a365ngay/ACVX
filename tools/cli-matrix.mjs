@@ -338,7 +338,7 @@ async function main(argv) {
       } catch (e) { console.log(`không xoá được cuộc trò chuyện agy của bài kiểm: ${String(e.message).split('\n')[0]}`); }
     }
     if (opt.provider !== 'agy') try { dropSessions(cliHome, opt.provider, root); } catch (e) { console.log(`không xoá hết được phiên của bài kiểm: ${e.code ?? 'error'}`); }
-    try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* still closing */ }
+    try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { console.log(`chưa xoá được thư mục thử ${root} (${e.code ?? 'error'}): xoá tay khi các CLI đã đóng`); }
   }
   process.exit();
 }
