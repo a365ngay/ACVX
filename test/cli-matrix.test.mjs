@@ -72,7 +72,7 @@ const go = (how, more = {}) => {
     await runTurn({ prompt: text, cwd, settings: {}, signal: new AbortController().signal, vendorSessionId: id, onEvent() {} });
     return id;
   };
-  return runCases({ cfg, native, createAcmServer, chats, provider: 'claude', maxTurns: 99, model2: 'x', runTurn, root: dir, cardMs: 400,
+  return runCases({ cfg, native, createAcmServer, chats, provider: 'claude', maxTurns: 99, model2: 'x', runTurn, root: dir, cardMs: 1500,
     // the real one waits for a 15 s command to show itself
     cases: CASES.map((c) => ({ ...c, run: (k) => c.run({ ...k, sleep: () => new Promise((ok) => setTimeout(ok, 500)) }) })), ...more });
 };
