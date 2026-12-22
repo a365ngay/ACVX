@@ -22,6 +22,12 @@ test('paths move between roots: whole folder names only, any case and slash styl
   assert.equal(remapPath('/home/a/x', normalizeMap([{ from: '/home/a', to: 'C:\\Users\\b' }])), 'C:\\Users\\b\\x');
   const remap = textRemapper(normalizeMap([{ from: 'D:\\work', to: 'E:\\proj' }, { from: 'E:\\proj', to: 'F:\\z' }]));
   assert.equal(remap('{"cwd":"D:\\\\work\\\\app","b":"d:/work/x","c":"D:\\\\workshop"}'), '{"cwd":"E:\\\\proj\\\\app","b":"E:/proj/x","c":"D:\\\\workshop"}');
+  const mac = textRemapper(normalizeMap([{ from: 'D:\\Code', to: '/Users/b/Code' }, { from: '\\\\nas\\kho', to: '/Volumes/kho' }]));
+  const there = (x) => JSON.parse(mac(JSON.stringify(x)));
+  assert.deepEqual(there({ cwd: 'D:\\Code\\cửa hàng\\con 2', file: 'd:/code/a/b.js', dir: 'D:\\Code\\a\\', root: 'D:\\Code', not: 'D:\\Codex\\a', other: 'C:\\x\\y' }),
+    { cwd: '/Users/b/Code/cửa hàng/con 2', file: '/Users/b/Code/a/b.js', dir: '/Users/b/Code/a/', root: '/Users/b/Code', not: 'D:\\Codex\\a', other: 'C:\\x\\y' });
+  assert.equal(there('so D:\\Code\\a D:\\Code\\b;D:\\Code\\c \\\\nas\\kho\\d với C:\\x\\y\nnext: D:\\Code\\e\nf "D:\\Code\\g"'),
+    'so /Users/b/Code/a /Users/b/Code/b;/Users/b/Code/c /Volumes/kho/d với C:\\x\\y\nnext: /Users/b/Code/e\nf "/Users/b/Code/g"');
   assert.equal(rootOf('C:\\Users\\me\\Documents\\a', 'C:\\Users\\me').path, 'C:\\Users\\me');
   assert.equal(rootOf('D:\\Code\\a\\b', 'C:\\Users\\me').path, 'D:\\Code');
 });

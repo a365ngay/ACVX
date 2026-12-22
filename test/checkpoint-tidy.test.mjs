@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createCipheriv } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -19,7 +20,7 @@ const DAY = 86_400_000;
 const noLimits = { file: Infinity, total: Infinity };
 const FILM = process.platform === 'win32' ? 'phim hay.mp4' : 'phim "hay"\\\n.mp4';
 const small = { file: 1000, total: 3000 };
-const noise = (n) => { let x = n; return Buffer.from(Array.from({ length: n }, () => { x = (x * 1103515245 + 12345) % 2147483648; return x >> 16; })); };
+const noise = (n) => createCipheriv('aes-128-ctr', Buffer.alloc(16), Buffer.alloc(16, n % 251)).update(Buffer.alloc(n)); // git cannot make it smaller
 const shown = (list) => list.map((f) => `${f.status} ${f.path}${f.large ? ' (large)' : ''}`).sort();
 const size = (d) => readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? size(join(d, e.name)) : statSync(join(d, e.name)).size), 0);
 const git = (dir, ...args) => execFileSync('git', [`--git-dir=${repoFor(cfg, dir)}`, ...args], { encoding: 'utf8' });
