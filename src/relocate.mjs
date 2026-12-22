@@ -23,13 +23,21 @@ import { moveExperience } from './team-experience.mjs';
 import { claudeDirCwds } from './transfer.mjs';
 import { copiesDir, git } from './worktree.mjs';
 
+/** Windows refuses to rename a folder while something reads a file in it (antivirus, the search service): it is asked again for some seconds. */
+async function rename(a, b) {
+  for (let left = 16; ; left -= 1) {
+    try { renameSync(a, b); return; } catch (e) { if (!left || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e; }
+    await new Promise((r) => { setTimeout(r, 250); });
+  }
+}
+
 /** Moves a folder; where there is one already, what it does not have goes into it. The rest stays. `done`: each step. */
-function moveInto(from, to, done) {
-  const move = (a, b) => { renameSync(a, b); done.push([a, b]); };
-  if (!existsSync(to)) { ensureDir(dirname(to)); move(from, to); return; }
+async function moveInto(from, to, done) {
+  const move = async (a, b) => { await rename(a, b); done.push([a, b]); };
+  if (!existsSync(to)) { ensureDir(dirname(to)); await move(from, to); return; }
   for (const e of readdirSync(from, { withFileTypes: true })) {
     const [a, b] = [join(from, e.name), join(to, e.name)];
-    if (e.isDirectory() && existsSync(b)) moveInto(a, b, done); else if (!existsSync(b)) move(a, b);
+    if (e.isDirectory() && existsSync(b)) await moveInto(a, b, done); else if (!existsSync(b)) await move(a, b);
   }
   try { rmdirSync(from); } catch { /* something of the same name is in both */ }
 }
@@ -67,19 +75,25 @@ export async function relocateProject(cfg, from, to, { busy = () => false, env =
   try { st = statSync(pair.to); } catch { throw new Error(`Không tìm thấy thư mục ${pair.to}`); }
   if (!st.isDirectory()) throw new Error(`${pair.to} không phải thư mục`);
   if (normCwd(pair.from) === normCwd(pair.to)) throw new Error('Dự án đã ở thư mục này');
-  const mine = listChats(cfg).filter((c) => within(c.cwd, pair.from));
-  const folders = [...new Set([pair.from, ...mine.map((c) => c.cwd)])];
-  // a turn of this ACVX, or of another one (the terminal's) on the same data
-  if ([...folders, pair.to].some((f) => busy(normCwd(f))) || mine.some((c) => c.turnAt && now - c.turnAt < 30 * 60_000)) throw new Error('Có lượt đang chạy trong thư mục này. Chờ xong rồi đổi.');
+  let mine; let folders;
+  const refuseBusy = () => {
+    mine = listChats(cfg).filter((c) => within(c.cwd, pair.from));
+    folders = [...new Set([pair.from, ...mine.map((c) => c.cwd)])];
+    // a turn of this ACVX, or of another one (the terminal's) on the same data
+    if ([...folders, pair.to].some((f) => busy(normCwd(f))) || mine.some((c) => c.turnAt && now - c.turnAt < 30 * 60_000)) throw Object.assign(new Error('Có lượt đang chạy trong thư mục này. Chờ xong rồi đổi.'), { busy: true });
+  };
+  refuseBusy();
 
   // first what may be refused (a program holds a file open): until it is done nothing else has changed
   const dirs = claudeDirs(cfg, movesOf(cfg.hub), pair);
   const root = join(cfg.hub, 'claude', 'projects');
   const done = [];
   try {
-    for (const [a, b] of dirs) moveInto(join(root, a), join(root, b), done);
+    for (const [a, b] of dirs) await moveInto(join(root, a), join(root, b), done);
+    refuseBusy(); // one may have started meanwhile
   } catch (e) {
-    for (const [a, b] of done.reverse()) try { ensureDir(dirname(a)); renameSync(b, a); } catch { /* Claude Code finds it by the session's id */ }
+    for (const [a, b] of done.reverse()) try { ensureDir(dirname(a)); await rename(b, a); } catch { /* Claude Code finds it by the session's id */ }
+    if (e.busy) throw e;
     throw new Error(`Không chuyển được lịch sử Claude Code của dự án (${e.code ?? e.message}). Đóng Claude Code đang mở ở thư mục này rồi thử lại.`);
   }
   const at = now.toISOString();

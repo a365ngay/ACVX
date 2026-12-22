@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import { test } from 'node:test';
 
@@ -255,6 +255,18 @@ test('Claude Code holds its history open: nothing has changed, and you are told 
   assert.ok(!existsSync(join(claudeBase, 'projects', claudeDirName(to))));
   assert.equal(loadChat(cfg, chat.id).cwd, from);
   assert.equal(readMeta(cfg).moved?.length ?? 0, moves);
+});
+
+test('something reads the history for a moment: the move waits for it', async () => {
+  const [from, to] = [folder('Q', 'cũ'), folder('Q', 'mới')];
+  claudeSession(from, uuid(55), 'gốc');
+  const held = openSync(join(claudeBase, 'projects', claudeDirName(from), `${uuid(55)}.jsonl`), 'r'); // Windows does not rename the folder now
+  setTimeout(() => closeSync(held), 700);
+  let asked = 0;
+  await assert.rejects(relocateProject(cfg, from, to, { busy: () => { asked += 1; return asked > 2; } }), /Có lượt đang chạy/, 'a turn started meanwhile');
+  assert.ok(existsSync(join(claudeBase, 'projects', claudeDirName(from), `${uuid(55)}.jsonl`)));
+  await relocateProject(cfg, from, to);
+  assert.ok(existsSync(join(claudeBase, 'projects', claudeDirName(to), `${uuid(55)}.jsonl`)));
 });
 
 test('Gemini finds the sessions of the project in its new folder', async () => {
