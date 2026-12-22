@@ -14,6 +14,7 @@ import { followTurn } from './stream-read.js';
 import { serverText, teamReport } from './server-text.js';
 import { approvalKeys } from './approval-focus.js';
 import { initBoard } from './board.js';
+import { initFlows } from './flows.js';
 import { changeNote, changeOf } from './step-state.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime, ago, baseName, DEFAULT_KINDS, askYes, askText } from './ui.js';
@@ -1251,6 +1252,7 @@ function chatStatusEl(chat) {
 
 function renderChatHead() {
   const chat = S.chat;
+  flows.render();
   renderTurnBar();
   renderPerm();
   renderAgentBtn();
@@ -1459,6 +1461,16 @@ const permissionOptions = () => [
   { id: 'plan', icon: 'map', label: tr('Lên kế hoạch'), desc: tr('Đọc và lên kế hoạch. Mức chặn tuỳ từng agent') },
   { id: 'full', icon: 'zap', label: tr('Toàn quyền'), desc: tr('Làm mọi thứ không hỏi. Chỉ dùng khi bạn tin việc đang làm') },
 ];
+const flows = initFlows({ box: $('#flow'), perms: permissionOptions, openSettings: (tab) => openSettings(tab), editCheck: (cwd) => editProjectCheck(cwd, renderMessages),
+  async follow(chatId) { // a step was started by the server: show it like any turn
+    const d = await api(`chats/${encodeURIComponent(chatId)}`);
+    if (S.chat?.id !== chatId || S.streaming) return;
+    S.chat = d.chat;
+    S.transcript = d.transcript;
+    renderMessages();
+    renderChatHead();
+    if (d.chat.running) attachTurn(chatId);
+  } });
 const permOf = (chat) => permissionOptions().find((p) => p.id === chat?.permission) ?? permissionOptions()[1]; // account default: edit files freely
 
 /** What really holds an agent back (codes from permissionGuarantees in config.mjs): [badge, text]. */
@@ -2423,6 +2435,8 @@ async function send({ answers = null, attach = false } = {}) {
       liveAsks.push(...normQuestions(ev.questions));
       setActivity(tr('Chờ bạn quyết định'));
       notify(tr('ACVX: cần bạn quyết định'), normQuestions(ev.questions)[0]?.question ?? '', chatId);
+    } else if (ev.type === 'flow') {
+      if (S.chat?.id === chatId) { S.chat.flow = ev.flow; flows.render(); }
     } else if (ev.type === 'stopping') {
       setActivity(tr('Đang dừng…'));
     } else if (ev.type === 'tool') {
@@ -3060,6 +3074,7 @@ function renderChatSettings() {
     h('button', { type: 'button', class: 'linkish', onclick: () => editProjectAccounts(chat.cwd, pa) }, tr('Đổi…'))));
   box.append(h('p', { class: 'hint proj-acc-hint' }, tr('Kiểm chứng:'), ' ', chat.projectCheck ? h('span', { class: 'mono' }, chat.projectCheck.command) : tr('chưa đặt lệnh kiểm tra.'), ' ',
     h('button', { type: 'button', class: 'linkish', onclick: () => editProjectCheck(chat.cwd, renderMessages) }, tr('Đổi…'))));
+  box.append(h('p', { class: 'hint proj-acc-hint' }, tr('Quy trình:'), ' ', h('button', { type: 'button', class: 'linkish', onclick: () => guard(flows.startDialog) }, tr('Chạy quy trình…'))));
   box.append(teamSettings(chat));
   box.append(scheduleSettings(chat));
   const vendors = Object.entries(chat.vendors ?? {});
@@ -3278,6 +3293,7 @@ const SETTINGS_TABS = [
   { id: 'updates', label: 'Cập nhật ứng dụng', icon: 'arrowDown' },
   // not needed to chat: folded under "Nâng cao"
   { id: 'team', label: 'Nhóm agent', icon: 'listChecks', adv: true },
+  { id: 'flows', label: 'Quy trình', icon: 'retry', adv: true },
   { id: 'library', label: 'Skill & MCP', icon: 'plug', adv: true },
   { id: 'browsers', label: 'Trình duyệt', icon: 'globe', adv: true },
   { id: 'remote', label: 'Điện thoại', icon: 'phone', adv: true },
@@ -3357,6 +3373,14 @@ function renderSettings() {
     const panel = h('div', { class: 'fs-inner fs-learning' });
     body.replaceChildren(panel);
     guard(() => learningSettings(panel, { h, api, guard, chat: S.chat, lang: locale(), askYes, openLimits: openHandoff }));
+    return;
+  }
+  if (tab.id === 'flows') {
+    if (body.dataset.tab === 'flows' && body.firstElementChild?.childElementCount && $('#settings').open) return; // what you are writing stays
+    body.dataset.tab = 'flows';
+    const panel = h('div', { class: 'fs-inner fs-flows' });
+    body.replaceChildren(panel);
+    guard(() => flows.settings(panel));
     return;
   }
   if (tab.id === 'remote') {
@@ -4090,6 +4114,7 @@ $('#input').addEventListener('paste', (e) => {
 const turnCommands = () => [
   { name: 'team', description: tr('Tin này chạy bằng nhóm agent (chia việc, làm song song, review)'), cmd: true },
   { name: 'solo', description: tr('Tin này chỉ một agent làm'), cmd: true },
+  { name: 'flow', description: tr('Chạy một quy trình nhiều bước, mỗi bước có quyền riêng'), cmd: true, run: () => guard(flows.startDialog) },
 ];
 {
   const input = $('#input');
@@ -4120,6 +4145,11 @@ const turnCommands = () => [
     const it = st.items[st.i];
     if (!it) return close();
     const caret = input.selectionStart;
+    if (it.run) {
+      input.value = input.value.slice(0, st.start) + input.value.slice(caret);
+      close(); autosize(); it.run();
+      return;
+    }
     const insert = st.kind === 'file' ? `@${it.path} ` : it.cmd ? `/${it.name} ` : tf`Dùng skill \`${it.name}\`: `;
     input.value = input.value.slice(0, st.start) + insert + input.value.slice(caret);
     const pos = st.start + insert.length;

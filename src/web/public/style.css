@@ -1687,7 +1687,8 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
 
 /* the board: what waits for you in every project, what runs, what was done lately */
 .side-board { cursor: pointer; }
-.board-count { flex: none; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--raised); color: var(--ink); font-size: 11.5px; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+.side-board .board-count { flex: none; }
+.board-count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--raised); color: var(--ink); font-size: 11.5px; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
 .board-count.now { background: var(--warn-bg); color: var(--warn-ink); }
 .board-dialog { width: min(820px, 94vw); max-height: 88vh; }
 .board-dialog[open] { display: flex; flex-direction: column; }
@@ -1720,3 +1721,34 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
   .board-line { flex-wrap: wrap; }
   .board-chat { flex-basis: 100%; }
 }
+
+/* workflows: where a run is, over the message box; the dialog that starts one; the page that writes them */
+.flow-card { max-width: var(--read-w); margin: 0 auto 8px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); display: grid; gap: 6px; min-width: 0; }
+.flow-card[hidden] { display: none; }
+.flow-card.paused { border-color: var(--warn-line); }
+.flow-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.flow-name { flex: 1 1 200px; min-width: 0; display: flex; gap: 8px; align-items: baseline; padding: 2px 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.flow-name b, .flow-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.flow-name span { color: var(--ink-soft); }
+.flow-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.flow-perm { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 6px; font-size: 11.5px; color: var(--ink-soft); white-space: nowrap; }
+.flow-perm.full, .flow-warn { color: var(--warn-ink); }
+.flow-perm.full { border-color: var(--warn-line); }
+.flow-why, .flow-warn { margin: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.flow-why { color: var(--ink-soft); }
+.flow-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.flow-steps li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--ink-soft); }
+.flow-steps li.on { color: var(--ink); font-weight: 550; }
+.flow-mark { width: 16px; text-align: center; color: var(--mute); font-variant-numeric: tabular-nums; }
+.flow-form, .flow-edit { display: grid; gap: 14px; }
+.flow-form > .flow-line { justify-content: flex-start; }
+.flow-dialog textarea, .flow-dialog select { width: 100%; }
+.flow-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.flow-list > li { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+.flow-step { margin: 0; padding: 8px 14px 14px; border: 1px solid var(--line); border-radius: var(--radius); display: grid; gap: 10px; min-width: 0; }
+.flow-step legend { padding: 0 6px; font-size: 12.5px; color: var(--ink-soft); }
+.flow-step p { margin: 0; }
+.flow-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.flow-tools { display: flex; grid-column: -2; }
+.fs-flows > .btn { justify-self: start; }
+@media (max-width: 700px) { .flow-row { grid-template-columns: minmax(0, 1fr); } .flow-tools { grid-column: auto; } }

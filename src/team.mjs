@@ -358,9 +358,9 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
     // asked for before anything starts, so two tasks can never both get the last call
     const over = ctx.spend.take(what);
     if (over) return { ok: false, budget: true, error: { kind: 'budget', message: `${label}: ${over}` } };
-    let settings = resolveRunSettings(cfg, profile, chat.overrides);
+    let settings = resolveRunSettings(cfg, profile, ctx.overrides());
     first ??= { provider: profile.provider, settings };
-    const within = keepWithin(first, { provider: profile.provider, settings }, chat.overrides?.permission);
+    const within = keepWithin(first, { provider: profile.provider, settings }, ctx.overrides()?.permission);
     settings = within.settings;
     if (within.kept) ui.warn?.(`${label}: ${profile.name} được đặt quyền rộng hơn tài khoản trước, vẫn giữ mức quyền cũ`);
     const experience = learningTurn(cfg, chat, ctx.request, profile.name, ctx.learning && !ctx.attachments.length);
@@ -643,10 +643,10 @@ function runTasks(tasks, parallel, runOne, clash) {
  * auto: the planner may answer {"simple":true}; then nothing runs and { simple: true } comes back,
  * for the caller to send the message to one agent instead.
  */
-export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false, learning = true } = {}) {
+export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false, learning = true, permission = null } = {}) {
   const team = normalizeTeam(chat.team, cfg);
   const { state, refresh, save } = openState(env);
-  const ctx = { cfg, chat, state, refresh, save, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval, attempts: [], spend: spending(team.limits) };
+  const ctx = { cfg, chat, overrides: () => (permission ? { ...chat.overrides, permission } : chat.overrides), state, refresh, save, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval, attempts: [], spend: spending(team.limits) };
   const emit = (ev) => ui.event?.({ type: 'team', ...ev });
   const checks = checkWatcher();
   const tagged = (task, lane = task) => (ev) => { checks.event(lane, ev); ui.event?.({ ...ev, task }); };

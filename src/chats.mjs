@@ -16,7 +16,7 @@ export function chatsDir(cfg) {
 
 export function chatPaths(cfg, id) {
   const dir = chatsDir(cfg);
-  return { meta: join(dir, `${id}.json`), transcript: join(dir, `${id}.jsonl`), queue: join(dir, `${id}.queue`), run: join(dir, `${id}.run`) };
+  return { meta: join(dir, `${id}.json`), transcript: join(dir, `${id}.jsonl`), queue: join(dir, `${id}.queue`), run: join(dir, `${id}.run`), flow: join(dir, `${id}.flow`) };
 }
 
 /*
@@ -106,6 +106,7 @@ export function deleteChat(cfg, id) {
   }
   rmSync(p.run, { force: true });
   rmSync(p.queue, { force: true }); // unsent messages are not kept with a deleted chat
+  rmSync(p.flow, { force: true }); // nor where its workflow was (flows.mjs)
   return { id: chat.id, trash };
 }
 

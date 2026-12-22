@@ -487,6 +487,8 @@ Mặc định không đổi: nhóm agent, thử hai cách, đối chứng và t�
 
 **Đã phát hành 1.6.5** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T03:28:14Z. Tag `v1.6.5` tại `4eddb34` = 1.6.4 + nhắc Claude cập nhật checklist trong lượt dài, lệnh chỉ đọc không còn là bước chưa rõ (T5), chỉ dựng bộ cài từ commit đã đạt test (T6). Test run 50954199338 đạt (job macOS chạy lại vì GitHub huỷ do thiếu máy Mac); bộ cài run 50957596143 đạt 13/13 (hai job macOS chạy lại cùng lý do). Apple công chứng: Accepted; bản nháp khớp danh sách tệp của 1.6.4; `latest.json` báo 1.6.5; đồng bộ link tải run 50963356610 đạt (15 tệp). Chưa cài thử trên máy Mac thật.
 
+**Đã phát hành 1.6.6** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T03:52:16Z. Tag `v1.6.6` tại `122114a` = 1.6.5 + kiểm chứng thay đổi bằng lệnh test/build thật của dự án (G3). Test run 50958316032 đạt (job macOS chạy lại vì GitHub huỷ do thiếu máy Mac); bộ cài run 50963532464 đạt 13/13. Apple công chứng: Accepted; bản nháp khớp danh sách tệp của 1.6.5; `latest.json` báo 1.6.6; đồng bộ link tải run 50966910726 đạt (15 tệp). Chưa cài thử trên máy Mac thật.
+
 **Phát hành khi còn thiếu (ghi trong ghi chú phát hành):** quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật (cần API key), ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
 
 | Gate | Kết luận |

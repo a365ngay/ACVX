@@ -212,3 +212,19 @@ Phần ghi chú chỉ là một phần nhỏ của token một lượt, nên m�
 | Chưa xác minh | Tệp bị đổi bởi lệnh không nêu tên nên không báo được. Trang điện thoại chưa có bảng này (vẫn duyệt theo từng chat). Chưa thử với CLI thật |
 | Quay lui | Không đổi dữ liệu cũ. Trường `shared` mới trên mốc thay đổi được bản cũ bỏ qua |
 | Kết luận | Đạt mốc 1.8.x |
+
+## 1.9.0 — quy trình dùng lại, mỗi bước một quyền
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24, agent giả, trang chạy trên dữ liệu giả |
+| Phát hiện | Việc lặp lại (tìm nguyên nhân, sửa, kiểm tra, xem lại) phải nhắn từng tin và tự đổi quyền của chat giữa các bước; quên đổi lại thì bước "chỉ đọc" chạy với toàn quyền |
+| Thay đổi | Quy trình gồm tối đa 12 bước, mỗi bước là một lượt của agent hoặc lệnh kiểm tra của dự án. Mỗi bước agent bắt buộc ghi rõ quyền; bước chạy đúng quyền đó, kể cả khi đổi sang tài khoản khác hoặc chạy bằng nhóm agent, và không sửa cài đặt quyền của chat. Có hai mẫu sẵn (sửa lỗi có kiểm chứng, thêm tính năng), không mẫu nào dùng toàn quyền; bạn tự soạn trong Cài đặt → Nâng cao → Quy trình. Chạy bằng `/flow` hoặc nút ở cột Chat này. Thẻ trên ô nhắn cho biết đang ở bước nào, quyền gì, và cho chạy tiếp, bỏ qua, kết thúc |
+| Khi nào dừng chờ | Trước bước bạn đánh dấu chờ; bước lỗi; bạn bấm Dừng; agent hỏi (câu trả lời chạy với quyền của chính bước đó); lệnh kiểm tra chưa đạt hoặc chưa đặt; không ghi lại được thay đổi nên không biết cần kiểm tra gì; ACVX đóng giữa chừng. Bước sau không bao giờ tự chạy tiếp trên những trường hợp này |
+| ACVX đóng giữa chừng | Bước đang chạy không tự chạy lại từ đầu. "Chạy tiếp bước này" dùng cơ chế tiếp tục lượt bị ngắt có sẵn, giữ đúng quyền của bước và nêu các thao tác chưa rõ kết quả |
+| Sửa hoặc xoá quy trình lúc đang chạy | Lượt đang chạy dùng bản đã chụp lúc bắt đầu, nên quyền của nó không đổi |
+| Kiểm chứng | `test/workflow.test.mjs` (12 bài). Toàn bộ `npm test`: 742 test, 736 đạt, 0 lỗi, 6 skip; điện thoại 18/18. Trên trang: chat đặt "Toàn quyền", các bước chạy lần lượt `plan`, `acceptEdits`, `plan`; trả lời câu hỏi, đặt lệnh kiểm tra, kiểm tra thất bại, bỏ qua bước; 375 px không tràn ngang; tiếng Việt và tiếng Anh |
+| Lỗi tìm ra khi kiểm | Bạn bấm Dừng một tin của mình xen giữa hai bước thì bước sau vẫn tự chạy. Đã sửa, có bài test riêng |
+| Chưa xác minh | "Lên kế hoạch" chặn mạnh hay yếu tuỳ từng CLI, như trong chat thường. Trang điện thoại chưa có thẻ quy trình (vẫn trả lời được câu hỏi). Lịch hẹn chưa gọi được quy trình. Chưa chạy với CLI thật |
+| Quay lui | Bản 1.8.x bỏ qua quy trình và không chạy tiếp bước nào. Nếu một bước đang bị ngắt, hãy kết thúc nó trước khi quay lui: bản cũ tiếp tục lượt đó bằng quyền của chat, không phải quyền của bước |
+| Kết luận | Đạt phần quy trình của 1.9.x; phần tách module làm ở 1.9.1 |
