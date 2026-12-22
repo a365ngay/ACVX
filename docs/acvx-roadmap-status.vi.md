@@ -493,6 +493,16 @@ Mặc định không đổi: nhóm agent, thử hai cách, đối chứng và t�
 
 **Đã phát hành 1.7.0** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T05:56:10Z. Tag `v1.7.0` tại `054f163` = 1.6.7 + bốn loại bộ nhớ cho agent, tách riêng. Test run 50976353101 và bộ cài run 50980430695 đạt 13/13, mỗi run chạy lại lần 2 vì GitHub huỷ job macOS khi thiếu máy Mac. Apple công chứng: Accepted; `latest.json` báo 1.7.0; đồng bộ link tải run 50985460505 đạt (15 tệp). Chưa cài thử trên máy Mac thật.
 
+**Đã phát hành 1.7.1** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T07:04:25Z. Tag `v1.7.1` tại `42ec288` = 1.7.0 + đo xem bài học có giúp ích không. Test run 50985685625 (lần 2) và bộ cài run 50987178161 (lần 3) đạt, chạy lại vì GitHub huỷ job macOS khi thiếu máy Mac. Đồng bộ link tải run 50996413617 đạt (15 tệp). Chưa cài thử trên máy Mac thật.
+
+**Đã phát hành 1.7.2** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T08:03:56Z. Tag `v1.7.2` tại `b99dfa6` = 1.7.1 + gợi ý agent phù hợp hơn, kèm lý do. Test run 50996622740 và bộ cài run 50999921446 đạt ở lần 2, chạy lại vì GitHub huỷ job macOS khi thiếu máy Mac. Đồng bộ link tải run 51006454953 đạt (15 tệp). Chưa cài thử trên máy Mac thật.
+
+**Đã phát hành 1.8.0** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T11:22:40Z. Tag `v1.8.0` tại `53e4bed` = 1.7.2 + hai agent trong nhóm không ghi đè nhau trong im lặng. Test run 51008148517 (lần 3) và bộ cài run 51016110993 (lần 9) đạt. Đồng bộ link tải run 51044806984 đạt (15 tệp). Chưa cài thử trên máy Mac thật.
+
+**1.8.1, 1.9.0 và 1.9.1 không phát hành riêng:** chủ dự án yêu cầu gộp vào một bản 2.0.0, ra thẳng từ 1.8.0.
+
+**Đã phát hành 2.0.0** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T19:52:38Z. Tag `v2.0.0` tại `ce81c85` = 1.8.0 + mọi thay đổi của 1.8.1, 1.9.0, 1.9.1 và 2.0.0. Lần dựng đầu (tag tại `6ee369c`, bộ cài run 51092578697) bị bước cài thử chặn trên cả ba hệ: ACVX tắt ngay khi mở vì `startWebUi` dùng tên `clis` chỉ có trong `createAcmServer`; không bài test nào đi qua lúc khởi động. Đã sửa, thêm `test/start.test.mjs` mở ACVX như cửa sổ thật, và dời tag theo ý chủ dự án khi chưa ai tải được bản đó. Test run 51115610648 (lần 6) và bộ cài run 51133304769 (lần 6) đạt 13/13, chạy lại vì GitHub huỷ job macOS khi thiếu máy Mac. Test máy 860: 851 đạt, 0 hỏng, 9 bỏ qua; `remote` 18/18; cửa sổ 23/23; nâng cấp và quay về với 19 bản cũ đạt. Apple công chứng: Accepted; `latest.json` báo 2.0.0; đồng bộ link tải run 51154330285 đạt (15 tệp). Chưa cài thử trên máy Mac thật. Lỗi đã biết, có từ 1.6.5, chưa sửa: vài dạng lệnh `sed` ghi tệp (ví dụ `sed -n "1p" -e "w a" b`) bị coi là chỉ đọc.
+
 **Phát hành khi còn thiếu (ghi trong ghi chú phát hành):** quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật (cần API key), ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
 
 | Gate | Kết luận |
