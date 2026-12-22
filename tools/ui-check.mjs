@@ -397,6 +397,46 @@ async function main() {
     await p.run(() => document.querySelector('#tab-projects').click());
     await toInput();
   });
+  await check('Dòng chat: tên dài vẫn thấy nút xoá; chat đang chạy thì nút mờ và nói lý do', async () => {
+    const long = 'nghiên cứu tài khoản của tôi và bắt đầu làm thử việc này với một cái tên thật dài';
+    await p.until(() => performance.now() > 5000, 'trang mở được một lúc'); // the lists follow what changes after its first look, 3 seconds in
+    const shown = await p.run(() => localStorage.getItem('acm.chat'));
+    const other = await p.run(async (title) => {
+      const headers = { 'x-acm-token': document.querySelector('meta[name="acm-token"]').content, 'content-type': 'application/json' };
+      const list = await (await fetch('/api/chats', { headers })).json();
+      const { id } = list.find((c) => c.id !== localStorage.getItem('acm.chat'));
+      for (const x of [id, localStorage.getItem('acm.chat')]) await fetch(`/api/chats/${x}`, { method: 'PATCH', headers, body: JSON.stringify({ title }) });
+      return id;
+    }, long);
+    await ask('việc'); // it runs for 9 seconds
+    await p.until(running, 'lượt đang chạy');
+    const row = (list, id) => p.run(({ list, id }) => { // as when the pointer or the keyboard is on it
+      const el = document.querySelector(`${list} [data-focus-key="c:${id}"]`); if (!el) return null;
+      el.scrollIntoView({ block: 'nearest' }); el.focus();
+      const b = el.querySelector('.item-act'); const name = el.querySelector('.item-name'); if (!b || !name) return { button: Boolean(b), name: name?.textContent };
+      const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return { name: name.textContent, cut: name.scrollWidth > name.clientWidth, seen: b.contains(top) && r.right <= el.getBoundingClientRect().right, opacity: Number(getComputedStyle(b).opacity), off: b.getAttribute('aria-disabled') === 'true', title: b.title };
+    }, { list, id });
+    for (const [tab, list] of [['#tab-chats', '#chat-list'], ['#tab-projects', '#project-list']]) {
+      await p.run((t) => document.querySelector(t).click(), tab);
+      if (tab === '#tab-projects') { // its folder is a temporary one, and closed
+        await p.run(() => document.querySelector('#project-temp').click());
+        await p.until(() => { const head = document.querySelector('#project-list .proj-head'); if (head?.getAttribute('aria-expanded') === 'false') head.click(); return head; }, 'dự án trong danh sách');
+      }
+      for (let i = 0; i < 40 && !((await row(list, shown))?.off && (await row(list, other))?.name === long); i += 1) await sleep(150);
+      const [free, busy] = [await row(list, other), await row(list, shown)];
+      must(free?.name === long && free.cut && free.seen && free.opacity > 0.7 && !free.off, { list, free });
+      must(busy?.name === long && busy.cut && busy.seen && busy.opacity > 0.3 && busy.opacity < 0.6 && busy.off && /dừng/.test(busy.title), { list, busy });
+      await shot(`dong-chat-${list.slice(1)}`);
+      // pressing it says why, deletes nothing and asks nothing
+      await p.run(({ list, id }) => document.querySelector(`${list} [data-focus-key="c:${id}"] .item-act`).click(), { list, id: shown });
+      must(await p.run(() => /dừng trước/.test(document.querySelector('#toasts').textContent) && !document.querySelector('dialog[open]')), 'không nói lý do');
+      must(await p.run(({ list, id }) => Boolean(document.querySelector(`${list} [data-focus-key="c:${id}"]`)), { list, id: shown }), 'chat đang chạy bị xoá');
+    }
+    await p.run(() => document.querySelector('#project-temp').click());
+    await over();
+    await toInput();
+  });
   await check('10. Mở tin cũ hơn bằng Enter, chỗ đang đọc đứng yên', async () => {
     const before = await p.run(async () => { const b = document.querySelector('#messages > .more, #messages .more'); b.focus(); await new Promise((ok) => setTimeout(ok, 400)); const m = document.querySelector('#messages > .msg'); m.dataset.mark = m.textContent.slice(0, 60); return { y: m.getBoundingClientRect().top, text: m.textContent.slice(0, 60), n: document.querySelectorAll('#messages > .msg').length }; });
     await p.key('Enter');

@@ -257,3 +257,18 @@ Ma trận hệ điều hành và phiên bản CLI, kèm những gì chưa thử:
 | Chưa xác minh | Tính năng mới từ 1.7 (bộ nhớ, gợi ý agent, nhóm agent, quy trình) với tài khoản thật; Gemini thật, ZCode, CLI thật trên macOS và Linux; ngủ rồi thức; trình đọc màn hình; cài tay trên máy Mac thật. Mất điện thật chưa thử, chỉ dựng lại tệp hỏng mà nó để lại. Chưa đo lại soak 8 giờ, lần này chạy 30 phút |
 | Quay lui | Bản cũ đọc được toàn bộ dữ liệu và bỏ qua các tệp `.bak`. Nếu một quy trình đang dừng giữa bước, kết thúc nó trước khi quay về bản trước 1.9 |
 | Kết luận | Đạt mốc 2.0 trong phạm vi ma trận. Không còn lỗi mất dữ liệu nào đã biết mà chưa sửa; giới hạn còn lại: tệp nội dung của một chat không có bản sao, hỏng cả tệp thì mất phần hiển thị của riêng chat đó |
+
+## Sau 2.0.0 (chưa phát hành) — việc cần làm được tích dần, nút xoá ở dòng chat
+
+Máy ảo Android, phần còn lại của nhánh này, ghi ở [acvx-support-matrix.vi.md](acvx-support-matrix.vi.md).
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24, Claude Code 2.1.336 với một API giả trên chính máy này (không tài khoản, không quota) |
+| Phát hiện 1 | Thẻ "Việc cần làm" của Claude đứng yên ở trạng thái đầu dù nhiều bước đã xong. Từ 2.1.268, Claude Code không còn đưa công cụ danh sách việc của nó cho các model mới, nên ACVX dặn agent viết lại khối `acm-plan` và nhắc lại mỗi 5 thao tác. Đo trên phiên thật: 12 lượt có 39 lần nhắc thì chỉ 1 lần danh sách đổi giữa lượt. Cùng model Opus 5.5, khối chữ đổi giữa lượt ở 8 trên 57 lượt (14%), còn danh sách làm bằng công cụ đổi ở 1.753 trên 2.445 lượt (72%) |
+| Phát hiện 2 | Dòng chat có tên dài: nút xoá, và nút "Khôi phục" trong Thùng rác, bị đẩy ra ngoài rồi bị cắt mất. Chat đang chạy thì nút xoá bị bỏ hẳn mà không nói lý do |
+| Thay đổi 1 | Claude được cấp công cụ `update_plan` (`src/plan-tool.mjs`), chính ACVX trả lời qua kênh stdin/stdout đang mở, không thêm tiến trình. Công cụ luôn có sẵn, không hỏi duyệt ở chế độ quyền nào, không hiện thành một thao tác; subagent gọi thì bị từ chối. Lời nhắc mỗi 5 thao tác nay nhắc gọi công cụ. Antigravity và ZCode vẫn viết khối `acm-plan`. ACVX vẫn không tự tích thay agent |
+| Thay đổi 2 | Tên chat tự rút gọn bằng dấu "…", nút luôn ở trong dòng. Chat đang chạy có nút xoá mờ; rê chuột hoặc bấm thì ACVX nói phải dừng chat trước |
+| Kiểm chứng | Toàn bộ `npm test` 800 test: 791 đạt, 0 lỗi, 9 skip; trang điện thoại 18/18; `tools/ui-check.mjs` 19/19. Ở lần chạy ngay trước đó, một bài về nút Dừng của Codex (`codex-steer`) không đạt khi ba phần chạy cùng lúc; chạy riêng ba lần đều đạt. Claude Code thật với API giả, ở cả bốn chế độ quyền và khi dùng lại tiến trình: danh sách đi 0/3, 1/3, 2/3, 3/3. Subagent chạy nền và không chạy nền đều bị từ chối, danh sách chính giữ nguyên. Nút xoá: `tools/ui-check.mjs` có thêm một mục, và mục này báo lỗi khi trả CSS về như cũ |
+| Chưa xác minh | Chưa chạy lượt nào với model thật, nên chưa biết model dùng công cụ này đều đến đâu; 72% là số của một công cụ cùng kiểu trong ứng dụng Claude |
+| Quay lui | Không đổi dữ liệu: danh sách việc lưu như trước, bản cũ đọc được |

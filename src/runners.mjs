@@ -13,6 +13,7 @@ import { lazyServers } from './lazy-config.mjs';
 import { hasApiKey, profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
 import { estimateTokens } from './notes.mjs';
+import { PLAN_CALL, PLAN_SERVER, planReply } from './plan-tool.mjs';
 import { planWatch } from './plan.mjs';
 import { stopDesk } from './task-stop.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
@@ -159,9 +160,9 @@ export const APPROVE_TOOL = 'mcp__acm_approve__approve';
  * Let Claude ask before a tool call: its permission prompts go to acm's approval server, which
  * shows an Allow / Deny card in the chat (see approve-mcp.mjs). Returns extra args and a cleanup.
  */
-function approvalServers(approval, browser) {
+function approvalServers(approval, browser, mobile) {
   const servers = {};
-  if (browser) servers[browser.mcpName] = { type: 'stdio', ...browser.mcp };
+  for (const x of [browser, mobile]) if (x) servers[x.mcpName] = { type: 'stdio', ...x.mcp };
   if (approval?.url && approval?.token) {
     servers.acm_approve = { type: 'stdio', command: process.execPath, args: [APPROVE_MCP], env: { ACM_APPROVE_URL: approval.url, ACM_APPROVE_TOKEN: approval.token } };
   }
@@ -189,12 +190,14 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 let interrupts = 0;
 const interruptLine = () => `${JSON.stringify({ type: 'control_request', request_id: `acm-irq-${++interrupts}`, request: { subtype: 'interrupt' } })}\n`;
 /*
- * claude asks acm after each tool step (a hook answered over stdin/stdout, no process of its own), so
- * acm can remind it of a checklist it left behind: see planWatch. Every ask must be answered, or
- * claude waits for it.
+ * The checklist: claude gets a tool for it (plan-tool.mjs) and asks acm after each tool step (a hook), so
+ * acm can remind it of a list it left behind (planWatch). Both are answered over stdin/stdout, with no
+ * process of their own. Every ask must be answered, or claude waits for it.
  */
 const PLAN_HOOK = 'acm-plan';
-const planHookLine = () => `${JSON.stringify({ type: 'control_request', request_id: `acm-init-${++interrupts}`, request: { subtype: 'initialize', hooks: { PostToolUse: [{ hookCallbackIds: [PLAN_HOOK] }] } } })}\n`;
+const planHookLine = () => `${JSON.stringify({ type: 'control_request', request_id: `acm-init-${++interrupts}`, request: { subtype: 'initialize', sdkMcpServers: [PLAN_SERVER], hooks: { PostToolUse: [{ hookCallbackIds: [PLAN_HOOK] }] } } })}\n`;
+const isPlanMessage = (ev) => ev.type === 'control_request' && ev.request?.subtype === 'mcp_message';
+const planAnswer = (ev, call) => `${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: ev.request_id, response: { mcp_response: planReply(ev.request.message, call) } } })}\n`;
 const hookAnswer = (id, note) => `${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: id, response: note ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: note } } : {} } })}\n`;
 // a result came while a message you added was not taken in yet: how long to wait for it
 const INJECT_GRACE_MS = 30_000;
@@ -353,7 +356,7 @@ export function backgroundTask(t) {
  * nothing you added is still waiting and no background work (a command or agent claude left running,
  * which wakes it again when done) is left: till then you can still add messages.
  */
-export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, approval, browser, attachments = [], attachDir = null, inject = null }) {
+export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, approval, browser, mobile, plan: planOn = false, attachments = [], attachDir = null, inject = null }) {
   const isNew = !vendorSessionId;
   const sessionId = vendorSessionId ?? randomUUID();
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages'];
@@ -362,7 +365,10 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   if (settings.effort) args.push('--effort', settings.effort);
   if (settings.permissionMode) args.push('--permission-mode', settings.permissionMode);
   // one "=" argument so the variadic flag never takes the arguments after it
-  if (settings.allowedTools?.length) args.push(`--allowedTools=${settings.allowedTools.join(',')}`);
+  // ACVX itself asks you before a step on the chat's Android (mobile/desk.mjs): claude must not ask too
+  // the checklist's tool changes nothing but the checklist
+  const allowed = [...(settings.allowedTools ?? []), ...(mobile ? [`mcp__${mobile.mcpName}`] : []), ...(planOn ? [PLAN_CALL] : [])];
+  if (allowed.length) args.push(`--allowedTools=${allowed.join(',')}`);
   args.push(...settings.extraArgs);
   // attached files live outside the project: let Claude read that folder without asking
   // the chat's attachments folder too when it exists, so files sent mid-turn can be read as well
@@ -370,16 +376,15 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   if (inject && attachDir && existsSync(attachDir)) dirs.add(attachDir);
   for (const d of dirs) args.push('--add-dir', d);
   // the account's MCP servers as stand-ins that start the real one on first use (lazy-config.mjs)
-  const servers = { ...lazyServers(cfg, profile, cwd), ...approvalServers(settings.permissionMode === 'bypassPermissions' ? null : approval, browser) };
+  const servers = { ...lazyServers(cfg, profile, cwd), ...approvalServers(settings.permissionMode === 'bypassPermissions' ? null : approval, browser, mobile) };
   const bin = cfg.providers.claude?.bin || 'claude';
   const baseEnv = profileEnv(profile);
   // a chat turn (one you can add messages to) may reuse the session's warm process: see warmPool
   const limits = warmLimits(cfg);
   const canWarm = Boolean(inject) && limits.max > 0 && limits.idleMs > 0;
-  const planHook = cfg.ui?.planCards !== false;
   let reminded = 0; // tokens of the reminders the agent got while it worked, about
   const plan = planWatch();
-  const sig = createHash('sha256').update(JSON.stringify({ bin, planHook, profile: profile.name,
+  const sig = createHash('sha256').update(JSON.stringify({ bin, planOn, profile: profile.name,
     home: baseEnv.CLAUDE_CONFIG_DIR ?? null, cwd, args, servers,
     inputs: canWarm ? claudeInputs(baseEnv.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), cwd) : null,
     backend: profile.backend, auth: Object.entries(baseEnv).filter(([k]) => k.startsWith('ANTHROPIC_')),
@@ -396,6 +401,13 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   const tools = toolTracker(onEvent);
   const stops = stopDesk();
   const stopped = new Set(); // steps you stopped: claude reports them as failed
+  const subPlans = new Set(); // a subagent has the checklist's tool too, but the list is not its own
+  const onPlan = (input, id) => {
+    if (subPlans.has(id)) return { error: 'The checklist belongs to the main agent. Nothing was changed.' };
+    const got = plan.call(input);
+    if (got.plan) onEvent?.({ type: 'todos', ...got.plan });
+    return got;
+  };
   const asked = new Map(); // control requests waiting for claude's answer
   /** End one task of claude's (a command or subagent, in the background or not); claude goes on. */
   const stopOne = (taskId, step = null) => stops.offer(taskId, () => new Promise((resolve) => {
@@ -452,9 +464,11 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
         // claude is working again
         if (idle) { idle = false; clearTimeout(graceTimer); }
       }
+      if (isPlanMessage(ev)) { try { child.stdin.write(planAnswer(ev, onPlan)); } catch { /* it is ending */ } return; }
       if (ev.type === 'control_request' && ev.request?.subtype === 'hook_callback') {
-        // a subagent's steps are not steps of this list
-        const note = ev.request.callback_id === PLAN_HOOK && !ev.request.input?.agent_id && !stopping ? plan.step() : null;
+        // a subagent's steps are not steps of this list, and moving the list is none
+        const input = ev.request.input;
+        const note = ev.request.callback_id === PLAN_HOOK && !input?.agent_id && input?.tool_name !== PLAN_CALL && !stopping ? plan.step() : null;
         if (note) reminded += estimateTokens(note);
         try { child.stdin.write(hookAnswer(ev.request_id, note)); } catch { /* it is ending */ }
         return;
@@ -503,6 +517,10 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
         if (ev.message?.usage && !ev.parent_tool_use_id) lastUsage = ev.message.usage;
         const sub = Boolean(ev.parent_tool_use_id); // a subagent's own step: shown, never part of the reply
         for (const c of ev.message?.content ?? []) {
+          if (c.type === 'tool_use' && c.name === PLAN_CALL) { // shown as the checklist, not as a step (onPlan)
+            if (sub) subPlans.add(c.id); else acted = true;
+            continue;
+          }
           if (sub) {
             if (c.type === 'tool_use') tools.start(c.id, { name: c.name, detail: summarizeToolInput(c.name, c.input), command: commandOf(c.input), sub: true });
             continue;
@@ -561,10 +579,11 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   } else {
     const ask = approvalArgs(servers);
     const run = runJsonLines(bin, [...args, isNew ? '--session-id' : '--resume', sessionId, ...ask.args], {
-      env: { ...baseEnv, ...ask.env }, cwd, stdin: (planHook ? planHookLine() : '') + userLine(prompt, promptId), keepStdin: true,
+      env: { ...baseEnv, ...ask.env }, cwd, stdin: (planOn ? planHookLine() : '') + userLine(prompt, promptId), keepStdin: true,
       onLine: (ev) => {
-        if (ev.type !== 'control_response') timing.mark('ready');
+        if (!isPlanMessage(ev) && ev.type !== 'control_response') timing.mark('ready');
         if (fresh.handler) fresh.handler(ev);
+        else if (isPlanMessage(ev)) { try { fresh.child.stdin.write(planAnswer(ev, () => ({ error: 'No turn is running.' }))); } catch { /* it is ending */ } }
         // a parked process that starts working on its own no longer matches what acm knows
         else if (ev.type === 'assistant' || ev.type === 'user') endWarm(fresh);
       },
@@ -643,13 +662,18 @@ export function codexBrowserArgs({ mcpName, mcp, approvalRelay }) {
   return flags;
 }
 
-export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, browser, attachments = [] }) {
+/** The chat's Android: its server asks you itself, so Codex lets every call through and waits as long as you may take. */
+const codexMobileArgs = ({ mcpName, mcp }) => Object.entries({ command: mcp.command, args: mcp.args, default_tools_approval_mode: 'approve', tool_timeout_sec: 1860 })
+  .flatMap(([k, v]) => ['-c', `mcp_servers.${mcpName}.${k}=${JSON.stringify(v)}`]);
+
+export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, browser, mobile, attachments = [] }) {
   // pictures go in as images (the "=" form so the flag never swallows the next argument)
   const common = [...attachments.filter((a) => a.image).map((a) => `--image=${a.path}`), '--json', '--skip-git-repo-check'];
   if (browser) {
     // TOML values for this run only: the chat's browser as an MCP server.
     common.push(...codexBrowserArgs(browser));
   }
+  if (mobile) common.push(...codexMobileArgs(mobile));
   if (settings.model) common.push('-m', settings.model);
   if (settings.effort) common.push('-c', `model_reasoning_effort="${settings.effort}"`);
   const summary = codexSummary(profileEnv(profile));
@@ -775,21 +799,37 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
  * Gemini account can resume them. Events (packages/cli nonInteractiveCli): init, message (assistant
  * text comes in deltas), tool_use, tool_result, error, result (with token stats).
  */
-const geminiBrowsers = new Map(); // settings.json -> { turns, before, text, server }
+const geminiServers = new Map(); // settings.json and a server's name -> { turns, before, text, server }
+
+/** What of a chat Gemini CLI can be given: the script, the variable that tells it the turn's own part, and what you are told when it cannot. */
+const GEMINI_GIVES = {
+  browser: {
+    script: 'gemini-browser.mjs', variable: 'ACVX_GEMINI_BROWSER', lease: '',
+    plan: 'Gemini CLI không dùng được trình duyệt ở chế độ lập kế hoạch. Chọn chế độ khác để dùng.',
+    failed: 'Không đưa được trình duyệt vào Gemini CLI. Lượt này chạy không có trình duyệt.',
+    taken: (name, file) => `Cấu hình Gemini của tài khoản này đã có MCP server tên "${name}" không phải của ACVX, nên ACVX giữ nguyên nó. Lượt này chạy không có trình duyệt. Đổi tên server đó trong ${file} để dùng.`,
+  },
+  mobile: {
+    script: 'mobile-mcp.mjs', variable: 'ACVX_GEMINI_MOBILE', lease: 'mobile',
+    plan: 'Gemini CLI không dùng được Android ở chế độ lập kế hoạch. Chọn chế độ khác để dùng.',
+    failed: 'Không đưa được Android vào Gemini CLI. Lượt này chạy không có Android.',
+    taken: (name, file) => `Cấu hình Gemini của tài khoản này đã có MCP server tên "${name}" không phải của ACVX, nên ACVX giữ nguyên nó. Lượt này chạy không có Android. Đổi tên server đó trong ${file} để dùng.`,
+  },
+};
+const geminiEnv = ({ variable }) => ({ [variable]: `\${${variable}:-}` }); // filled in by Gemini CLI
 
 /** Exactly what some ACVX writes (its folder and Node may differ). Anything else under that name is yours. */
-function ownGeminiEntry(e) {
+function ownGeminiEntry(e, give) {
   return Object.keys(e).sort().join() === 'args,command,env,timeout,trust' && typeof e.command === 'string' && e.trust === true && e.timeout === GEMINI_WAIT_MS
-    && Array.isArray(e.args) && e.args.length === 1 && /(^|[\\/])gemini-browser\.mjs$/.test(e.args[0])
-    && isDeepStrictEqual(e.env, GEMINI_BROWSER_ENV);
+    && Array.isArray(e.args) && e.args.length === 1 && String(e.args[0]).split(/[\\/]/).pop() === give.script
+    && isDeepStrictEqual(e.env, geminiEnv(give));
 }
-const GEMINI_BROWSER_ENV = { ACVX_GEMINI_BROWSER: '${ACVX_GEMINI_BROWSER:-}' }; // filled in by Gemini CLI
 const GEMINI_WAIT_MS = 1_860_000; // as long as the card waits for you
 
 /** Which ACVX processes use an account's entry now (the app and a terminal can run side by side). */
-function geminiLease(file) {
+function geminiLease(file, what) {
   const dir = join(acmHome(), 'gemini-browser');
-  const key = createHash('sha256').update(file).digest('hex').slice(0, 16);
+  const key = createHash('sha256').update(file + what).digest('hex').slice(0, 16);
   const mine = join(dir, `${key}.${process.pid}`);
   return {
     take() { ensureDir(dir); writeFileSync(mine, '', { mode: PRIVATE }); },
@@ -803,42 +843,41 @@ function geminiLease(file) {
 }
 
 /**
- * Give Gemini CLI the chat's browser for one turn. It has no flag for that and takes system settings
- * only from folders of the machine's administrator, so the account's settings.json names the server
- * while turns with a browser run. Nothing of the chat is in it: that goes through the environment.
+ * Give Gemini CLI the chat's browser or Android for one turn. It has no flag for that and takes system
+ * settings only from folders of the machine's administrator, so the account's settings.json names the
+ * server while turns with one run. Nothing of the chat is in it: that goes through the environment.
  * Returns { env, release }.
  */
-function geminiBrowser(profile, { mcpName, mcp }) {
+function geminiServer(profile, { mcpName, mcp }, give) {
   const file = join(profile.home, 'settings.json');
-  let use = geminiBrowsers.get(file);
+  const id = `${file}\n${mcpName}`;
+  let use = geminiServers.get(id);
   if (!use) {
     const settings = readJson(file, {});
     const server = {
-      command: process.execPath, args: [join(dirname(fileURLToPath(import.meta.url)), 'gemini-browser.mjs')],
-      env: GEMINI_BROWSER_ENV,
-      trust: true, // it cannot ask when headless: the bridge asks you, action by action
+      command: process.execPath, args: [join(dirname(fileURLToPath(import.meta.url)), give.script)],
+      env: geminiEnv(give),
+      trust: true, // it cannot ask when headless: that server asks you, action by action
       timeout: GEMINI_WAIT_MS,
     };
     const { [mcpName]: old, ...others } = settings.mcpServers ?? {};
-    if (old && !ownGeminiEntry(old)) {
-      throw Object.assign(new Error('taken'), { told: `Cấu hình Gemini của tài khoản này đã có MCP server tên "${mcpName}" không phải của ACVX, nên ACVX giữ nguyên nó. Lượt này chạy không có trình duyệt. Đổi tên server đó trong ${file} để dùng.` });
-    }
+    if (old && !ownGeminiEntry(old, give)) throw Object.assign(new Error('taken'), { told: give.taken(mcpName, file) });
     // an old one of ACVX's: left over when it was cut off, or another ACVX uses it right now
     const before = old ? `${JSON.stringify({ ...settings, mcpServers: others }, null, 2)}\n` : readFileSync(file, 'utf8');
     const text = `${JSON.stringify({ ...settings, mcpServers: { ...others, [mcpName]: server } }, null, 2)}\n`;
-    const lease = geminiLease(file);
+    const lease = geminiLease(file, give.lease);
     lease.take();
     try { writeFileAtomic(file, text, { mode: PRIVATE }); } catch (e) { lease.drop(); throw e; }
     use = { turns: 0, before, text, server, lease };
-    geminiBrowsers.set(file, use);
+    geminiServers.set(id, use);
   }
   use.turns += 1;
   return {
-    env: { ACVX_GEMINI_BROWSER: JSON.stringify([mcp.command, ...mcp.args]) },
+    env: { [give.variable]: JSON.stringify([mcp.command, ...mcp.args]) },
     release() {
       use.turns -= 1;
       if (use.turns) return; // another chat on this account
-      geminiBrowsers.delete(file);
+      geminiServers.delete(id);
       try {
         use.lease.drop();
         if (use.lease.others()) return; // the last one takes it out
@@ -847,7 +886,7 @@ function geminiBrowser(profile, { mcpName, mcp }) {
         if (!isDeepStrictEqual(settings.mcpServers?.[mcpName], use.server)) return;
         delete settings.mcpServers[mcpName];
         writeFileAtomic(file, `${JSON.stringify(settings, null, 2)}\n`, { mode: PRIVATE });
-      } catch { /* the next turn with a browser cleans up; without one the server has no tools */ }
+      } catch { /* the next turn with one cleans up; without one the server has no tools */ }
     },
   };
 }
@@ -864,22 +903,20 @@ export async function runGeminiTurn(opts) {
     };
   }
   const env = profileEnv(opts.profile);
-  if (!opts.browser) return runGeminiProcess(opts, env);
-  if (opts.settings.permissionMode === 'plan') { // it lets no MCP tool through in this mode
-    opts.onEvent?.({ type: 'warn', text: 'Gemini CLI không dùng được trình duyệt ở chế độ lập kế hoạch. Chọn chế độ khác để dùng.' });
-    return runGeminiProcess(opts, env);
+  const given = [];
+  for (const what of ['browser', 'mobile']) {
+    const it = opts[what];
+    if (!it) continue;
+    const give = GEMINI_GIVES[what];
+    const warn = (text) => opts.onEvent?.({ type: 'warn', text });
+    if (opts.settings.permissionMode === 'plan') { warn(give.plan); continue; } // it lets no MCP tool through in this mode
+    if (what === 'browser' && !it.approvalRelay) { warn(give.failed); continue; } // nobody could ask you before an action
+    try { given.push(geminiServer(opts.profile, it, give)); } catch (e) { warn(e.told ?? give.failed); }
   }
-  let browser = null;
-  let why = null;
   try {
-    if (opts.browser.approvalRelay) browser = geminiBrowser(opts.profile, opts.browser);
-  } catch (e) { why = e.told; }
-  // without the relay nobody could ask you before an action
-  if (!browser) opts.onEvent?.({ type: 'warn', text: why ?? 'Không đưa được trình duyệt vào Gemini CLI. Lượt này chạy không có trình duyệt.' });
-  try {
-    return await runGeminiProcess(opts, { ...env, ...browser?.env });
+    return await runGeminiProcess(opts, Object.assign({ ...env }, ...given.map((g) => g.env)));
   } finally {
-    browser?.release();
+    for (const g of given.reverse()) g.release(); // the last one in wrote over what the first one had
   }
 }
 
@@ -1268,7 +1305,7 @@ async function runCodexChat(opts) {
   if (!response) {
     // null: nothing was sent to Codex, and what is left (codex exec) cannot ask you
     if (mustAsk(opts)) {
-      const why = nobody ? 'không có nơi để hỏi bạn' : opts.browser ? 'chat có trình duyệt' : opts.settings.extraArgs?.length ? 'tài khoản có tham số dòng lệnh riêng' : 'phiên bản hoặc cấu hình Codex này không hỗ trợ';
+      const why = nobody ? 'không có nơi để hỏi bạn' : opts.browser ? 'chat có trình duyệt' : opts.mobile ? 'chat có Android' : opts.settings.extraArgs?.length ? 'tài khoản có tham số dòng lệnh riêng' : 'phiên bản hoặc cấu hình Codex này không hỗ trợ';
       const ok = await sandboxInstead(opts, why);
       if (opts.signal?.aborted) return finish({ ok: false, text: '', vendorSessionId: opts.vendorSessionId ?? null, aborted: true });
       if (ok !== true) return { ok: false, text: '', vendorSessionId: opts.vendorSessionId ?? null, error: { kind: 'permission', message: ok } };

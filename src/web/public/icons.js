@@ -5,6 +5,9 @@ import { tr } from './i18n.js';
  */
 
 const P = {
+  circle: ['M12 5a7 7 0 1 0 0 14 7 7 0 1 0 0-14'],
+  square: ['M7 6h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z'],
+  power: ['M12 2v10', 'M18.4 6.6a9 9 0 1 1-12.77.04'],
   phone: ['M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z', 'M11 18h2'],
   terminal: ['m4 17 6-6-6-6', 'M12 19h8'],
   file: ['M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z', 'M14 2v4a2 2 0 0 0 2 2h4', 'M16 13H8', 'M16 17H8', 'M10 9H8'],
@@ -85,6 +88,8 @@ export function icon(name, { size = 16, cls = '' } = {}) {
 export function toolIcon(name = '') {
   const n = String(name);
   const low = n.toLowerCase();
+  const [, onPhone] = /^(?:mcp_+)?acm_mobile(?:__|[._])(\w+)$/.exec(n) ?? []; // each CLI writes it its own way
+  if (onPhone) return { icon: 'phone', label: `Android · ${onPhone}` };
   if (low.startsWith('mcp__') || (low.includes('.') && !/^(shell|edit)$/.test(low))) {
     const parts = low.startsWith('mcp__') ? n.split('__').slice(1) : n.split('.');
     return { icon: 'plug', label: parts.join(' · ') };

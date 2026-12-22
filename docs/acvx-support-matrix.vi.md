@@ -57,6 +57,24 @@ Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu
 
 Khi quay về bản cũ: nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước. Bản cũ không biết quy trình và sẽ tiếp tục bước đó với quyền của chat.
 
+## Máy ảo Android (thêm sau 2.0.0)
+
+Chạy ngày 2026-12-22 trên Windows 11 Pro, emulator 36.3.10, một máy ảo Android 15 (API 35) dựng riêng để thử.
+
+| Tình huống | Kết quả |
+|---|---|
+| Chat mở máy ảo đang tắt, hỏi từng bước, "luôn cho phép", từ chối, bốn chế độ quyền | Đạt, với agent giả |
+| Bạn cho phép sau hơn 4 giây | Đạt: màn hình còn nguyên thì làm, đã đổi thì không làm gì |
+| Tự chạm, vuốt, kéo, cuộn, gõ có dấu, xoay ngang trong tab Android | Đạt |
+| Ghi dữ liệu, tắt bằng ACVX, mở lại, kể cả mở lại ngoài ACVX | Dữ liệu còn nguyên |
+| Thoát ACVX khi Android còn đang khởi động (0,3, 2,5 và 7 giây sau khi mở) | Máy ảo tắt theo, dữ liệu còn nguyên |
+| Tắt rồi cần lại ngay; khoá cũ của máy ảo trỏ sang chương trình khác | Đạt: tắt xong mới mở lại; chương trình kia không bị đụng tới |
+| Hai máy ảo cùng chạy, một do ACVX mở và một mở ở ngoài | Đạt: ACVX chỉ điều khiển và chỉ tắt máy nó mở |
+| Máy ảo mở sẵn ở ngoài, có và không có cổng điều khiển | Đạt. Không có cổng thì ảnh chậm hơn (1 đến 1,5 giây) và chỉ gõ được chữ không dấu |
+| CLI thật nối vào bộ công cụ, không gọi model | Đạt: Claude Code 2.1.336, Codex 0.177.1, Gemini CLI 0.74.0 |
+
+**Chưa thử:** lượt chạy với model thật, macOS và Linux, máy ảo do chính Android Studio mở, app Flutter. Điện thoại thật và iPhone chưa được hỗ trợ.
+
 ## Giới hạn đã biết
 
 - Chế độ "Toàn quyền" để CLI tự chạy, không qua thẻ duyệt của ACVX.

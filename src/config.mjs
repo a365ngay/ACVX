@@ -199,7 +199,7 @@ export function permissionSettings(providerId, mode, permissionMode, sandbox) {
 
 const WIDTH = ['plan', 'ask', 'edits', 'full'];
 /** Which of the chat's modes these settings amount to. Unset is what the CLI does by itself: ask. */
-function modeOf(providerId, { permissionMode, sandbox }) {
+export function modeOf(providerId, { permissionMode, sandbox }) {
   if (providerId === 'codex') return { 'read-only': 'plan', 'danger-full-access': 'full' }[sandbox] ?? 'edits';
   return WIDTH.find((m) => PERMISSION_MODES[m][providerId] === permissionMode) ?? (providerId === 'claude' && permissionMode ? 'edits' : 'ask');
 }

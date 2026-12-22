@@ -59,7 +59,7 @@ export function createChat(cfg, { cwd, title = null, profile = null, permission 
 export function branchChat(cfg, chat, upto, { title = null } = {}) {
   const entries = readChatTranscript(cfg, chat.id).slice(0, Math.max(0, upto));
   const branch = createChat(cfg, { cwd: chat.cwd, title: title ?? chat.title });
-  for (const k of ['current', 'pinned', 'overrides', 'permission', 'team', 'allowRules', 'browser']) if (chat[k] !== undefined) branch[k] = structuredClone(chat[k]);
+  for (const k of ['current', 'pinned', 'overrides', 'permission', 'team', 'allowRules', 'browser', 'mobile']) if (chat[k] !== undefined) branch[k] = structuredClone(chat[k]);
   branch.branchOf = { id: chat.id, upto: entries.length };
   saveChat(cfg, branch);
   // no `imported`/`vendors` link either: a native session is not followed into the branch

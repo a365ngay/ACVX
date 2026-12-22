@@ -5,7 +5,7 @@ import { $, S, ago, api, app, askText, askYes, baseName, emptyState, fmtTime, gu
 import { tf, tr } from './i18n.js';
 import { refreshChat } from './accounts.js';
 import { icon } from './icons.js';
-import { appName, branchMark, dotOf, folderKey, itemAction, providerOf, runMark, runText } from './marks.js';
+import { appName, branchMark, deleteAction, dotOf, folderKey, itemAction, itemName, providerOf, runMark, runText } from './marks.js';
 import { serverText } from './server-text.js';
 
 const PROJECT_PAGE = 5; // conversations a group shows when opened
@@ -476,8 +476,8 @@ function projectBody(p) {
         onclick: () => guard(() => app.openChat(it.id)),
         onkeydown: (e) => { if (e.key === 'Enter') guard(() => app.openChat(it.id)); },
       },
-      h('span', { class: 'item-title' }, runMark(it) ?? h('i', { class: `dot ${prov ?? ''}` }), branchMark(it), it.title || tr('Chat chưa đặt tên'),
-        it.running ? null : itemAction(tr('Xoá chat'), 'trash', () => app.removeChat(it.id, it.title))),
+      h('span', { class: 'item-title' }, runMark(it) ?? h('i', { class: `dot ${prov ?? ''}` }), branchMark(it), itemName(it.title || tr('Chat chưa đặt tên')),
+        deleteAction(it, () => app.removeChat(it.id, it.title))),
       runText(it) ? h('span', { class: 'item-sub live' }, sub) : null));
     } else {
       const live = sessionLive(it);
@@ -488,7 +488,7 @@ function projectBody(p) {
         onclick: () => app.importSession(it.id),
         onkeydown: (e) => { if (e.key === 'Enter') app.importSession(it.id); },
       },
-      h('span', { class: `item-title${it.hidden ? ' is-hidden' : ''}` }, sessionLive(it) ? h('i', { class: 'pulse ext', title: tf`Vừa có hoạt động trong ${appName(it.provider)}` }) : h('i', { class: `dot ${it.provider}` }), it.title || it.id.slice(0, 8),
+      h('span', { class: `item-title${it.hidden ? ' is-hidden' : ''}` }, sessionLive(it) ? h('i', { class: 'pulse ext', title: tf`Vừa có hoạt động trong ${appName(it.provider)}` }) : h('i', { class: `dot ${it.provider}` }), itemName(it.title || it.id.slice(0, 8)),
         it.hidden ? itemAction(tr('Hiện lại phiên này'), 'eye', () => hideItem({ session: it.id }, false))
           : itemAction(tr('Ẩn phiên này (không xoá lịch sử của agent)'), 'eyeOff', () => hideItem({ session: it.id }, true))),
       live ? h('span', { class: 'item-sub live' }, sub) : null));

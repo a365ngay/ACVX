@@ -92,6 +92,7 @@
         <button class="btn ghost icon" id="chat-delete" type="button" title="Xoá chat" aria-label="Xoá chat" data-icon="trash"></button>
         <button class="btn ghost icon panel-toggle" id="toggle-files" type="button" title="Tệp của dự án" aria-label="Đóng/mở khung xem tệp" aria-pressed="false" data-icon="folder"></button>
         <button class="btn ghost icon panel-toggle" id="toggle-browser" type="button" title="Trình duyệt trong ACVX" aria-label="Đóng/mở khung trình duyệt" aria-pressed="false" data-icon="globe"></button>
+        <button class="btn ghost icon panel-toggle" id="toggle-mobile" type="button" title="Android trong ACVX" aria-label="Đóng/mở khung Android" aria-pressed="false" data-icon="phone" hidden></button>
         <button class="btn ghost icon" id="toggle-wide" type="button"></button>
         <button class="btn ghost icon panel-toggle" id="toggle-rail" type="button" title="Chat này (Ctrl+Alt+B)" aria-label="Đóng/mở cột Chat này" aria-controls="rail" data-icon="panelRight"></button>
       </header>
@@ -122,6 +123,10 @@
               <button type="button" class="perm-btn" id="browser-btn" aria-haspopup="menu" aria-expanded="false" title="Trình duyệt agent dùng trong chat này"></button>
               <div class="perm-menu" id="browser-menu" role="menu" hidden></div>
             </span>
+            <span class="perm-wrap">
+              <button type="button" class="perm-btn" id="mobile-btn" aria-haspopup="menu" aria-expanded="false" hidden></button>
+              <div class="perm-menu" id="mobile-menu" role="menu" hidden></div>
+            </span>
             <span class="hint" id="composer-hint"></span>
             <span class="kbd-hint">Enter gửi · Shift+Enter xuống dòng · Ctrl+/ phím tắt</span>
             <span class="perm-wrap agent-wrap">
@@ -141,6 +146,7 @@
         <span class="viewer-modes" role="tablist" aria-label="Khung bên">
           <button type="button" class="seg" role="tab" id="vtab-files">Tệp</button>
           <button type="button" class="seg" role="tab" id="vtab-browser">Trình duyệt</button>
+          <button type="button" class="seg" role="tab" id="vtab-mobile" hidden>Android</button>
         </span>
         <span class="spacer"></span>
         <button class="btn ghost icon" id="viewer-close" type="button" title="Đóng (Esc)" aria-label="Đóng khung bên" data-icon="x"></button>
@@ -171,6 +177,23 @@
         <div class="bp-screen" id="bp-screen" tabindex="0" aria-label="Màn hình trình duyệt: bấm để click, gõ phím để nhập, cuộn chuột để cuộn">
           <img id="bp-img" alt="">
           <div class="viewer-note" id="bp-note" hidden></div>
+        </div>
+      </div>
+      <div class="bpane" id="mpane" hidden>
+        <div class="bp-bar">
+          <select id="mp-mobile" aria-label="Máy ảo Android"></select>
+          <button class="btn ghost icon" id="mp-back" type="button" title="Quay lại (Esc)" aria-label="Quay lại" data-icon="arrowLeft"></button>
+          <button class="btn ghost icon" id="mp-home" type="button" title="Màn hình chính" aria-label="Màn hình chính" data-icon="circle"></button>
+          <button class="btn ghost icon" id="mp-recents" type="button" title="App gần đây" aria-label="App gần đây" data-icon="square"></button>
+          <span class="spacer"></span>
+          <button class="btn ghost icon" id="mp-off" type="button" title="Tắt máy ảo, giữ lại mọi thứ trong máy" aria-label="Tắt máy ảo" data-icon="power" hidden></button>
+        </div>
+        <div class="mp-slow" id="mp-slow" hidden>Mở ở ngoài ACVX: hình chậm hơn và chỉ gõ được chữ không dấu.</div>
+        <div class="mp-screen" id="mp-screen">
+          <canvas id="mp-canvas" hidden></canvas>
+          <textarea class="mp-keys" id="mp-keys" aria-label="Màn hình Android: bấm để chạm, kéo để vuốt, gõ phím để nhập" autocomplete="off" autocapitalize="off" spellcheck="false" disabled></textarea>
+          <i class="mp-dot" id="mp-dot" aria-hidden="true" hidden></i>
+          <div class="viewer-note" id="mp-note" hidden></div>
         </div>
       </div>
     </aside>

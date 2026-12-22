@@ -25,13 +25,20 @@ export const folderKey = (p) => {
   return s.replace(/\/+$/, '').replace(/\/\.claude\/worktrees\/[^/]+(\/.*)?$/, '');
 };
 
-export function itemAction(label, name, fn) {
+/** The name of a row in a list: cut with "…" where there is no room, so the button after it stays in sight. */
+export const itemName = (text) => h('span', { class: 'item-name' }, text);
+
+/** The small button at the end of a row. `not`: why it cannot be used now; it is dim then, and says so when pressed. */
+export function itemAction(label, name, fn, not = null) {
   return h('button', {
-    class: 'btn ghost icon item-act', type: 'button', title: label, 'aria-label': label,
-    onclick: (e) => { e.stopPropagation(); fn(); },
+    class: 'btn ghost icon item-act', type: 'button', title: not ?? label, 'aria-label': not ? `${label}. ${not}` : label, 'aria-disabled': not ? 'true' : null,
+    onclick: (e) => { e.stopPropagation(); if (not) toast(not); else fn(); },
     onkeydown: (e) => e.stopPropagation(),
   }, icon(name, { size: 14 }));
 }
+
+/** Delete a chat from its row; one that runs has to be stopped first. */
+export const deleteAction = (c, fn) => itemAction(tr('Xoá chat'), 'trash', fn, c.running ? tr('Chat đang chạy: dừng trước rồi mới xoá được') : null);
 
 /* Copy buttons on a rendered message body (whole message, and each code block). */
 export function copyButton(getText, label = tr('Sao chép')) {

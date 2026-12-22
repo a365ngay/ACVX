@@ -29,8 +29,19 @@ const FAKE = `
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const args = process.argv.slice(2);
 if (!args.includes('stream-json') || !args.includes('--replay-user-messages')) { console.error('bad args ' + args.join(' ')); process.exit(3); }
-const inbox = []; let busy = false; let buf = ''; let cut = null; let answered = 0; let hookAnswer = null;
+const inbox = []; let busy = false; let buf = ''; let cut = null; let answered = 0;
 const textOf = (m) => m.message.content.map((c) => c.text).join('');
+const asked = new Map();
+const ask = (request) => new Promise((r) => { const id = 'r' + asked.size; asked.set(id, r); out({ type: 'control_request', request_id: id, request }); });
+const mcp = async (method, params, id = 1) => { const r = (await ask({ subtype: 'mcp_message', server_name: globalThis.init.sdkMcpServers[0], message: { jsonrpc: '2.0', method, ...(params ? { params } : {}), ...(id === null ? {} : { id }) } })).mcp_response; return r.result ?? r.error; };
+const step = (tool_name, agent_id) => ask({ subtype: 'hook_callback', callback_id: globalThis.init.hooks.PostToolUse[0].hookCallbackIds[0], input: { tool_name, ...(agent_id ? { agent_id } : {}) } });
+const plan = async (id, input, sub = null, shown = true) => {
+  const by = sub ? { parent_tool_use_id: sub } : {};
+  if (shown) out({ type: 'assistant', ...by, message: { content: [{ type: 'tool_use', id, name: 'mcp__acm_plan__update_plan', input }] } });
+  const got = await mcp('tools/call', { name: 'update_plan', arguments: input, _meta: { 'claudecode/toolUseId': id } });
+  if (shown) { out({ type: 'user', ...by, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: got.content }] } }); await step('mcp__acm_plan__update_plan', sub); }
+  return (got.isError ? '!' : '') + got.content[0].text;
+};
 async function turn() {
   busy = true;
   const first = inbox.shift();
@@ -57,16 +68,21 @@ async function turn() {
   out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(first) }] } });
   out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'sleep' } }] } });
   if (textOf(first).includes('[list]')) {
-    // a list, then eight tool steps: acm is asked after each, as the real CLI does, and claude waits for its answer
-    const block = '\`\`\`acm-plan\\n[>] A\\n[ ] B\\n\`\`\`';
-    out({ type: 'assistant', message: { content: [{ type: 'text', text: block }] } });
-    const notes = [];
-    for (let i = 1; i <= 8 && globalThis.hooks; i++) {
-      const sub = i <= 2; // a subagent's steps
-      notes.push(await new Promise((r) => { hookAnswer = r; out({ type: 'control_request', request_id: 'h' + i, request: { subtype: 'hook_callback', callback_id: globalThis.hooks.PostToolUse[0].hookCallbackIds[0], input: { tool_name: 'Bash', ...(sub ? { agent_id: 'x' } : {}) } } }); }));
+    // the checklist's tool, then eight tool steps: acm is asked at each, as the real CLI does, and claude waits for its answer
+    const said = []; const notes = [];
+    if (globalThis.init) {
+      await mcp('initialize', { protocolVersion: '2025-11-25' }); await mcp('notifications/initialized', undefined, null);
+      said.push((await mcp('tools/list')).tools.map((t) => t.name).join());
+      said.push(await plan('p0', { advance: true })); // before there is a list
+      said.push(await plan('p1', { title: 'Hai việc', steps: [{ text: 'A' }, { text: 'B' }] }));
+      said.push(await plan('p2', { advance: true }, 'agent1')); // a subagent has the tool too
+      for (let i = 1; i <= 8; i++) notes.push(await step('Bash', i <= 2 ? 'agent1' : null)); // the first two are a subagent's
+      said.push(await plan('p3', { advance: true }));
     }
-    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'notes ' + notes.map((n) => (n?.hookSpecificOutput?.additionalContext ? 'R' : '-')).join('') }] } });
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'notes ' + notes.map((n) => (n?.hookSpecificOutput?.additionalContext ? 'R' : '-')).join('') }, { type: 'text', text: 'said ' + JSON.stringify(said) }] } });
+    if (globalThis.init) globalThis.after = () => setTimeout(async () => { globalThis.idle = [await mcp('ping'), await plan('p4', { advance: true }, null, false)]; }, 100); // no turn runs then
   }
+  if (textOf(first).includes('[idle]')) out({ type: 'assistant', message: { content: [{ type: 'text', text: 'idle ' + JSON.stringify(globalThis.idle ?? null) }] } });
   const interrupted = await new Promise((r) => { const t = setTimeout(() => r(false), textOf(first).includes('[slow]') ? 20_000 : 300); cut = () => { clearTimeout(t); r(true); }; });
   cut = null;
   if (interrupted) {
@@ -102,12 +118,13 @@ async function turn() {
   out({ type: 'result', subtype: 'success', is_error: false, result: 'saw: ' + seen.join(' + '), session_id: args.includes('--resume') ? args[args.indexOf('--resume')+1] : 'sess-fake' });
   answered += 1;
   busy = false;
+  globalThis.after?.(); globalThis.after = null;
   if (inbox.length) turn();
 }
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (!l.trim()) continue; const m = JSON.parse(l);
-  if (m.type === 'control_response') { hookAnswer?.(m.response.response); continue; }
-  if (m.request?.subtype === 'initialize') globalThis.hooks = m.request.hooks;
+  if (m.type === 'control_response') { asked.get(m.response.request_id)?.(m.response.response); continue; }
+  if (m.request?.subtype === 'initialize') globalThis.init = m.request;
   if (m.type === 'control_request') { out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { still_queued: [] } } }); if (m.request?.subtype === 'interrupt') cut?.(); continue; }
   inbox.push(m); if (!busy) turn(); } });
 process.stdin.on('end', () => { const wait = () => (busy ? setTimeout(wait, 20) : process.exit(0)); wait(); });
@@ -176,15 +193,36 @@ test('claude: a turn that only answered a note left from a stopped turn sends yo
   assert.match(res.text, /^saw: \(The task notification[^]*câu hỏi \[stale\]$/, 'it answered your message, not "No response requested."');
 });
 
-test('claude: a list the agent leaves behind is recalled every fifth step of its own; off with the checklist off', async () => {
-  const run = async (ui) => {
-    const events = [];
-    const o = baseOpts();
-    const res = await runClaudeTurn({ ...o, cfg: { ...o.cfg, ui: { ...o.cfg.ui, ...ui } }, prompt: 'x [list]', inject: { fn: null }, onEvent: (e) => events.push(e) });
-    assert.equal(res.ok, true, res.error?.message);
-    return events.find((e) => e.type === 'text' && e.text.startsWith('notes ')).text;
-  };
-  assert.deepEqual(await Promise.all([run({}), run({ planCards: false })]), ['notes ------R-', 'notes ']);
+test('claude: the checklist is a tool ACVX answers itself; a subagent cannot move it, and a list left behind is recalled every fifth step', async () => {
+  const o = { ...baseOpts(), plan: true, inject: { fn: null } };
+  const events = [];
+  const res = await runClaudeTurn({ ...o, prompt: 'x [list]', onEvent: (e) => events.push(e) });
+  assert.equal(res.ok, true, res.error?.message);
+  const said = (word) => events.find((e) => e.type === 'text' && e.text.startsWith(word)).text;
+  assert.equal(said('notes '), 'notes ------R-', 'moving the list is not a step of the work');
+  assert.deepEqual(JSON.parse(said('said ').slice(5)), [
+    'update_plan', '!There is no list in this turn yet: send all its "steps" first.', '0/2 done, now: A',
+    '!The checklist belongs to the main agent. Nothing was changed.', '1/2 done, now: B',
+  ]);
+  const list = (a, b) => ({ type: 'todos', title: 'Hai việc', todos: [{ text: 'A', status: a }, { text: 'B', status: b }] });
+  assert.deepEqual(events.filter((e) => e.type === 'todos'), [list('in_progress', 'pending'), list('completed', 'in_progress')]);
+  assert.deepEqual(events.filter((e) => e.type === 'tool').map((e) => e.name), ['Bash'], 'the list is not drawn as a step');
+  // the process stays for your next message: it is answered then too, and a new turn starts without a list
+  await new Promise((r) => setTimeout(r, 400));
+  const next = [];
+  const again = await runClaudeTurn({ ...o, inject: { fn: null }, vendorSessionId: res.vendorSessionId, prompt: 'y [idle]', onEvent: (e) => next.push(e) });
+  assert.equal(again.ok, true, again.error?.message);
+  assert.equal(next.find((e) => e.type === 'text' && e.text.startsWith('idle ')).text, 'idle [{},"!No turn is running."]');
+  assert.equal(next.some((e) => e.type === 'todos'), false);
+  closeWarmClaude();
+});
+
+test('claude: no checklist tool where no list is asked for (the checklist off, a team)', async () => {
+  const events = [];
+  const res = await runClaudeTurn({ ...baseOpts(), prompt: 'x [list] [args]', inject: { fn: null }, onEvent: (e) => events.push(e) });
+  assert.equal(res.ok, true, res.error?.message);
+  assert.equal(events.find((e) => e.type === 'text' && e.text.startsWith('notes ')).text, 'notes ');
+  closeWarmClaude();
 });
 
 test('claude: an empty result before your message is taken in does not end the turn', async () => {

@@ -32,7 +32,7 @@ import { learnUndone } from './undone.mjs';
 
 /** `route(req, res, at)`: false when the request is not one of these. */
 export function apiChat({
-  approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, queueChanged, recount,
+  approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, mobiles, queueChanged, recount,
   relay, resendItem, resumeInterrupted, running, sendAfterStop, streamTurn, turns, unpainted,
 }) {
   let skillCache = null; // skills for "/" suggestions, refreshed each minute
@@ -79,6 +79,9 @@ export function apiChat({
           const had = chat.browser;
           if (body.browser && allBrowsers(c, env)[body.browser]) chat.browser = body.browser; else delete chat.browser;
           if (chat.browser !== had) relay.forget(chat.id);
+        }
+        if ('mobile' in body) {
+          if (mobiles.list().some((m) => m.id === body.mobile)) chat.mobile = body.mobile; else delete chat.mobile;
         }
         if (Array.isArray(body.allowRules)) chat.allowRules = body.allowRules.map((r) => str(r, 200)).filter(Boolean).slice(0, 100);
         if (body.team && typeof body.team === 'object') {

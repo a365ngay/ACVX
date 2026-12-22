@@ -9,7 +9,7 @@
  */
 
 /** Steps that only read: going on after one cut off in the middle cannot do anything twice. */
-export const READS = /^(read|grep|glob|ls|notebookread|todowrite|websearch|webfetch|read_file|read_many_files|list_directory|search_file_content|grep_search|view_file|list_dir|update_plan)$/i;
+export const READS = /^(read|grep|glob|ls|notebookread|todowrite|websearch|webfetch|read_file|read_many_files|list_directory|search_file_content|grep_search|view_file|list_dir|update_plan|(mcp_+)?acm_mobile(__|[._])(elements|screenshot|wait_for))$/i;
 
 /** Tools that run a command line: one is read-only only when its whole command is (readOnlyCommand). */
 const SHELLS = /^(bash|shell|powershell|local_shell|run_shell_command|runcommand|run_command|exec_command)$/i;

@@ -9,7 +9,7 @@ import { loadConfig } from '../src/config.mjs';
 import { stripAcmNotes } from '../src/history/parse.mjs';
 import { TOLD_FOR, estimateTokens, hasScreens, quickAsk, wantsPicture } from '../src/notes.mjs';
 import { ASK_NOTE, NEXT_NOTE, UI_PREVIEW_NOTE, buildPrompt, sendMessage } from '../src/orchestrator.mjs';
-import { PLAN_NOTE, PLAN_NOTE_COMPACT } from '../src/plan.mjs';
+import { PLAN_NOTE, PLAN_NOTE_COMPACT, PLAN_TOOL_NOTE } from '../src/plan.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { compactNotes, saverNote } from '../src/token-saver.mjs';
 import { turnKind, usageStats } from '../src/stats.mjs';
@@ -55,14 +55,14 @@ const chatIn = (cwd, vendors = {}) => ({ id: 'chat0001', cwd, overrides: {}, ven
 test('a first message has the notes it can use, and no other', () => {
   const at = (cwd, text) => buildPrompt(cfg, chatIn(cwd), [], 'claude', text);
   const api = at(API, 'sửa hàm sum');
-  assert.ok(api.includes(ASK_NOTE) && api.includes(NEXT_NOTE) && api.includes(PLAN_NOTE));
+  assert.ok(api.includes(ASK_NOTE) && api.includes(NEXT_NOTE) && api.includes(PLAN_TOOL_NOTE));
   assert.ok(!api.includes(UI_PREVIEW_NOTE));
   assert.ok(at(API, 'vẽ biểu đồ doanh thu').includes(UI_PREVIEW_NOTE));
   assert.ok(at(WEB, 'sửa hàm sum').includes(UI_PREVIEW_NOTE));
-  assert.ok(!at(API, 'Hàm sum làm gì?').includes('acm-plan'));
+  assert.ok(!/acm-plan|update_plan/.test(at(API, 'Hàm sum làm gì?')));
   // the normal mode sends them all, always
   const all = buildPrompt({ ...cfg, tokenSaver: { mode: 'normal' } }, chatIn(API), [], 'claude', 'Hàm sum làm gì?');
-  for (const n of [ASK_NOTE, NEXT_NOTE, PLAN_NOTE, UI_PREVIEW_NOTE]) assert.ok(all.includes(n));
+  for (const n of [ASK_NOTE, NEXT_NOTE, PLAN_TOOL_NOTE, UI_PREVIEW_NOTE]) assert.ok(all.includes(n));
 });
 
 test('an agent that was told is reminded in a line, and told whole again after a few messages', () => {
@@ -71,10 +71,10 @@ test('an agent that was told is reminded in a line, and told whole again after a
   const short = (p) => p.includes('[acm] As told before:');
   assert.ok(!short(say('sửa hàm sum')));
   const second = buildPrompt(cfg, chat, [], 'claude', 'sửa tiếp', { tailOnly: true });
-  assert.ok(short(second) && second.includes(PLAN_NOTE_COMPACT), 'the checklist is asked for in the same words as before');
+  assert.ok(short(second) && second.includes(PLAN_TOOL_NOTE), 'the checklist is asked for in the same words as before');
   for (let i = 1; i < TOLD_FOR; i += 1) assert.ok(short(say('sửa tiếp')), String(i));
   const again = say('sửa tiếp');
-  assert.ok(!short(again) && again.includes(PLAN_NOTE_COMPACT));
+  assert.ok(!short(again) && again.includes(PLAN_TOOL_NOTE));
   // something it was not told of yet
   const picture = say('chụp ảnh màn hình trang này');
   assert.ok(!short(picture) && /preview/.test(picture));
@@ -120,7 +120,7 @@ test('what was added is kept with the reply and shown by kind of turn; a compact
   await sendMessage(cfg, chat, 'sửa tiếp', { runTurn });
   assert.doesNotMatch(prompts[2], /As told before/, 'its session was shortened: what it was told may be gone');
   const replies = readChatTranscript(cfg, chat.id).filter((e) => e.role === 'assistant');
-  assert.ok(replies[0].added.notes > 300 && replies[1].added.notes < replies[0].added.notes / 2, JSON.stringify(replies.map((r) => r.added)));
+  assert.ok(replies[0].added.notes > 200 && replies[1].added.notes < replies[0].added.notes / 2, JSON.stringify(replies.map((r) => r.added)));
   assert.equal(replies[0].added.reminders, 80);
   assert.equal(turnKind(replies[0]), 'edit');
   const [row] = usageStats(cfg).added;

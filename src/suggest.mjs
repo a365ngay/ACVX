@@ -5,7 +5,7 @@
  * yourself, and never names one the chat may not use (turned off, out of quota, not in the project's
  * list, another platform when switching is off). The reasons, the strongest first:
  *
- *   can      the next account cannot do what the chat is set to: use its browser, or ask you first
+ *   can      the next account cannot do what the chat is set to: use its browser or Android, or ask you first
  *   history  in this project, more of the other's changes passed the tests that were run and were kept
  *   quota    the next account is nearly used up, the other is not
  *   cost     the other's turns that change files cost clearly less, by what the CLIs report
@@ -15,6 +15,7 @@
 import { statSync } from 'node:fs';
 import { chatPaths, listChats, readChatTranscript } from './chats.mjs';
 import { permissionGuarantees } from './config.mjs';
+import { takesMobile } from './mobile/tools.mjs';
 import { pickProfile, projectPool, unavailableReason } from './orchestrator.mjs';
 import { normCwd } from './projects.mjs';
 import { maxUsed } from './quota.mjs';
@@ -85,10 +86,11 @@ function ahead(a, b) {
   return se ? (a.good / a.judged - b.good / b.judged) / se : 0;
 }
 
-/** What the chat is set to that this account's platform cannot do in ACVX: 'browser', 'ask'. */
+/** What the chat is set to that this account's platform cannot do in ACVX: 'browser', 'mobile', 'ask'. */
 export function lacks(cfg, chat, profile) {
   const out = [];
   if (chat.browser && ['agy', 'zcli'].includes(profile.provider)) out.push('browser');
+  if (chat.mobile && !takesMobile(profile.provider)) out.push('mobile');
   if (chat.overrides?.permission === 'ask') {
     const g = permissionGuarantees(profile.provider, cfg.providers?.[profile.provider])?.ask ?? '';
     if (!g.startsWith('ask')) out.push('ask');
