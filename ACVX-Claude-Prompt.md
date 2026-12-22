@@ -1,0 +1,9 @@
+# Prompt cho Claude Code
+
+Bạn là kỹ sư phụ trách triển khai ACVX tại https://github.com/a365ngay/ACVX. Đọc ACVX-Implementation-Plan.vi.md đi kèm và hướng dẫn của repository. Hãy trực tiếp sửa mã, viết test và chạy kiểm chứng trong checkout hiện tại. Mục tiêu đợt này là G1 và G2 của kế hoạch, ưu tiên tránh thực hiện trùng khi mất kết nối hoặc đổi tài khoản. Không dừng ở việc đề xuất phương án.
+
+1. Ghi nhận nhánh, SHA, phiên bản, Node, trạng thái working tree. So sánh với v1.6.3 nếu có tag. Giữ nguyên thay đổi của người khác. Kiểm tra cả chat đơn và Team. Phân loại từng yêu cầu thành đã đủ bằng chứng, thiếu test, thiếu triển khai hoặc chưa kiểm chứng. Dẫn đường dẫn và tên hàm. Bỏ qua phần đã đạt.
+2. Chạy baseline trong môi trường cô lập. Dùng CLI giả, repo tạm và bộ đếm tác động độc lập. Tái hiện ca gián đoạn sau khi công cụ thực thi nhưng trước khi lưu kết quả. Nếu đã được bảo vệ, bổ sung test còn thiếu và chọn khoảng trống thực tế tiếp theo.
+3. Hoàn thành G1 rồi G2 theo từng thay đổi nhỏ. Tận dụng trạng thái hiện có. Không giả định CLI cho phép chặn mọi lệnh. Khi kết quả chưa rõ, chặn tự chạy lại và cho người dùng xem bằng chứng trước khi quyết định. Giữ nguyên đường chạy bình thường, hành vi Stop và quyền duyệt.
+4. Chạy test liên quan sau từng thay đổi, cuối đợt chạy toàn bộ npm test và git diff --check. Nếu gặp lỗi môi trường, tiếp tục phần độc lập, báo chính xác phần chưa chạy. Không sử dụng tài khoản trả phí, dịch vụ thật hay dữ liệu cá nhân. Không push, phát hành, đổi version, sửa README hoặc phần Buy Me a Coffee.
+5. Cập nhật docs/acvx-upgrade-status.vi.md theo mẫu cuối kế hoạch. Trả lời bằng tiếng Việt, nêu lỗi tái hiện, file đã sửa, kết quả trước/sau, rủi ro, cách quay lui và bước kế tiếp. Không đánh dấu đạt nếu thiếu bằng chứng. Dừng sau G2 để tôi review. Nếu G1 và G2 đã đạt từ trước, chứng minh bằng kết quả chạy lại và nêu việc đầu tiên của G3.
