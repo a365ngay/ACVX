@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { listProfiles, saveConfig } from './config.mjs';
-import { PRIVATE, readJson, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
+import { PRIVATE, readJson, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { claudeGlobalConfigFile } from './paths.mjs';
 import { syncCopiedFiles } from './profiles.mjs';
 import { resolveBin } from './spawnx.mjs';
@@ -95,7 +95,7 @@ export function syncClaudeProfile(cfg, profile, baseProfile) {
   if (!existsSync(file)) return { skipped: 'chưa có .claude.json (đăng nhập trước)' };
   const json = readJson(file, {});
   const servers = { ...(json.mcpServers ?? {}) };
-  const tracked = readJson(trackFile(profile), { claude: [] });
+  const tracked = readJsonOr(trackFile(profile), { claude: [] });
   const wanted = new Map(managedFor(cfg, 'claude').map(([n, s]) => [n, toClaude(s)]));
   if (baseProfile && !profile.base) {
     const baseJson = readJson(claudeGlobalConfigFile(baseProfile), {});
@@ -182,7 +182,7 @@ export function syncCodexProfile(cfg, profile) {
 }
 
 function syncGeminiProfile(cfg, profile) {
-  const tracked = readJson(trackFile(profile), {});
+  const tracked = readJsonOr(trackFile(profile), {});
   const owned = new Set(tracked.gemini ?? []);
   const entries = managedFor(cfg, 'gemini');
   if (!entries.length && !owned.size) return { changed: [], skipped: [] };

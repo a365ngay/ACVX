@@ -14,13 +14,18 @@
  * file), and --out compares the files with what ACVX said. Results: pass, fail, unclear (the agent did not try
  * what was asked, so nothing was shown), blocked. The result file holds no path, account or answer.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const CLAUDE_FLAGS = ['--input-format', '--output-format', '--replay-user-messages', '--include-partial-messages', '--permission-mode', '--permission-prompt-tool', '--allowedTools', '--resume', '--session-id', '--effort', '--model', '--mcp-config', '--add-dir'];
+/** The CLIs ACVX may not find on a computer: their options are only looked at where they are installed. */
+const OTHER_FLAGS = {
+  gemini: ['--output-format', '--skip-trust', '--model', '--approval-mode', '--admin-policy', '--include-directories', '--session-id', '--resume'],
+  agy: ['--input-format', '--output-format', '--model', '--effort', '--dangerously-skip-permissions', '--mode', '--add-dir', '--conversation'],
+};
 /** What codex-server.mjs and codex-approvals.mjs send and wait for. */
 export const CODEX_USES = {
   ClientRequest: ['initialize', 'thread/start', 'thread/resume', 'turn/start', 'turn/steer', 'turn/interrupt', 'thread/backgroundTerminals/clean', 'thread/backgroundTerminals/terminate', 'account/rateLimitResetCredit/consume'],
@@ -51,8 +56,23 @@ async function probe() {
       // a flag left out of --help may still work: this says where to look
       say('claude', `${CLAUDE_FLAGS.length} tham số ACVX dùng`, !none.length, none.length ? `không thấy trong --help: ${none.join(', ')}` : '');
     } catch (e) { say('claude', 'không chạy được', false, e.code ?? 'error'); }
+    for (const [cli, flags] of Object.entries(OTHER_FLAGS)) {
+      let version;
+      try { version = run(cli, ['--version']).trim(); } catch { console.log(`- ${cli.padEnd(7)} không cài ở máy này`); continue; }
+      say(cli, 'phiên bản', true, version);
+      try {
+        const { command, prefix } = resolveBin(cli);
+        const r = spawnSync(command, [...prefix, '--help'], { encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+        const help = `${r.stdout}${r.stderr}`; // agy writes it to stderr
+        const none = flags.filter((f) => !help.includes(f));
+        say(cli, `${flags.length} tham số ACVX dùng`, !none.length, none.length ? `không thấy trong --help: ${none.join(', ')}` : '');
+      } catch (e) { say(cli, 'không đọc được --help', false, e.code ?? 'error'); }
+    }
     try {
       say('codex', 'phiên bản', true, run('codex', ['--version']).trim());
+      const exec = run('codex', ['exec', '--help']);
+      const lost = ['--json', '--skip-git-repo-check', '--sandbox'].filter((f) => !exec.includes(f));
+      say('codex', 'tham số của codex exec', !lost.length, lost.join(', '));
       run('codex', ['app-server', 'generate-json-schema', '--experimental', '--out', dir]);
       const none = missingMethods(dir);
       say('codex', `${Object.values(CODEX_USES).flat().length} phương thức giao thức`, !none.length, none.join(', '));
@@ -73,7 +93,8 @@ async function probe() {
         if (process.platform === 'win32') {
           const own = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml');
           const set = existsSync(own) && /^\[windows\][^[]*^sandbox\s*=/m.test(readFileSync(own, 'utf8'));
-          say('codex', 'máy này có [windows] sandbox trong config.toml', set, set ? '' : 'thiếu thì Codex chỉ đọc, không ghi được vào dự án');
+          // about this computer, not about the CLI
+          console.log(set ? '- codex   máy này có [windows] sandbox trong config.toml' : '! codex   máy này chưa có [windows] sandbox trong config.toml: Codex chỉ đọc, không ghi được vào dự án');
         }
       } finally { child.stdin.end(); setTimeout(() => child.kill(), 3000).unref(); await done; }
     } catch (e) { say('codex', 'không kiểm được', false, String(e.message).split('\n')[0].slice(0, 120)); }

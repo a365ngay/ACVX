@@ -10,13 +10,26 @@ export function ensureDir(path) {
 }
 
 export function readJson(path, fallback = null) {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch (error) {
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch (error) {
     if (error.code === 'ENOENT') return fallback;
     throw new Error(`Cannot read JSON ${path}: ${error.message}`);
   }
+  try { return JSON.parse(text); } catch (error) {
+    throw Object.assign(new Error(`Cannot read JSON ${path}: ${error.message}`), { damaged: true });
+  }
 }
+
+/**
+ * The same for a file ACVX can do without: one that is damaged (a power cut left it empty or full of
+ * zeros) is read from its last copy (see `copy` below), else it counts as not there. A file that only
+ * cannot be read right now is still an error: what is in it must not be written over.
+ */
+export function readJsonOr(path, fallback = null) {
+  try { return readJson(path, fallback); } catch (error) { if (!error.damaged) throw error; }
+  try { return readJson(copyOf(path), fallback); } catch { return fallback; }
+}
+export const copyOf = (path) => `${path}.bak`;
 
 /**
  * Only the user may read it: API keys, sign-ins, configs that can hold tokens.
@@ -36,14 +49,16 @@ export function makePrivate(path) {
 /**
  * Write via temp file + rename so a crash never leaves a half-written file. The new file keeps the
  * old one's permissions unless `mode` sets them, and is never readable by more people on the way.
+ * `flush`: it is on the disk itself before it takes the old one's place, else a power cut can leave
+ * neither. `copy`: keep a second one, for what ACVX cannot make again (readJsonOr).
  */
-export function writeFileAtomic(path, content, { mode } = {}) {
+export function writeFileAtomic(path, content, { mode, flush = true, copy = false } = {}) {
   ensureDir(dirname(path));
   const tmp = `${path}.acm-tmp-${process.pid}-${Date.now()}`;
   const keep = mode ?? (process.platform === 'win32' ? undefined : statSync(path, { throwIfNoEntry: false })?.mode);
-  if (keep === undefined) writeFileSync(tmp, content);
+  if (keep === undefined) writeFileSync(tmp, content, { flush });
   else {
-    writeFileSync(tmp, content, { mode: PRIVATE });
+    writeFileSync(tmp, content, { mode: PRIVATE, flush });
     if ((keep & 0o777) !== PRIVATE) chmodSync(tmp, keep & 0o777);
   }
   // Windows: rename over a file another process briefly holds open (a watcher, antivirus) fails
@@ -51,6 +66,7 @@ export function writeFileAtomic(path, content, { mode } = {}) {
   for (let attempt = 0; ; attempt += 1) {
     try {
       renameSync(tmp, path);
+      if (copy) try { copyFileSync(path, copyOf(path)); } catch { /* the file itself is written */ }
       return;
     } catch (error) {
       if (attempt < 5 && ['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) {

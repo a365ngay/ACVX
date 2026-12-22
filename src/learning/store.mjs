@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { closeSync, existsSync, mkdirSync, openSync, readSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { writeJsonAtomic } from '../fsx.mjs';
@@ -62,11 +62,21 @@ function readEntries(cfg, event) {
   } finally { closeSync(fd); }
 }
 
+/** What a power cut can leave in its place is no database: kept beside, and learning starts again, switched off. */
+function setAside(file) {
+  if (!statSync(file,{throwIfNoEntry:false})?.size) return;
+  const head = Buffer.alloc(16);
+  const fd = openSync(file,'r');
+  try { readSync(fd,head,0,16,0); } finally { closeSync(fd); }
+  if (head.toString('latin1') !== 'SQLite format 3\0') renameSync(file,file+'.damaged');
+}
+
 export function operate(cfg, op, body = {}, now = Date.now()) {
   const dir = root(cfg);
   const file = join(dir,'memory.sqlite');
   if (!existsSync(file) && ['status','progress'].includes(op)) return {dailyLimit,settings:empty(), lessons:[], reports:[], pending:0, blocked:[], audit:[]};
   if (op!=='progress') for (const name of ['pending','blocked']) mkdirSync(join(dir,name),{recursive:true,mode:0o700});
+  setAside(file);
   const db = new DatabaseSync(file,{readOnly:op==='progress'});
   const run = (query,...args) => db.prepare(query).run(...args);
   const all = (query,...args) => db.prepare(query).all(...args);

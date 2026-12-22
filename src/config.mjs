@@ -1,6 +1,7 @@
+import { copyFileSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { PRIVATE, readJson, writeJsonAtomic } from './fsx.mjs';
+import { copyOf, PRIVATE, readJson, readJsonOr, writeJsonAtomic } from './fsx.mjs';
 import { acmHome, configFile, stateFile } from './paths.mjs';
 import { modelEfforts } from './models.mjs';
 import { BACKENDS, normalizeEffort, provider } from './providers.mjs';
@@ -59,8 +60,25 @@ function mergeDefaults(base, value) {
   return out;
 }
 
+/** Your accounts and settings. Damaged: the last good copy takes its place, and it stays beside it as .damaged. */
+function readConfig(file) {
+  try { return readJson(file, null); } catch (error) {
+    let copy = null;
+    if (error.damaged) try { copy = readJson(copyOf(file), null); } catch { /* damaged too */ }
+    if (!copy) throw error; // never start over: the accounts would be gone
+    try { renameSync(file, `${file}.damaged`); copyFileSync(copyOf(file), file); } catch { /* read from the copy again next time */ }
+    return copy;
+  }
+}
+
+/** One written by an older ACVX has no copy yet. */
+export function copyConfig(env = process.env) {
+  const file = configFile(env);
+  if (existsSync(file) && !existsSync(copyOf(file))) copyFileSync(file, copyOf(file));
+}
+
 export function loadConfig(env = process.env) {
-  const raw = readJson(configFile(env), null);
+  const raw = readConfig(configFile(env));
   if (!raw) return null;
   return mergeDefaults(defaultConfig(env), raw);
 }
@@ -72,11 +90,12 @@ export function requireConfig(env = process.env) {
 }
 
 export function saveConfig(cfg, env = process.env) {
-  writeJsonAtomic(configFile(env), cfg, { mode: PRIVATE }); // MCP servers can carry tokens
+  writeJsonAtomic(configFile(env), cfg, { mode: PRIVATE, copy: true }); // MCP servers can carry tokens
 }
 
+/** Quotas and pauses of the accounts: asked for again when the file is damaged. */
 export function loadState(env = process.env) {
-  return readJson(stateFile(env), null) ?? { profiles: {} };
+  return readJsonOr(stateFile(env), null) ?? { profiles: {} };
 }
 
 export function saveState(state, env = process.env) {

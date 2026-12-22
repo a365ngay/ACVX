@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -48,7 +48,7 @@ export function fold(text) {
 
 export function openIndex(dbPath, { waitMs = 5000 } = {}) {
   const end = Date.now() + waitMs;
-  for (;;) {
+  for (let again = true; ;) {
     const db = new DatabaseSync(dbPath, { timeout: waitMs });
     try {
       db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
@@ -57,6 +57,13 @@ export function openIndex(dbPath, { waitMs = 5000 } = {}) {
       return db;
     } catch (error) {
       db.close();
+      if (again && /not a database|malformed/i.test(error.message)) {
+        // damaged: it only holds what the agents' own files say, so it is made again from them
+        again = false;
+        for (const end of ['-wal', '-shm']) rmSync(dbPath + end, { force: true });
+        renameSync(dbPath, `${dbPath}.damaged`);
+        continue;
+      }
       // on the first start the app and the indexer make it together; SQLite does not wait for some of these steps
       if (!/locked|busy/i.test(error.message) || Date.now() > end) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);

@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import { listProfiles, saveConfig } from './config.mjs';
-import { linkDir, lstatOrNull, readJson, removeLink, writeJsonAtomic } from './fsx.mjs';
+import { linkDir, lstatOrNull, readJson, readJsonOr, removeLink, writeJsonAtomic } from './fsx.mjs';
 import { stripCodexBlock, syncAll } from './mcp.mjs';
 import { acmHome, claudeGlobalConfigFile } from './paths.mjs';
 import { hubDir } from './profiles.mjs';
@@ -35,7 +35,7 @@ function manifestFile(env) {
 }
 
 function readManifest(env) {
-  return readJson(manifestFile(env), { links: [] }) ?? { links: [] };
+  return readJsonOr(manifestFile(env), { links: [] }) ?? { links: [] };
 }
 
 /* ---------------- skills ---------------- */
@@ -319,7 +319,7 @@ export function applyLibrary(cfg, { env = process.env, log = () => {}, skills = 
         }
       }
     }
-    writeJsonAtomic(manifestFile(env), manifest);
+    writeJsonAtomic(manifestFile(env), manifest, { copy: true });
   }
   if (mcp) {
     const installed = installedServers(cfg, env);
@@ -353,7 +353,7 @@ export function undoLibrary(cfg, { env = process.env } = {}) {
       keep.push(l);
     }
   }
-  writeJsonAtomic(manifestFile(env), { links: keep });
+  writeJsonAtomic(manifestFile(env), { links: keep }, { copy: true });
   for (const [name, s] of Object.entries(cfg.mcp.servers)) if (s.imported) { delete cfg.mcp.servers[name]; removed.mcp++; }
   if (removed.mcp) { saveConfig(cfg, env); syncAll(cfg); }
   return removed;

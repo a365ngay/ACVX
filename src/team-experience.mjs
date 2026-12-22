@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from './fsx.mjs';
+import { copyOf, readJsonOr, writeJsonAtomic } from './fsx.mjs';
 import { project } from './learning/client.mjs';
 import { sensitive, unsafe } from './learning/ai.mjs';
 import { judge } from './team-evidence.mjs';
@@ -51,7 +51,7 @@ export function experienceFile(cfg, cwd) {
 
 /** One project's store: lessons (entries) and the outcome of each team run (outcomes). */
 const readStore = (file) => {
-  const d = readJson(file, null);
+  const d = readJsonOr(file, null);
   return {
     project: typeof d?.project === 'string' ? d.project : null,
     entries: Array.isArray(d?.entries) ? d.entries : [],
@@ -59,8 +59,8 @@ const readStore = (file) => {
   };
 };
 const saveStore = (file, store) => {
-  if (store.entries.length || store.outcomes.length) writeJsonAtomic(file, { version: 1, ...store });
-  else rmSync(file, { force: true });
+  if (store.entries.length || store.outcomes.length) writeJsonAtomic(file, { version: 1, ...store }, { copy: true });
+  else for (const f of [file, copyOf(file)]) rmSync(f, { force: true });
 };
 const writeStore = (cfg, cwd, entries) => {
   const file = experienceFile(cfg, cwd);
@@ -243,7 +243,7 @@ export function parseExperience(raw) {
 }
 
 export function listExperiences(cfg, cwd) {
-  const data = readJson(experienceFile(cfg, cwd), null);
+  const data = readJsonOr(experienceFile(cfg, cwd), null);
   return Array.isArray(data?.entries) ? data.entries : [];
 }
 

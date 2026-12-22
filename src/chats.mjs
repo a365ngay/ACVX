@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
+import { copyOf, ensureDir, readJsonOr, writeJsonAtomic } from './fsx.mjs';
 
 /**
  * An acm chat is the one conversation you talk to. It owns its own transcript (the shared history
@@ -27,7 +27,7 @@ export function chatPaths(cfg, id) {
 export const QUEUE_MAX = 20;
 
 export function readQueue(cfg, id) {
-  const q = readJson(chatPaths(cfg, id).queue);
+  const q = readJsonOr(chatPaths(cfg, id).queue);
   return Array.isArray(q) ? q : [];
 }
 
@@ -47,7 +47,7 @@ export function createChat(cfg, { cwd, title = null, profile = null }) {
     overrides: { byProvider: {} },
     imported: null,
   };
-  saveChat(cfg, chat);
+  saveChat(cfg, chat, { copy: true });
   return chat;
 }
 
@@ -67,10 +67,10 @@ export function branchChat(cfg, chat, upto, { title = null } = {}) {
   return branch;
 }
 
-export function saveChat(cfg, chat) {
+export function saveChat(cfg, chat, { copy = false } = {}) {
   chat.updatedAt = new Date().toISOString();
   const { meta } = chatPaths(cfg, chat.id);
-  writeJsonAtomic(meta, chat);
+  writeJsonAtomic(meta, chat, { copy });
   unsaved.delete(meta); // it is in this one: what is kept is what loadChat gave
 }
 
@@ -101,7 +101,7 @@ export function writeUnsaved() {
   }
   for (const [file, { chat }] of [...unsaved]) {
     if (!chat || unsaved.has(file.replace(/json$/, 'jsonl'))) continue;
-    try { writeJsonAtomic(file, chat); unsaved.delete(file); } catch { /* next time */ }
+    try { writeJsonAtomic(file, chat, { copy: true }); unsaved.delete(file); } catch { /* next time */ }
   }
   if (unsaved.size) return;
   clearInterval(retry);
@@ -116,7 +116,7 @@ export const anyUnsaved = () => unsaved.size > 0;
 /** saveChat for what a turn leaves. Not before its history: until then the disk says the turn is not over. */
 export function keepChat(cfg, chat) {
   const p = chatPaths(cfg, chat.id);
-  if (!unsaved.has(p.transcript)) try { return saveChat(cfg, chat); } catch (error) { if (!error.code) throw error; }
+  if (!unsaved.has(p.transcript)) try { return saveChat(cfg, chat, { copy: true }); } catch (error) { if (!error.code) throw error; }
   keep(p.meta, { chat: structuredClone(chat) });
 }
 
@@ -133,18 +133,25 @@ export function loadChat(cfg, idOrPrefix) {
   const dir = chatsDir(cfg);
   const exact = join(dir, `${idOrPrefix}.json`);
   if (unsaved.has(exact)) return structuredClone(unsaved.get(exact).chat);
-  if (existsSync(exact)) return readJson(exact);
+  if (existsSync(exact)) return readMeta(exact);
   const hits = readdirSync(dir).filter((f) => f.endsWith('.json') && f.startsWith(idOrPrefix));
-  if (hits.length === 1) return readJson(join(dir, hits[0]));
+  if (hits.length === 1) return readMeta(join(dir, hits[0]));
   if (hits.length > 1) throw new Error(`Id chat "${idOrPrefix}" khớp nhiều chat`);
   throw new Error(`Không có chat "${idOrPrefix}"`);
+}
+
+/** A chat's own file; damaged, as it was after the last turn (its history is another file). */
+function readMeta(file) {
+  const chat = readJsonOr(file);
+  if (!chat) throw new Error(`Tệp của chat bị hỏng: ${file}`);
+  return chat;
 }
 
 export function listChats(cfg) {
   const dir = chatsDir(cfg);
   return readdirSync(dir)
     .filter((f) => f.endsWith('.json'))
-    .map((f) => structuredClone(unsaved.get(join(dir, f))?.chat) ?? readJson(join(dir, f)))
+    .map((f) => structuredClone(unsaved.get(join(dir, f))?.chat) ?? readJsonOr(join(dir, f))) // one damaged file does not hide the others
     .filter(Boolean)
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
@@ -165,6 +172,7 @@ export function deleteChat(cfg, id) {
   }
   unsaved.delete(p.meta);
   unsaved.delete(p.transcript);
+  rmSync(copyOf(p.meta), { force: true });
   rmSync(p.run, { force: true });
   rmSync(p.queue, { force: true }); // unsent messages are not kept with a deleted chat
   rmSync(p.flow, { force: true }); // nor where its workflow was (flows.mjs)
@@ -183,7 +191,7 @@ export function listTrash(cfg) {
   for (const f of readdirSync(dir)) {
     const m = /^(.+)-([0-9a-f]{8})\.json$/.exec(f);
     if (!m) continue;
-    const meta = readJson(join(dir, f)) ?? {};
+    const meta = readJsonOr(join(dir, f)) ?? {};
     const tr = join(dir, `${m[1]}-${m[2]}.jsonl`);
     const messages = existsSync(tr) ? readFileSync(tr, 'utf8').split('\n').filter(Boolean).length : 0;
     // stamp was made from an ISO time with : and . replaced by -
@@ -267,7 +275,7 @@ function appendLines(file, { cfg, entries, learning }) {
   const before = version(file);
   // after a line cut short, start on a new line so this entry is not glued onto it
   const data = (before?.size && !endsWithNewline(file, before.size) ? '\n' : '') + entries.map((e) => `${JSON.stringify(e)}\n`).join('');
-  try { appendFileSync(file, data); } catch (error) {
+  try { appendFileSync(file, data, { flush: true }); } catch (error) {
     // a disk that got full took part of it: that goes, so these entries are not there twice later
     if (['ENOSPC', 'EDQUOT'].includes(error.code)) try { truncateSync(file, Number(before?.size ?? 0)); } catch { /* not a byte went in */ }
     throw error;

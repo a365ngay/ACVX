@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { anyUnsaved, chatsDir, createChat, isUnsaved, keepChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_MCP_NAME, setExtBrowsers, allBrowsers, browserMcp, browserPoint, profileContext, routeViaExtension, startBrowser, debugEndpoint } from '../chrome.mjs';
-import { loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees } from '../config.mjs';
+import { copyConfig, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees } from '../config.mjs';
 import { followPage, holdsBack } from './follower.mjs';
 import { ensureDir } from '../fsx.mjs';
 import { TURN_BYTES_MAX, createTurnLog } from './turn-log.mjs';
@@ -1287,6 +1287,7 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   try {
     const c = loadConfig(env);
     if (c) {
+      try { copyConfig(env); } catch { /* with the next change of a setting */ }
       toResume = await recoverInterrupted(c);
       cutShown = recordCutChanges(c).catch(() => {}); // a big folder takes a while: the window does not wait for it
     }

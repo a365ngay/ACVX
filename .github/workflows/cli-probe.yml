@@ -1,0 +1,39 @@
+# Do the agent CLIs still have what ACVX uses, on each system? No account and no model call:
+# versions, options, and Codex's own protocol with its permission settings (tools/cli-matrix.mjs --probe).
+# Not part of "All tests": a new CLI version must not stop a release of ACVX, it is looked at instead.
+name: CLI probe
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+  push:
+    branches: [main, 'probe/**'] # probe/x: to try a change of this check before it is in main
+    paths: [tools/cli-matrix.mjs, .github/workflows/cli-probe.yml]
+
+permissions:
+  contents: read
+concurrency:
+  group: cli-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: ${{ matrix.os }} · ${{ matrix.versions }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+        versions: [tested, latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      # the versions ACVX was tried with by hand (docs/acvx-support-matrix.vi.md)
+      PACKAGES: ${{ matrix.versions == 'latest' && '@anthropic-ai/claude-code@latest @openai/codex@latest @google/gemini-cli@latest' || '@anthropic-ai/claude-code@2.1.336 @openai/codex@0.177.1 @google/gemini-cli@0.74.0' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install --global --no-audit --no-fund $PACKAGES
+        shell: bash
+      - run: node tools/cli-matrix.mjs --probe

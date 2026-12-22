@@ -30,7 +30,7 @@ export function followRun(c, chatId, turnId, { write = writeJsonAtomic, onBroken
     const open = stepNames(steps.open());
     const now = JSON.stringify([phase, open]);
     if (now === last && !force) return true;
-    try { write(run, { turn: turnId, phase, open }); last = now; broken = false; return true; } catch {
+    try { write(run, { turn: turnId, phase, open }, { flush: false }); last = now; broken = false; return true; } catch {
       last = null;
       broken = true;
       try { rmSync(run, { force: true }); } catch { /* the old record stays: onBroken marks the turn instead */ }
