@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v1.7.0](https://github.com/a365ngay/ACVX/releases/tag/v1.7.0)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v1.7.2](https://github.com/a365ngay/ACVX/releases/tag/v1.7.2)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -41,6 +41,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 - Choose agent, model and effort per chat; manage multiple accounts where supported, with quota and reset information when available.
 - Route by priority, least used or soonest reset; restrict accounts per project.
+- The agent menu suggests a better suited account when there is a clear reason, and says it. ACVX never switches on a suggestion.
 - Failover prefers the same platform, then another platform if enabled. Handoffs have bounded context, disclose omissions and let you edit retained constraints. Messages with uncertain delivery are not automatically resent.
 - Reuse warm Claude and Codex processes when appropriate; install missing CLIs when a supported installer is available.
 
@@ -79,7 +80,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 - Team execution experience records which changes helped, hurt, had no effect or were confounded after fix rounds.
 - **Memory you write:** what agents should remember, for all projects or just one. Every account and team role gets it, also with learning off. Pause, change, move or delete entries; a reply says which ones were sent.
 - Inspect evidence, edit, delete, disable or forget project-specific lessons; apply relevant lessons only when enabled.
-- Controlled lesson trials and automatic muting are experimental, off by default. Learning does not fine-tune the underlying model or guarantee that mistakes never recur.
+- Controlled lesson trials, automatic muting and measuring whether lessons help (chats with them against chats without) are experimental, off by default. Learning does not fine-tune the underlying model or guarantee that mistakes never recur.
 
 ### ⚡ Automation, context and costs
 

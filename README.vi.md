@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v1.7.0](https://github.com/a365ngay/ACVX/releases/tag/v1.7.0)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v1.7.2](https://github.com/a365ngay/ACVX/releases/tag/v1.7.2)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -41,6 +41,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 - Chọn agent, model và effort theo chat; quản lý nhiều tài khoản khi nền tảng hỗ trợ, xem quota và thời điểm reset khi có dữ liệu.
 - Điều phối theo ưu tiên, mức sử dụng hoặc thời điểm reset; giới hạn tài khoản theo dự án.
+- Bảng chọn agent gợi ý tài khoản phù hợp hơn khi có lý do rõ ràng, và nêu lý do đó. ACVX không bao giờ tự đổi theo gợi ý.
 - Failover ưu tiên cùng nền tảng rồi mới chuyển nền tảng nếu được bật. Ngữ cảnh bàn giao có giới hạn, hiển thị phần bị lược và cho phép chỉnh ràng buộc cần giữ. Không tự gửi lại tin khi chưa rõ agent đã nhận.
 - Giữ tiến trình Claude và Codex giữa các lượt khi phù hợp; hỗ trợ cài CLI còn thiếu nếu có trình cài tương thích.
 
@@ -79,7 +80,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 - Kinh nghiệm thực thi Team ghi nhận thay đổi giúp ích, gây hại, không tác dụng hoặc chưa thể kết luận sau vòng sửa.
 - **Ghi nhớ do bạn viết:** điều agent cần nhớ, cho mọi dự án hoặc một dự án. Mọi tài khoản và vai trò trong nhóm đều nhận, kể cả khi tắt tự học. Tạm dừng, sửa, chuyển hoặc xóa được từng mục; câu trả lời cho biết mục nào đã được gửi.
 - Bài học theo dự án, có thể xem bằng chứng, sửa, xóa, tắt hoặc quên; chỉ áp dụng bài liên quan khi được bật.
-- Đối chứng bài học và tự tắt bài học là tùy chọn thử nghiệm, mặc định tắt. Không fine-tune model nền và không đảm bảo loại bỏ mọi lỗi lặp lại.
+- Đối chứng bài học, tự tắt bài học và đo xem bài học có giúp ích không (so chat có và không có bài học) là tùy chọn thử nghiệm, mặc định tắt. Không fine-tune model nền và không đảm bảo loại bỏ mọi lỗi lặp lại.
 
 ### ⚡ Tự động hóa, ngữ cảnh và chi phí
 
