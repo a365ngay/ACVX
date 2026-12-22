@@ -43,12 +43,29 @@ const same = (a, b) => {
 export function createExtHub({ cfg, saveCfg }) {
   const live = new Map(); // instance id -> { ws, kind, version, calls, nextId, listeners }
 
+  // Extension replies use the current socket, even for a request from a previous
+  // connection. Never recycle ids across reconnects or server restarts.
+  let nextCall = randomBytes(5).readUIntBE(0, 5);
   function nameOf(id) { return cfg().extension?.names?.[id] ?? null; }
 
   function handle(req, socket) {
     const ws = acceptWebSocket(req, socket);
     if (!ws) return;
     let inst = null;
+    let watchdog;
+    let lastSeen;
+    // The extension sends a heartbeat every 20 s. Allow two missed beats and
+    // a grace period for delayed socket reads after Windows resumes.
+    const arm = (delay = 50_000) => {
+      watchdog = setTimeout(() => {
+        if (live.get(inst.id) !== inst) return;
+        const remaining = 50_000 - (Date.now() - lastSeen);
+        if (remaining > 0) return arm(Math.min(remaining, 50_000));
+        console.warn('[ACVX Chrome] no extension traffic for 50s, reconnecting');
+        ws.close();
+      }, delay);
+      watchdog.unref?.();
+    };
     const timer = setTimeout(() => { if (!inst) ws.close(); }, 5000);
     ws.onMessage((text) => {
       let m;
@@ -57,14 +74,18 @@ export function createExtHub({ cfg, saveCfg }) {
         if (m.type !== 'hello' || !same(m.key, cfg().extension?.key) || !/^[0-9a-f-]{36}$/.test(m.id ?? '')) { ws.close(); return; }
         clearTimeout(timer);
         live.get(m.id)?.ws.close(); // the same profile reconnected
-        inst = { id: m.id, ws, kind: m.kind === 'edge' ? 'edge' : 'chrome', version: String(m.version ?? ''), calls: new Map(), nextId: 1, listeners: new Set(), at: Date.now() };
+        inst = { id: m.id, ws, kind: m.kind === 'edge' ? 'edge' : 'chrome', version: String(m.version ?? ''), calls: new Map(), listeners: new Set(), at: Date.now() };
         live.set(m.id, inst);
+        lastSeen = Date.now();
+        arm();
         const c = cfg();
         c.extension.seen ??= {};
         if (!c.extension.seen[m.id]) { c.extension.seen[m.id] = { kind: inst.kind, first: Date.now() }; saveCfg(c); }
         ws.send(JSON.stringify({ type: 'welcome', name: nameOf(m.id), version: EXT_VERSION }));
         return;
       }
+      if (ws.closed || live.get(inst.id) !== inst) return;
+      lastSeen = Date.now();
       if (m.type === 'reply') {
         const p = inst.calls.get(m.id);
         if (!p) return;
@@ -75,10 +96,12 @@ export function createExtHub({ cfg, saveCfg }) {
       if (m.type === 'event' || m.type === 'detached' || m.type === 'tab') for (const f of inst.listeners) f(m);
     });
     ws.onClose(() => {
+      clearTimeout(watchdog);
       clearTimeout(timer);
       if (!inst) return;
       if (live.get(inst.id) === inst) live.delete(inst.id);
       for (const p of inst.calls.values()) p.reject(new Error('Extension đã ngắt kết nối'));
+      inst.calls.clear();
       for (const f of inst.listeners) f({ type: 'closed' });
     });
   }
@@ -87,11 +110,39 @@ export function createExtHub({ cfg, saveCfg }) {
   function call(id, cmd, args = {}, timeout = 20_000) {
     const inst = live.get(id);
     if (!inst) return Promise.reject(new Error('Profile này chưa nối (mở trình duyệt có extension ACVX)'));
-    const n = inst.nextId++;
+    // Only tabs.query is safe to repeat. Both attempts share the original
+    // deadline. A late first reply is valid until either request completes.
+    const n = nextCall++;
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => { inst.calls.delete(n); reject(new Error(`${cmd}: quá thời gian`)); }, timeout);
-      inst.calls.set(n, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
-      inst.ws.send(JSON.stringify({ type: 'call', id: n, cmd, args }));
+      let retry;
+      let second;
+      const finish = (done, value) => {
+        clearTimeout(deadline);
+        clearTimeout(retry);
+        inst.calls.delete(n);
+        if (second !== undefined) inst.calls.delete(second);
+        done(value);
+      };
+      const entry = {
+        resolve: value => finish(resolve, value),
+        reject: error => finish(reject, error),
+      };
+      const deadline = setTimeout(() => {
+        const op = cmd === 'cdp' ? args.method : cmd;
+        console.warn('[ACVX Chrome] timeout', op, timeout, 'ms');
+        entry.reject(new Error(`${cmd}: quá thời gian`));
+      }, timeout);
+      const send = key => {
+        inst.calls.set(key, entry);
+        try { inst.ws.send(JSON.stringify({ type: 'call', id: key, cmd, args })); }
+        catch (err) { entry.reject(err); }
+      };
+      if (cmd === 'tabs') {
+        retry = setTimeout(() => {
+          if (live.get(id) === inst && inst.calls.has(n)) send(second = nextCall++);
+        }, Math.min(5000, timeout / 2));
+      }
+      send(n);
     });
   }
 
