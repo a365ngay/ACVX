@@ -24,6 +24,7 @@ import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
 import { normalizeTeam, runTeam, turnTeamMode, globalTeamMode } from '../team.mjs';
 import { createCliUpdates } from '../cli-update.mjs';
+import { createUpkeep } from '../storage.mjs';
 import { closeWarmCodex } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
 import { diagnostics } from '../diagnostics.mjs';
@@ -53,6 +54,7 @@ import { listTabs, newTab, setExtHub } from '../cdp.mjs';
 import { apiAccounts } from './api-accounts.mjs';
 import { apiBrowsers } from './api-browsers.mjs';
 import { apiClis } from './api-clis.mjs';
+import { apiStorage } from './api-storage.mjs';
 import { apiMobiles } from './api-mobiles.mjs';
 import { apiTeams } from './api-teams.mjs';
 import { apiProjects } from './api-projects.mjs';
@@ -287,6 +289,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     release: () => { closeWarmCodex(); closeWarmClaude(); },
     auto: () => cfg().ui?.cliAutoUpdate === true && Date.now() - Math.max(0, ...turnEndedAt.values()) > 5 * 60_000,
   });
+  // The daily clearing of undo points: never where a turn or a check is at work.
+  const upkeep = createUpkeep({ cfg: () => cfg(), env, busy: (key) => (key ? [...turns.values()].some((t) => t.cwd === key) || checks.at(key) : running.size > 0) });
   // version: bumped whenever the index gained or changed a session, so the page knows to refresh.
   const indexing = { running: false, lastAt: null, last: null, error: null, version: 0 };
   let queued = null; // files (Map) or 'all' waiting for the running pass to finish
@@ -1130,6 +1134,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     apiBrowsers({ browserLog, cfg, env, EXT_WAIT_MS, hub }),
     apiMobiles({ mobiles }),
     apiClis({ cfg, clis, env }),
+    apiStorage({ cfg, upkeep, env }),
     apiTeams({ cfg, env, flows, overview, turns }),
     apiProjects({ cfg, env, externalOf, relay, runIndex, running }),
     apiChat({
@@ -1261,11 +1266,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   async function stopAll(waitMs = 10_000, { forUpdate = false } = {}) {
     clis.close(); // the turns that end now must not start one
     checks.close();
+    const tidied = upkeep.close();
     closeWarmCodex();
     closeWarmClaude();
     for (const ctl of running.values()) ctl.abort(forUpdate ? updateAbort : new Error('ACVX quits')); // not a Stop by you: nothing is kept
     const until = Date.now() + waitMs;
     while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+    await Promise.race([tidied, new Promise((r) => setTimeout(r, 5000).unref())]);
     await treesStopped(); // a few seconds at most
     await Promise.race([clis.working()?.done, new Promise((r) => setTimeout(r, 60_000).unref())]); // not half a program
     if (!forUpdate) await mobiles.quit(); // after an update the new ACVX goes on with them
@@ -1325,7 +1332,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!['127.0.0.1', 'localhost'].includes(host) || !m || req.headers.origin) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     relay.handle(req, socket, m[1]).catch(() => socket.destroy());
   });
-  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, tickSchedules, remoteAutostart: () => remote.autostart() };
+  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, tickSchedules, tickUpkeep: upkeep.tick, remoteAutostart: () => remote.autostart() };
 }
 
 /** What a resumed turn shows as your message: the request itself is already in the history. */
@@ -1334,7 +1341,7 @@ export { recordCutChanges, recoverInterrupted };
 
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
-  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, tickSchedules, remoteAutostart } = createAcmServer({ env });
+  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, tickSchedules, tickUpkeep, remoteAutostart } = createAcmServer({ env });
   try { const c = loadConfig(env); if (c) { securePrivateFiles(c, env); placeKeys(() => loadConfig(env)).catch(() => {}); } } catch { /* best effort */ }
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
@@ -1386,6 +1393,7 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   // scheduled messages: check every 30 s (a run missed while acm was closed goes now, once)
   setTimeout(() => tickSchedules(), 5000).unref();
   setInterval(() => tickSchedules(), 30_000).unref();
+  setInterval(() => { try { tickUpkeep(); } catch { /* the settings cannot be read right now */ } }, 5 * 60_000).unref();
   // phone access left on before a reboot: bring the relay and its tunnel back (the address changes)
   if (env.ACM_LEARNING_PILOT !== '1') setTimeout(() => { try { remoteAutostart(); } catch { /* shown in Settings */ } }, 3000).unref();
   // only once what the cut-off turn changed is told apart from what comes next

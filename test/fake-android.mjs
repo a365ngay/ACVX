@@ -38,7 +38,7 @@ export function fakeAndroid(root) {
   const phones = new Map(); // avd -> phone
   const started = []; // the command lines `emulator` was called with
   const pids = pidsToEnd();
-  const servers = new Set();
+  const servers = new Map(); // control port -> its connections
 
   /** A new emulator on this computer, closed. */
   function add(avd, { name = avd.replaceAll('_', ' '), ...more } = {}) {
@@ -74,6 +74,7 @@ export function fakeAndroid(root) {
     `port.serial=${p.serial.slice(9)}\nport.adb=${Number(p.serial.slice(9)) + 1}\navd.name=${p.avd}\navd.id=${p.avd}\navd.dir=${p.dir}\ncmdline=${['qemu', ...args].map((a) => `"${a}"`).join(' ')}\ngrpc.port=${port}\ngrpc.token=${p.token}\n`);
   /** It ended the hard way once, as ACVX had it open: what it left names `pid`, which another program has got since. */
   function left(p, pid) {
+    p.letGo?.(); // it has ended, whether this process has heard of it yet or not
     writeFileSync(join(p.dir, 'hardware-qemu.ini.lock', 'pid'), String(pid));
     note(p, pid, ['-idle-grpc-timeout', '1800']);
   }
@@ -81,8 +82,9 @@ export function fakeAndroid(root) {
   /** Its control port: pictures, touches, the clipboard, for whoever has its token. */
   function controlPort(p, port) {
     const srv = createServer();
-    servers.add(srv);
-    srv.on('session', (s) => { p.sessions = (p.sessions ?? new Set()).add(s); });
+    const sessions = p.sessions = new Set(); // of this run alone: the next one may be up before the end of this one is heard of
+    servers.set(srv, sessions);
+    srv.on('session', (s) => sessions.add(s));
     srv.on('stream', (s, h) => {
       const got = [];
       s.on('error', () => {});
@@ -104,7 +106,7 @@ export function fakeAndroid(root) {
       });
     });
     srv.listen(port, '127.0.0.1');
-    p.child.on('exit', () => { for (const s of p.sessions ?? []) s.destroy(); srv.close(); servers.delete(srv); });
+    p.child.on('exit', () => { for (const s of sessions) s.destroy(); srv.close(); servers.delete(srv); });
   }
 
   /** You opened it in Android Studio: no control port, no note about it. */
@@ -149,7 +151,7 @@ export function fakeAndroid(root) {
   };
 
   /** Ends what is still open. */
-  const end = () => { pids.end(); for (const p of phones.values()) for (const s of p.sessions ?? []) s.destroy(); for (const s of servers) s.close(); };
+  const end = () => { pids.end(); for (const [srv, sessions] of servers) { for (const s of sessions) s.destroy(); srv.close(); } };
   return { add, end, env, left, openElsewhere, phones, proc, started };
 }
 
