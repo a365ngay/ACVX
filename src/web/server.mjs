@@ -1333,7 +1333,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!['127.0.0.1', 'localhost'].includes(host) || !m || req.headers.origin) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     relay.handle(req, socket, m[1]).catch(() => socket.destroy());
   });
-  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, tickSchedules, tickUpkeep: upkeep.tick, remoteAutostart: () => remote.autostart() };
+  /** From the timer: look for new versions of the agents' programs (only when you turned that on), then start what is due. */
+  function tickClis() {
+    try { if (cfg().ui?.cliAutoUpdate === true) clis.check().catch(() => {}); } catch { /* the settings cannot be read right now */ }
+    clis.tick();
+  }
+  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, recoverClis: clis.recover, tickClis, tickSchedules, tickUpkeep: upkeep.tick, remoteAutostart: () => remote.autostart() };
 }
 
 /** What a resumed turn shows as your message: the request itself is already in the history. */
@@ -1342,7 +1347,7 @@ export { recordCutChanges, recoverInterrupted };
 
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
-  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, tickSchedules, tickUpkeep, remoteAutostart } = createAcmServer({ env });
+  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, recoverClis, tickClis, tickSchedules, tickUpkeep, remoteAutostart } = createAcmServer({ env });
   try { const c = loadConfig(env); if (c) { securePrivateFiles(c, env); placeKeys(() => loadConfig(env)).catch(() => {}); } } catch { /* best effort */ }
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
@@ -1386,11 +1391,8 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   });
   const actual = server.address().port;
   // The agents' own programs: put one back that was cut off, then look for new versions now and then. Only the ACVX that has the port
-  clis.recover();
-  setInterval(() => {
-    try { if (cfg().ui?.cliAutoUpdate === true) clis.check().catch(() => {}); } catch { /* the settings cannot be read right now */ }
-    clis.tick();
-  }, 15_000).unref();
+  recoverClis();
+  setInterval(tickClis, 15_000).unref();
   // scheduled messages: check every 30 s (a run missed while acm was closed goes now, once)
   setTimeout(() => tickSchedules(), 5000).unref();
   setInterval(() => tickSchedules(), 30_000).unref();
