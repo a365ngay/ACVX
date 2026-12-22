@@ -55,6 +55,23 @@ def prepare_mac(archive, out):
     for action in ("Sign", "Notarize"):
         subprocess.run(["powershell.exe", "-NoProfile", "-File", HERE / "sign-local.ps1", action, app], check=True)
     package(app, modes, out)
+    shutil.rmtree(work)  # packaged: the unpacked app is not needed (kept when a step fails, to look at)
+
+
+def release_key(path):
+    try:
+        return tuple(int(n) for n in path.name.removeprefix("release-").split("."))
+    except ValueError:
+        return None
+
+
+def prune_releases(keep):
+    """Remove the release folders of older versions, keeping this one and the newest before it."""
+    older = sorted((p for p in keep.parent.glob("release-*") if p.is_dir() and p != keep
+                    and release_key(p) is not None and release_key(p) < release_key(keep)), key=release_key)
+    for old in older[:-1]:
+        shutil.rmtree(old)
+        print("Removed", old)
 
 
 def upload_draft(out, assets):
@@ -123,6 +140,7 @@ def main():
     print(f"Verified release files in {out}")
     if args.draft:
         upload_draft(out, assets)
+    prune_releases(out.parent)
 
 
 if __name__ == "__main__":

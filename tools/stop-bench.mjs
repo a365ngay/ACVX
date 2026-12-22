@@ -4,7 +4,7 @@
  * "normal": it leaves what the command started; "silent": cleaning up is never answered. Says how many processes of the test were left 5 s after the last Stop.
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -85,4 +85,6 @@ const all = readFileSync(pids, 'utf8').trim().split('\n').map(Number);
 const still = alive(all);
 for (const l of still) console.log(`left: ${l.slice(0, 160)}`);
 console.log(`${process.platform}: ${still.length} of ${all.length} processes left after 5 s`);
+// a process still left keeps its files: what can go goes
+try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* still held by a process left above */ }
 process.exit(still.length ? 1 : 0);
