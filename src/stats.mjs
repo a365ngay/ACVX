@@ -35,6 +35,13 @@ function hintUsed(reply, next) {
   return both / (a.size + b.size - both) >= 0.6;
 }
 
+const EDIT = /^(edit|write|multiedit|notebookedit|apply_patch|filechange|file_change|write_file|replace|str_replace\w*|create_file)$/i;
+/** What a turn was, by what its agent did: changed files, only looked and ran commands, or just answered. */
+export function turnKind(e) {
+  const steps = (Array.isArray(e.flow) ? e.flow : []).filter((x) => x?.k === 'tool');
+  return !steps.length ? 'answer' : steps.some((x) => x.files?.length || EDIT.test(x.name ?? '')) ? 'edit' : 'look';
+}
+
 export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
   const since = now - Math.max(1, Math.min(365, days)) * 86_400_000;
   const byDay = new Map();
@@ -50,6 +57,8 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
   const hints = { shown: 0, used: 0 };
   // agent-team runs by their conclusion (teamOutcome); unverified: the review gave no verdict anyone could read
   const team = { runs: 0, passed: 0, failed: 0, unverified: 0 };
+  // what ACVX itself put into messages (estimated), beside what the CLI says went in, per kind of turn
+  const added = new Map();
   const bump = (map, key, init, add) => {
     const v = map.get(key) ?? { ...init, turns: 0, cost: 0, ms: 0, tokens: noTokens() };
     v.turns += add.turns; v.cost += add.cost; v.ms += add.ms; addTokens(v.tokens, add.tokens);
@@ -87,6 +96,14 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
       const cost = Number.isFinite(e.cost) ? e.cost : 0;
       const ms = Number.isFinite(e.ms) ? e.ms : 0;
       const add = { turns: 1, cost, ms, tokens: tokensOf(e.tokens) };
+      if (e.added && typeof e.added === 'object') {
+        const kind = turnKind(e);
+        const row = added.get(kind) ?? { kind, turns: 0, notes: 0, reminders: 0, handoff: 0, lessons: 0, input: 0, inputTurns: 0 };
+        row.turns += 1;
+        for (const k of ['notes', 'reminders', 'handoff', 'lessons']) row[k] += Number.isFinite(e.added[k]) ? e.added[k] : 0;
+        if (e.tokens) { row.input += add.tokens.input + add.tokens.cached; row.inputTurns += 1; }
+        added.set(kind, row);
+      }
       more(e.retries, dayOf(e.ts));
       const runs = e.provider === 'team' && Array.isArray(e.attempts) ? fresh(e.attempts) : [{ tokens: e.tokens ?? null, cost: e.cost ?? null, estimated: e.costEstimated }];
       const sum = usageTotal(runs);
@@ -110,6 +127,7 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
   const sortCost = (a, b) => b.cost - a.cost || b.turns - a.turns;
   return {
     days, since: new Date(since).toISOString(), totals, hints, team,
+    added: ['edit', 'look', 'answer'].flatMap((k) => added.get(k) ?? []),
     byDay: dayList,
     byProfile: [...byProfile.values()].sort(sortCost),
     byProject: [...byProject.values()].sort(sortCost).slice(0, 50),

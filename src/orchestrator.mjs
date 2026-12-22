@@ -11,6 +11,7 @@ import { kindLabel } from './providers.mjs';
 import { blockingWindow, fetchQuota, maxUsed } from './quota.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
 import { stepNames, stepNote, stepTracker } from './step-ledger.mjs';
+import { chooseNotes, estimateTokens, shortNote } from './notes.mjs';
 import { NATIVE_TODOS, PLAN_NOTE, PLAN_NOTE_COMPACT, splitPlan } from './plan.mjs';
 
 /* ---------------- picking an account ---------------- */
@@ -249,19 +250,27 @@ export const browserNote = (b) => (b.real
 // the chat has a browser but this turn could not connect to it: say so, so the agent tells the user why
 export const browserIssueNote = (x) => `[acm] Chat này được gắn trình duyệt ${x.name} nhưng ACVX không nối được ở lượt này (${String(x.reason ?? '').slice(0, 300)}), nên lượt này không có công cụ trình duyệt. Nếu việc cần trình duyệt, nói rõ cho người dùng lý do trên và cách khắc phục rồi dừng; đừng tự mở trình duyệt khác.`;
 
-export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [], tailOnly = false, onContext = null } = {}) {
+export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, attachments = [], tailOnly = false, onContext = null, onNotes = null } = {}) {
   // what another agent is given of this chat, for you to see; nothing new is asked of any agent
   const tell = (how, entries, { text, omitted, cut, missing }) => onContext?.({ how, given: entries.length - omitted, omitted, cut: Boolean(cut), limits: allLimits(entries, chat.keep).length - missing.length, missing, tokens: Math.ceil(text.length / 4) });
   const vendor = chat.vendors[providerId];
   const file = chatPaths(cfg, chat.id).transcript;
   const compact = saverMode(cfg, chat) === 'maximum' || (vendor && saverMode(cfg, chat) === 'balanced');
   // agents without their own task-list tool in headless mode write an acm-plan block instead
-  const plan = cfg.ui?.planCards === false || NATIVE_TODOS.has(providerId) ? '' : compact ? `\n${PLAN_NOTE_COMPACT}` : `\n\n${PLAN_NOTE}`;
+  const cards = { ask: cfg.ui?.askCards !== false, next: cfg.ui?.nextSuggest !== false, plan: cfg.ui?.planCards !== false && !NATIVE_TODOS.has(providerId) };
+  const saver = saverMode(cfg, chat);
+  // in the normal mode every message has them all, as before (notes.mjs)
+  const pick = saver === 'normal' ? { preview: true, plan: true, short: false }
+    : chooseNotes({ text: userText, cwd: chat.cwd, last: vendor?.told, key: [saver, ...Object.values(cards).map(Number)].join(''), attachments: attachments.length });
+  const plan = !cards.plan || !pick.plan ? '' : compact ? `\n${PLAN_NOTE_COMPACT}` : `\n\n${PLAN_NOTE}`;
+  // the checklist keeps its own words: shorter ones were measured, and agents stopped making a list
+  const notes = pick.short ? shortNote({ ...cards, preview: pick.preview }) + plan
+    : (compact ? compactNotes(cfg, pick) + plan :
+      (cards.ask ? `\n\n${ASK_NOTE}` : '') + (cards.next ? `\n\n${NEXT_NOTE}` : '') + plan + (pick.preview ? `\n\n${UI_PREVIEW_NOTE}` : ''))
+      + saverNote(cfg, chat);
+  onNotes?.({ tokens: estimateTokens(notes), told: pick.told ?? null });
   const ask = (browser ? `\n\n${browserNote(browser)}` : browserIssue ? `\n\n${browserIssueNote(browserIssue)}` : '')
-    + (compact ? compactNotes(cfg) + plan :
-      (cfg.ui?.askCards === false ? '' : `\n\n${ASK_NOTE}`)
-      + (cfg.ui?.nextSuggest === false ? '' : `\n\n${NEXT_NOTE}`) + plan + `\n\n${UI_PREVIEW_NOTE}`)
-    + saverNote(cfg, chat);
+    + notes;
   const body = (interrupted
     ? `(Lượt trước bị ngắt giữa chừng vì tài khoản hết quota/đăng nhập. Kiểm tra lại những gì đã làm dở rồi hoàn thành yêu cầu.)\n${typeof interrupted === 'string' ? `${interrupted}\n\n` : ''}${userText}`
     : userText) + (attachments.length ? `\n\n${attachmentNote(attachments)}` : '') + ask;
@@ -470,7 +479,11 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     }
     const experience = learningTurn(cfg, chat, userText, profile.name, learning && !shownText);
     let handed = null;
-    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true, onContext: (x) => { handed = x; } }) + (experience?.note ?? '');
+    let noted = null; // ACVX's own notes in this message (notes.mjs)
+    let compacted = false; // the agent's session was shortened: what it was told may be gone
+    const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true, onContext: (x) => { handed = x; }, onNotes: (x) => { noted = x; } }) + (experience?.note ?? '');
+    // what ACVX put into the message, about: no CLI tells it apart from the rest
+    const added = { notes: noted?.tokens ?? 0, ...(handed ? { handoff: handed.tokens } : {}), ...(experience?.note ? { lessons: estimateTokens(experience.note) } : {}) };
     try {
       prepareProfile(cfg, profile, { forTurn: true });
     } catch (error) {
@@ -488,6 +501,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     const segs = [{ flow: recordFlow(), text: '', at: Date.now() }];
     const steps = stepTracker();
     const onEvent = (ev) => {
+      if (ev?.type === 'compacted') { compacted = true; return; }
       steps.event(ev, signal?.aborted);
       if (ev?.type === 'text' && typeof ev.text === 'string' && ev.text.includes('```acm-plan')) {
         // an acm-plan block (see plan.mjs): shown as the turn's checklist, not as reply text
@@ -557,14 +571,17 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
         if (res.costEstimated) last.costEstimated = true;
       }
       if (res.tokens) last.tokens = res.tokens;
+      last.added = { ...added, ...(res.reminded ? { reminders: res.reminded } : {}) };
       if (retries.length) last.retries = [...retries]; // the tries before this one
       return entries;
     };
 
+    // a session that was shortened is told again, however this turn ended
+    if (compacted && vendor) delete vendor.told;
     if (res.ok) {
       const entries = turnEntries(res.text);
       appendChatTranscript(cfg, chat.id, entries, inject?.skipLearning ? null : experience);
-      chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: total + entries.length };
+      chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: total + entries.length, ...(noted?.told && !compacted ? { told: noted.told } : {}) };
       if (res.context) chat.context = { ...res.context, provider: profile.provider, profile: profile.name, at: Date.now() };
       chat.current = profile.name;
       chat.title ??= titleFrom(userText);

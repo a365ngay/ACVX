@@ -315,6 +315,7 @@ export async function appServerTurn(opts) {
           onEvent?.({ type: 'todos', ...(p.explanation ? { title: String(p.explanation) } : {}), todos: p.plan.map(x => ({ text: x.step, status: x.status === 'inProgress' ? 'in_progress' : x.status })) });
         }
         if (method === 'item/completed' && stopped.has(p.item?.id)) tools.end(p.item.id, { status: 'stopped', text: p.item.aggregatedOutput, ms: p.item.durationMs ?? undefined });
+        if (method === 'item/completed' && p.item?.type === 'contextCompaction') onEvent?.({ type: 'compacted' });
         if ((method === 'item/started' || method === 'item/completed') && p.item) codexStep(tools, p.item, method === 'item/completed');
         if (method === 'item/started' && p.item?.type === 'commandExecution' && p.item.processId) {
           const { id: item, processId } = p.item;
