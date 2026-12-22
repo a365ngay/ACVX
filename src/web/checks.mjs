@@ -138,6 +138,8 @@ export function createChecks({ cfg, env, busy }) {
       job?.ctl.abort();
       return job ? job.done.then(() => {}, () => {}) : null;
     },
+    /** A check runs in that folder. */
+    at: (key) => active.has(key),
     close() { for (const j of active.values()) j.ctl.abort(); },
     /** Every running check is over (tests). */
     idle: () => Promise.allSettled([...active.values()].map((j) => j.done)),

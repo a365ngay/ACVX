@@ -32,6 +32,8 @@ const TEXTS = [
   ['không cài được bản mới, bản cũ vẫn dùng được', 'the new version could not be installed; the old one still works'],
   ['không cài lại được bản cũ, hãy cài bằng npm', 'the old version could not be put back, install it with npm'],
   ['Thiếu auto', 'auto is missing'],
+  ['Số ngày không hợp lệ', 'Invalid number of days'],
+  ['Mốc này đã được dọn để giảm dung lượng, nên không xem lại hay hoàn tác được nữa', 'This point was cleared to save space, so it can no longer be shown or undone'],
   ['Không tìm thấy tab (có thể đã đóng)', 'Tab not found (it may have been closed)'],
   ['Thiếu địa chỉ', 'No address given'],
   ['Chỉ mở được địa chỉ http(s)', 'Only http(s) addresses can be opened'],

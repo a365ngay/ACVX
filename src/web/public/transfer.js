@@ -3,6 +3,7 @@
 import { S, $, app, h, api, toast, guard, fmtTime } from './ui.js';
 import { tr, tf, locale } from './i18n.js';
 import { icon } from './icons.js';
+import { settingsStorage } from './storage.js';
 
 const fmtMB = (n) => `${(Number(n || 0) / 1024 / 1024).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`;
 
@@ -80,6 +81,7 @@ export function settingsTransfer(body) {
     }).catch(() => {});
   }
   app.settingsHistory(body);
+  settingsStorage(body);
   const busy = Boolean(x.job?.running);
   const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
 
