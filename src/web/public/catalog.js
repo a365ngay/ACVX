@@ -63,6 +63,7 @@ export const catalog = [
   ["đang làm:","in progress:","进行中：","進行中:","진행 중:","en cours :","in Arbeit:","en curso:","em andamento:","กำลังทำ:"],
   ["chưa làm:","pending:","待处理：","未着手:","대기 중:","en attente :","ausstehend:","pendientes:","pendentes:","ยังไม่ทำ:"],
   ["chưa rõ:","unknown:","不确定：","不明:","알 수 없음:","inconnu :","unklar:","sin confirmar:","não confirmado:","ไม่แน่ชัด:"],
+  ["đã chạy thêm  {}  thao tác","{} more actions run","又执行了 {} 个操作","さらに {} 件の操作を実行","작업 {}개 더 실행됨","{} actions de plus exécutées","{} weitere Aktionen ausgeführt","{} acciones más ejecutadas","mais {} ações executadas","ทำเพิ่มอีก {} การดำเนินการ"],
   ["chưa cập nhật","not updated","未更新","未更新","업데이트 안 됨","non mis à jour","nicht aktualisiert","sin actualizar","não atualizado","ไม่ได้อัปเดต"],
   ["Thu gọn  {}  bước","Collapse {} steps","收起 {} 个步骤","{} ステップを折りたたむ","{}단계 접기","Réduire {} étapes","{} Schritte einklappen","Contraer {} pasos","Recolher {} etapas","ยุบ {} ขั้นตอน"],
   ["{}  bước trước","{} previous steps","前 {} 个步骤","前の {} ステップ","이전 {}단계","{} étapes précédentes","{} vorherige Schritte","{} pasos anteriores","{} etapas anteriores","{} ขั้นตอนก่อนหน้า"],

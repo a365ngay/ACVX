@@ -38,18 +38,27 @@ test('the background-tasks card stays one card while its chat is not on screen',
 // A turn over with steps the agent never ticked: whether they were done is not known, so the card
 // does not show any of them as still running and says the list was not updated.
 test('a checklist the agent left open at the end shows its open steps as unknown', () => {
-  const make = new Function('h', 'tr', 'icon', 'openSteps', `${branch('function todoCard(', '\nfunction ')}; return todoCard;`.replace(/^/, 'function todoCard('));
+  const make = new Function('h', 'tr', 'tf', 'icon', 'openSteps', `${branch('function todoCard(', '\nfunction ')}; return todoCard;`.replace(/^/, 'function todoCard('));
   const h = (tag, attrs, ...kids) => ({ tag, attrs: attrs ?? {}, kids: kids.flat().filter((k) => k != null) });
   const el = { replaceChildren(...k) { this.kids = k; } };
   const hh = (tag, attrs, ...kids) => (attrs?.role === 'group' ? Object.assign(el, { tag, attrs }) : h(tag, attrs, ...kids));
-  const todoCard = make(hh, (x) => x, () => null, (l) => l.some((t) => t.status !== 'completed'));
-  const text = (n) => (typeof n === 'string' ? n : n?.kids ? n.kids.map(text).join('') : '');
+  const tf = (s, ...v) => s.map((x, i) => x + (v[i] ?? '')).join('');
+  const todoCard = make(hh, (x) => x, tf, () => null, (l) => l.some((t) => t.status !== 'completed'));
+  const text = (n) => (typeof n === 'string' ? n : n?.textContent ?? (n?.kids ? n.kids.map(text).join('') : ''));
   const rows = () => el.kids.find((k) => k.tag === 'ul').kids;
   const list = [{ text: 'a', status: 'completed' }, { text: 'b', status: 'in_progress' }, { text: 'c', status: 'pending' }];
 
   todoCard(list, 't');
   assert.deepEqual(rows().map((r) => r.attrs.class), ['todo completed', 'todo in_progress', 'todo pending']);
   assert.doesNotMatch(text(el.kids[0]), /chưa cập nhật/);
+
+  // the agent works on without touching the list: the card says so, until the list moves
+  for (let i = 0; i < 4; i++) el.step();
+  assert.match(text(el.kids[0]), /1\/3$/);
+  el.step(); el.step();
+  assert.match(text(el.kids[0]), /1\/3 · đã chạy thêm 6 thao tác$/);
+  el.update(list.map((t) => ({ ...t })));
+  assert.match(text(el.kids[0]), /1\/3$/);
 
   el.end();
   assert.deepEqual(rows().map((r) => r.attrs.class), ['todo completed', 'todo unknown', 'todo unknown']);

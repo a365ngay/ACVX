@@ -332,7 +332,8 @@ export function recordFlow() {
       return true;
     },
     add(ev) {
-      if (!ev || flow.length >= FLOW_MAX_ITEMS) return;
+      // a full record still takes the checklist's state: it is one item, however often it changes
+      if (!ev || (flow.length >= FLOW_MAX_ITEMS && ev.type !== 'todos')) return;
       const last = flow.at(-1);
       if (ev.type === 'thinking' && ev.text) {
         hasSteps = true;
