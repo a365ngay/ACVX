@@ -15,9 +15,9 @@
  * what was asked, so nothing was shown), blocked. The result file holds no path, account or answer.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const CLAUDE_FLAGS = ['--input-format', '--output-format', '--replay-user-messages', '--include-partial-messages', '--permission-mode', '--permission-prompt-tool', '--allowedTools', '--resume', '--session-id', '--effort', '--model', '--mcp-config', '--add-dir'];
@@ -249,6 +249,21 @@ export function speedCases(turns, { each = 6, stop = 3, files = 2000 } = {}) {
   });
 }
 
+/** The sessions made in `root` go from the CLI's own history; nothing else of yours does. */
+export function dropSessions(cliHome, provider, root, since = Date.now() - 864e5) {
+  const dir = join(cliHome, provider === 'claude' ? 'projects' : 'sessions');
+  if (!existsSync(dir)) return 0;
+  const mine = provider === 'claude'
+    // Claude names a project's folder after its path, with - for all but letters and digits
+    ? readdirSync(dir).filter((d) => d.startsWith(`${root.replace(/[^a-zA-Z0-9]/g, '-')}-`))
+    // Codex says in the first line where the session ran
+    : readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.jsonl') && statSync(join(dir, f)).mtimeMs >= since).filter((f) => {
+      try { return JSON.parse(readFileSync(join(dir, f), 'utf8').split('\n')[0]).payload.cwd.startsWith(root + sep); } catch { return false; }
+    });
+  for (const x of mine) rmSync(join(dir, x), { recursive: true, force: true });
+  return mine.length;
+}
+
 async function main(argv) {
   const opt = { provider: 'claude' };
   for (let i = 0; i < argv.length; i += 1) { const k = argv[i].replace(/^--/, ''); if (['probe', 'list'].includes(k)) opt[k] = true; else opt[k] = argv[i += 1]; }
@@ -322,8 +337,7 @@ async function main(argv) {
         console.log(`đã xoá ${ids.length} cuộc trò chuyện agy của bài kiểm`);
       } catch (e) { console.log(`không xoá được cuộc trò chuyện agy của bài kiểm: ${String(e.message).split('\n')[0]}`); }
     }
-    const sessions = join(cliHome, 'projects');
-    if (opt.provider === 'claude' && existsSync(sessions)) for (const d of readdirSync(sessions)) if (d.includes(basename(root))) rmSync(join(sessions, d), { recursive: true, force: true });
+    if (opt.provider !== 'agy') try { dropSessions(cliHome, opt.provider, root); } catch (e) { console.log(`không xoá hết được phiên của bài kiểm: ${e.code ?? 'error'}`); }
     try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* still closing */ }
   }
   process.exit();
