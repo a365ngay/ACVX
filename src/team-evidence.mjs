@@ -59,7 +59,7 @@ const EDITS = /^(edit|write|multiedit|notebookedit|apply_patch|filechange|file_c
  *   - a failure counts until it is seen to pass, whatever was changed since
  * Changes are the ones the agents' edit tools made; one made by a shell command is not seen.
  */
-export function checkWatcher({ review = 'review' } = {}) {
+export function checkWatcher({ review = 'review', onCheck = null } = {}) {
   const open = new Map(); // running step -> its check
   const edits = new Set();
   let seen = []; // { lane, kind, dir, family, wide, text, ok, stale }
@@ -81,7 +81,7 @@ export function checkWatcher({ review = 'review' } = {}) {
         if (EDITS.test(ev.name ?? '')) edits.add(ev.id);
         // `check` comes from the whole command (tool-events.mjs); `detail` alone may be cut short
         const scope = !SHELL.test(ev.name ?? '') ? null : ev.check === undefined ? checkScope(ev.detail) : ev.check;
-        if (scope) open.set(ev.id, { ...scope, lane, stale: false });
+        if (scope) open.set(ev.id, { ...scope, lane, stale: false, at: Date.now() });
       } else if (ev?.type === 'tool-end') {
         const c = open.get(ev.id);
         open.delete(ev.id);
@@ -92,7 +92,8 @@ export function checkWatcher({ review = 'review' } = {}) {
         if (ok && ev.counts && !ev.counts.passed) return; // no test ran: not a pass
         // the reviewer runs it on everything together: it answers for what each agent saw before
         seen = seen.filter((x) => !((x.lane === lane || lane === review) && answers(c, x)));
-        seen.push({ ...c, ok: ok && !ev.counts?.failed, ...(ev.counts ? { counts: ev.counts } : {}) });
+        seen.push({ ...c, ok: ok && !ev.counts?.failed, ...(ev.counts ? { counts: ev.counts } : {}), ...(Number.isInteger(ev.exit) ? { exit: ev.exit } : {}), ms: ev.ms ?? null });
+        onCheck?.(seen.at(-1));
       }
     },
     /** This lane works in a folder of its own from now on. */
@@ -110,6 +111,8 @@ export function checkWatcher({ review = 'review' } = {}) {
       for (const c of seen) if (c.lane === from) c.lane = to;
       if (apart.has(from)) { if (to) apart.set(to, apart.get(from)); apart.delete(from); }
     },
+    /** Every check that still says something, oldest first. */
+    runs: () => [...seen],
     /**
      * How the checks stand now: { tests?: bool, build?: bool }, with `partial` (kinds where only a
      * part was run) and `stale` (kinds that passed, but before the last change), when there are any.

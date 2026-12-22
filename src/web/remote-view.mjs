@@ -18,6 +18,7 @@ import { resolveInside } from './files.mjs';
 import { PROVIDERS, normalizeEffort } from '../providers.mjs';
 import { learnUndone } from './undone.mjs';
 import { leftOpen } from './public/todos.js';
+import { STATES, WHYS } from './public/verdict.js';
 
 // Remote phones: inline pictures and videos only, sent in chunks that fit the Relay's 2 MB frame
 // limit after base64 and encryption (and stay under its 3 MB/s per-connection budget).
@@ -28,7 +29,10 @@ const REMOTE_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', w
   mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg' };
 const REMOTE_CHUNK = 384 * 1024;
 
-export function createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, resumeInterrupted = () => false, port }) {
+/** How a change was checked, in words the phone translates. The command stays on the PC. */
+const checkWords = (x) => (x ? { state: x.state, label: STATES[x.state], ...(x.why ? { why: WHYS[x.why] } : {}) } : undefined);
+
+export function createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, resumeInterrupted = () => false, checkOf = null, port }) {
   // Remote devices receive a narrow projection of one chat. Never forward
   // HTTP requests, file handles, account settings or raw tool/approval events.
   const recent = new WeakMap();
@@ -156,7 +160,10 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       const queue = readQueue(c, chat.id);
       const pending = canApprove && [...approvals.entries()].find(([, a]) => a.chatId === chat.id);
       const approval = pending ? { id: pending[0], tool: pending[1].tool, input: pending[1].input, truncated: pending[1].truncated } : null;
-      const version = [chat.id, chat.updatedAt, chat.interrupted?.at, turn?.startedAt, turn?.log.count, approval?.id, queue.map(q => q.id + (q.inject ? '+' : q.state ? '?' : '')).join(','), control ? 'c' : ''].join('/');
+      // the newest change is looked at against the files as they are, so its word can change by itself
+      const last = chat.checkpoints?.at(-1);
+      const lastCheck = last?.checks ? checkOf?.(c, chat, last) : null;
+      const version = [chat.id, chat.updatedAt, lastCheck ? lastCheck.state + (lastCheck.why ?? '') : '', chat.interrupted?.at, turn?.startedAt, turn?.log.count, approval?.id, queue.map(q => q.id + (q.inject ? '+' : q.state ? '?' : '')).join(','), control ? 'c' : ''].join('/');
       if (known === version) return { version };
       const messages = [];
       let left = 32000, stepsLeft = 24000;
@@ -165,6 +172,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       for (const cp of (chat.checkpoints ?? []).slice(-20)) {
         const card = { id: cp.id, files: cp.files, add: cp.add ?? 0, del: cp.del ?? 0, ok: cp.ok !== false, ...(cp.outcome ? { outcome: cp.outcome } : {}),
           ...(cp.undone ? { undone: { conflicts: cp.undone.conflicts?.length ?? 0 } } : {}),
+          ...(cp.checks && !cp.undone ? { check: checkWords(cp === last ? lastCheck : checkOf?.(c, chat, cp)) } : {}),
           list: (cp.list ?? []).slice(0, 30).map(f => ({ path: String(f.path).slice(-200), status: f.status, add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}) })) };
         changed.set(cp.idx, [...(changed.get(cp.idx) ?? []), card]);
       }

@@ -6,6 +6,7 @@ import { deleteChat, listChats, readChatTranscript } from './chats.mjs';
 import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
 import { readJson, writeJsonAtomic } from './fsx.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
+import { CHECK_MINUTES, CHECK_MINUTES_MAX, commandProblem } from './verify.mjs';
 
 /*
  * Conversations grouped by local project folder. One folder = one group holding:
@@ -190,6 +191,28 @@ export function setProjectAccounts(cfg, cwd, { use = [], only = false } = {}) {
   if (meta.groups[key] && !Object.keys(meta.groups[key]).length) delete meta.groups[key];
   writeJsonAtomic(namesFile(cfg), meta);
   return names.length ? { use: names, only: Boolean(only) } : null;
+}
+
+/** The project's own check command, which ACVX may run: { command, auto, minutes }, or null. */
+export function projectCheck(cfg, cwd) {
+  const key = normCwd(cwd);
+  const x = key ? readMeta(cfg).groups[key]?.check : null;
+  return x && typeof x.command === 'string' && x.command ? { command: x.command, auto: Boolean(x.auto), minutes: Number(x.minutes) || CHECK_MINUTES } : null;
+}
+
+export function setProjectCheck(cfg, cwd, check) {
+  const key = normCwd(cwd);
+  if (!key) throw new Error('Thiếu thư mục');
+  const meta = readMeta(cfg);
+  if (check) {
+    const problem = commandProblem(check.command);
+    if (problem) throw new Error(problem);
+    const minutes = Math.min(Math.max(Math.round(Number(check.minutes) || CHECK_MINUTES), 1), CHECK_MINUTES_MAX);
+    meta.groups[key] = { ...(meta.groups[key] ?? {}), check: { command: check.command.trim(), auto: Boolean(check.auto), minutes } };
+  } else if (meta.groups[key]) delete meta.groups[key].check;
+  if (meta.groups[key] && !Object.keys(meta.groups[key]).length) delete meta.groups[key];
+  writeJsonAtomic(namesFile(cfg), meta);
+  return projectCheck(cfg, cwd);
 }
 
 export function projectNames(cfg) {

@@ -21,6 +21,8 @@ import { isReadStep, stepNote } from '../step-ledger.mjs';
 const LEDGER_DENIED = 'ACVX không ghi được trạng thái lượt xuống đĩa nên không cho chạy bước này (nếu ACVX tắt giữa chừng sẽ không biết bước đã chạy hay chưa). Kiểm tra dung lượng và quyền ghi thư mục dữ liệu của ACVX rồi thử lại.';
 import { isSending, isUnknown, markItem, readyItems, settleSending, turnMessage } from '../delivery.mjs';
 import { createRemote } from './remote-view.mjs';
+import { createChecks, followChecks } from './checks.mjs';
+import { suggestChecks } from '../verify.mjs';
 import { learnUndone } from './undone.mjs';
 import { copyDiff, copyPath, deleteCopy, listCopies } from '../team-copies.mjs';
 import { treesStopped } from '../proc-tree.mjs';
@@ -41,7 +43,7 @@ import { askedChange } from '../ask-change.mjs';
 import { sessionIdFromFile } from '../history/parse.mjs';
 import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
-import { addProject, chatForSession, createFolder, deleteFolder, dropDuplicateChats, listFolders, listProjects, originalOf, normCwd, projectAccounts, projectItems, setFolderOrder, setHidden, setProjectAccounts, setProjectFolder, setProjectName, setProjectOrder, updateFolder } from '../projects.mjs';
+import { addProject, chatForSession, createFolder, deleteFolder, dropDuplicateChats, listFolders, listProjects, originalOf, normCwd, projectAccounts, projectCheck, projectItems, setFolderOrder, setHidden, setProjectAccounts, setProjectCheck, setProjectFolder, setProjectName, setProjectOrder, updateFolder } from '../projects.mjs';
 import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
 import { allLimits } from '../handoff.mjs';
 import { earliestRecovery, handoffEntries, pickProfile, poolProfiles, refreshQuotas, resetProfiles, sendMessage, unavailableReason } from '../orchestrator.mjs';
@@ -108,6 +110,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     overrides: chat.overrides ?? null,
     browser: chat.browser ?? null,
   });
+  const checks = createChecks({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => t.cwd === key) });
   const EXT_WAIT_MS = 35_000; // an idle extension reconnects within its 30 s alarm
   const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
   /** A linked Claude/Codex session is being written outside acm right now (app, terminal). */
@@ -391,6 +394,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       permission: chat.overrides?.permission ?? null,
       attachBase: `/fa/${fileKey(chat.id)}/`,
       projectAccounts: projectAccounts(c, chat.cwd),
+      projectCheck: projectCheck(c, chat.cwd),
       allowRules: chat.allowRules ?? [],
       recovery: next ? null : earliestRecovery(c, state),
     };
@@ -440,7 +444,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
   /* ---------- routes ---------- */
 
-  const remote = createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, resumeInterrupted, port: () => server.address().port });
+  const remote = createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, resumeInterrupted, checkOf: checks.quick, port: () => server.address().port });
 
   async function api(req, res, url) {
     const parts = url.pathname.split('/').filter(Boolean).slice(1) // drop "api"
@@ -958,6 +962,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (a === 'projects' && !b && method === 'GET') {
       return sendJson(res, 200, listProjects(cfg(), { includeTemp: url.searchParams.get('temp') === '1', includeHidden: url.searchParams.get('hidden') === '1' }));
     }
+    // the project's own check command, and those its files suggest (nothing is run)
+    if (a === 'projects' && b === 'check' && method === 'GET') {
+      const cwd = str(url.searchParams.get('cwd'), 1000);
+      if (!cwd) throw new HttpError(400, 'Thiếu thư mục');
+      return sendJson(res, 200, { check: projectCheck(cfg(), cwd), suggest: suggestChecks(cwd) });
+    }
     // the user's own tree of nhóm (cha › con › …) that project folders are filed under
     if (a === 'projects' && b === 'folders') {
       const id = c2 ? str(c2, 40) : null;
@@ -1007,6 +1017,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (body.accounts && typeof body.accounts === 'object') {
         const use = Array.isArray(body.accounts.use) ? body.accounts.use.map((n) => str(n, 100)) : [];
         return sendJson(res, 200, { accounts: setProjectAccounts(cfg(), cwd, { use, only: !!body.accounts.only }) });
+      }
+      if ('check' in body) {
+        const k = body.check && typeof body.check === 'object' ? body.check : null;
+        try { return sendJson(res, 200, { check: setProjectCheck(cfg(), cwd, k) }); } catch (e) { throw new HttpError(400, e.message); }
       }
       return sendJson(res, 200, { name: setProjectName(cfg(), cwd, body.name ?? '') });
     }
@@ -1360,6 +1374,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         }
         const cp = turn?.previewCp?.id === parts[3] ? turn.previewCp : (chat.checkpoints ?? []).find((x) => x.id === parts[3]);
         if (!cp) throw new HttpError(404, 'Không còn mốc này');
+        if (parts[4] === 'check') {
+          if (method === 'POST') { try { checks.start(chat.id, cp.id); } catch (e) { throw new HttpError(409, e.message); } }
+          else if (method === 'DELETE') checks.stop(chat.id, cp.id);
+          return sendJson(res, 200, await checks.view(chat.id, cp.id));
+        }
         const hasFile = async path => typeof path === 'string' && path && (cp.list.some(f => f.path === path) ||
           (cp.files > cp.list.length && (await cpChanges(c, chat.cwd, cp.pre, cp.post)).some(f => f.path === path)));
         if (parts[4] === 'vscode' && method === 'POST') {
@@ -1680,6 +1699,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           return queueChanged(chat.id);
         }
         run.event(ev, controller.signal.aborted);
+        watched?.event(ev);
         emit(ev);
         if (ev?.type === 'inject') {
           // The runner took it in: it is part of this turn now, not waiting any more. The turn has
@@ -1701,24 +1721,32 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let relayToken = null;
     // Checkpoint: the folder before the turn, so its changes can be shown and undone afterwards.
     let pre = null;
+    let watched = null; // the tests and builds the agent runs (checks.mjs)
+    let changedBy = null; // the change this turn left
     let finished = false;
     const recordCheckpoint = async (ok, outcome) => { // outcome: a team run's conclusion
       if (!pre) return;
       try {
         const post = await cpSnapshot(c, chat.cwd, `acm: sau lượt ở chat ${chat.id}`);
         const cp = await turnChanges(c, chat.cwd, pre, post, {
-          ok: Boolean(ok), ...(outcome ? { outcome } : {}), idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(turn.concurrent),
+          ok: Boolean(ok), ...(outcome ? { outcome } : { checks: await watched.finish(post) }), idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(turn.concurrent),
         });
         if (!cp) return;
         const fresh = loadChat(c, chat.id);
         fresh.checkpoints = [...(fresh.checkpoints ?? []), cp].slice(-50);
         saveChat(c, fresh);
+        changedBy = cp;
         emit({ type: 'checkpoint', checkpoint: cp });
       } catch (e) {
         emit({ type: 'note', text: `Không ghi được thay đổi của lượt này: ${e.message}` });
       }
     };
     try {
+      const checking = checks.stopFolder(turn.cwd);
+      if (checking) {
+        await checking;
+        chat.checkpoints = loadChat(c, chat.id).checkpoints; // how it ended was written meanwhile
+      }
       if (c.checkpoints?.enabled !== false && chat.overrides?.permission !== 'plan' && snapshotAllowed(chat.cwd)) {
         pre = await cpSnapshot(c, chat.cwd, `acm: trước lượt ở chat ${chat.id}`).catch((e) => {
           emit({ type: 'note', text: `Không chụp được trạng thái thư mục (sẽ không hoàn tác được lượt này): ${e.message}` });
@@ -1726,6 +1754,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         });
         // should ACVX end before the turn does, its changes can still be shown and undone
         if (pre) try { keepPending((p) => { p.pre = pre; }); } catch { /* chat gone */ }
+        if (pre) watched = followChecks(c, chat.cwd);
       }
       // The chat's browser: open it if needed and give the agent its tools for this turn.
       let browser = null;
@@ -1859,6 +1888,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       turnEndedAt.set(chat.id, Date.now());
       // messages you sent meanwhile go out now (not after Stop: they wait for you to send or drop them)
       if (sendAfterStop.delete(chat.id) || !controller.signal.aborted) flushQueue(chat.id, String(req.headers?.host), req.socket?.localPort);
+      if (changedBy?.ok && !controller.signal.aborted && !running.has(chat.id)) checks.auto(chat.id, changedBy.id);
       turn.over = true;
       for (const page of turn.pages) page.end(); // a slow one still gets the rest
       if (!turn.pages.size) turn.log.close();
@@ -2046,6 +2076,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   // its way in, which then fails (ECONNRESET). Browsers let go after 5 minutes: let them be first
   server.keepAliveTimeout = 10 * 60_000;
   server.on('close', remote.close);
+  server.on('close', checks.close);
   const stopLearning=startLearning(() => ({...cfg(),historyHub}));
   server.on('close', stopLearning);
   const status = () => {
@@ -2060,6 +2091,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   let prepareUpdate = () => false;
   const onPrepareUpdate = (fn) => { prepareUpdate = fn; };
   async function stopAll(waitMs = 10_000, { forUpdate = false } = {}) {
+    checks.close();
     closeWarmCodex();
     closeWarmClaude();
     for (const ctl of running.values()) ctl.abort(forUpdate ? updateAbort : new Error('ACVX quits')); // not a Stop by you: nothing is kept

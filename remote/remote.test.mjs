@@ -535,6 +535,7 @@ test('a phone sees what a turn changed; only control opens diffs and undoes it',
   const [cp] = shown.messages.find(m => m.checkpoints).checkpoints;
   assert.deepEqual(cp.list.map(f => [f.path, f.status]), [['by-agent.txt', 'A']]);
   assert.ok(!JSON.stringify(cp).includes(dir));
+  assert.deepEqual(cp.check, { state: 'unverified', label: 'chưa kiểm chứng', why: 'chưa chạy test nào' });
   const diff = await phone.request('diff', { scope: work.id, checkpointId: cp.id, path: 'by-agent.txt' });
   assert.match(diff.diff.text, /\+xin chào/);
   for (const bad of [{ checkpointId: cp.id, path: 'keep.txt' }, { checkpointId: cp.id, path: '../x' }, { checkpointId: 'nope', path: 'by-agent.txt' }]) {

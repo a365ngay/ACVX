@@ -4,6 +4,7 @@ import { S, app, h, api, toast, guard, baseName, askYes } from './ui.js';
 import { tr, tf } from './i18n.js';
 import { icon } from './icons.js';
 import { diffRows } from './changes.js';
+import { checksPart } from './checks.js';
 
 const getStatus = () => ({ A: [tr('mới'), 'add'], M: [tr('sửa'), 'mod'], D: [tr('xoá'), 'del'] });
 
@@ -86,11 +87,12 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
     }) }, tf`… và ${cp.files - files.length} tệp khác`)));
   // Closed by default; one you opened stays open when the chat is redrawn.
   const openKey = `${chatId}:${cp.live ? 'live' : cp.id}`;
+  const checked = checksPart(cp, chatId);
   const card = h('details', { open: S.cpOpen.has(openKey), class: `cp-card${cp.undone ? ' undone' : ''}`,
     ontoggle: (e) => { if (e.target.dataset.temp) return; if (e.target.open) S.cpOpen.add(openKey); else S.cpOpen.delete(openKey); } },
-    h('summary', {}, icon('chevronRight', { size: 12 }), icon('file', { size: 14 }), head, stat, state, h('span', { class: 'cp-spacer' }), undoBtn),
+    h('summary', {}, icon('chevronRight', { size: 12 }), icon('file', { size: 14 }), head, stat, state, checked.chip, h('span', { class: 'cp-spacer' }), undoBtn),
     cp.concurrent ? h('p', { class: 'hint' }, tr('Nhiều chat cùng sửa thư mục. Đã khóa hoàn tác.')) : null,
-    cp.cut ? h('p', { class: 'hint' }, tr(CUT)) : null, list);
+    cp.cut ? h('p', { class: 'hint' }, tr(CUT)) : null, checked.body, list);
   card.mark = (undone) => { card.classList.add('undone'); undoBtn.disabled = true; state.textContent = undone; };
   return card;
 }
