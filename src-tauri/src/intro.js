@@ -24,6 +24,7 @@
     const form = document.createElement('form');
     form.method = 'dialog';
     form.className = 'dialog-form';
+    form.style.paddingTop = '16px';
     const label = document.createElement('h2');
     label.id = 'desktop-release-title';
     label.textContent = title + ' — ' + heading;
