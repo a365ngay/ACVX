@@ -298,4 +298,8 @@ Bài cài đặt trên Mac hỏng vì `tools/desktop-check.mjs` bấm vào toạ
 - **Dự án không còn gì** (mất thư mục và mọi phiên) rời khỏi danh sách; tìm kiếm vẫn thấy, thư mục có lại thì dự án có lại. Dự án bạn tự đặt tên, tự thêm hoặc xếp nhóm thì giữ nguyên.
 - **Gõ chữ khi thẻ xin phép vừa hiện:** thẻ lấy focus lúc ô soạn còn trống, và chữ gõ ngay sau đó bị mất. Nay chữ đi vào ô soạn; Enter, Space và Tab vẫn thuộc về thẻ.
 
+Một lượt soát độc lập trước khi phát hành tìm ra 8 điểm trong phần cập nhật CLI, đều đã sửa và có bài trong `test/cli-update.test.mjs`: npm bị treo trên Windows không bị dừng nên các lượt sau phải chờ mãi; tệp `package.json` bị cắt dở làm ACVX không mở được; cấu hình tạm không đọc được có thể làm ACVX tắt; ACVX đang thoát vẫn bắt đầu cập nhật; tải không được thì cài đè bản cũ; hai ACVX trên cùng dữ liệu phá việc của nhau; cửa sổ đăng nhập mở giữa lúc đang thay chương trình; và quyền ghi trên Windows chỉ được hỏi chứ không được thử.
+
+Kiểm chứng trên mã đã gộp: `npm test` 818 test, 809 đạt, 0 lỗi, 9 skip; trang điện thoại 18/18; `tools/ui-check.mjs` 22/22; nâng cấp và quay về từ 19 bản cũ, 45 lần tắt đột ngột và các ca tệp hỏng đều đạt.
+
 Quay lui: dữ liệu không đổi. Tệp `cli-update.json` trong `~/.acm` chỉ có trong lúc cập nhật; bản cũ bỏ qua nó.
