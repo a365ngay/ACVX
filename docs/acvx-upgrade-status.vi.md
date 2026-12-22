@@ -174,3 +174,16 @@ Phần ghi chú chỉ là một phần nhỏ của token một lượt, nên m�
 | Chưa xác minh | **Chưa có số liệu thật**, nên chưa thể nói bài học có giúp ích hay không; chế độ học vẫn là tuỳ chọn. "Phải nhắc lại" dựa vào bộ nhận diện lời dặn ngắn nên bỏ sót cách nói khác. Chat một lượt không cho biết nhiều |
 | Quay lui | Bỏ chọn ô đo. Bản 1.6.x đọc được kho (hai bảng mới bị bỏ qua) |
 | Kết luận | Đạt phần công cụ đo; kết luận về hiệu quả phải chờ dữ liệu |
+
+## 1.7.2 — gợi ý agent có lý do
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24. Dữ liệu tổng hợp; giao diện xem trên trang thật với `ACM_HOME` tách riêng |
+| Phát hiện | ACVX chọn tài khoản theo thứ tự ưu tiên và quota. Kết quả kiểm tra của từng lượt đã được lưu từ 1.6.6 nhưng chưa dùng để so các agent |
+| Thay đổi | Mở menu agent sẽ thấy hàng "Gợi ý: dùng X thay Y" khi có lý do rõ, xếp theo: (1) Y không dùng được trình duyệt của chat hoặc không hỏi trước được; (2) trong dự án này, thay đổi của X qua được kiểm tra nhiều hơn; (3) Y đã dùng từ 80% quota và X còn dư hơn ít nhất 30 điểm; (4) lượt sửa file của X rẻ hơn ít nhất 40% theo số CLI báo. Khác nền tảng thì ghi rõ agent mới chỉ nhận bản tóm tắt |
+| Giới hạn đặt ra | Cần ít nhất 8 kết quả mỗi bên và chênh lệch vượt mức ngẫu nhiên. Thay đổi chưa được kiểm tra không tính là thành công. Không bao giờ tự chuyển. Không gợi ý khi bạn đã tự chọn agent. Chỉ nêu tài khoản đang bật, còn quota, nằm trong danh sách của dự án và đúng quy định đổi nền tảng |
+| Kiểm chứng | `npm test`: 711 test, 705 đạt, 0 lỗi, 6 skip; điện thoại 18/18. `test/suggest.test.mjs` |
+| Chưa xác minh | Việc giao cho mỗi agent có thể khó dễ khác nhau, nên tỉ lệ là quan sát, không phải thí nghiệm. Codex không báo chi phí nên không so được chi phí với Codex. Chưa có trên trang điện thoại |
+| Quay lui | Không lưu dữ liệu mới, cài lại bản cũ là xong |
+| Kết luận | Đạt tiêu chí của 1.7.2 |

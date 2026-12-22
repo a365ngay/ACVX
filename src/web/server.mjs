@@ -24,6 +24,7 @@ import { createRemote } from './remote-view.mjs';
 import { createChecks, followChecks } from './checks.mjs';
 import { suggestChecks } from '../verify.mjs';
 import { learnUndone } from './undone.mjs';
+import { suggestAgent } from '../suggest.mjs';
 import { copyDiff, copyPath, deleteCopy, listCopies } from '../team-copies.mjs';
 import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
@@ -1131,6 +1132,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         const { text, missing } = handoffEntries(c, chat, all);
         return sendJson(res, 200, { text, missing, limits: allLimits(all, chat.keep), own: Boolean(chat.keep) });
       }
+      if (c2 === 'suggest' && method === 'GET') return sendJson(res, 200, { suggestion: suggestAgent(c, loadState(env), chat) });
       if (!c2 && method === 'PATCH') {
         const body = await readBody(req);
         if ('title' in body) chat.title = nullable(str(body.title, 120));
