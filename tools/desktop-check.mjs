@@ -219,7 +219,7 @@ try {
       for (const n of [1, 2, 3]) { keys('key code 0 using option down\ndelay 0.4\nkey code 48\ndelay 0.3\nkey code 36'); await sleep(700); if (n === 1) shot('mac-duyet-mot'); }
       await until(async () => (await api(`chats/${id}`)).transcript.some((m) => m.role === 'assistant' && /cho phép, cho phép, cho phép/.test(m.text)), 'ba thẻ duyệt bằng phím', 20_000).finally(() => shot('mac-duyet-xong'));
       // a box that asks: the browser's own never shows in this window
-      click(241, 269); await sleep(1000); shot('mac-hop-hoi');
+      click(241, 312); await sleep(1000); shot('mac-hop-hoi');
       keys('keystroke "nhom thu"\ndelay 0.5\nkey code 36');
       await until(async () => JSON.stringify(await api('projects/folders')).includes('nhom thu'), 'nhóm đặt tên trong hộp hỏi', 15_000).finally(() => shot('mac-nhom'));
     } finally { kid.kill(); replay.kill(); await sleep(1500); }

@@ -510,16 +510,13 @@ function renderMessages() {
   }
   approvals.sync();
 }
-/** Older messages go above what you read, which stays where it is. */
-function showOlder() {
+/** Draw the messages again with one of them, `from`, staying where it is on the screen: `find` tells which it is now. */
+function renderAround(from, find) {
   const box = $('#messages');
-  const was = [...box.querySelectorAll(':scope > .msg')];
-  const y = was[0]?.getBoundingClientRect().top ?? 0;
-  S.older += OLDER;
+  const y = from?.getBoundingClientRect().top ?? 0;
   box.classList.add('measuring'); // laid out in full once: what is out of sight otherwise only has a guessed height
   renderMessages();
-  const now = [...box.querySelectorAll(':scope > .msg')];
-  const first = now[now.length - was.length];
+  const first = find([...box.querySelectorAll(':scope > .msg')]);
   let at;
   const hold = () => { if (first?.isConnected) { const off = first.getBoundingClientRect().top - y; if (Math.abs(off) >= 1) box.scrollTop += off; } at = box.scrollTop; follow.sync(); };
   hold();
@@ -527,6 +524,35 @@ function showOlder() {
   let frames = 8;
   const settle = () => { if (Math.abs(box.scrollTop - at) < 1) hold(); else frames = 0; if (frames-- > 0) requestAnimationFrame(settle); };
   requestAnimationFrame(() => requestAnimationFrame(() => { box.classList.remove('measuring'); settle(); }));
+  return first;
+}
+/** New messages from elsewhere go under what you read further up. */
+function renderBelow() {
+  const box = $('#messages');
+  const was = [...box.querySelectorAll(':scope > .msg')];
+  const y = box.getBoundingClientRect().top;
+  const at = was.findIndex((m) => m.getBoundingClientRect().bottom > y);
+  // what was streamed here has no number yet: it is among those after the last one that has
+  const known = was.findLastIndex((m) => m.dataset.at);
+  const streamed = at > known;
+  // the very paragraph: a reply that was streamed here is drawn shorter once it is read back (its steps are folded)
+  const parts = (list) => list.flatMap((m) => [...m.querySelectorAll('p, li, pre, h1, h2, h3, h4, tr')]);
+  const all = parts(streamed ? was.slice(known + 1) : was.slice(at, at + 1));
+  const line = all.find((e) => e.getBoundingClientRect().bottom > y);
+  const same = (e) => e.tagName === line?.tagName && e.textContent === line.textContent;
+  const nth = all.filter(same).indexOf(line);
+  S.older = Math.max(0, S.transcript.length - LIMIT - (S.shownFrom ?? 0)); // the first one shown stays the first
+  renderAround(line ?? was[at], (now) => {
+    const there = now.filter((m) => (streamed ? Number(m.dataset.at) > Number(was[known]?.dataset.at ?? -1) : m.dataset.at === was[at].dataset.at));
+    return parts(there).filter(same)[nth] ?? there[streamed ? at - known - 1 : 0];
+  });
+}
+/** Older messages go above what you read, which stays where it is. */
+function showOlder() {
+  const box = $('#messages');
+  const was = [...box.querySelectorAll(':scope > .msg')];
+  S.older += OLDER;
+  const first = renderAround(was[0], (now) => now.find((m) => m.dataset.at === was[0]?.dataset.at));
   const go = box.querySelector(':scope > .more') ?? first;
   if (go && !go.matches('button')) go.tabIndex = -1;
   go?.focus({ preventScroll: true });
@@ -569,7 +595,7 @@ function renderTranscript() {
         h('button', { type: 'button', class: 'btn', onclick: () => $('#input').focus() }, tr('Soạn tin')))));
     return;
   }
-  const start = Math.max(0, all.length - LIMIT - S.older);
+  const start = S.shownFrom = Math.max(0, all.length - LIMIT - S.older);
   if (start > 0) {
     box.append(h('button', { class: 'btn small more', onclick: showOlder }, tf`Hiện thêm ${Math.min(OLDER, start)} tin cũ hơn`, start > OLDER ? h('span', { class: 'hint' }, tf`còn ${start}`) : null));
   }
@@ -598,12 +624,13 @@ function renderTranscript() {
     if (e.role === 'assistant' && src === 'acm' && lastAgent && lastAgent !== 'imported' && e.profile && lastAgent !== e.profile) {
       box.append(h('div', { class: 'relay info' }, tf`chuyển ${lastAgent} → ${e.profile}`));
     }
-    if (e.role === 'browser') { box.append(browserLogEl(e)); continue; }
+    const place = (el) => { el.dataset.at = at; box.append(el); }; // which message it is, to find it again after a redraw
+    if (e.role === 'browser') { place(browserLogEl(e)); continue; }
     const next = all[at + 1];
     if (e.handoff) box.append(contextLine(e.handoff, e.profile));
     if (e.lessons?.length) box.append(h('details', { class: 'relay info' }, h('summary', {}, tf`Đã nhắc agent ${e.lessons.length} điều học từ chat của bạn`), h('ul', {}, e.lessons.map((t) => h('li', {}, t)))));
     if (e.memory?.length) box.append(h('details', { class: 'relay info' }, h('summary', {}, tf`Đã gửi agent ${e.memory.length} điều trong bộ nhớ của bạn`), h('ul', {}, e.memory.map((t) => h('li', {}, t)))));
-    box.append(messageEl(e, { last: at === all.length - 1, reply: next?.role === 'user' ? next : null, todosOpen: leftOpen(all, at), at }));
+    place(messageEl(e, { last: at === all.length - 1, reply: next?.role === 'user' ? next : null, todosOpen: leftOpen(all, at), at }));
     for (const cp of cps.get(at) ?? []) box.append(checkpointCard(cp));
     if (e.role === 'assistant') lastAgent = src === 'acm' ? e.profile : 'imported';
   }
@@ -1688,6 +1715,7 @@ async function send({ answers = null, attach = false } = {}) {
     S.streams.delete(chatId);
     tasks.end(chatId);
     syncComposer();
+    S.settling = (S.settling ?? 0) + 1; // read back below: until then the page knows less than the server
     await guard(async () => {
       await loadOverview();
       await loadChats();
@@ -1703,6 +1731,7 @@ async function send({ answers = null, attach = false } = {}) {
       renderQueue();
       if (d.chat.running) attachTurn(chatId); // the messages you queued went out as the next turn
     });
+    S.settling -= 1;
   }
 }
 
@@ -2692,7 +2721,8 @@ $('#chat-title').addEventListener('change', (e) => guard(async () => {
       const seq = openSeq;
       try {
         const d = await api(`chats/${encodeURIComponent(S.chat.id)}`);
-        if (seq !== openSeq || S.streaming || d.chat.id !== S.chat?.id) { /* changed meanwhile */ } else if (d.chat.running) {
+        if (S.settling) seen = ''; // a turn has just ended and is being read back: look again after that
+        else if (seq !== openSeq || S.streaming || d.chat.id !== S.chat?.id) { /* changed meanwhile */ } else if (d.chat.running) {
           S.chat = d.chat;
           renderChatHead();
           attachTurn(d.chat.id);
@@ -2701,9 +2731,8 @@ $('#chat-title').addEventListener('change', (e) => guard(async () => {
           const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
           S.chat = d.chat;
           S.transcript = d.transcript;
-          renderMessages();
+          if (atBottom) renderMessages(); else renderBelow();
           renderChatHead();
-          if (atBottom) box.scrollTop = box.scrollHeight;
         }
       } catch { /* chat deleted elsewhere */ }
     }

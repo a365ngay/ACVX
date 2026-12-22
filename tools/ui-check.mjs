@@ -438,7 +438,7 @@ async function main() {
     await toInput();
   });
   await check('10. Mở tin cũ hơn bằng Enter, chỗ đang đọc đứng yên', async () => {
-    const before = await p.run(async () => { const b = document.querySelector('#messages > .more, #messages .more'); b.focus(); await new Promise((ok) => setTimeout(ok, 400)); const m = document.querySelector('#messages > .msg'); m.dataset.mark = m.textContent.slice(0, 60); return { y: m.getBoundingClientRect().top, text: m.textContent.slice(0, 60), n: document.querySelectorAll('#messages > .msg').length }; });
+    const before = await p.run(async () => { const b = document.querySelector('#messages > .more, #messages .more'); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })); b.focus(); /* as Tab goes there, from outside the chat */ await new Promise((ok) => setTimeout(ok, 400)); const m = document.querySelector('#messages > .msg'); m.dataset.mark = m.textContent.slice(0, 60); return { y: m.getBoundingClientRect().top, text: m.textContent.slice(0, 60), n: document.querySelectorAll('#messages > .msg').length }; });
     await p.key('Enter');
     await sleep(400);
     const after = await p.run((text) => { const m = [...document.querySelectorAll('#messages > .msg')].find((x) => x.textContent.slice(0, 60) === text); return { top: document.querySelector('#messages').scrollTop, anchors: CSS.supports('overflow-anchor', 'auto'), y: m?.getBoundingClientRect().top, n: document.querySelectorAll('#messages > .msg').length }; }, before.text);
@@ -500,16 +500,53 @@ async function main() {
     await p.until(() => /Đoạn 3\./.test([...document.querySelectorAll('#messages .msg')].at(-1)?.textContent ?? ''), 'chữ đầu tiên', 30_000);
   };
   const whole = (n) => p.run((k) => { const t = [...document.querySelectorAll('#messages .msg')].at(-1).textContent; return Array.from({ length: k }, (_, i) => `Đoạn ${i + 1}.`).filter((x) => t.split(x).length !== 2); }, n);
+  const up = () => p.run(() => { const b = document.querySelector('#messages'); b.dispatchEvent(new WheelEvent('wheel', { deltaY: -1500, bubbles: true })); b.scrollTop -= 1500; });
+  // what is first in sight and where: the number of pixels above it may change, what you read may not
+  const reading = () => p.run(() => {
+    const b = document.querySelector('#messages'); const y = b.getBoundingClientRect().top;
+    const m = [...b.querySelectorAll(':scope > .msg p')].find((x) => x.getBoundingClientRect().bottom > y + 4);
+    return { text: m.textContent.replace(/\s+/g, ' ').slice(0, 60), y: Math.round(m.getBoundingClientRect().top - y), end: b.scrollHeight - b.scrollTop - b.clientHeight };
+  });
+  const still = (was, now) => must(was.end > 500 && was.text === now.text && Math.abs(was.y - now.y) < 5, `từ ${JSON.stringify(was)} sang ${JSON.stringify(now)}`);
+  const toEnd = () => p.run(() => { const b = document.querySelector('#messages'); b.scrollTop = b.scrollHeight; });
   await check('Đọc ở trên trong khi agent viết: không bị kéo xuống, đủ chữ', async () => {
     await stream(40);
-    const at = await p.run(() => { const b = document.querySelector('#messages'); b.dispatchEvent(new WheelEvent('wheel', { deltaY: -1500, bubbles: true })); b.scrollTop -= 1500; return new Promise((ok) => setTimeout(() => ok(b.scrollTop), 200)); });
+    await up(); await sleep(200);
+    const was = await reading();
     await over();
     await sleep(300);
-    const now = await p.run(() => document.querySelector('#messages').scrollTop);
+    const now = await reading();
     const wrong = await whole(40);
-    must(Math.abs(now - at) < 5, `từ ${at} sang ${now}`);
+    still(was, now);
     must(!wrong.length, `thiếu hoặc lặp: ${wrong}`);
     await p.run(() => { const b = document.querySelector('#messages'); b.scrollTop = b.scrollHeight; });
+  });
+  await check('Đọc ở trên lúc lượt vừa xong, máy chủ trả lời chậm: không bị kéo xuống', async () => {
+    // the page looks for news every 3 s: here it surely does so while the turn that ended is still being read back
+    await p.run(() => { const real = window.fetch; window.fetchWas = real; window.fetch = async (u, ...a) => { if (/\/api\/overview/.test(String(u))) await new Promise((ok) => setTimeout(ok, 4500)); return real(u, ...a); }; });
+    try {
+      await stream(12);
+      await up(); await sleep(200);
+      const was = await reading();
+      await over();
+      await sleep(6000);
+      still(was, await reading());
+    } finally { await p.run(() => { window.fetch = window.fetchWas; }); await toEnd(); }
+  });
+  await check('Đọc ở trên khi có tin mới từ ứng dụng khác: chỗ đang đọc đứng yên', async () => {
+    process.env.ACM_HOME = join(profile, 'home', 'acm');
+    const { appendChatTranscript, loadChat, saveChat } = await import('../src/chats.mjs');
+    const { loadConfig } = await import('../src/config.mjs');
+    const id = await p.run(() => localStorage.getItem('acm.chat'));
+    await up(); await sleep(400);
+    const was = await reading();
+    const c = loadConfig();
+    appendChatTranscript(c, id, [{ role: 'user', text: 'Viết từ ứng dụng khác' }, { role: 'assistant', text: 'Trả lời từ ứng dụng khác.\n\n'.repeat(20) }].map((x) => ({ ...x, at: new Date().toISOString() })));
+    saveChat(c, loadChat(c, id));
+    await p.until(() => /Trả lời từ ứng dụng khác/.test(document.querySelector('#messages').textContent), 'tin mới hiện ra', 15_000);
+    await sleep(600);
+    still(was, await reading());
+    await toEnd();
   });
   if (desktop || flag('chats')) {
     await check('10 chat dài: mở lần lượt, mỗi chat đúng nội dung của nó, ở cuối chat', async () => {
@@ -523,7 +560,8 @@ async function main() {
         return [...found];
       });
       for (let n = 1; n <= 10; n += 1) {
-        await p.run((k) => { [...document.querySelectorAll('#chat-list .item')].find((x) => x.querySelector('.item-title').textContent.trim().replace(/\D*$/, '') === `Chat dài ${k}`).click(); }, n);
+        const listed = await p.run((k) => { const all = [...document.querySelectorAll('#chat-list .item')]; const it = all.find((x) => x.querySelector('.item-title').textContent.trim().replace(/\D*$/, '') === `Chat dài ${k}`); it?.click(); return it ? null : all.map((x) => x.querySelector('.item-title').textContent.trim()); }, n);
+        must(!listed, `chat ${n} không có trong danh sách: ${JSON.stringify(listed)}`);
         const end = Date.now() + 15000;
         while (!(await owners()).includes(String(n))) { must(Date.now() < end, `chat ${n} không hiện`); await sleep(50); }
         const mixed = (await owners()).filter((x) => x !== String(n));
