@@ -91,7 +91,7 @@ function page(cdp, session) {
       const parts = what.split('+');
       const key = parts.pop();
       const modifiers = parts.reduce((n, m) => n + MODS[m], 0);
-      const [code, name, text] = KEYS[key];
+      const [code, name, text] = KEYS[key] ?? [key.toUpperCase().charCodeAt(0), `Key${key.toUpperCase()}`, key];
       const base = { key, code: name, windowsVirtualKeyCode: code, modifiers };
       await send('Input.dispatchKeyEvent', { type: text && !modifiers ? 'keyDown' : 'rawKeyDown', ...base, ...(text && !modifiers ? { text } : {}) });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
@@ -350,6 +350,16 @@ async function main() {
     await sleep(300);
     must((await p.run(focus)).id === 'input', 'focus bị lấy mất');
     must(await p.run(() => document.querySelector('#input').value) === 'đang gõ dở', 'mất chữ đang gõ');
+    await p.run(() => { const i = document.querySelector('#input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.key('alt+a'); await p.key(TAB); await p.key('Enter');
+    await over();
+  });
+  await check('7b. Thẻ hiện trước chữ đầu tiên: gõ tiếp vẫn vào ô nhập, không duyệt gì', async () => {
+    await ask('hỏi');
+    await p.until(() => document.activeElement?.matches('.appr-card.waiting'), 'focus vào thẻ');
+    for (const k of ['d', 'e', 'n']) await p.key(k);
+    const at = await p.run(() => ({ id: document.activeElement.id, text: document.querySelector('#input').value, cards: document.querySelectorAll('.appr-card.waiting').length }));
+    must(at.id === 'input' && at.text === 'den' && at.cards === 1, at);
     await p.run(() => { const i = document.querySelector('#input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); });
     await p.key('alt+a'); await p.key(TAB); await p.key('Enter');
     await over();

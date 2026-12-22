@@ -47,6 +47,8 @@ export function approvalKeys({ doc, input, box, following, jump, moving = () => 
       if (!next()) input.focus({ preventScroll: true });
     },
     onKey(e) {
+      // you start to write just after the card took the focus: the letter goes to your message, as this key is not done yet
+      if (e.target === e.currentTarget && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) return input.focus({ preventScroll: true });
       if (e.key !== 'Escape') return;
       e.preventDefault();
       e.stopPropagation(); // only leaves the card: the turn goes on waiting
