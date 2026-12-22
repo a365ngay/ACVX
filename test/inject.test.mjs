@@ -29,7 +29,7 @@ const FAKE = `
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const args = process.argv.slice(2);
 if (!args.includes('stream-json') || !args.includes('--replay-user-messages')) { console.error('bad args ' + args.join(' ')); process.exit(3); }
-const inbox = []; let busy = false; let buf = ''; let cut = null; let answered = 0;
+const inbox = []; let busy = false; let buf = ''; let cut = null; let answered = 0; let hookAnswer = null;
 const textOf = (m) => m.message.content.map((c) => c.text).join('');
 async function turn() {
   busy = true;
@@ -56,6 +56,17 @@ async function turn() {
   }
   out({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: textOf(first) }] } });
   out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'sleep' } }] } });
+  if (textOf(first).includes('[list]')) {
+    // a list, then eight tool steps: acm is asked after each, as the real CLI does, and claude waits for its answer
+    const block = '\`\`\`acm-plan\\n[>] A\\n[ ] B\\n\`\`\`';
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: block }] } });
+    const notes = [];
+    for (let i = 1; i <= 8 && globalThis.hooks; i++) {
+      const sub = i <= 2; // a subagent's steps
+      notes.push(await new Promise((r) => { hookAnswer = r; out({ type: 'control_request', request_id: 'h' + i, request: { subtype: 'hook_callback', callback_id: globalThis.hooks.PostToolUse[0].hookCallbackIds[0], input: { tool_name: 'Bash', ...(sub ? { agent_id: 'x' } : {}) } } }); }));
+    }
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'notes ' + notes.map((n) => (n?.hookSpecificOutput?.additionalContext ? 'R' : '-')).join('') }] } });
+  }
   const interrupted = await new Promise((r) => { const t = setTimeout(() => r(false), textOf(first).includes('[slow]') ? 20_000 : 300); cut = () => { clearTimeout(t); r(true); }; });
   cut = null;
   if (interrupted) {
@@ -95,6 +106,8 @@ async function turn() {
 }
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (!l.trim()) continue; const m = JSON.parse(l);
+  if (m.type === 'control_response') { hookAnswer?.(m.response.response); continue; }
+  if (m.request?.subtype === 'initialize') globalThis.hooks = m.request.hooks;
   if (m.type === 'control_request') { out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { still_queued: [] } } }); if (m.request?.subtype === 'interrupt') cut?.(); continue; }
   inbox.push(m); if (!busy) turn(); } });
 process.stdin.on('end', () => { const wait = () => (busy ? setTimeout(wait, 20) : process.exit(0)); wait(); });
@@ -161,6 +174,17 @@ test('claude: a turn that only answered a note left from a stopped turn sends yo
   const res = await runClaudeTurn({ ...baseOpts(), prompt: 'câu hỏi [stale]', inject: { fn: null }, onEvent: () => {} });
   assert.equal(res.ok, true, res.error?.message);
   assert.match(res.text, /^saw: \(The task notification[^]*câu hỏi \[stale\]$/, 'it answered your message, not "No response requested."');
+});
+
+test('claude: a list the agent leaves behind is recalled every fifth step of its own; off with the checklist off', async () => {
+  const run = async (ui) => {
+    const events = [];
+    const o = baseOpts();
+    const res = await runClaudeTurn({ ...o, cfg: { ...o.cfg, ui: { ...o.cfg.ui, ...ui } }, prompt: 'x [list]', inject: { fn: null }, onEvent: (e) => events.push(e) });
+    assert.equal(res.ok, true, res.error?.message);
+    return events.find((e) => e.type === 'text' && e.text.startsWith('notes ')).text;
+  };
+  assert.deepEqual(await Promise.all([run({}), run({ planCards: false })]), ['notes ------R-', 'notes ']);
 });
 
 test('claude: an empty result before your message is taken in does not end the turn', async () => {

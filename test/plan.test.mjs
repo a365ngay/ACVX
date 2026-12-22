@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitPlan, PLAN_NOTE, PLAN_NOTE_COMPACT } from '../src/plan.mjs';
+import { planWatch, splitPlan, PLAN_REMINDER, PLAN_NOTE, PLAN_NOTE_COMPACT } from '../src/plan.mjs';
 import { buildPrompt, recordFlow } from '../src/orchestrator.mjs';
 import { leftOpen } from '../src/web/public/todos.js';
 
@@ -43,6 +43,31 @@ test('plan: the saved flow keeps one checklist with its title', () => {
   assert.equal(saved.filter((f) => f.k === 'todos').length, 1);
   assert.equal(saved[0].title, 'Việc');
   assert.equal(saved[0].todos[0].status, 'completed');
+});
+
+test('plan: a full record still takes the state of its checklist', () => {
+  const flow = recordFlow();
+  flow.add({ type: 'todos', todos: [{ text: 'A', status: 'pending' }] });
+  for (let i = 0; i < 500; i++) flow.add({ type: 'tool', name: 'Read', detail: `${i}` });
+  flow.add({ type: 'todos', todos: [{ text: 'A', status: 'completed' }] });
+  assert.equal(flow.entry(1).flow.find((f) => f.k === 'todos').todos[0].status, 'completed');
+});
+
+test('plan: the agent is reminded only while its list is open and has not moved', () => {
+  const steps = (w, n) => Array.from({ length: n }, () => (w.step() ? 'R' : '-')).join('');
+  const w = planWatch();
+  assert.equal(steps(w, 6), '------', 'no list, nothing to recall');
+  w.text('```acm-plan\n[>] A\n[ ] B\n```');
+  assert.equal(steps(w, 11), '----R----R-');
+  w.text('```acm-plan\n[x] A\n[>] B\n```');
+  assert.equal(steps(w, 4), '----', 'a new list starts the count again');
+  w.text('just text');
+  assert.equal(steps(w, 1), 'R', 'other text does not');
+  w.text('```acm-plan\n[x] A\n[x] B\n```');
+  assert.equal(steps(w, 6), '------', 'all done');
+  w.text('```acm-plan\n[ ] A\n[ ] B\n```');
+  assert.equal(steps(w, 5), 'R---R', 'no step marked as being done');
+  assert.match(PLAN_REMINDER, /only on steps really done/);
 });
 
 test('plan: only the last list of a finished turn with steps open gets the note', () => {

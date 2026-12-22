@@ -454,17 +454,26 @@ function backgroundCard(tasks) {
 
 function todoCard(todos, title = null, ended = false) {
   const el = h('div', { class: 'todos', role: 'group', 'aria-label': tr('Danh sách việc của agent') });
+  let behind = 0; // steps the agent ran since it last updated the list
+  const count = h('span', { class: 'hint' });
+  const paintCount = () => {
+    const open = openSteps(todos);
+    // a list that stands still while the work goes on must not look like a turn that hangs
+    const more = !open ? '' : ended ? tr('chưa cập nhật') : behind >= 5 ? tf`đã chạy thêm ${behind} thao tác` : '';
+    count.textContent = `${todos.filter((t) => t.status === 'completed').length}/${todos.length}${more ? ` · ${more}` : ''}`;
+  };
   el.update = (list, newTitle = null) => {
+    if (list !== todos) behind = 0;
     todos = list;
     if (newTitle) title = newTitle;
-    const done = list.filter((t) => t.status === 'completed').length;
     // the turn is over and the agent left steps unticked: whether they were done is not known,
     // so none of them shows as still running (the agent's last word is all ACVX has)
     const stale = ended && openSteps(list);
     const shown = (t) => (stale && t.status !== 'completed' ? 'unknown' : t.status);
+    paintCount();
     // replaceChildren would print a null child as the text "null"
     el.replaceChildren(...[
-      h('div', { class: 'todos-head' }, icon('listChecks', { size: 14 }), h('span', {}, tr('Việc cần làm')), h('span', { class: 'hint' }, `${done}/${list.length}${stale ? ` · ${tr('chưa cập nhật')}` : ''}`)),
+      h('div', { class: 'todos-head' }, icon('listChecks', { size: 14 }), h('span', {}, tr('Việc cần làm')), count),
       title ? h('div', { class: 'todos-title' }, title) : null,
       h('ul', {}, list.map((t) => h('li', { class: `todo ${shown(t)}` },
         h('span', { class: 'todo-box', 'aria-hidden': 'true' }, shown(t) === 'completed' ? icon('check', { size: 11 }) : shown(t) === 'in_progress' ? h('i', { class: 'todo-dot' }) : null),
@@ -473,6 +482,8 @@ function todoCard(todos, title = null, ended = false) {
       stale ? h('div', { class: 'todos-note hint', role: 'note' }, tr('Lượt đã kết thúc. Đây là lần cập nhật cuối của agent, có thể chưa khớp với việc đã làm.')) : null,
     ].filter(Boolean));
   };
+  /** The agent ran one more step without touching the list. */
+  el.step = () => { behind += 1; paintCount(); };
   /** The turn is over: say so if steps are still open, never tick them for the agent. */
   el.end = () => { ended = true; el.update(todos); };
   el.update(todos);
@@ -2413,6 +2424,7 @@ async function send({ answers = null, attach = false } = {}) {
       ensureLive(currentProfile);
       if (seg?.kind !== 'tools') seg = { kind: 'tools', group: stepGroup() };
       steps.add(ev, seg.group.add(ev));
+      todoEl?.step();
       setActivity(tf`Đang chạy ${toolIcon(ev.name).label}`);
     } else if (ev.type === 'tool-output') {
       steps.print(ev);

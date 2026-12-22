@@ -12,6 +12,7 @@ import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
 import { hasApiKey, profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
+import { planWatch } from './plan.mjs';
 import { stopDesk } from './task-stop.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
@@ -183,6 +184,14 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** Stops what claude is doing (the running tool included), like Esc; the session and queued messages stay. */
 let interrupts = 0;
 const interruptLine = () => `${JSON.stringify({ type: 'control_request', request_id: `acm-irq-${++interrupts}`, request: { subtype: 'interrupt' } })}\n`;
+/*
+ * claude asks acm after each tool step (a hook answered over stdin/stdout, no process of its own), so
+ * acm can remind it of a checklist it left behind: see planWatch. Every ask must be answered, or
+ * claude waits for it.
+ */
+const PLAN_HOOK = 'acm-plan';
+const planHookLine = () => `${JSON.stringify({ type: 'control_request', request_id: `acm-init-${++interrupts}`, request: { subtype: 'initialize', hooks: { PostToolUse: [{ hookCallbackIds: [PLAN_HOOK] }] } } })}\n`;
+const hookAnswer = (id, note) => `${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: id, response: note ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: note } } : {} } })}\n`;
 // a result came while a message you added was not taken in yet: how long to wait for it
 const INJECT_GRACE_MS = 30_000;
 // background work just ended with claude idle: how long to wait for claude to start on its report
@@ -363,7 +372,9 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   // a chat turn (one you can add messages to) may reuse the session's warm process: see warmPool
   const limits = warmLimits(cfg);
   const canWarm = Boolean(inject) && limits.max > 0 && limits.idleMs > 0;
-  const sig = createHash('sha256').update(JSON.stringify({ bin, profile: profile.name,
+  const planHook = cfg.ui?.planCards !== false;
+  const plan = planWatch();
+  const sig = createHash('sha256').update(JSON.stringify({ bin, planHook, profile: profile.name,
     home: baseEnv.CLAUDE_CONFIG_DIR ?? null, cwd, args, servers,
     inputs: canWarm ? claudeInputs(baseEnv.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), cwd) : null,
     backend: profile.backend, auth: Object.entries(baseEnv).filter(([k]) => k.startsWith('ANTHROPIC_')),
@@ -436,6 +447,12 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
         // claude is working again
         if (idle) { idle = false; clearTimeout(graceTimer); }
       }
+      if (ev.type === 'control_request' && ev.request?.subtype === 'hook_callback') {
+        // a subagent's steps are not steps of this list
+        const note = ev.request.callback_id === PLAN_HOOK && !ev.request.input?.agent_id && !stopping ? plan.step() : null;
+        try { child.stdin.write(hookAnswer(ev.request_id, note)); } catch { /* it is ending */ }
+        return;
+      }
       if (ev.type === 'control_response') { asked.get(ev.response?.request_id)?.(ev.response.subtype === 'success'); return; }
       if (ev.type === 'system' && ev.subtype === 'task_started' && ev.task_id && ev.tool_use_id && !ev.is_backgrounded) {
         // a step that takes a while; the ones in the background come with the list below
@@ -489,6 +506,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
             onEvent?.({ type: 'todos', todos: c.input.todos.map((t) => ({ text: String(t.content ?? '').slice(0, 300), status: t.status })) });
           } else if (c.type === 'text' && c.text) {
             text += (text ? '\n' : '') + c.text;
+            plan.text(c.text);
             onEvent?.({ type: 'text', text: c.text });
           } else if (c.type === 'tool_use' && c.name === 'AskUserQuestion' && Array.isArray(c.input?.questions)) {
             // the agent asks you to decide: acm shows it as a question card with buttons
@@ -536,9 +554,9 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   } else {
     const ask = approvalArgs(servers);
     const run = runJsonLines(bin, [...args, isNew ? '--session-id' : '--resume', sessionId, ...ask.args], {
-      env: { ...baseEnv, ...ask.env }, cwd, stdin: userLine(prompt, promptId), keepStdin: true,
+      env: { ...baseEnv, ...ask.env }, cwd, stdin: (planHook ? planHookLine() : '') + userLine(prompt, promptId), keepStdin: true,
       onLine: (ev) => {
-        timing.mark('ready');
+        if (ev.type !== 'control_response') timing.mark('ready');
         if (fresh.handler) fresh.handler(ev);
         // a parked process that starts working on its own no longer matches what acm knows
         else if (ev.type === 'assistant' || ev.type === 'user') endWarm(fresh);

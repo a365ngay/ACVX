@@ -22,6 +22,7 @@ const out = (o) => console.log(JSON.stringify(o));
 const id = process.argv[process.argv.findIndex((a) => a === '--session-id' || a === '--resume') + 1];
 out({ type: 'system', subtype: 'init', session_id: id });
 for await (const line of createInterface({ input: process.stdin })) {
+  if (JSON.parse(line).type !== 'user') continue; // a control request is not a message
   out({ ...JSON.parse(line), isReplay: true });
   out({ type: 'assistant', message: { content: [{ type: 'text', text: 'secret answer' }] } });
   out({ type: 'result', subtype: 'success', session_id: id, result: 'secret answer' });
