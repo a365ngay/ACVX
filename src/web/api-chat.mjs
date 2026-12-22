@@ -17,7 +17,7 @@ import { scanLibrary } from '../library.mjs';
 import { syncChatFromNative } from '../native-sync.mjs';
 import { readDocx, readPptx } from '../office.mjs';
 import { handoffEntries } from '../orchestrator.mjs';
-import { normCwd } from '../projects.mjs';
+import { normCwd, setProjectPermission } from '../projects.mjs';
 import { PROVIDERS, normalizeEffort } from '../providers.mjs';
 import { MAX_SCHEDULES, normalizeSchedule } from '../schedule.mjs';
 import { suggestAgent } from '../suggest.mjs';
@@ -73,6 +73,7 @@ export function apiChat({
         }
         if ('permission' in body) {
           if (PERMISSION_MODES[body.permission]) chat.overrides.permission = body.permission; else delete chat.overrides.permission;
+          setProjectPermission(c, chat.cwd, chat.overrides.permission ?? null); // the project's next new chat starts with it
         }
         if ('browser' in body) {
           const had = chat.browser;
@@ -328,8 +329,8 @@ export function apiChat({
           const r = await cpUndo(c, chat.cwd, cp.pre, cp.post, { onlyPath, skip: cp.reverted });
           const fresh = loadChat(c, chat.id);
           const mine = (fresh.checkpoints ?? []).find((x) => x.id === cp.id);
-          if (mine && single && !r.conflicts.length) (mine.reverted ??= []).push(onlyPath);
-          if (mine && (!single || mine.reverted?.length === mine.files)) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts };
+          if (mine && single && !r.conflicts.length && !r.large.length) (mine.reverted ??= []).push(onlyPath);
+          if (mine && (!single || mine.reverted?.length === mine.files)) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts, ...(r.large.length ? { large: r.large.length } : {}) };
           saveChat(c, fresh);
           learnUndone(c, fresh, mine);
           return sendJson(res, 200, { ...r, chat: chatView(c, fresh) });

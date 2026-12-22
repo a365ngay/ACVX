@@ -328,7 +328,8 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   `~/.acm/shared/checkpoints/` (the project's `.git` is untouched; `node_modules`, `dist`, `.venv`… are skipped; no
   snapshots in Plan mode, on a drive root or the home folder). Under the answer a "Changed N files" card shows each
   diff, and **Undo** restores a file to how it was before the turn; files edited again afterwards are kept and
-  reported. Disable: `acm config set checkpoints.enabled false`.
+  reported. A file over 50 MB is only marked as changed: its content is not copied, so it has no diff and no undo. The same
+  goes for the largest files when one turn brings more than 512 MB of new content. Disable: `acm config set checkpoints.enabled false`.
 - **Composer suggestions**: `@` inserts a project file path, `/` at the start picks a skill.
 - **To-dos**: the agent's task list (Codex plans, Gemini write_todos; Claude, Antigravity and ZCode write the
   `acm-plan` block ACVX asks for) shows as a checklist with its summary line; turn off with `ui.planCards: false`; sub-agent steps are

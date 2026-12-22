@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { after, before, test } from 'node:test';
 
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { makeIco } from '../src/app.mjs';
@@ -13,8 +13,12 @@ import { createAcmServer, recoverInterrupted } from '../src/web/server.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
-makeSandbox();
+const sandbox = makeSandbox();
 initAcm({ log: silent });
+const makeProjects = () => {
+  for (const dir of ['one', 'two']) mkdirSync(join(sandbox.root, dir), { recursive: true });
+  return sandbox;
+};
 
 const script = [];
 const runTurn = async (opts) => {
@@ -70,6 +74,28 @@ test('overview lists accounts, providers and pool', async () => {
   assert.deepEqual(ov.profiles.map((p) => p.name).sort(), ['claude-main', 'codex-main']);
   assert.ok(ov.providers.claude.efforts.includes('max'));
   assert.equal(ov.pool.strategy, 'priority');
+});
+
+test('a new chat starts with the permission last picked in its project; other projects and chats keep theirs', async () => {
+  const { root } = makeProjects();
+  const open = async (dir) => (await call('POST', '/api/chats', { body: { cwd: join(root, dir) } })).json();
+  const pick = (chat, permission) => call('PATCH', `/api/chats/${chat.id}`, { body: { permission } });
+  const first = await open('one');
+  assert.equal(first.permission, null, 'nothing picked yet: the account default');
+  await pick(first, 'full');
+  const second = await open('one');
+  assert.equal(second.permission, 'full');
+  assert.equal(loadChat(loadConfig(), second.id).overrides.permission, 'full', 'its turns run with it');
+  assert.equal((await open('two')).permission, null, 'another project is not touched');
+  await pick(second, 'ask');
+  assert.equal((await open('one')).permission, 'ask');
+  assert.equal(loadChat(loadConfig(), first.id).overrides.permission, 'full', 'a chat already open keeps its own');
+  // the project's other choices stay; a mode that does not exist clears the memory instead of being stored
+  await call('PATCH', '/api/projects', { body: { cwd: join(root, 'one'), name: 'Một' } });
+  await pick(second, 'constructor-x');
+  assert.equal((await open('one')).permission, null);
+  const row = (await call('GET', '/api/projects?temp=1')).json().find((p) => p.name === 'Một');
+  assert.ok(row, 'the name given to the project is still there');
 });
 
 test('settings: platform, account and chat overrides are saved and normalized', async () => {

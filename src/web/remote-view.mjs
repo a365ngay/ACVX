@@ -171,9 +171,9 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       const changed = new Map();
       for (const cp of (chat.checkpoints ?? []).slice(-20)) {
         const card = { id: cp.id, files: cp.files, add: cp.add ?? 0, del: cp.del ?? 0, ok: cp.ok !== false, ...(cp.outcome ? { outcome: cp.outcome } : {}),
-          ...(cp.undone ? { undone: { conflicts: cp.undone.conflicts?.length ?? 0 } } : {}),
+          ...(cp.undone ? { undone: { conflicts: cp.undone.conflicts?.length ?? 0, ...(cp.undone.large ? { large: cp.undone.large } : {}) } } : {}),
           ...(cp.checks && !cp.undone ? { check: checkWords(cp === last ? lastCheck : checkOf?.(c, chat, cp)) } : {}),
-          list: (cp.list ?? []).slice(0, 30).map(f => ({ path: String(f.path).slice(-200), status: f.status, add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}) })) };
+          list: (cp.list ?? []).slice(0, 30).map(f => ({ path: String(f.path).slice(-200), status: f.status, add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}), ...(f.large ? { large: true } : {}) })) };
         changed.set(cp.idx, [...(changed.get(cp.idx) ?? []), card]);
       }
       function add(role, text, attachments, flow, idx, todosOpen) {
@@ -308,10 +308,10 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
         return cpUndo(c, chat.cwd, cp.pre, cp.post, { skip: cp.reverted }).then(r => {
           const fresh = loadChat(c, chat.id);
           const mine = (fresh.checkpoints ?? []).find(x => x.id === cp.id);
-          if (mine) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts };
+          if (mine) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts, ...(r.large.length ? { large: r.large.length } : {}) };
           saveChat(c, fresh);
           learnUndone(c, fresh, mine);
-          return { undo: { files: r.restored.length + r.removed.length, conflicts: r.conflicts.slice(0, 10).map(x => String(x).slice(-200)) } };
+          return { undo: { files: r.restored.length + r.removed.length, ...(r.large.length ? { large: r.large.length } : {}), conflicts: r.conflicts.slice(0, 10).map(x => String(x).slice(-200)) } };
         });
       }
       const ids = request.attachments ?? [];

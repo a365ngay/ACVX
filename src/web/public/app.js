@@ -638,7 +638,7 @@ function browserLogEl(e) {
   return el;
 }
 
-/* ---------------- permission modes (per chat, like the Claude app) ---------------- */
+/* ---------------- permission modes (per chat; new chats of a project start with the last one picked there) ---------------- */
 
 const flows = initFlows({ box: $('#flow'), perms: permissionOptions, openSettings: (tab) => openSettings(tab), editCheck: (cwd) => editProjectCheck(cwd, renderMessages),
   async follow(chatId) { // a step was started by the server: show it like any turn
@@ -669,7 +669,8 @@ async function setPerm(id) {
     renderPerm();
     const { provider } = S.chat.next ?? {};
     const g = guaranteeOf(provider, id);
-    toast(tf`Chế độ quyền: ${permOf(S.chat).label}${g ? ` (${S.ov.providers[provider].label}: ${g[0][1]})` : ''}`);
+    const now = tf`Chế độ quyền: ${permOf(S.chat).label}${g ? ` (${S.ov.providers[provider].label}: ${g[0][1]})` : ''}`;
+    toast(`${now}. ${tr('Chat mới trong dự án này cũng dùng chế độ này.')}`);
   });
 }
 
