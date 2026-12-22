@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v1.8.0](https://github.com/a365ngay/ACVX/releases/tag/v1.8.0)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v1.8.1](https://github.com/a365ngay/ACVX/releases/tag/v1.8.1)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -58,6 +58,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 ### 📂 Dự án và lịch sử
 
+- **Bảng việc:** những gì đang chờ bạn ở mọi dự án, đang chạy và vừa xong. Cho phép hoặc từ chối ngay tại đó. Hai chat cùng sửa một tệp trong lúc chạy đều được báo.
 - Gom chat ACVX và lịch sử từ Claude, Codex, Gemini, Antigravity, ZCode, VS Code (Copilot Chat) và Cursor theo thư mục dự án.
 - Tìm kiếm toàn văn không cần dấu, cập nhật chỉ mục, mở lại phiên hoặc chuyển ngữ cảnh sang agent khác. Khả năng tiếp tục phiên gốc phụ thuộc provider.
 - Xuất/nhập dữ liệu, đổi đường dẫn dự án và gộp lịch sử khi chuyển máy; không xuất thông tin đăng nhập hoặc API key.
