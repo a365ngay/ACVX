@@ -489,6 +489,10 @@ Mặc định không đổi: nhóm agent, thử hai cách, đối chứng và t�
 
 **Đã phát hành 1.6.6** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T03:52:16Z. Tag `v1.6.6` tại `122114a` = 1.6.5 + kiểm chứng thay đổi bằng lệnh test/build thật của dự án (G3). Test run 50958316032 đạt (job macOS chạy lại vì GitHub huỷ do thiếu máy Mac); bộ cài run 50963532464 đạt 13/13. Apple công chứng: Accepted; bản nháp khớp danh sách tệp của 1.6.5; `latest.json` báo 1.6.6; đồng bộ link tải run 50966910726 đạt (15 tệp). Chưa cài thử trên máy Mac thật.
 
+**Đã phát hành 1.6.7** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T04:54:56Z. Tag `v1.6.7` tại `8be0c0a` = 1.6.6 + đo và giảm token ACVX tự thêm vào (G4). Test run 50967138632 và bộ cài run 50969766741 đạt 13/13, mỗi run chạy lại lần 2 vì GitHub huỷ job macOS khi thiếu máy Mac. Apple công chứng: Accepted; `latest.json` báo 1.6.7; đồng bộ link tải run 50976195976 đạt (15 tệp). Chưa cài thử trên máy Mac thật.
+
+**Đã phát hành 1.7.0** theo yêu cầu của chủ dự án; GitHub ghi 2026-12-22T05:56:10Z. Tag `v1.7.0` tại `054f163` = 1.6.7 + bốn loại bộ nhớ cho agent, tách riêng. Test run 50976353101 và bộ cài run 50980430695 đạt 13/13, mỗi run chạy lại lần 2 vì GitHub huỷ job macOS khi thiếu máy Mac. Apple công chứng: Accepted; `latest.json` báo 1.7.0; đồng bộ link tải run 50985460505 đạt (15 tệp). Chưa cài thử trên máy Mac thật.
+
 **Phát hành khi còn thiếu (ghi trong ghi chú phát hành):** quyết định của chủ dự án về đo thật cho G6 và PR-24 đến 26. Lộ trình cho phép phát hành với nhóm agent thủ công, thử hai cách tự bật và bài học ở chế độ theo dõi. Gemini thật (cần API key), ngủ/thức, trình đọc màn hình và CLI thật trên macOS/Linux chưa kiểm, phải ghi trong ghi chú phát hành.
 
 | Gate | Kết luận |

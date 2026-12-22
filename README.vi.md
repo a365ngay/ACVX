@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v1.9.1](https://github.com/a365ngay/ACVX/releases/tag/v1.9.1)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.0.0](https://github.com/a365ngay/ACVX/releases/tag/v2.0.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -101,9 +101,10 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - Tauri 2, Node.js đi kèm bộ cài, 10 ngôn ngữ, 7 theme, tùy chỉnh giao diện và cập nhật có xác minh chữ ký.
 - Backend local trên `127.0.0.1`, token riêng mỗi lần chạy; dữ liệu trong `~/.acm`. Nội dung cần xử lý vẫn được gửi đến provider đã chọn.
+- **An toàn dữ liệu:** ổ đĩa đầy hoặc thư mục dữ liệu bị khóa giữa lượt thì câu trả lời vẫn được giữ và ghi lại sau. Mất điện làm hỏng một tệp thì tài khoản, cấu hình, dự án và danh sách chat được lấy lại từ bản sao gần nhất, các chat khác vẫn mở được. Riêng nội dung tin nhắn của một chat không có bản sao thứ hai.
 - Kho bí mật hệ điều hành tùy chọn (DPAPI, Keychain, Linux keyring), mặc định tắt; không xuất API key khi chuyển máy.
 - Báo cáo chẩn đoán tại máy không chứa nội dung chat, key, đường dẫn hoặc tên tài khoản.
-- Claude, Codex và Antigravity đã được kiểm với CLI thật trên Windows theo báo cáo phát hành; Gemini thật, trình đọc màn hình và sleep/wake chưa được xác nhận đầy đủ. macOS/Linux có kiểm tra với CLI giả lập. Xem [Releases](https://github.com/a365ngay/ACVX/releases) để biết lịch sử phiên bản.
+- [Ma trận hỗ trợ](docs/acvx-support-matrix.vi.md) ghi rõ đã thử gì trên hệ điều hành và phiên bản CLI nào. Với tài khoản thật: Claude, Codex và Antigravity trên Windows. Trên macOS và Linux mới kiểm tham số và giao thức của CLI, còn lượt chạy dùng agent giả. Chưa thử: Gemini bằng API key, trình đọc màn hình, ngủ rồi thức. Xem [Releases](https://github.com/a365ngay/ACVX/releases) để biết lịch sử phiên bản.
 
 ## Ảnh giao diện
 
@@ -581,6 +582,8 @@ tin chưa rõ agent đã nhận, key cần nhập lại và bản sao nhóm agen
 | Codex không hỏi dù bạn chọn "hỏi trước" | Phiên bản đó không hỏi được ở chế độ này. ACVX dừng trước khi gửi và đưa lựa chọn; không bao giờ chạy tiếp với quyền rộng hơn |
 | Mọi tài khoản đều hết quota | Thông báo ghi tài khoản nào có lại sớm nhất. Dự án đã gắn tài khoản riêng thì không dùng tài khoản khác |
 | App bị đóng giữa lượt | Mở lại chat: phần đã làm vẫn còn. Chọn làm tiếp hoặc hoàn tác lượt đó |
+| "Chưa gửi được: không ghi được vào thư mục dữ liệu của ACVX" | Giải phóng ổ đĩa, hoặc đóng chương trình đang khóa `~/.acm`. Giữ ACVX mở: phần chưa ghi đang ở trong bộ nhớ và được ghi ngay khi ghi được |
+| Có tệp `acm.json.damaged` trong `~/.acm` | Cấu hình bị hỏng và đã được lấy lại từ bản sao gần nhất. Kiểm tra lại tài khoản rồi xóa tệp đó |
 
 Tắt riêng từng phần mà không mất dữ liệu: gợi ý tin tiếp theo, thẻ câu hỏi (Cài đặt), `keepWarm` (0: không giữ tiến trình
 giữa các lượt), `providers.codex.appServer false`, "thử hai cách làm" của nhóm agent, Tự học. `acm config set ui.measure false`
@@ -591,8 +594,8 @@ chat, dự án và tài khoản vẫn đọc được, trường mà bản cũ k
 bản trước 1.9 không biết quy trình. Key đã chuyển vào kho bí mật phải nhập
 lại nếu bản cũ chưa có kho này.
 
-**Kiểm tra CLI.** `node tools/cli-matrix.mjs --probe` (chạy từ mã nguồn) kiểm tra Claude và Codex trên máy còn giao tiếp
-đúng như ACVX cần không. Lệnh này không gọi model và không dùng đăng nhập.
+**Kiểm tra CLI.** `node tools/cli-matrix.mjs --probe` (chạy từ mã nguồn) kiểm tra Claude, Codex, Gemini và Antigravity trên
+máy còn giao tiếp đúng như ACVX cần không. Lệnh này không gọi model và không dùng đăng nhập.
 
 **Khi bạn từ chối một yêu cầu.** Claude bỏ qua việc đó và làm tiếp. Codex thường dừng cả lượt, vì nó chỉ cho chọn như
 vậy; thẻ duyệt báo trước điều này. Gửi tin mới để làm tiếp.

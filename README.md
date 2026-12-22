@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v1.9.1](https://github.com/a365ngay/ACVX/releases/tag/v1.9.1)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.0.0](https://github.com/a365ngay/ACVX/releases/tag/v2.0.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -101,9 +101,10 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 - Tauri 2, bundled Node.js, 10 languages, 7 themes, appearance controls and signature-verified updates.
 - Local backend on `127.0.0.1`, per-run token and data in `~/.acm`. Content needed for inference is still sent to the selected provider.
+- **Data safety:** when the disk fills up or the data folder is locked during a turn, the reply is kept and written later. When a power cut damages a file, accounts, settings, projects and the chat list come back from their last copy and the other chats still open. The messages of a chat have no second copy.
 - Optional OS secret storage (DPAPI, Keychain, Linux keyring), off by default; API keys are excluded from transfers.
 - Local diagnostics exclude chat content, keys, paths and account names.
-- Release reports document real Claude, Codex and Antigravity CLI checks on Windows. Real Gemini CLI, screen readers and sleep/wake are not fully verified; macOS/Linux CLI checks use simulated agents. See [Releases](https://github.com/a365ngay/ACVX/releases) for version history.
+- The [support matrix](docs/acvx-support-matrix.vi.md) (in Vietnamese) lists what was tried on which system and CLI version. With real accounts: Claude, Codex and Antigravity on Windows. On macOS and Linux only the CLIs' options and protocol are checked, and turns use simulated agents. Not tried: Gemini with an API key, screen readers, sleep/wake. See [Releases](https://github.com/a365ngay/ACVX/releases) for version history.
 
 ## Screenshots
 
@@ -582,6 +583,8 @@ key, path or account name. You see it before you save it, and it is never sent a
 | Codex does not ask although you chose "ask" | That version cannot ask in this mode. ACVX stops before sending and offers the choices; it never continues with more access |
 | All accounts are out of quota | The message names the first one to come back. A project bound to certain accounts does not use others |
 | The app closed in the middle of a turn | Open the chat: what was done is kept. Continue or undo the turn |
+| "Not sent: the ACVX data folder cannot be written to" | Free some disk space, or close what locks `~/.acm`. Keep ACVX open: what it could not write is in memory and is written as soon as that works |
+| A file `acm.json.damaged` in `~/.acm` | The settings were damaged and came back from their last copy. Check your accounts, then delete that file |
 
 Switch a part off without losing anything: next message suggestions, question cards (Settings), `keepWarm` (0: no process
 kept between turns), `providers.codex.appServer false`, team "try two approaches", Learning. `acm config set ui.measure false`
@@ -591,8 +594,8 @@ stops the time measurements (kept on this computer for 30 days, without content)
 the older version over it: chats, projects and accounts stay readable, and fields the older version does not know are
 ignored. End a workflow that waits in the middle of a step first: versions before 1.9 do not know workflows. A key that was moved into the key store has to be entered again in versions that have no key store.
 
-**Checking the CLIs.** `node tools/cli-matrix.mjs --probe` (from source) checks that the installed Claude and Codex still
-speak the way ACVX expects. It calls no model and uses no login.
+**Checking the CLIs.** `node tools/cli-matrix.mjs --probe` (from source) checks that the installed Claude, Codex, Gemini and
+Antigravity still speak the way ACVX expects. It calls no model and uses no login.
 
 **When you deny a request.** Claude skips it and goes on. Codex usually ends the whole turn, because that is the only
 choice it offers; the card tells you so beforehand. Send a new message to go on.

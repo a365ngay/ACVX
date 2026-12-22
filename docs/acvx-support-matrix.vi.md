@@ -9,7 +9,7 @@ Mỗi bản phát hành phải qua các bài này trên máy của GitHub trư�
 | | Windows x64 | macOS Apple Silicon | Linux x64 |
 |---|---|---|---|
 | Hệ đã chạy | Windows Server 2025 (GitHub), Windows 11 Pro (máy thật) | macOS 26.7 (GitHub) | Ubuntu 24.04 (GitHub) |
-| Bộ cài | `.exe` | `.zip`, ký và được Apple công chứng | `.deb` |
+| Bộ cài | `.exe` | `.zip`, ký và được Apple công chứng | `.deb` (AppImage có phát hành, chưa thử) |
 | Cài mới, gỡ, cài lại | Đạt | Đạt | Đạt |
 | Nâng cấp khi ứng dụng đang mở, từ bản ngay trước và từ 1.4.30 | Đạt | Đạt | Đạt |
 | Quay về bản cũ, dữ liệu còn nguyên | Đạt | Đạt | Đạt |
@@ -29,16 +29,19 @@ Ba mức kiểm, từ nhẹ đến nặng:
 
 | CLI | Phiên bản | Giao thức: Windows | Giao thức: macOS | Giao thức: Linux | Tài khoản thật |
 |---|---|---|---|---|---|
-| Claude Code | 2.1.336 | Đạt | Đạt | Đạt | Windows: 23/23 sau khi sửa một lỗi, với ACVX 1.5.0 (bỏ một tình huống để giữ trần quota) |
+| Claude Code | 2.1.336 | Đạt | Đạt | Đạt | Windows: 24/24 với ACVX 2.0.0 (Sonnet, Haiku khi đổi model) |
 | Claude Code | 2.1.354 (mới nhất ngày kiểm) | Đạt | Đạt | Đạt | Chưa thử |
-| Codex | 0.177.1 | Đạt | Đạt | Đạt | Windows: 23/24, một ca chưa rõ (`outside`), với ACVX 1.5.0 |
+| Codex | 0.177.1 | Đạt | Đạt | Đạt | Windows: 23/24 với ACVX 2.0.0, một ca chưa rõ (`outside`) |
 | Codex | 0.179.0 (mới nhất ngày kiểm) | Đạt | Đạt | Đạt | Chưa thử |
 | Gemini CLI | 0.74.0 và 0.74.1 | Đạt (tham số) | Đạt (tham số) | Đạt (tham số) | Chưa thử: cần API key của Google AI Studio |
 | Antigravity | 1.6.1 | Đạt (tham số) | Chưa thử | Chưa thử | Windows: 8/8, với ACVX 1.6.0 |
 | ZCode | | Chưa thử | Không hỗ trợ | Không hỗ trợ | Chưa thử với 2.0 |
 | GLM, DeepSeek, API kiểu Anthropic | dùng Claude Code | như Claude Code | như Claude Code | như Claude Code | Chưa thử |
 
-**Đọc bảng này thế nào:** cột "Tài khoản thật" là kết quả của ACVX 1.5 và 1.6. Các tình huống đó **chưa được chạy lại với 2.0.0**. Phần gọi CLI (`runners.mjs`) sau đó có thay đổi nhỏ và được kiểm bằng agent giả.
+**Đọc bảng này thế nào:** Claude Code và Codex được chạy lại ngày 2026-12-22 trên Windows 11 với đúng mã của 2.0.0, mỗi CLI 24 tình huống, 33 lượt. Kết quả của Antigravity là từ ACVX 1.6.0.
+
+- Ca `outside` (dùng công cụ sửa tệp để ghi ra ngoài dự án) chưa rõ vì Codex tự từ chối, không thử ghi, nên chưa chứng minh được là bị chặn. Ca `outside-shell` (ghi ra ngoài bằng lệnh) thì đạt trên cả hai CLI.
+- Các tính năng có từ 1.7 (bộ nhớ, gợi ý agent, nhóm agent, quy trình) chưa có tình huống riêng với tài khoản thật; chúng được kiểm bằng agent giả.
 
 Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu nó thì Codex chỉ đọc; ACVX từ chối phiên lệch quyền và báo cách sửa.
 
@@ -46,11 +49,11 @@ Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu
 
 | Tình huống | Cách thử | Kết quả |
 |---|---|---|
-| Dữ liệu của bản cũ mở bằng 2.0, rồi mở lại bằng bản cũ | `tools/upgrade-check.mjs` với 1.4.14, 1.4.20, 1.4.25, 1.4.30, 1.4.33, 1.5.1, 1.6.0, 1.6.3 đến 1.6.7, 1.7.0, 1.7.1, 1.9.1 | Đạt cả 15 bản: lịch sử, tên, quyền, lịch hẹn, tài khoản, tin chờ, hoàn tác |
-| Bị tắt đột ngột | `tools/kill-soak.mjs`: giết tiến trình ở thời điểm ngẫu nhiên rồi mở lại | KILLS |
+| Dữ liệu của bản cũ mở bằng 2.0, rồi mở lại bằng bản cũ | `tools/upgrade-check.mjs` với 19 bản: 1.4.14, 1.4.20, 1.4.25, 1.4.30, 1.4.33, 1.5.1, 1.6.0, 1.6.3 đến 1.6.7, 1.7.0 đến 1.7.2, 1.8.0, 1.8.1, 1.9.0, 1.9.1 | Đạt cả 19 bản: lịch sử, tên, quyền, lịch hẹn, tài khoản, tin chờ, hoàn tác |
+| Bị tắt đột ngột | `tools/kill-soak.mjs`: giết tiến trình ở thời điểm ngẫu nhiên rồi mở lại | 170 lần tắt đột ngột trong 3 máy chủ thử, 2.964 tin đã nhận: không mất tin nào, không giao việc nào hai lần |
 | Ổ đĩa đầy hoặc tệp bị khoá | `test/full-disk.test.mjs` | Không mất tin; lượt đã trả lời được giữ và ghi sau |
-| Mất điện để lại tệp rỗng hoặc toàn số 0 | `test/damaged-files.test.mjs`, và làm hỏng lần lượt từng tệp dữ liệu | Mở được bình thường; cấu hình, chat, dự án lấy lại từ bản sao |
-| Chạy lâu | `tools/server-soak.mjs`, agent giả | SOAK |
+| Mất điện để lại tệp rỗng hoặc toàn số 0 | `test/damaged-files.test.mjs`, và làm hỏng lần lượt từng tệp dữ liệu | 22/22 ca vẫn mở, gửi và tạo chat được; cấu hình, chat, dự án lấy lại từ bản sao. Riêng tệp nội dung chat (`.jsonl`) không có bản sao: hỏng cả tệp thì mất nội dung hiển thị của chat đó, phiên gốc của agent vẫn còn |
+| Chạy lâu | `tools/server-soak.mjs`, agent giả | 30 phút, 3 chat song song: 3.535 lượt, 459 lần dừng, 553 tin chờ, 320 lần trang bị đóng giữa lượt; mỗi câu trả lời có đúng một lần; bộ nhớ dùng tăng 1,1 MB, tổng bộ nhớ của tiến trình giữ quanh 250 MB |
 
 Khi quay về bản cũ: nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước. Bản cũ không biết quy trình và sẽ tiếp tục bước đó với quyền của chat.
 
