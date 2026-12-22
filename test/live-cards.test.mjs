@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../src/web/public/app.js', import.meta.url), 'utf8');
-const branch = (from, to) => {
-  const a = source.indexOf(from); const b = source.indexOf(to, a);
+const steps = readFileSync(new URL('../src/web/public/steps.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const branch = (from, to, text = source) => {
+  const a = text.indexOf(from); const b = text.indexOf(to, a);
   assert.ok(a > 0 && b > a, `found ${from}`);
-  return source.slice(a + from.length, b);
+  return text.slice(a + from.length, b);
 };
 
 // a card that is not on the page, as when its chat is not the open one
@@ -38,7 +39,7 @@ test('the background-tasks card stays one card while its chat is not on screen',
 // A turn over with steps the agent never ticked: whether they were done is not known, so the card
 // does not show any of them as still running and says the list was not updated.
 test('a checklist the agent left open at the end shows its open steps as unknown', () => {
-  const make = new Function('h', 'tr', 'tf', 'icon', 'openSteps', `${branch('function todoCard(', '\nfunction ')}; return todoCard;`.replace(/^/, 'function todoCard('));
+  const make = new Function('h', 'tr', 'tf', 'icon', 'openSteps', `${branch('function todoCard(', '\n}\n', steps)}\n}; return todoCard;`.replace(/^/, 'function todoCard('));
   const h = (tag, attrs, ...kids) => ({ tag, attrs: attrs ?? {}, kids: kids.flat().filter((k) => k != null) });
   const el = { replaceChildren(...k) { this.kids = k; } };
   const hh = (tag, attrs, ...kids) => (attrs?.role === 'group' ? Object.assign(el, { tag, attrs }) : h(tag, attrs, ...kids));

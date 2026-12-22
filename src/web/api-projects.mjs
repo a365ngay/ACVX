@@ -1,0 +1,152 @@
+/*
+ * Projects and their folders, and moving everything to another computer.
+ */
+import { isAbsolute } from 'node:path';
+
+import { deleteChat, listChats } from '../chats.mjs';
+import {
+  addProject, createFolder, deleteFolder, listFolders, listProjects, normCwd, projectCheck, projectItems, setFolderOrder, setHidden,
+  setProjectAccounts, setProjectCheck, setProjectFolder, setProjectName, setProjectOrder, updateFolder,
+} from '../projects.mjs';
+import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
+import { suggestChecks } from '../verify.mjs';
+import { HttpError, readBody, sendJson, str } from './http.mjs';
+import { pickFolder, pickPackFile } from './pickers.mjs';
+
+/** `route(req, res, at)`: false when the request is not one of these. */
+export function apiProjects({ cfg, env, externalOf, relay, runIndex, running }) {
+  // Export / import to another machine: one job at a time, followed by the page through polling.
+  const transfer = { kind: null, running: false, file: null, progress: null, result: null, error: null, startedAt: null, finishedAt: null };
+  function startTransfer(kind, file, job) {
+    if (transfer.running) throw new HttpError(409, transfer.kind === 'export' ? 'Đang xuất dữ liệu, chờ xong đã' : 'Đang nhập dữ liệu, chờ xong đã');
+    Object.assign(transfer, { kind, running: true, file, progress: null, result: null, error: null, startedAt: Date.now(), finishedAt: null });
+    const onProgress = (p) => { transfer.progress = { ...p }; };
+    job(onProgress).then((r) => { transfer.result = r; }, (e) => { transfer.error = e.message; }).finally(() => {
+      transfer.running = false;
+      transfer.finishedAt = Date.now();
+      if (kind === 'import' && !transfer.error) runIndex(); // new history: index it now, not in 5 minutes
+    });
+  }
+  return async function route(req, res, { a, b, c2, method, url }) {
+    if (a === 'projects' && !b && method === 'GET') {
+      return sendJson(res, 200, listProjects(cfg(), { includeTemp: url.searchParams.get('temp') === '1', includeHidden: url.searchParams.get('hidden') === '1' }));
+    }
+    // the project's own check command, and those its files suggest (nothing is run)
+    if (a === 'projects' && b === 'check' && method === 'GET') {
+      const cwd = str(url.searchParams.get('cwd'), 1000);
+      if (!cwd) throw new HttpError(400, 'Thiếu thư mục');
+      return sendJson(res, 200, { check: projectCheck(cfg(), cwd), suggest: suggestChecks(cwd) });
+    }
+    // the user's own tree of nhóm (cha › con › …) that project folders are filed under
+    if (a === 'projects' && b === 'folders') {
+      const id = c2 ? str(c2, 40) : null;
+      const bad = (fn) => { try { return fn(); } catch (e) { throw new HttpError(400, e.message); } };
+      if (!id && method === 'GET') return sendJson(res, 200, { folders: listFolders(cfg()) });
+      if (!id && method === 'POST') {
+        const body = await readBody(req);
+        return sendJson(res, 200, bad(() => createFolder(cfg(), { name: str(body.name, 200) ?? '', parent: body.parent ? str(body.parent, 40) : null })));
+      }
+      if (!id && method === 'PATCH') {
+        const body = await readBody(req);
+        if (!Array.isArray(body.order)) throw new HttpError(400, 'Thiếu thứ tự nhóm');
+        return sendJson(res, 200, { order: setFolderOrder(cfg(), body.order.slice(0, 1000).map((x) => str(x, 40))) });
+      }
+      if (id && method === 'PATCH') {
+        const body = await readBody(req);
+        const patch = {};
+        if ('name' in body) patch.name = str(body.name, 200) ?? '';
+        if ('parent' in body) patch.parent = body.parent ? str(body.parent, 40) : null;
+        return sendJson(res, 200, bad(() => updateFolder(cfg(), id, patch)));
+      }
+      if (id && method === 'DELETE') return sendJson(res, 200, bad(() => deleteFolder(cfg(), id)));
+    }
+    if (a === 'projects' && !b && method === 'PATCH') {
+      const body = await readBody(req);
+      if ('hidden' in body && (body.cwd || body.session)) {
+        const c = cfg();
+        let removed = 0;
+        // hiding a group can also delete its acm chats (moved to the trash, restorable)
+        if (body.cwd && body.hidden && body.deleteChats) {
+          const key = normCwd(str(body.cwd, 1000));
+          for (const ch of listChats(c).filter((x) => normCwd(x.cwd) === key)) {
+            if (running.has(ch.id)) continue;
+            deleteChat(c, ch.id);
+            relay.forget(ch.id);
+            removed++;
+          }
+        }
+        return sendJson(res, 200, { hidden: setHidden(c, { cwd: body.cwd ? str(body.cwd, 1000) : null, session: body.session ? str(body.session, 100) : null, hidden: !!body.hidden }), removed });
+      }
+      if (Array.isArray(body.order)) return sendJson(res, 200, { order: setProjectOrder(cfg(), body.order.slice(0, 2000).map((x) => str(x, 1000))) });
+      const cwd = str(body.cwd, 1000);
+      if (!cwd) throw new HttpError(400, 'Thiếu thư mục');
+      if ('folder' in body) {
+        try { return sendJson(res, 200, { folder: setProjectFolder(cfg(), cwd, body.folder ? str(body.folder, 40) : null) }); } catch (e) { throw new HttpError(400, e.message); }
+      }
+      if (body.accounts && typeof body.accounts === 'object') {
+        const use = Array.isArray(body.accounts.use) ? body.accounts.use.map((n) => str(n, 100)) : [];
+        return sendJson(res, 200, { accounts: setProjectAccounts(cfg(), cwd, { use, only: !!body.accounts.only }) });
+      }
+      if ('check' in body) {
+        const k = body.check && typeof body.check === 'object' ? body.check : null;
+        try { return sendJson(res, 200, { check: setProjectCheck(cfg(), cwd, k) }); } catch (e) { throw new HttpError(400, e.message); }
+      }
+      return sendJson(res, 200, { name: setProjectName(cfg(), cwd, body.name ?? '') });
+    }
+    if (a === 'projects' && !b && method === 'POST') {
+      const body = await readBody(req);
+      return sendJson(res, 200, addProject(cfg(), str(body.cwd, 1000), body.name ?? ''));
+    }
+    if (a === 'transfer') {
+      if (!b && method === 'GET') return sendJson(res, 200, transfer);
+      if (b === 'pick' && method === 'POST') {
+        const body = await readBody(req);
+        return sendJson(res, 200, { path: await pickPackFile({ save: Boolean(body.save), name: str(body.name ?? '', 200) ?? '' }) });
+      }
+      if (b === 'export' && method === 'POST') {
+        const body = await readBody(req);
+        const path = str(body.path, 1000);
+        if (!path || !isAbsolute(path)) throw new HttpError(400, 'Cần đường dẫn đầy đủ của file sẽ lưu');
+        const c = cfg();
+        startTransfer('export', path, (onProgress) => exportPack(c, path, { native: Boolean(body.native), overwrite: Boolean(body.overwrite), onProgress }));
+        return sendJson(res, 202, transfer);
+      }
+      if (b === 'inspect' && method === 'POST') {
+        const body = await readBody(req);
+        const path = str(body.path, 1000);
+        if (!path || !isAbsolute(path)) throw new HttpError(400, 'Cần đường dẫn đầy đủ của file');
+        const man = await inspectPack(path).catch((e) => { throw new HttpError(400, e.message); });
+        const c = cfg();
+        const profiles = (man.profiles ?? []).map((p) => {
+          if (c.profiles[p.name]) return { name: p.name, provider: p.provider, action: 'same' };
+          const base = p.base ? Object.entries(c.profiles).find(([, x]) => x.provider === p.provider && x.base) : null;
+          return base ? { name: p.name, provider: p.provider, action: 'map', to: base[0] } : { name: p.name, provider: p.provider, action: 'create' };
+        });
+        const { claudeDirs, roots, ...rest } = man;
+        return sendJson(res, 200, { ...rest, profiles, map: suggestMap(man) });
+      }
+      if (b === 'import' && method === 'POST') {
+        const body = await readBody(req);
+        const path = str(body.path, 1000);
+        if (!path || !isAbsolute(path)) throw new HttpError(400, 'Cần đường dẫn đầy đủ của file');
+        const map = (Array.isArray(body.map) ? body.map : []).slice(0, 200).map((m) => ({ from: str(m?.from, 1000) ?? '', to: str(m?.to, 1000) ?? '' }));
+        const c = cfg();
+        startTransfer('import', path, (onProgress) => importPack(c, path, { map, native: body.native !== false, env, onProgress }));
+        return sendJson(res, 202, transfer);
+      }
+    }
+    if (a === 'pick-folder' && method === 'POST') {
+      const body = await readBody(req);
+      return sendJson(res, 200, { path: await pickFolder(str(body.start ?? '', 1000)) });
+    }
+    if (a === 'projects' && b === 'items' && method === 'GET') {
+      const cwd = url.searchParams.get('cwd');
+      if (!cwd) throw new HttpError(400, 'Thiếu thư mục');
+      const lim = Number.parseInt(url.searchParams.get('limit') ?? '', 10);
+      const r = projectItems(cfg(), cwd, { includeHidden: url.searchParams.get('hidden') === '1', ...(lim > 0 ? { limit: Math.min(lim, 300) } : {}) });
+      for (const it of r.items) if (it.type === 'chat') { it.running = running.has(it.id); it.external = externalOf(it.id); }
+      return sendJson(res, 200, r);
+    }
+    return false;
+  };
+}
