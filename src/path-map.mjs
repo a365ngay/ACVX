@@ -49,7 +49,8 @@ const jsonInner = (s) => JSON.stringify(s).slice(1, -1);
 
 /**
  * Remap paths written inside JSON text (transcripts): one pass, so chained maps (A->B, B->C) never
- * apply twice. Matches the JSON-escaped form (D:\\Code) and the slash form (D:/Code).
+ * apply twice. Matches the JSON-escaped form (D:\\Code) and the slash form (D:/Code). From Windows to a Mac or
+ * Linux the rest of the path gets its slashes too: '/Code\shop' is one odd name there, not a folder in /Code.
  */
 export function textRemapper(map) {
   if (!map.length) return null;
@@ -60,10 +61,12 @@ export function textRemapper(map) {
     if (win) variants.push({ text: m.from.replace(/\\/g, '/'), out: m.to.replace(/\\/g, '/'), win });
   }
   variants.sort((a, b) => b.text.length - a.text.length);
-  const re = new RegExp(`(?:${variants.map((v) => reEscape(v.text)).join('|')})(?![\\p{L}\\p{N}_.-])`, 'giu');
-  return (s) => s.replace(re, (hit) => {
+  const rest = variants.some((v) => v.win && !winLike(v.out)) ? '((?:\\\\{2}(?!\\\\)(?:(?![a-z]:)[^\\\\"/:*?<>|\\r\\n])*)*)' : '()'; // up to the next path
+  const re = new RegExp(`(${variants.map((v) => reEscape(v.text)).join('|')})(?![\\p{L}\\p{N}_.-])${rest}`, 'giu');
+  return (s) => s.replace(re, (all, hit, tail) => {
     const v = variants.find((x) => (x.win ? x.text.toLowerCase() === hit.toLowerCase() : x.text === hit));
-    return v ? v.out : hit;
+    if (!v) return all;
+    return v.out + (v.win && !winLike(v.out) ? tail.replaceAll('\\\\', '/') : tail);
   });
 }
 
