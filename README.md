@@ -44,6 +44,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 - The agent menu suggests a better suited account when there is a clear reason, and says it. ACVX never switches on a suggestion.
 - Failover prefers the same platform, then another platform if enabled. Handoffs have bounded context, disclose omissions and let you edit retained constraints. Messages with uncertain delivery are not automatically resent.
 - Reuse warm Claude and Codex processes when appropriate; install missing CLIs when a supported installer is available.
+- Update Claude Code, Codex and Gemini CLI right in Settings (copies installed with npm), only while no turn runs. If the new version does not start, ACVX puts the old one back. Updating by itself is optional and off by default.
 
 ### 💬 Chat and change control
 
