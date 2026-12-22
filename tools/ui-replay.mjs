@@ -72,6 +72,7 @@ async function runTurn({ prompt, onEvent, onPreview, approval, signal, inject })
   if (/(^|\s)hỏi/.test(text)) {
     const id = 'ask1';
     onEvent({ type: 'tool', id, name: 'Bash', detail: 'npm test' });
+    await sleep(1500, signal); // time to begin writing, also where a test types slowly
     const a = await approval.ask({ tool: 'Bash', detail: 'npm test', input: { command: 'npm test' } });
     onEvent({ type: 'tool-end', id, status: a.allow ? 'ok' : 'refused' });
     const reply = a.allow ? 'Bạn đã cho phép.' : 'Bạn đã từ chối.';

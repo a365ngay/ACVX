@@ -84,6 +84,15 @@ test('after your answer: the next card, then the composer; not when you went on 
   assert.equal(jump.on, false);
 });
 
+test('a letter typed on a card goes to the message box; keys that do something there stay', () => {
+  const card = newCard();
+  const button = el();
+  const press = (e) => { keys.shown(card); doc.activeElement = card; keys.onKey({ target: card, currentTarget: card, preventDefault() { assert.fail('the letter would be lost'); }, stopPropagation() {}, ...e }); return doc.activeElement; };
+  assert.equal(press({ key: 'd' }), input);
+  for (const e of [{ key: ' ' }, { key: 'Enter' }, { key: 'Tab' }, { key: 'c', ctrlKey: true }, { key: 'a', altKey: true }, { key: 'v', metaKey: true }, { key: 'd', target: button }]) assert.equal(press(e), card, JSON.stringify(e.key));
+  assert.ok(card.waiting);
+});
+
 test('Escape only leaves the card', () => {
   const card = newCard();
   keys.next();
