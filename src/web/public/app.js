@@ -3125,6 +3125,29 @@ function renderAgentBtn() {
   btn.setAttribute('aria-label', tf`Agent ${who}, model ${model}${effort ? `, effort ${effort}` : ''}. Bấm để đổi`);
 }
 
+/** One reason of suggest.mjs in words. */
+function suggestWhy(r, { name, instead }) {
+  if (r.code === 'can') return r.what.includes('browser') ? tf`${instead} không dùng được trình duyệt của chat này` : tf`${instead} không hỏi bạn được trước khi sửa file`;
+  if (r.code === 'history') return tf`Trong dự án này, thay đổi qua được kiểm tra: ${name} ${r.good}/${r.judged}, ${instead} ${r.nextGood}/${r.nextJudged}`;
+  if (r.code === 'quota') return tf`Quota đã dùng: ${name} ${r.used}%, ${instead} ${r.nextUsed}%`;
+  return tf`Chi phí mỗi lượt sửa file: ${name} $${r.cost.toFixed(2)}, ${instead} $${r.nextCost.toFixed(2)}`;
+}
+
+async function loadSuggestion() {
+  const id = S.chat?.id;
+  if (!id || S.chat.pinned) return;
+  let found = null;
+  try { found = (await api(`chats/${encodeURIComponent(id)}/suggest`)).suggestion; } catch { /* only a hint */ }
+  if (S.chat?.id !== id) return;
+  const was = JSON.stringify(S.suggest?.chat === id ? S.suggest.found : null);
+  S.suggest = { chat: id, found };
+  if (JSON.stringify(found) === was || $('#agent-menu').hidden) return;
+  const at = [...$('#agent-menu').querySelectorAll('button')].indexOf(document.activeElement);
+  renderAgentMenu();
+  // the row went in above the others: the keyboard stays on the one it was on
+  if (at >= 0) $('#agent-menu').querySelectorAll('button')[at + (found ? 1 : 0) - (was === 'null' ? 0 : 1)]?.focus();
+}
+
 function renderAgentMenu() {
   const menu = $('#agent-menu');
   const chat = S.chat;
@@ -3144,6 +3167,16 @@ function renderAgentMenu() {
     agents.push(item(chat.pinned && chat.current === p.name, p.name,
       cls === 'ok' ? [p.kindLabel ?? S.ov.providers[p.provider]?.label, p.identity?.email].filter(Boolean).join(' · ') : label,
       () => { closeAgentMenu(); setChatAccount(p.name); }, meter, h('i', { class: dotOf(p) })));
+  }
+
+  // another account that would suit this chat better, with why; only you switch
+  const hint = !chat.pinned && S.suggest?.chat === chat.id ? S.suggest.found : null;
+  if (hint && hint.instead === chat.next?.name && S.ov.profiles.some((p) => p.enabled && p.name === hint.name)) {
+    agents.unshift(h('button', { type: 'button', role: 'menuitem', class: 'perm-item am-suggest', onclick: () => { closeAgentMenu(); setChatAccount(hint.name); } },
+      icon('sparkle', { size: 15 }),
+      h('span', { class: 'perm-text' }, h('span', { class: 'perm-label' }, tf`Gợi ý: dùng ${hint.name} thay ${hint.instead}`),
+        ...hint.reasons.map((r) => h('span', { class: 'perm-desc' }, suggestWhy(r, hint))),
+        hint.handoff ? h('span', { class: 'perm-desc' }, tr('Khác nền tảng: agent mới nhận bản tóm tắt cuộc trò chuyện.')) : null)));
   }
 
   // Model + effort for one platform (chosen agent's by default)
@@ -3214,6 +3247,7 @@ function openAgentMenu() {
   menu.hidden = false;
   $('#agent-btn').setAttribute('aria-expanded', 'true');
   menu.querySelector('.perm-item.on')?.focus();
+  loadSuggestion();
 }
 function closeAgentMenu() {
   const menu = $('#agent-menu');

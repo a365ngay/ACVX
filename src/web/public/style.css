@@ -1078,6 +1078,9 @@ dialog.fullscreen::backdrop { background: var(--desk); }
 .agent-menu .perm-item .ico, .agent-menu .perm-item .dot { margin-top: 0; flex: none; }
 .agent-menu .perm-text { flex: 1; min-width: 0; }
 .agent-menu .perm-label, .agent-menu .perm-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.agent-menu .am-suggest { align-items: flex-start; }
+.agent-menu .am-suggest .ico { margin-top: 2px; color: var(--accent); }
+.agent-menu .am-suggest .perm-label, .agent-menu .am-suggest .perm-desc { white-space: normal; overflow-wrap: anywhere; }
 .am-check { width: 14px; flex: none; }
 .am-quota { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--mute); font-variant-numeric: tabular-nums; flex: none; }
 .am-bar { width: 44px; height: 4px; border-radius: 2px; background: var(--sunken); overflow: hidden; }
