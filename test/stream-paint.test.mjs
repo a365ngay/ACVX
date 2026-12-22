@@ -250,6 +250,23 @@ test('a reader who scrolled up is left alone, and keeps their place when the dra
   assert.ok(b.atEnd());
 });
 
+test('Tab from outside the chat to something further up is the reader, also when the page then finds out its real height', (t) => {
+  const keys = [];
+  const real = globalThis.addEventListener;
+  globalThis.addEventListener = (type, fn) => { if (type === 'keydown') keys.push(fn); };
+  t.after(() => { globalThis.addEventListener = real; });
+  for (const key of ['Tab', 'a']) {
+    keys.length = 0;
+    const b = scrollBox();
+    b.size(20000); b.follow.keep(); b.event();
+    for (const fn of keys) fn({ key });
+    b.size(23000); // laid out for the first time up there: taller than was guessed
+    b.user(0);
+    assert.equal(b.view.scrollTop === 0, key === 'Tab', key);
+    assert.equal(b.follow.following(), key !== 'Tab', key);
+  }
+});
+
 test('a message box that grows takes room from the chat, not its end', () => {
   for (const together of [true, false]) {
     const b = scrollBox();

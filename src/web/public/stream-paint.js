@@ -89,6 +89,8 @@ export function followBottom(view, near, card = () => null) {
   view.addEventListener('scroll', sync, { passive: true });
   const acts = () => { hand = performance.now(); jumped = false; };
   for (const type of ['wheel', 'touchmove', 'keydown']) view.addEventListener(type, acts, { passive: true });
+  // Tab from outside can go to something further up in it: that is the reader too
+  globalThis.addEventListener?.('keydown', (e) => { if (e.key === 'Tab') acts(); }, { passive: true });
   view.addEventListener('pointerdown', () => { dragging = true; }, { passive: true }); // the scroll bar
   for (const type of ['pointerup', 'pointercancel']) globalThis.addEventListener?.(type, () => { if (dragging) { dragging = false; acts(); } }, { passive: true });
   if (typeof ResizeObserver === 'function') new ResizeObserver(resized).observe(view);

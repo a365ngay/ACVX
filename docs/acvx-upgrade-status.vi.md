@@ -276,3 +276,14 @@ Chủ dự án chọn gộp phần này vào 2.0.0 thay vì làm bản 2.1.0. Nh
 | Phát hiện 4 | Bài test "a team cannot use it" gọi Codex cài trên máy, bằng tài khoản thật, mỗi lần chạy một lượt (khoảng 23.700 token) và để lại một phiên trong lịch sử Codex. Nay bài này dùng agent giả; trong mọi máy giả của bộ test, tên `claude`, `codex`, `gemini`, `agy` trỏ tới một lệnh từ chối chạy |
 | Chưa xác minh | Chưa có tình huống nào với model thật nhắm vào công cụ này, nên chưa biết model dùng nó đều đến đâu; 72% là số của một công cụ cùng kiểu trong ứng dụng Claude |
 | Quay lui | Không đổi dữ liệu: danh sách việc lưu như trước, bản cũ đọc được |
+
+### Đang đọc ở trên thì không bị kéo xuống cuối
+
+Bài kiểm tra cửa sổ trên Windows của 1.8.1 hỏng một lần ("Đọc ở trên trong khi agent viết"). Dựng lại được hai tình huống có thật, có từ bản đầu (2026-12-13), nên các bản trước 2.0.0 đều có:
+
+- Lượt vừa xong, trang đang đọc lại chat thì vòng hỏi 3 giây thấy số tin khác nhau và vẽ lại cả chat, kéo người đọc xuống cuối. Nay vòng hỏi chờ đọc lại xong.
+- Có tin mới từ ứng dụng Claude/Codex trong lúc đang đọc ở trên: cũng bị kéo xuống cuối. Nay tin mới nằm bên dưới, đoạn đang đọc đứng yên.
+
+Tìm thêm được khi thử với bộ xử lý chậm đi 4 lần: bấm Tab từ ngoài vào nút "Hiện thêm tin cũ hơn" bị kéo xuống cuối khoảng một nửa số lần, và mở tin cũ sau vài lượt vừa chạy có thể lệch vài tin. Cả hai đã sửa. Mỗi tình huống có bài trong `tools/ui-check.mjs`; phần phím Tab có thêm bài trong `test/stream-paint.test.mjs`. Đã chạy cả bộ 21 bài giao diện hai lần ở tốc độ thường và ba lần ở máy chậm 4 lần (Edge, Windows): đều đạt.
+
+Bài cài đặt trên Mac hỏng vì `tools/desktop-check.mjs` bấm vào toạ độ cố định của nút tạo nhóm, mà nút đó đã xuống thấp 43 px từ khi có mục "Bảng việc" (1.8.1). Đó là lỗi của bài kiểm tra, không phải của ACVX.
