@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v1.6.3](https://github.com/a365ngay/ACVX/releases/tag/v1.6.3)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v1.7.0](https://github.com/a365ngay/ACVX/releases/tag/v1.7.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -51,7 +51,9 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 - **Rẽ nhánh, Thử lại, Sửa:** tạo chat mới từ lịch sử trước đó, giữ nguyên chat gốc. Rẽ nhánh giữ cả câu trả lời; thử lại và sửa gửi lại tin cùng tệp đính kèm. Agent mở phiên mới với ngữ cảnh trước đó. Không tự hoàn tác tệp đã sửa.
 - Đính kèm tối đa 10 mục, kéo thả thư mục (tối đa 5.000 tệp mỗi thư mục), dùng `@` chọn tệp và `/` chọn skill.
 - Xem diff từng tệp dạng gộp hoặc song song, mở trong VS Code, hoàn tác tệp hoặc lượt bằng checkpoint riêng khi an toàn. Xóa chat vào thùng rác và khôi phục; không xóa khi lượt đang chạy.
+- **Đã kiểm chứng hay chưa:** thẻ thay đổi cho biết kết quả đã được kiểm tra chưa, dựa trên lệnh test hoặc build đã chạy thật chứ không dựa vào lời agent: đã kiểm chứng, đạt một phần, chưa kiểm chứng hoặc kiểm tra thất bại. Đặt được lệnh kiểm tra cho từng dự án.
 - Đóng cửa sổ không nhất thiết dừng lượt; phục hồi sau gián đoạn khi đủ điều kiện, yêu cầu xác nhận nếu không chắc chắn. Thông báo Windows khi hoàn tất, lỗi hoặc cần duyệt.
+- Khi lượt bị ngắt (ACVX tắt, hết quota, mất đăng nhập), bước chưa rõ đã chạy hay chưa không bao giờ tự chạy lại: ACVX nêu tên bước đó và chờ bạn. Tài khoản tiếp theo được báo những bước đã xong.
 
 ### 📂 Dự án và lịch sử
 
@@ -75,6 +77,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - Tự học cá nhân từ phản hồi trong lịch sử được chọn, chạy hằng ngày hoặc theo yêu cầu; có thể dùng quota tài khoản Claude/Codex.
 - Kinh nghiệm thực thi Team ghi nhận thay đổi giúp ích, gây hại, không tác dụng hoặc chưa thể kết luận sau vòng sửa.
+- **Ghi nhớ do bạn viết:** điều agent cần nhớ, cho mọi dự án hoặc một dự án. Mọi tài khoản và vai trò trong nhóm đều nhận, kể cả khi tắt tự học. Tạm dừng, sửa, chuyển hoặc xóa được từng mục; câu trả lời cho biết mục nào đã được gửi.
 - Bài học theo dự án, có thể xem bằng chứng, sửa, xóa, tắt hoặc quên; chỉ áp dụng bài liên quan khi được bật.
 - Đối chứng bài học và tự tắt bài học là tùy chọn thử nghiệm, mặc định tắt. Không fine-tune model nền và không đảm bảo loại bỏ mọi lỗi lặp lại.
 
@@ -82,7 +85,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - Lịch gửi tin theo ngày, thứ hoặc khoảng thời gian; thư viện skill và MCP dùng chung cho các tài khoản tương thích.
 - Ba chế độ ngữ cảnh: Bình thường, Cân bằng, Gọn nhất; cảnh báo 80% ngân sách, tùy chọn model nhẹ cho yêu cầu ngắn.
-- Báo cáo lượt chạy, thời gian, token và chi phí quy đổi API khi có dữ liệu, kể cả lượt lỗi/dừng/chạy lại; không coi số liệu thiếu là chi phí bằng không.
+- Báo cáo lượt chạy, thời gian, token và chi phí quy đổi API khi có dữ liệu, kể cả lượt lỗi/dừng/chạy lại; không coi số liệu thiếu là chi phí bằng không. Có ước tính số token do chính ACVX thêm vào.
 
 ### 🛠️ Trình duyệt, desktop và điện thoại
 
@@ -201,7 +204,7 @@ Claude/Codex, terminal; có ghi trong 2 phút gần nhất).
 
 Nếu acm tắt giữa lượt (treo, khởi động lại máy, bị kill), yêu cầu của lượt đó vẫn được lưu trong chat. Lần mở acm
 sau, lượt bị ngắt trong 24 giờ gần nhất **tự chạy tiếp** một lần: agent được nhắc kiểm tra phần đã làm rồi làm nốt.
-Lượt cũ hơn, hoặc lượt tự chạy tiếp mà lại bị ngắt lần nữa, thì không tự chạy; đầu chat hiện nút
+Lượt có bước chưa rõ đã chạy hay chưa, lượt cũ hơn, hoặc lượt tự chạy tiếp mà lại bị ngắt lần nữa, thì không tự chạy; đầu chat hiện nút
 **Tiếp tục lượt bị ngắt**. Tắt hẳn việc tự chạy tiếp: `acm config set resumeInterrupted false`.
 
 Chat chọn một profile Chrome/Edge hằng ngày (đường Remote debugging, mỗi lần nối phải bấm "Cho phép") mà profile đó
