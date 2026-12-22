@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 
 import { defaultConfig, getProfile, listProfiles, loadConfig, loadState, saveConfig, saveState } from './config.mjs';
 import {
-  PRIVATE, copyIfNewer, ensureDir, isLink, readJson, writeJsonAtomic, linkDir, linkFile, linkTarget, lstatOrNull, makePrivate, mergeMoveDir, removeLink, sameFile,
+  PRIVATE, copyIfNewer, ensureDir, isLink, readJson, readJsonOr, writeJsonAtomic, linkDir, linkFile, linkTarget, lstatOrNull, makePrivate, mergeMoveDir, removeLink, sameFile,
 } from './fsx.mjs';
 import { acmHome, claudeGlobalConfigFile, configFile, defaultProviderHome } from './paths.mjs';
 import { forgetSecret, nextPlace, openSecret, preopen, sealSecret, secretState } from './secret-store.mjs';
@@ -205,7 +205,7 @@ export function useGeminiKeyAuth(profile) {
   return true;
 }
 
-const keyFile = (profile) => readJson(join(profile.home, API_KEY_FILE), null);
+const keyFile = (profile) => readJsonOr(join(profile.home, API_KEY_FILE), null);
 const plainKey = (f) => (typeof f?.key === 'string' && f.key ? f.key : null);
 
 /** The account's API key; null when it has none or the system's secret store does not give it. */
@@ -622,7 +622,7 @@ export function renameProfile(cfg, oldName, newName, { env = process.env } = {})
   if (existsSync(chatsDir)) {
     for (const f of readdirSync(chatsDir).filter((x) => x.endsWith('.json'))) {
       const file = join(chatsDir, f);
-      const chat = readJson(file, null);
+      const chat = readJsonOr(file, null);
       if (chat?.current === oldName) {
         chat.current = next;
         writeJsonAtomic(file, chat);

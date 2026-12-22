@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { deleteChat, listChats, readChatTranscript } from './chats.mjs';
 import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
-import { readJson, writeJsonAtomic } from './fsx.mjs';
+import { readJsonOr, writeJsonAtomic } from './fsx.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
 import { CHECK_MINUTES, CHECK_MINUTES_MAX, commandProblem } from './verify.mjs';
 
@@ -42,7 +42,7 @@ function namesFile(cfg) {
  * that project folders are filed under.
  */
 export function readMeta(cfg) {
-  const raw = readJson(namesFile(cfg), {}) ?? {};
+  const raw = readJsonOr(namesFile(cfg), {}) ?? {};
   const hidden = { groups: raw.hidden?.groups ?? [], sessions: raw.hidden?.sessions ?? [] };
   const folders = raw.folders && typeof raw.folders === 'object' && !Array.isArray(raw.folders) ? raw.folders : {};
   const folderOrder = Array.isArray(raw.folderOrder) ? raw.folderOrder.filter((id) => folders[id]) : [];
@@ -110,7 +110,7 @@ export function createFolder(cfg, { name, parent = null } = {}) {
   const id = `f_${randomUUID().slice(0, 8)}`;
   meta.folders[id] = { name: clean, parent: checkParent(meta.folders, id, parent || null) };
   meta.folderOrder = [...meta.folderOrder.filter((x) => meta.folders[x]), id];
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return { id, ...meta.folders[id] };
 }
 
@@ -125,7 +125,7 @@ export function updateFolder(cfg, id, { name, parent } = {}) {
     f.name = clean;
   }
   if (parent !== undefined) f.parent = checkParent(meta.folders, id, parent || null);
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return { id, ...f };
 }
 
@@ -144,7 +144,7 @@ export function deleteFolder(cfg, id) {
   }
   delete meta.folders[id];
   meta.folderOrder = meta.folderOrder.filter((x) => x !== id && meta.folders[x]);
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return { parent: up };
 }
 
@@ -154,7 +154,7 @@ export function setFolderOrder(cfg, ids) {
   const seen = new Set();
   const listed = (Array.isArray(ids) ? ids : []).map(String).filter((id) => meta.folders[id] && !seen.has(id) && seen.add(id));
   meta.folderOrder = [...listed, ...meta.folderOrder.filter((id) => !seen.has(id) && meta.folders[id])];
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return meta.folderOrder;
 }
 
@@ -167,7 +167,7 @@ export function setProjectFolder(cfg, cwd, folder) {
   if (folder) meta.groups[key] = { ...(meta.groups[key] ?? {}), folder };
   else if (meta.groups[key]) delete meta.groups[key].folder;
   if (meta.groups[key] && !Object.keys(meta.groups[key]).length) delete meta.groups[key];
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return folder || null;
 }
 
@@ -189,7 +189,7 @@ export function setProjectAccounts(cfg, cwd, { use = [], only = false } = {}) {
   if (names.length) meta.groups[key] = { ...(meta.groups[key] ?? {}), accounts: { use: names, only: Boolean(only) } };
   else if (meta.groups[key]) delete meta.groups[key].accounts;
   if (meta.groups[key] && !Object.keys(meta.groups[key]).length) delete meta.groups[key];
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return names.length ? { use: names, only: Boolean(only) } : null;
 }
 
@@ -211,7 +211,7 @@ export function setProjectCheck(cfg, cwd, check) {
     meta.groups[key] = { ...(meta.groups[key] ?? {}), check: { command: check.command.trim(), auto: Boolean(check.auto), minutes } };
   } else if (meta.groups[key]) delete meta.groups[key].check;
   if (meta.groups[key] && !Object.keys(meta.groups[key]).length) delete meta.groups[key];
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return projectCheck(cfg, cwd);
 }
 
@@ -227,7 +227,7 @@ export function setProjectName(cfg, cwd, name) {
   if (clean) meta.groups[key] = { ...(meta.groups[key] ?? {}), name: clean };
   else if (meta.groups[key]) delete meta.groups[key].name;
   if (meta.groups[key] && !Object.keys(meta.groups[key]).length) delete meta.groups[key];
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return clean || null;
 }
 
@@ -251,7 +251,7 @@ export function addProject(cfg, cwd, name) {
   meta.groups[key] = { ...(meta.groups[key] ?? {}), added: true, cwd: path, ...(clean ? { name: clean } : {}) };
   meta.hidden.groups = meta.hidden.groups.filter((k) => k !== key);
   if (meta.order.length) meta.order = [key, ...meta.order.filter((k) => k !== key)];
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return { key, cwd: path, name: meta.groups[key].name ?? null };
 }
 
@@ -259,7 +259,7 @@ export function setProjectOrder(cfg, cwds) {
   const meta = readMeta(cfg);
   const seen = new Set();
   meta.order = (Array.isArray(cwds) ? cwds : []).map(normCwd).filter((k) => k && !seen.has(k) && seen.add(k));
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return meta.order;
 }
 
@@ -273,7 +273,7 @@ export function setHidden(cfg, { cwd, session, hidden = true }) {
     meta.hidden.groups = toggle(meta.hidden.groups, key);
   }
   if (session) meta.hidden.sessions = toggle(meta.hidden.sessions, String(session));
-  writeJsonAtomic(namesFile(cfg), meta);
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return meta.hidden;
 }
 

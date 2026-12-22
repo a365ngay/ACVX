@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 
-import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
+import { ensureDir, readJsonOr, writeJsonAtomic } from './fsx.mjs';
 
 // Like the Claude / Codex apps, a file from this computer has no size limit: it is streamed to disk,
 // never held whole in memory, and the agent reads it by path. Only the phone relay keeps a cap.
@@ -197,7 +197,7 @@ function folderSize(dir) {
  * id -> absolute path) and the agent is pointed at the original file or folder. */
 
 const linksFile = (cfg, chatId) => join(attachmentsDir(cfg, chatId), '.links.json');
-const readLinks = (cfg, chatId) => readJson(linksFile(cfg, chatId), {}) ?? {};
+const readLinks = (cfg, chatId) => readJsonOr(linksFile(cfg, chatId), {}) ?? {};
 
 /** Link files / folders of this computer to a chat by path. Returns the resolved attachments. */
 export function linkAttachments(cfg, chatId, paths) {

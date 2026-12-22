@@ -20,7 +20,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { listProfiles, saveConfig } from './config.mjs';
-import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
+import { ensureDir, readJson, readJsonOr, writeJsonAtomic } from './fsx.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { geminiFiles } from './history/indexer.mjs';
 import { addProfile, keyState } from './profiles.mjs';
@@ -181,7 +181,7 @@ function knownFolders(cfg, claudeDirs) {
   const seen = new Map(); // normCwd -> original spelling
   const add = (p) => { const k = normCwd(p); if (k && !seen.has(k)) seen.set(k, p); };
   const chats = join(cfg.hub, 'chats');
-  if (existsSync(chats)) for (const f of readdirSync(chats)) if (f.endsWith('.json')) add(readJson(join(chats, f), {})?.cwd);
+  if (existsSync(chats)) for (const f of readdirSync(chats)) if (f.endsWith('.json')) add(readJsonOr(join(chats, f), {})?.cwd);
   const meta = readMeta(cfg);
   for (const [k, g] of Object.entries(meta.groups)) add(g?.cwd ?? k);
   for (const cwd of Object.values(claudeDirs)) add(cwd);
