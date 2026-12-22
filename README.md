@@ -94,6 +94,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 ### 🛠️ Browser, desktop and phone
 
 - Browser control via a separate profile, remote debugging or extension.
+- Android control: a chat works in the emulator you already have, with your own apps and sign-ins in it, and you watch and touch it in ACVX.
 - Windows desktop control through MCP with a visible overlay and pausing when the user takes over.
 - [ACVX Remote](remote/README.md) (experimental): pair a phone, follow chats, send messages/images, stop turns and approve tools with separate grants; Cloudflare tunnel or dedicated relay, optional push notifications.
 
@@ -227,6 +228,22 @@ No Electron, nothing to install. Run by hand with `node bin/acm.mjs app` (app) o
   screenshots, isn't blocked by the page's Content-Security-Policy, survives navigation and is removed when the turn
   ends. Turn it off with `ACM_BROWSER_OVERLAY=off` before starting ACVX.
 
+### Android emulators
+
+- A chat can use one of the **Android emulators you already have** (AVDs, made in Android Studio), with the apps and
+  sign-ins in it. Choose it with the phone button beside the chat's browser; the button is there only if this computer has an emulator. ACVX installs, creates and wipes nothing.
+- The emulator opens by itself when the agent runs, without a window of its own. Its screen is the **Android** tab of
+  the side panel: watch the agent there, or tap, swipe and type yourself (accented text works).
+- Claude, Codex and Gemini get the same tools: read what is on the screen, tap, type, scroll, drag, press a key, open an
+  app, wait for a text. In **Ask first** and **Auto-edit files** mode ACVX asks you before each step (or once for the
+  whole chat); **Plan** only looks; **Full access** asks nothing. The card says what will be pressed and in which app; if the screen
+  changes while you decide, nothing is done. One chat at a time uses an emulator. The agents of a team cannot use it yet.
+- **Your data stays.** ACVX always starts Android fresh (15 to 30 seconds) and closes it by switching Android off, as with
+  the button of a real phone. It never loads a saved state (*quick boot*): an old one puts apps and sign-ins back to that time.
+- An emulator that is already open is used as it is, and only you close it. One that ACVX opened closes when you quit
+  ACVX, or after 30 minutes without use.
+- If ACVX does not find the Android SDK: `acm config set android.sdk "C:\path\to\Sdk"`. Real phones and iPhones are not supported yet.
+
 ### UI at a glance
 
 Chat list + search across all history (left), the chat with account-switch notices (centre), account cards with
@@ -331,9 +348,9 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   reported. A file over 50 MB is only marked as changed: its content is not copied, so it has no diff and no undo. The same
   goes for the largest files when one turn brings more than 512 MB of new content. Disable: `acm config set checkpoints.enabled false`.
 - **Composer suggestions**: `@` inserts a project file path, `/` at the start picks a skill.
-- **To-dos**: the agent's task list (Codex plans, Gemini write_todos; Claude, Antigravity and ZCode write the
-  `acm-plan` block ACVX asks for) shows as a checklist with its summary line; turn off with `ui.planCards: false`; sub-agent steps are
-  indented (↳) and kept out of the answer.
+- **To-dos**: the agent's task list (Codex plans, Gemini write_todos; Claude ticks its steps off with `update_plan`, a tool
+  ACVX gives it; Antigravity and ZCode write the `acm-plan` block ACVX asks for) shows as a checklist with its summary line;
+  turn off with `ui.planCards: false`; sub-agent steps are indented (↳) and kept out of the answer.
 - **Windows notifications** when a turn finishes, fails, or needs your approval / decision (only when the ACVX window
   isn't in front).
 
@@ -629,12 +646,13 @@ src/runners.mjs        one Claude (stream-json) / Codex (exec --json) turn, erro
 src/quota.mjs          quota-error detection, reset times, quota APIs
 src/chat.mjs           terminal chat UI
 src/web/server.mjs     local web server (API + NDJSON chat stream, token, account sign-in)
-src/web/api-*.mjs      the API by topic: accounts, browsers, chats, projects, teams
+src/web/api-*.mjs      the API by topic: accounts, browsers, Android, chats, projects, teams
 src/web/flows.mjs      workflows in chats (src/workflow.mjs: their states)
 src/web/public/        web UI (plain HTML/CSS/JS, no build step; theme.js = appearance)
 src/app.mjs            Windows app: Edge app window, idle exit, icon + shortcuts
 src/tray.mjs           tray icon (hidden PowerShell NotifyIcon)
 src/extension/         browser extension (Chrome/Edge, MV3)
+src/mobile/            Android emulators: find, open, see, touch (src/mobile-mcp.mjs: the agent's tools)
 src/chats.mjs          chats + shared history (~/.acm/shared/chats)
 src/history/           Claude/Codex/Gemini transcript readers, SQLite FTS5 index (+ background worker)
 src/projects.mjs       chats + every account's sessions grouped by project folder

@@ -51,6 +51,7 @@ import { createExtHub, extensionDir, writeExtension } from '../ext-hub.mjs';
 import { listTabs, newTab, setExtHub } from '../cdp.mjs';
 import { apiAccounts } from './api-accounts.mjs';
 import { apiBrowsers } from './api-browsers.mjs';
+import { apiMobiles } from './api-mobiles.mjs';
 import { apiTeams } from './api-teams.mjs';
 import { apiProjects } from './api-projects.mjs';
 import { apiChat } from './api-chat.mjs';
@@ -65,6 +66,7 @@ import { startMemoryTrim } from '../memtrim.mjs';
 import { BRAND } from '../brand.mjs';
 import { makePng } from '../icon.mjs';
 import { ownBuildId } from '../build-id.mjs';
+import { createDesk } from '../mobile/desk.mjs';
 
 /*
  * Local web UI for acm. Same core as the terminal chat; this file only maps HTTP to it.
@@ -85,7 +87,7 @@ const APP_MANIFEST = {
 };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000 } = {}) {
+export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000, mobileProc } = {}) {
   const updateAbort = new Error("ACVX update");
   const running = new Map(); // chat id -> AbortController
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
@@ -94,12 +96,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const turns = new Map(); // chat id -> { id, log (turn-log.mjs), draft, pages: Set (follower.mjs), startedAt }
   const sendAfterStop = new Set(); // chat ids stopped by "send now": their queue goes out once the turn ends
   /* What a running agent was started with and cannot change mid-run: the chosen account, model /
-   * effort / permission overrides and the chat's browser. A message sent after one of these changed
+   * effort / permission overrides, the chat's browser and Android. A message sent after one of these changed
    * must not go into the old run (it would ignore the change), it starts a new turn instead. */
   const runKey = (chat) => JSON.stringify({
     account: chat.pinned ? chat.current ?? null : null,
     overrides: chat.overrides ?? null,
     browser: chat.browser ?? null,
+    mobile: chat.mobile ?? null,
   });
   const checks = createChecks({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => t.cwd === key) });
   const EXT_WAIT_MS = 35_000; // an idle extension reconnects within its 30 s alarm
@@ -135,6 +138,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   setExtBrowsers(() => { try { return hub.browsers(); } catch { return {}; } });
   const relay = createRelay({ hub }); // agents reach your everyday browser through acm's connection
   const browserLog = createBrowserLog(() => cfg(), { isRunning: (id) => running.has(id) }); // your own steps in the browser pane
+  const mobiles = createDesk({ cfg: () => cfg(), env, proc: mobileProc }); // the Android emulators of the chats and the pane
 
   /* File viewer: /f/<key>/<path> serves files of one chat's folder. A key per chat, random,
    * kept in memory only, so <img>/<video>/<iframe> can load files without the API token. */
@@ -228,7 +232,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const s = visible(text);
     return s.length > 4000 ? `${s.slice(0, 4000)}\n… (còn ${s.length - 4000} ký tự không hiện)` : s;
   };
-  /** `own`: set by a runner in this process (codex-approvals.mjs), never by a request from outside. */
+  /** `own`: what a runner (codex-approvals.mjs) or the Android desk asks in this process, never a request from outside. */
   function requestApproval(turn, body, own = null, asked = null) {
     // Stop counts from the click: Claude takes up to 2 s to end, and must not be allowed anything in them
     const signal = asked ? AbortSignal.any([asked, turn.signal]) : turn.signal;
@@ -236,7 +240,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const input = body.input && typeof body.input === 'object' ? body.input : {};
     const c = cfg();
     const chat = loadChat(c, turn.chatId);
-    const rule = own ? null : ruleKey(tool, input);
+    const rule = own ? own.rule ?? null : ruleKey(tool, input);
     const detail = asShown(own ? own.detail : approvalDetail(tool, input));
     const more = own ? { ...(own.outside ? { outside: true } : {}), ...(own.unsure ? { unsure: true } : {}), ...(own.ends ? { ends: true } : {}), ...(own.reason ? { reason: asShown(own.reason) } : {}), ...(own.where ? { where: asShown(own.where) } : {}) } : {};
     if (signal.aborted) return Promise.resolve({ allow: false, message: 'Lượt đã kết thúc.' });
@@ -827,6 +831,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         run.event(ev, controller.signal.aborted);
         watched?.event(ev);
         emit(ev);
+        if (teamAlone && ev?.type === 'team' && ev.phase === 'plan' && ['task', 'done'].includes(ev.status)) { // a team it is
+          teamAlone = false;
+          ui.warn('Các agent trong nhóm chưa dùng được Android của chat này, chỉ lượt một agent dùng được.');
+        }
         if (ev?.type === 'inject') {
           // The runner took it in: it is part of this turn now, not waiting any more. The turn has
           // it on disk first, so it is not lost if ACVX ends before the history is written.
@@ -845,6 +853,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     turnsByToken.set(approveToken, { chatId: chat.id, emit, approval, signal: controller.signal, run });
     approval.ask = (what, signal) => requestApproval({ chatId: chat.id, emit, approval, signal: controller.signal, run }, { tool_name: what.tool, input: what.input }, what, signal);
     let relayToken = null;
+    let mobile = null; // the chat's Android emulator, for this turn
+    let teamAlone = false; // it has one, but may be done by a team, which cannot use it
     // Checkpoint: the folder before the turn, so its changes can be shown and undone afterwards.
     let pre = null;
     let watched = null; // the tests and builds the agent runs (checks.mjs)
@@ -953,16 +963,33 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           browserIssue = { name: b.name, reason: e.message };
         }
       }
+      // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
+      const how = turnTeamMode(c, chat, text);
+      /** The chat's Android, for a turn of one agent: the agents of a team cannot use it. */
+      const withMobile = async () => {
+        if (!chat.mobile) return {};
+        const name = mobiles.list().find((m) => m.id === chat.mobile)?.name ?? chat.mobile.replace(/^avd:/, '');
+        try {
+          mobile = await mobiles.begin(chat, {
+            url: `http://${req.headers.host}/api/mobile`, signal: controller.signal, ask: (what, signal) => approval.ask(what, signal), onStart: () => ui.status(`Đang mở ${name}…`),
+          });
+          if (!mobile.already) ui.status(`Đã mở ${name}`);
+          return { mobile };
+        } catch (e) {
+          if (!controller.signal.aborted) ui.warn(`Không mở được ${name}: ${e.message}. Lượt này chạy không có Android.`);
+          return { mobileIssue: { name, reason: e.message } };
+        }
+      };
+      const android = how.mode === 'solo' ? await withMobile() : {};
       // answers picked on a question card: saved with your message (strings only, bounded)
       const answers = Array.isArray(body.answers) ? body.answers.slice(0, 6).map((a) => (a && typeof a === 'object' ? {
         picks: (Array.isArray(a.picks) ? a.picks : []).filter((p) => typeof p === 'string').slice(0, 12).map((p) => p.slice(0, 300)),
         ...(typeof a.other === 'string' && a.other.trim() ? { other: a.other.trim().slice(0, 2000) } : {}),
       } : null)) : null;
       turn.pre = pre;
-      const opts = { learning: Boolean(res || req.localLearning), ui, signal: controller.signal, env, approval, browser, browserIssue, answers, attachments, inject, ...(flow ? { permission: flow.permission } : {}), ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
-      // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
-      const how = turnTeamMode(c, chat, text);
+      const opts = { learning: Boolean(res || req.localLearning), ui, signal: controller.signal, env, approval, browser, browserIssue, ...android, answers, attachments, inject, ...(flow ? { permission: flow.permission } : {}), ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
       if (how.mode !== 'solo') keepPending((p) => { p.team = true; });
+      teamAlone = how.mode !== 'solo' && Boolean(chat.mobile);
       run.started();
       ui.preview = (text) => {
         // longer than that, the rest shows when it is done
@@ -976,6 +1003,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         // auto: the planner found it small, so one agent does it like a normal turn
         if (result?.simple && !controller.signal.aborted) {
           ui.status('Việc nhỏ: một agent làm');
+          Object.assign(opts, await withMobile());
           result = await withTiming(turn.timing, () => sendMessage(c, chat, how.text, opts));
         }
       }
@@ -1004,6 +1032,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         turnsByToken.delete(relayToken);
         relay.endTurn(relayToken);
       }
+      mobile?.end();
       for (const a of [...approvals.values()]) if (a.chatId === chat.id) a.finish({ allow: false, message: 'Lượt đã kết thúc.' });
       // Startup recovery needs the saved request only for turns interrupted by the updater.
       if (finished || controller.signal.reason !== updateAbort) {
@@ -1085,11 +1114,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const routes = [
     apiAccounts({ cfg, ensure, env, logins, missingBins, overview, recheckQuota, running, startLogin, syncQuota }),
     apiBrowsers({ browserLog, cfg, env, EXT_WAIT_MS, hub }),
+    apiMobiles({ mobiles }),
     apiTeams({ cfg, env, flows, overview, turns }),
     apiProjects({ cfg, env, externalOf, relay, runIndex, running }),
     apiChat({
       approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, queueChanged,
-      recount: () => { scheduleCount = null; }, relay, resendItem, resumeInterrupted, running, sendAfterStop, streamTurn, turns, unpainted,
+      mobiles, recount: () => { scheduleCount = null; }, relay, resendItem, resumeInterrupted, running, sendAfterStop, streamTurn, turns, unpainted,
     }),
   ];
 
@@ -1126,6 +1156,15 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
             throw new HttpError(403, 'Invalid browser tool');
           }
           return sendJson(res, 200, await requestApproval(turn, body));
+        }
+        if (url.pathname === '/api/mobile' && req.method === 'POST' && req.headers['x-acm-mobile-token']) {
+          // an agent's step on the chat's Android (src/mobile-mcp.mjs)
+          const body = await readBody(req);
+          const gone = new AbortController();
+          res.on('close', () => gone.abort());
+          const answer = await mobiles.call(String(req.headers['x-acm-mobile-token']), str(body?.tool, 40), body?.args ?? {}, gone.signal);
+          if (!answer) throw new HttpError(401, 'This turn is over.');
+          return sendJson(res, 200, answer);
         }
         if (!tokenOk(req.headers['x-acm-token'])) throw new HttpError(401, 'Sai token');
         // the update installer replaces runtime/node.exe: this ACVX must exit first
@@ -1212,6 +1251,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const until = Date.now() + waitMs;
     while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
     await treesStopped(); // a few seconds at most
+    if (!forUpdate) await mobiles.quit(); // after an update the new ACVX goes on with them
   }
   /** Ask the providers for quota (rate-limit aware, see refreshQuotas) and save it. One at a time. */
   let quotaRun = null;

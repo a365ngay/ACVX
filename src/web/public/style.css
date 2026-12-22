@@ -118,7 +118,8 @@ label.field { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
 .item { padding: 6px 10px; border-radius: 6px; cursor: pointer; display: grid; gap: 2px; border: 1px solid transparent; }
 .item:hover { background: var(--raised); }
 .item.active { background: var(--raised); border-color: var(--line-strong); }
-.item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+.item-title { overflow: hidden; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+.item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .item-sub { color: var(--mute); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-snip { color: var(--ink-soft); font-size: 12px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .item-snip mark { background: var(--warn-bg); color: var(--warn-ink); border-radius: 2px; padding: 0 1px; }
@@ -201,6 +202,8 @@ details > summary { cursor: pointer; font-size: 12px; color: var(--ink-soft); ma
 .proj-name.auto { font-weight: 500; color: var(--ink-soft); }
 .item-act { margin-left: auto; opacity: 0; flex: none; padding: 0 4px; font-size: 12px; }
 .item:hover .item-act, .item:focus-within .item-act, .item-act:focus-visible { opacity: .8; }
+.item .item-act[aria-disabled="true"] { cursor: default; }
+.item:hover .item-act[aria-disabled="true"], .item:focus-within .item-act[aria-disabled="true"] { opacity: .4; }
 .item .tag + .item-act { margin-left: 4px; }
 .is-hidden { opacity: .55; }
 .proj.hidden-group .proj-name { opacity: .55; }
@@ -659,7 +662,7 @@ code.md-path:hover { color: var(--ink); text-decoration-color: var(--ink); }
   .grip-viewer { display: none; }
 }
 
-.perm-btn.browser-on { color: var(--ok-ink); border-color: var(--ok-line); }
+.perm-btn.env-on { color: var(--ok-ink); border-color: var(--ok-line); }
 
 /* Word / PowerPoint in the viewer */
 .doc-page { background: #fff; color: #1d1d1f; margin: 14px; padding: 36px 44px; border-radius: 4px; box-shadow: 0 4px 20px rgba(0,0,0,.35); font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 14.5px; line-height: 1.5; }
@@ -702,6 +705,14 @@ code.md-path:hover { color: var(--ink); text-decoration-color: var(--ink); }
 .bp-screen { flex: 1; min-height: 0; overflow: auto; background: var(--sunken); outline: none; display: flex; align-items: flex-start; justify-content: center; }
 .bp-screen:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .bp-screen img { display: block; width: 100%; height: auto; cursor: pointer; user-select: none; -webkit-user-drag: none; }
+
+/* Android pane: all of the phone's screen, as large as there is room */
+.mp-screen { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--sunken); }
+.mp-screen:focus-within { box-shadow: inset 0 0 0 2px var(--focus); }
+.mp-screen canvas { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); object-fit: contain; cursor: pointer; touch-action: none; user-select: none; }
+.mp-keys, .mp-keys:focus-visible { position: absolute; left: 50%; bottom: 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; box-shadow: none; }
+.mp-dot { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); opacity: .45; pointer-events: none; }
+.mp-slow { padding: 5px 12px; font-size: 12px; color: var(--mute); border-bottom: 1px solid var(--line); }
 
 /* syntax colours (dark) */
 .tk-comment { color: var(--ink-soft); font-style: italic; }
@@ -1300,8 +1311,8 @@ dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
 .seg-edit { display: inline-flex; align-items: center; gap: 4px; }
 .viewer-edit-status.dirty { color: var(--warn); }
 #viewer[data-mode="edit"] .viewer-head { box-shadow: inset 0 -2px 0 var(--accent); }
-#viewer-body[aria-busy="true"], #bp-screen[aria-busy="true"] { cursor: progress; }
-/* browser pane notes */
+#viewer-body[aria-busy="true"], #bp-screen[aria-busy="true"], #mp-screen[aria-busy="true"] { cursor: progress; }
+/* browser and Android pane notes */
 .bp-note-loading { display: flex; align-items: center; gap: 10px; }
 .bp-note-error p, .bp-note-error { color: var(--bad-ink); }
 .bp-note-setup, .bp-note-empty { color: var(--mute); }
@@ -1309,7 +1320,7 @@ dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
 /* composer squeezed by an open file / browser pane: wrap the controls instead of cutting them */
 .composer-box { container: composer / inline-size; }
 @container composer (max-width: 640px) {
-  .composer-row { flex-wrap: wrap; row-gap: 6px; }
+  .composer-row { flex-wrap: wrap; gap: 6px; }
   .composer-row .kbd-hint { display: none; }
   .composer-row .hint:empty { display: none; }
   .agent-wrap { min-width: 0; margin-left: auto; }
@@ -1329,6 +1340,7 @@ dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
   .composer-row .round:not([hidden]) { margin-left: auto; }
   .composer-row #btn-stop:not([hidden]) + #btn-send { margin-left: 0; }
   .composer-row .agent-wrap { order: 5; flex: 1 1 100%; margin-left: 0; }
+  #mobile-btn :is(span, svg:last-child) { display: none; }
 }
 .next .hint { white-space: nowrap; }
 

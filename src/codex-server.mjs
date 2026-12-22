@@ -224,7 +224,7 @@ export async function appServerTurn(opts) {
   const config = cfg.providers.codex ?? {};
   const timing = turnTiming();
   if (config.appServer === false || (config.bin && config.bin !== 'codex' && config.appServer !== true) ||
-      opts.browser || settings.extraArgs?.length || !policies.has(settings.sandbox)) {
+      opts.browser || opts.mobile || settings.extraArgs?.length || !policies.has(settings.sandbox)) {
     const parked = idle.get(vendorSessionId);
     if (parked) dispose(parked);
     timing.warm('off');

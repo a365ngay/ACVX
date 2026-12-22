@@ -35,6 +35,7 @@ export function makeSandbox() {
   const claudeBase = join(root, 'dot-claude');
   const codexBase = join(root, 'dot-codex');
   mkdirSync(join(claudeBase, 'projects', 'D--work-app'), { recursive: true });
+  mkdirSync(join(root, 'avd')); // a folder that is not there would be looked for elsewhere
   mkdirSync(join(claudeBase, 'skills', 'my-skill'), { recursive: true });
   writeFileSync(join(claudeBase, 'skills', 'my-skill', 'SKILL.md'), '# skill');
   writeFileSync(join(claudeBase, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok-a', expiresAt: Date.now() + 3_600_000, subscriptionType: 'max' } }));
@@ -71,6 +72,7 @@ export function makeSandbox() {
     ACM_AGY_BASE: join(root, 'dot-agy'), // never the real Antigravity CLI data dir
     ACM_VSCODE_USER: join(root, 'vscode-user'), // never the real VS Code chats
     ACM_CURSOR_USER: join(root, 'cursor-user'), // never the real Cursor chats
+    ANDROID_AVD_HOME: join(root, 'avd'), // never the real Android emulators
   };
   Object.assign(process.env, env);
   return { root, claudeBase, codexBase, env };

@@ -94,6 +94,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 ### 🛠️ Trình duyệt, desktop và điện thoại
 
 - Điều khiển trình duyệt qua profile riêng, remote debugging hoặc extension.
+- Điều khiển Android: chat dùng ngay máy ảo có sẵn trên máy bạn, với app và tài khoản đã đăng nhập trong đó; bạn xem và chạm ngay trong ACVX.
 - Điều khiển desktop Windows qua MCP với lớp phủ và tạm dừng khi người dùng thao tác.
 - [ACVX Remote](remote/README.md) (thử nghiệm): ghép nối điện thoại, theo dõi chat, gửi tin/ảnh, dừng và duyệt công cụ theo quyền được cấp; Cloudflare tunnel hoặc relay riêng, thông báo đẩy tùy chọn.
 
@@ -232,6 +233,22 @@ Giao diện gồm: danh sách chat + tìm trong toàn bộ lịch sử (bên tr�
 ⚙ Cài đặt: model/effort theo nền tảng và tài khoản, thứ tự ưu tiên, cách chuyển, MCP, Chrome.
 **⚙ Cài đặt › Giao diện**: chế độ Theo hệ thống/Tối/Sáng, 7 chủ đề (Than chì, Đêm xanh, Mực tím, Hổ phách, Giấy, Sương, Cổ điển; bảng màu trong `outputs/theme/palettes.json`), màu nhấn, cỡ chữ, mật độ, giảm chuyển động. Lưu theo máy, áp dụng trước khi trang vẽ (không nháy), các cửa sổ acm tự đồng bộ.
 
+### Máy ảo Android
+
+- Mỗi chat gắn được một **máy ảo Android có sẵn trên máy bạn** (AVD, tạo trong Android Studio), cùng app và tài khoản đã
+  đăng nhập trong đó. Chọn bằng nút hình điện thoại cạnh trình duyệt của chat; máy không có máy ảo thì không có nút này. ACVX không cài, không tạo và không xoá máy ảo nào.
+- Khi agent chạy, máy ảo tự mở và không hiện cửa sổ riêng. Màn hình của nó nằm ở tab **Android** của khung bên phải: bạn
+  xem agent làm, hoặc tự chạm, vuốt, gõ (gõ được chữ có dấu).
+- Claude, Codex và Gemini có cùng bộ công cụ: đọc màn hình, chạm, gõ, cuộn, kéo, bấm phím, mở app, chờ một dòng chữ. Ở chế độ
+  **Hỏi trước** và **Tự sửa file**, ACVX hỏi bạn trước từng bước (hoặc hỏi một lần cho cả chat); **Lên kế hoạch** chỉ xem;
+  **Toàn quyền** không hỏi. Thẻ hỏi ghi rõ sẽ bấm gì, ở app nào; nếu màn hình đổi trong lúc bạn quyết định thì ACVX không
+  làm gì. Mỗi lúc một chat dùng một máy ảo. Agent trong nhóm chưa dùng được.
+- **Dữ liệu được giữ nguyên.** ACVX luôn khởi động Android từ đầu (15 đến 30 giây) và đóng bằng cách tắt nguồn Android, như bấm
+  nút nguồn trên điện thoại. ACVX không nạp trạng thái đã lưu (*quick boot*), vì bản cũ sẽ đưa app và tài khoản về thời điểm đó.
+- Máy ảo đang mở sẵn thì ACVX dùng luôn, và chỉ bạn mới đóng nó. Máy ảo do ACVX mở sẽ đóng khi bạn thoát ACVX, hoặc sau 30
+  phút không dùng.
+- Nếu ACVX không thấy Android SDK: `acm config set android.sdk "C:\đường\dẫn\Sdk"`. Chưa hỗ trợ điện thoại thật và iPhone.
+
 ### Nhóm trò chuyện theo thư mục dự án
 
 Tab **Dự án** (mặc định) gom mọi cuộc trò chuyện theo **thư mục local** đã làm việc:
@@ -336,9 +353,9 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
   bị sửa tiếp sau lượt đó được giữ nguyên và báo lại. Tệp trên 50 MB chỉ được ghi nhận là đã đổi, không chép nội dung,
   nên không xem diff hay hoàn tác được; các tệp lớn nhất cũng vậy khi một lượt có hơn 512 MB nội dung mới. Tắt: `acm config set checkpoints.enabled false`.
 - **Gợi ý trong ô nhập**: `@` chèn đường dẫn tệp của dự án, `/` ở đầu tin chọn skill.
-- **Việc cần làm**: danh sách việc của agent (kế hoạch của Codex, write_todos của Gemini; Claude, Antigravity, ZCode viết
-  khối `acm-plan` mà ACVX dặn sẵn) hiện thành checklist có tiêu đề; tắt bằng `ui.planCards: false`; bước của
-  subagent hiện thụt vào (↳) và không lẫn vào câu trả lời.
+- **Việc cần làm**: danh sách việc của agent (kế hoạch của Codex, write_todos của Gemini; Claude tích từng bước bằng
+  `update_plan`, công cụ do ACVX cấp; Antigravity, ZCode viết khối `acm-plan` mà ACVX dặn sẵn) hiện thành checklist có tiêu
+  đề; tắt bằng `ui.planCards: false`; bước của subagent hiện thụt vào (↳) và không lẫn vào câu trả lời.
 - **Thông báo Windows** khi xong lượt, lỗi, hoặc agent cần bạn duyệt/quyết định (chỉ khi cửa sổ acm không ở trước mặt).
 
 ### Tài khoản theo dự án và chiến lược chọn tài khoản
@@ -627,10 +644,11 @@ src/runners.mjs        chạy 1 lượt Claude (stream-json) / Codex (exec --jso
 src/quota.mjs          nhận diện lỗi hết quota, đọc giờ reset, gọi API quota
 src/chat.mjs           giao diện chat trong terminal
 src/web/server.mjs     server web local (API + luồng chat NDJSON, token, đăng nhập tài khoản)
-src/web/api-*.mjs      API theo chủ đề: tài khoản, trình duyệt, chat, dự án, nhóm agent
+src/web/api-*.mjs      API theo chủ đề: tài khoản, trình duyệt, Android, chat, dự án, nhóm agent
 src/web/flows.mjs      quy trình trong chat (src/workflow.mjs: các trạng thái)
 src/web/public/        giao diện web (HTML/CSS/JS thuần, không build)
 src/app.mjs            app Windows: cửa sổ Edge riêng, tự tắt, icon + shortcut
+src/mobile/            máy ảo Android: tìm, mở, xem, chạm (src/mobile-mcp.mjs: công cụ của agent)
 src/chats.mjs          lưu chat + lịch sử chung (~/.acm/shared/chats)
 src/history/           đọc transcript Claude/Codex/Gemini, chỉ mục SQLite FTS5 (+ worker cập nhật nền)
 src/projects.mjs       nhóm chat + phiên mọi tài khoản theo thư mục dự án

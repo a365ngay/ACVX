@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { appendChatTranscript, createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
-import { PLAN_NOTE } from '../src/plan.mjs';
+import { PLAN_NOTE, PLAN_TOOL_NOTE } from '../src/plan.mjs';
 import { ASK_NOTE, NEXT_NOTE, UI_PREVIEW_NOTE, recordFlow, renderEntries, sendMessage } from '../src/orchestrator.mjs';
 import { initAcm } from '../src/profiles.mjs';
 
@@ -111,6 +111,7 @@ test('acm notes sent to the agent are not read back as your words', async () => 
   ].join('\n\n'); // as ACVX up to 1.5.1 wrote them: those chats are still read
   assert.equal(parseClaudeLine(JSON.stringify({ type: 'user', message: { role: 'user', content: `việc cũ\n\n${before}` }, timestamp: 't' })).text, 'việc cũ');
   const notes = [ASK_NOTE, NEXT_NOTE, PLAN_NOTE, UI_PREVIEW_NOTE].join('\n\n');
+  assert.equal(parseClaudeLine(JSON.stringify({ type: 'user', message: { role: 'user', content: `việc mới\n\n${PLAN_TOOL_NOTE}` }, timestamp: 't' })).text, 'việc mới');
   assert.ok(notes.length < 1800, `${notes.length} characters go with every message`);
   const sent = `tạo file excel danh sách tính năng\n\n${notes}`;
   const c = parseClaudeLine(JSON.stringify({ type: 'user', message: { role: 'user', content: sent }, timestamp: 't' }));

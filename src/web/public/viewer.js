@@ -11,7 +11,7 @@ import { highlight, langOf } from './highlight.js';
 const WKEY = 'acm.viewer.w';
 const TEXT_MAX = 2 * 1024 * 1024;
 
-export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
+export function initViewer({ h, icon, api, toast, getChat, $, browserPane, phonePane }) {
   const app = document.querySelector('.app');
   const panel = $('#viewer');
   const body = $('#viewer-body');
@@ -31,23 +31,23 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
   const setW = (w) => app.style.setProperty('--viewer-w', `${Math.round(Math.min(Math.max(w, 320), innerWidth * 0.75))}px`);
   setW(Number(localStorage.getItem(WKEY)) || Math.round(innerWidth * 0.42));
 
-  let pane = 'files'; // 'files' | 'browser'
+  const live = { browser: browserPane, mobile: phonePane }; // the panes that show a running screen
+  let pane = 'files'; // 'files' | 'browser' | 'mobile'
   function show(on, which = pane) {
     pane = which;
     panel.hidden = !on;
     app.classList.toggle('viewer-open', on);
     $('#viewer-files').hidden = pane !== 'files';
     $('#bpane').hidden = pane !== 'browser';
-    for (const [id, p] of [['#toggle-files', 'files'], ['#toggle-browser', 'browser']]) {
+    $('#mpane').hidden = pane !== 'mobile';
+    for (const p of ['files', 'browser', 'mobile']) {
       const isOn = on && pane === p;
-      $(id)?.classList.toggle('on', isOn);
-      $(id)?.setAttribute('aria-pressed', String(isOn));
+      $(`#toggle-${p}`)?.classList.toggle('on', isOn);
+      $(`#toggle-${p}`)?.setAttribute('aria-pressed', String(isOn));
+      $(`#vtab-${p}`).classList.toggle('on', pane === p);
+      $(`#vtab-${p}`).setAttribute('aria-selected', String(pane === p));
     }
-    for (const [id, p] of [['#vtab-files', 'files'], ['#vtab-browser', 'browser']]) {
-      $(id).classList.toggle('on', pane === p);
-      $(id).setAttribute('aria-selected', String(pane === p));
-    }
-    if (on && pane === 'browser') browserPane?.activate(); else browserPane?.deactivate();
+    for (const [p, it] of Object.entries(live)) if (on && pane === p) it?.activate(); else it?.deactivate();
     if (!on) { seq += 1; body.replaceChildren(); cur = null; mode = null; dirty = false; }
   }
   /** Close unless an unsaved edit should stay. */
@@ -399,13 +399,15 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
     try { await navigator.clipboard.writeText(cur.abs); toast(tr('Đã chép đường dẫn')); } catch { toast(tr('Không chép được'), true); }
   });
   panel.addEventListener('keydown', async (e) => {
-    if (e.key !== 'Escape' || e.target.closest?.('#bp-screen, #bp-url')) return; // Esc there belongs to the page
+    if (e.key !== 'Escape' || e.target.closest?.('#bp-screen, #bp-url, #mp-screen')) return; // Esc there belongs to the page or the phone
     if (await close()) $('#input')?.focus();
   });
   $('#toggle-files')?.addEventListener('click', () => (!panel.hidden && pane === 'files' ? close() : cur ? show(true, 'files') : open('')));
-  $('#toggle-browser')?.addEventListener('click', () => (!panel.hidden && pane === 'browser' ? show(false) : show(true, 'browser')));
+  for (const p of Object.keys(live)) {
+    $(`#toggle-${p}`)?.addEventListener('click', () => (!panel.hidden && pane === p ? show(false) : show(true, p)));
+    $(`#vtab-${p}`).addEventListener('click', () => show(true, p));
+  }
   $('#vtab-files').addEventListener('click', () => (cur ? show(true, 'files') : open('')));
-  $('#vtab-browser').addEventListener('click', () => show(true, 'browser'));
 
   // drag to resize
   const grip = $('#grip-viewer');
@@ -441,7 +443,7 @@ export function initViewer({ h, icon, api, toast, getChat, $, browserPane }) {
     close: () => show(false),
     /** The chat changed: a file of another project would be wrong now. */
     chatChanged: (id) => {
-      browserPane?.chatChanged(getChat());
+      for (const it of Object.values(live)) it?.chatChanged(getChat());
       if (cur && cur.chatId !== id) {
         if (mode === 'edit' && dirty) toast(tf`Đã bỏ phần sửa chưa lưu của ${nameOf(cur.rel)} khi đổi chat`, true);
         seq += 1; // replies still on the way belong to the old chat

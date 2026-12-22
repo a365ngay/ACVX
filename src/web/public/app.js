@@ -7,6 +7,7 @@ import { initLayout } from './layout.js';
 import { initViewer } from './viewer.js';
 import { chatUsage } from './changes.js';
 import { initBrowserPane } from './browserpane.js';
+import { initPhonePane } from './phonepane.js';
 import { draftText, followBottom, framePainter } from './stream-paint.js';
 import { followTurn } from './stream-read.js';
 import { serverText, teamReport } from './server-text.js';
@@ -24,7 +25,7 @@ import { drawTasks } from './tasks.js';
 import { money, tokNum, tok, tokTitle } from './stats.js';
 import { scheduleSettings } from './schedules.js';
 import { teamSettings, teamBoard } from './team.js';
-import { appName, branchMark, copyButton, dotOf, fmtDuration, folderKey, itemAction, providerOf, runMark, runText } from './marks.js';
+import { appName, branchMark, copyButton, deleteAction, dotOf, fmtDuration, folderKey, itemName, providerOf, runMark, runText } from './marks.js';
 import { guaranteeOf, permOf, permissionOptions } from './permissions.js';
 import { backgroundCard, enhanceCode, runningSteps, stepBody, stopTask, tasks, todoCard, toolGroup, toolRow, zoomImage } from './steps.js';
 import { dragFolder, dragKey, editProjectAccounts, folderTree, loadProjectItems, newFolder, refreshProjects, reindex, renderIndexStatus, renderProjects, resetProjectOrder } from './project-list.js';
@@ -289,8 +290,8 @@ function drawChatList(list) {
       onclick: () => guard(() => openChat(c.id)),
       onkeydown: (e) => { if (e.key === 'Enter') guard(() => openChat(c.id)); },
     },
-    h('span', { class: 'item-title' }, runMark(c) ?? h('i', { class: `dot ${prov ?? ''}` }), branchMark(c), c.title || tr('Chat chưa đặt tên'),
-      c.running ? null : itemAction(tr('Xoá chat'), 'trash', () => removeChat(c.id, c.title))),
+    h('span', { class: 'item-title' }, runMark(c) ?? h('i', { class: `dot ${prov ?? ''}` }), branchMark(c), itemName(c.title || tr('Chat chưa đặt tên')),
+      deleteAction(c, () => removeChat(c.id, c.title))),
     h('span', { class: `item-sub${runText(c) ? ' live' : ''}` }, [runText(c), ago(c.updatedAt), c.cwd].filter(Boolean).join(' · '))));
   }
 }
@@ -305,7 +306,7 @@ async function loadTrash() {
   if (!items.length) { list.append(h('li', { class: 'hint' }, tr('Thùng rác trống.'))); return; }
   for (const t of items) {
     list.append(h('li', { class: 'item trash-item' },
-      h('span', { class: 'item-title' }, t.title || tr('Chat chưa đặt tên'),
+      h('span', { class: 'item-title' }, itemName(t.title || tr('Chat chưa đặt tên')),
         h('button', { class: 'btn small', type: 'button', title: tr('Khôi phục chat này'), onclick: () => restoreFromTrash(t) }, tr('Khôi phục'))),
       h('span', { class: 'item-sub' }, tf`xoá ${ago(t.deletedAt)} · ${t.messages} tin · ${t.cwd ?? ''}`)));
   }
@@ -372,7 +373,7 @@ async function searchHistory() {
       onclick: () => importSession(r.id),
       onkeydown: (e) => { if (e.key === 'Enter') importSession(r.id); },
     },
-    h('span', { class: 'item-title' }, h('i', { class: `dot ${r.provider}` }), r.title || r.id.slice(0, 8)),
+    h('span', { class: 'item-title' }, h('i', { class: `dot ${r.provider}` }), itemName(r.title || r.id.slice(0, 8))),
     snip ? h('span', { class: 'item-snip', html: snip }) : null,
     h('span', { class: 'item-sub mono' }, `${r.id.slice(0, 8)} · ${fmtTime(r.ts ?? r.last_ts)}${r.n_msgs ? ` · ${r.n_msgs} ${tr('tin')}` : ''} · ${r.cwd ?? ''}`)));
   }
@@ -442,6 +443,7 @@ function renderChatHead() {
   renderPerm();
   renderAgentBtn();
   if (S.browsers) renderBrowserBtn(); else loadBrowsers().then(renderBrowserBtn);
+  if (S.mobiles) renderMobileBtn(); else loadMobiles().then(renderMobileBtn);
   $('#chat-head').hidden = !chat;
   if (!chat) return;
   $('#chat-delete').disabled = Boolean(chat.running || S.streams?.has(chat.id));
@@ -685,7 +687,7 @@ function openPermMenu() {
   }, icon(p.icon, { size: 15 }), h('span', { class: 'perm-text' }, h('span', { class: 'perm-label' }, p.label), h('span', { class: 'perm-desc' }, about(p))),
   p.id === cur ? icon('check', { size: 14 }) : null)));
   if (S.chat?.allowRules?.length) {
-    menu.append(h('div', { class: 'perm-rules' }, h('span', { class: 'hint' }, tf`Luôn cho phép trong chat này: ${S.chat.allowRules.map((r) => (r === 'mcp:acm_browser' ? tr('trình duyệt') : r.replace(/^mcp:/, 'MCP ').replace(':', ' '))).join(', ')}`),
+    menu.append(h('div', { class: 'perm-rules' }, h('span', { class: 'hint' }, tf`Luôn cho phép trong chat này: ${S.chat.allowRules.map((r) => ownServer(r) ?? r.replace(/^mcp:/, 'MCP ').replace(':', ' ')).join(', ')}`),
       h('button', { type: 'button', class: 'btn ghost small', onclick: async () => {
         closePermMenu();
         await guard(async () => { const r = await api(`chats/${encodeURIComponent(S.chat.id)}`, { method: 'PATCH', body: { allowRules: [] } }); S.chat = r.chat; toast(tr('Đã xoá các quyền "luôn cho phép"')); });
@@ -700,11 +702,14 @@ function closePermMenu() {
   $('#perm-btn').setAttribute('aria-expanded', 'false');
 }
 
+/** What ACVX's own MCP servers are called for you. */
+const ownServer = (rule) => ({ 'mcp:acm_browser': tr('trình duyệt'), 'mcp:acm_mobile': 'Android' })[rule];
+
 /* Approval card: an agent wants to run a command / edit a file and this chat's mode asks first.
  * `on`: who moves the focus once it is answered, this chat or the board (board.js). */
 function approvalCard(ev, profile, chatId = S.chat?.id, on = approvals) {
   const t = toolIcon(ev.tool);
-  const ruleName = ev.rule?.startsWith('mcp:') ? tf`mọi công cụ ${ev.rule.slice(4).replace(/^acm_browser$/, tr('trình duyệt'))}` : ev.rule?.includes(':') ? ev.rule.split(':')[1] : t.label;
+  const ruleName = ev.rule?.startsWith('mcp:') ? tf`mọi công cụ ${ownServer(ev.rule) ?? ev.rule.slice(4)}` : ev.rule?.includes(':') ? ev.rule.split(':')[1] : t.label;
   const status = h('span', { class: 'appr-status' });
   const buttons = h('div', { class: 'appr-actions' });
   const card = h('div', { class: 'appr-card waiting', role: 'group', tabindex: '-1', 'aria-keyshortcuts': 'Alt+A', 'aria-label': tf`${profile ?? 'Agent'} xin quyền ${t.label}`, onkeydown: on.onKey },
@@ -1520,7 +1525,7 @@ async function send({ answers = null, attach = false } = {}) {
       setHint(`▸ ${serverText(ev.text)}`);
       if (live && !liveBody.children.length) {
         // nothing shown yet: the bubble belongs to the account that actually runs
-        liveWho.textContent = currentProfile;
+        liveWho.textContent = serverText(currentProfile); // an account, or what ACVX is opening for it
         const prov = providerOf(currentProfile);
         live.className = `msg assistant ${prov ?? ''}`;
         live.querySelector('.msg-who .dot').className = `dot ${prov ?? ''}`;
@@ -1796,6 +1801,8 @@ function renderEnvBox() {
   sec.append(envRow('brain', tr('Bộ nhớ'), mem ? tf`${mem} ghi nhớ` : tr('trống'), { onclick: mem ? () => guard(showMemory) : null }));
   const br = (S.browsers ?? []).find((x) => x.id === chat.browser);
   sec.append(envRow('globe', tr('Trình duyệt'), br ? br.name : tr('không dùng'), { onclick: () => $('#toggle-browser')?.click() }));
+  const mob = (S.mobiles ?? []).find((x) => x.id === chat.mobile);
+  if (S.mobiles?.length) sec.append(envRow('phone', 'Android', mob ? mob.name : tr('không dùng'), { onclick: () => $('#toggle-mobile')?.click() }));
   box.append(sec);
 
   // Context
@@ -1816,9 +1823,10 @@ function renderEnvBox() {
   // Connectors
   const mcp = (S.ov.mcp ?? []).filter((s) => s.enabled !== false);
   const conSec = h('details', { class: 'env-sec env-fold' },
-    h('summary', {}, h('span', { class: 'strong' }, tr('Kết nối')), icon('chevronRight', { size: 14 }), h('span', { class: 'env-value' }, tf`${mcp.length + (br ? 1 : 0)} đang bật`)));
+    h('summary', {}, h('span', { class: 'strong' }, tr('Kết nối')), icon('chevronRight', { size: 14 }), h('span', { class: 'env-value' }, tf`${mcp.length + (br ? 1 : 0) + (mob ? 1 : 0)} đang bật`)));
   const list = h('div', { class: 'env-list' });
   if (br) list.append(envRow('globe', tf`Trình duyệt ${br.name}`, 'acm_browser'));
+  if (mob) list.append(envRow('phone', `Android ${mob.name}`, 'acm_mobile'));
   for (const s of mcp) list.append(envRow('plug', s.name, (s.targets ?? []).join(', ') || null));
   list.append(h('button', { type: 'button', class: 'btn ghost small', onclick: () => openSettings('library') }, tr('Quản lý MCP và skill…')));
   conSec.append(list);
@@ -1940,7 +1948,10 @@ function renderAgentBtn() {
 
 /** One reason of suggest.mjs in words. */
 function suggestWhy(r, { name, instead }) {
-  if (r.code === 'can') return r.what.includes('browser') ? tf`${instead} không dùng được trình duyệt của chat này` : tf`${instead} không hỏi bạn được trước khi sửa file`;
+  if (r.code === 'can') {
+    return r.what.includes('browser') ? tf`${instead} không dùng được trình duyệt của chat này`
+      : r.what.includes('mobile') ? tf`${instead} không dùng được Android của chat này` : tf`${instead} không hỏi bạn được trước khi sửa file`;
+  }
   if (r.code === 'history') return tf`Trong dự án này, thay đổi qua được kiểm tra: ${name} ${r.good}/${r.judged}, ${instead} ${r.nextGood}/${r.nextJudged}`;
   if (r.code === 'quota') return tf`Quota đã dùng: ${name} ${r.used}%, ${instead} ${r.nextUsed}%`;
   return tf`Chi phí mỗi lượt sửa file: ${name} $${r.cost.toFixed(2)}, ${instead} $${r.nextCost.toFixed(2)}`;
@@ -2123,7 +2134,7 @@ function renderBrowserBtn() {
   const btn = $('#browser-btn');
   btn.hidden = !S.chat;
   const b = (S.browsers ?? []).find((x) => x.id === S.chat?.browser);
-  btn.className = `perm-btn${b ? ' browser-on' : ''}`;
+  btn.className = `perm-btn${b ? ' env-on' : ''}`;
   btn.replaceChildren(icon('globe', { size: 13 }), h('span', {}, b ? b.name : tr('Không trình duyệt')), icon('chevronDown', { size: 12 }));
   btn.setAttribute('aria-label', tf`Trình duyệt của chat: ${b ? b.name : tr('không có')}. Bấm để đổi`);
 }
@@ -2171,8 +2182,54 @@ function closeMenus() {
   closePermMenu();
   closeAttachMenu();
   closeAgentMenu();
-  $('#browser-menu').hidden = true;
-  $('#browser-btn').setAttribute('aria-expanded', 'false');
+  for (const m of ['browser', 'mobile']) {
+    $(`#${m}-menu`).hidden = true;
+    $(`#${m}-btn`).setAttribute('aria-expanded', 'false');
+  }
+}
+
+/* ---------------- Android of the chat ---------------- */
+
+async function loadMobiles() {
+  try { S.mobiles = (await api('mobiles')).mobiles; } catch { S.mobiles ??= []; }
+}
+/** All of it stays out of sight on a computer without an Android emulator. */
+function renderMobileBtn() {
+  const btn = $('#mobile-btn');
+  const m = (S.mobiles ?? []).find((x) => x.id === S.chat?.mobile);
+  for (const id of ['#toggle-mobile', '#vtab-mobile']) $(id).hidden = !S.mobiles?.length;
+  btn.hidden = !S.chat || !S.mobiles?.length;
+  btn.className = `perm-btn${m ? ' env-on' : ' icon-only'}`;
+  btn.replaceChildren(icon('phone', { size: 13 }), m ? h('span', {}, m.name) : '', icon('chevronDown', { size: 12 }));
+  btn.title = tf`Android của chat: ${m ? m.name : tr('không có')}. Bấm để đổi`; // a narrow row shows no name
+  btn.setAttribute('aria-label', btn.title);
+}
+async function setMobile(id) {
+  if (!S.chat) return;
+  await guard(async () => {
+    const r = await api(`chats/${encodeURIComponent(S.chat.id)}`, { method: 'PATCH', body: { mobile: id } });
+    S.chat = r.chat;
+    renderMobileBtn();
+    phonePane.chatChanged(S.chat); // the Android tab shows the one you chose
+    const m = S.mobiles.find((x) => x.id === id);
+    toast(m ? tf`Chat này dùng ${m.name}; ACVX tự mở khi agent chạy` : tr('Chat này không gắn Android'));
+  });
+}
+async function openMobileMenu() {
+  await loadMobiles();
+  const menu = $('#mobile-menu');
+  const cur = S.chat?.mobile ?? null;
+  const item = (id, label, desc, ico) => h('button', {
+    type: 'button', role: 'menuitemradio', class: `perm-item${id === cur ? ' on' : ''}`, 'aria-checked': String(id === cur),
+    onclick: () => { closeMenus(); setMobile(id); },
+  }, icon(ico, { size: 15 }), h('span', { class: 'perm-text' }, h('span', { class: 'perm-label' }, label), h('span', { class: 'perm-desc' }, desc)), id === cur ? icon('check', { size: 14 }) : null);
+  menu.replaceChildren(
+    item(null, tr('Không Android'), tr('Agent không điều khiển máy ảo Android nào'), 'x'),
+    ...S.mobiles.map((m) => item(m.id, m.name, [m.api && `API ${m.api}`, m.chat ? tf`chat "${m.chat}" đang dùng` : m.running ? tr('đang mở') : tr('ACVX tự mở khi cần')].filter(Boolean).join(' · '), 'phone')),
+    h('div', { class: 'perm-rules' }, h('span', { class: 'perm-desc' }, tr('Máy ảo có sẵn trên máy bạn: app và tài khoản đã đăng nhập trong đó được giữ nguyên.'))));
+  menu.hidden = false;
+  $('#mobile-btn').setAttribute('aria-expanded', 'true');
+  menu.querySelector('.perm-item.on')?.focus();
 }
 
 /* ---------------- wiring ---------------- */
@@ -2209,7 +2266,8 @@ const onBrowserLogged = () => {
   clearTimeout(blogTimer);
   blogTimer = setTimeout(() => { if (!pendingOpen && S.chat && !S.streaming) openChat(S.chat.id).catch(() => {}); }, 6500);
 };
-viewer = app.viewer = initViewer({ h, icon, api, toast, getChat: () => S.chat, $, browserPane: initBrowserPane({ h, icon, api, toast, $, getChat: () => S.chat, onLogged: onBrowserLogged }) });
+const phonePane = initPhonePane({ h, icon, api, toast, $ });
+viewer = app.viewer = initViewer({ h, icon, api, toast, getChat: () => S.chat, $, browserPane: initBrowserPane({ h, icon, api, toast, $, getChat: () => S.chat, onLogged: onBrowserLogged }), phonePane });
 {
   const box = $('#messages');
   const jump = $('#to-bottom');
@@ -2226,12 +2284,13 @@ for (const [sel, fn] of [['#btn-new-head', () => newChat(S.chat?.cwd)], ['#btn-s
 app.showChat = (id) => { $('#settings').close(); guard(() => openChat(id)); };
 $('#perm-btn').addEventListener('click', (e) => { e.stopPropagation(); const was = $('#perm-menu').hidden; closeMenus(); if (was) openPermMenu(); });
 $('#browser-btn').addEventListener('click', (e) => { e.stopPropagation(); const was = $('#browser-menu').hidden; closeMenus(); if (was) openBrowserMenu(); });
+$('#mobile-btn').addEventListener('click', (e) => { e.stopPropagation(); const was = $('#mobile-menu').hidden; closeMenus(); if (was) openMobileMenu(); });
 $('#agent-btn').addEventListener('click', (e) => { e.stopPropagation(); const was = $('#agent-menu').hidden; closeMenus(); if (was) openAgentMenu(); });
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.perm-wrap')) closeMenus(); });
-for (const m of ['#perm-menu', '#browser-menu', '#agent-menu', '#attach-menu']) $(m).addEventListener('keydown', (e) => {
+for (const m of ['#perm-menu', '#browser-menu', '#mobile-menu', '#agent-menu', '#attach-menu']) $(m).addEventListener('keydown', (e) => {
   const items = [...$(m).querySelectorAll('.perm-item')];
   const i = items.indexOf(document.activeElement);
-  if (e.key === 'Escape') { e.stopPropagation(); closeMenus(); $({ '#perm-menu': '#perm-btn', '#browser-menu': '#browser-btn', '#agent-menu': '#agent-btn', '#attach-menu': '#attach-btn' }[m]).focus(); }
+  if (e.key === 'Escape') { e.stopPropagation(); closeMenus(); $({ '#perm-menu': '#perm-btn', '#browser-menu': '#browser-btn', '#mobile-menu': '#mobile-btn', '#agent-menu': '#agent-btn', '#attach-menu': '#attach-btn' }[m]).focus(); }
   if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
   if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
 });
