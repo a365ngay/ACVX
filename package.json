@@ -1,6 +1,6 @@
 {
   "name": "acm",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "description": "ACVX (formerly acm, AI Control Multi-agent): free, open-source command center for AI coding agents. Claude Code, Codex, Gemini, Antigravity, ZCode, GLM and DeepSeek in one window, many accounts with automatic quota failover, one shared history, agent teams and self-learning from your corrections.",
   "type": "module",
   "bin": {

@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v1.7.2](https://github.com/a365ngay/ACVX/releases/tag/v1.7.2)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v1.8.0](https://github.com/a365ngay/ACVX/releases/tag/v1.8.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -70,6 +70,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - Phân vai theo agent/tài khoản; preset Mặc định, Jira BA → Dev → Test, Bug fix, UI, Website, Slides, Video và preset tùy chỉnh.
 - Cô lập task bằng Git worktree khi được cấu hình; xem bản sao, giữ bản vá trước khi xóa và xử lý xung đột.
+- Task nêu cùng một tệp thì chạy lần lượt. Nếu hai agent vẫn sửa cùng tệp một lúc, ACVX báo ngay và nhờ reviewer xem lại. Task hỏng hoặc bị dừng vẫn giữ phần đã làm. Khi các task dùng chung một thư mục, tệp do lệnh sửa không được phát hiện.
 - Giới hạn số lượt gọi; thời gian và token là giới hạn mềm. Kết luận phân biệt đạt, không đạt và chưa kiểm chứng; không coi thiếu review là thành công.
 - Tùy chọn thử hai cách cho task khó, review dựa trên bằng chứng; nếu không có bản đủ tốt thì giữ các bản để người dùng quyết định.
 - Team và thử hai cách mặc định tắt; phù hợp task phức tạp, không nhất thiết tiết kiệm token cho task nhỏ.
