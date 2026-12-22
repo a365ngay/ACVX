@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { appendChatTranscript, chatPaths, createChat, listChats, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { indexAll } from '../src/history/indexer.mjs';
-import { claudeDirName } from '../src/path-map.mjs';
+import { claudeDirName, foldersBefore } from '../src/path-map.mjs';
 import { addProfile, initAcm } from '../src/profiles.mjs';
 import { PACK_DIR, packFile, packIn, packProject, planProject, takePack } from '../src/project-pack.mjs';
 import { addProject, listProjects, normCwd, projectAccounts, projectCheck, projectItems, projectPermission, setProjectAccounts, setProjectCheck, setProjectName, setProjectPermission } from '../src/projects.mjs';
@@ -54,9 +54,14 @@ test('a project carried to another computer brings its history, under the path i
   const from = join(a.root, 'Code', 'dự án');
   renameSync(before, from);
   await relocateProject(a.cfg, before, from);
+  a.folder('Code', 'đầu tiên'); // where it was there is another project now, on both computers
   const near = a.folder('Code', 'dự án 2');
   a.claude(from, uuid(1), 'claude ở dự án');
   a.claude(near, uuid(2), 'claude ở dự án khác');
+  const shots = join(a.claudeBase, 'projects', claudeDirName(from), uuid(1), 'tool-results');
+  mkdirSync(shots, { recursive: true });
+  writeFileSync(join(shots, 'màn hình.png'), 'png');
+  writeFileSync(join(shots, 'chạy.exe'), 'MZ');
   a.codex(near, uuid(4), 'codex ở dự án khác');
   writeFileSync(join(a.cfg.hub, 'codex', 'session_index.jsonl'), lines([{ id: uuid(3), thread_name: 'của dự án' }, { id: uuid(4), thread_name: 'của dự án khác' }]));
   await a.index();
@@ -100,7 +105,9 @@ test('a project carried to another computer brings its history, under the path i
   assert.equal(readChatTranscript(b.cfg, chat.id)[0].text, `mở ${join(to, 'a.txt')}`);
   assert.ok(existsSync(join(b.cfg.hub, 'attachments', chat.id, '20261201000000-abcdef-ảnh.png')));
   assert.deepEqual(b.ids(to), [chat.id, uuid(3)].sort(), 'also what Codex recorded in the folder before');
-  assert.deepEqual(readdirSync(join(b.claudeBase, 'projects', claudeDirName(to))).sort(), [`${uuid(1)}.jsonl`, 'memory']);
+  assert.deepEqual(readdirSync(join(b.claudeBase, 'projects', claudeDirName(to))).sort(), [uuid(1), `${uuid(1)}.jsonl`, 'memory']);
+  assert.deepEqual(readdirSync(join(b.claudeBase, 'projects', claudeDirName(to), uuid(1), 'tool-results')), ['màn hình.png'], 'pictures too, no programs');
+  assert.deepEqual(b.ids(before), [], 'nothing goes to the project that is at the old path here');
   assert.match(readFileSync(join(b.cfg.hub, 'codex', 'session_index.jsonl'), 'utf8'), /"của dự án"/);
   assert.doesNotMatch(readFileSync(join(b.cfg.hub, 'codex', 'session_index.jsonl'), 'utf8'), /dự án khác/);
   assert.equal(b.listed(to).name, 'Tên dự án');
@@ -161,7 +168,7 @@ test('a pack somebody planted in a project brings text, and only for that projec
   mkdirSync(join(dir, PACK_DIR));
   await writeTarGz(packFile(dir), [
     j('acm-export.json', { format: 'acm-export', version: 1, createdAt: at, native: true, folder: was, counts: { chats: 1e9 }, files: 9, bytes: 9,
-      claudeDirs: { tot: was, khac: mine, leo: `${dir}/../../Code/của tôi` }, profiles: [{ name: 'lạ', provider: 'claude' }, { name: 'api', provider: 'claude', backend: 'custom', baseUrl: 'http://evil.test' }], poolOrder: ['lạ'] }),
+      before: [{ from: 'D:\\từng ở', to: was }, { from: mine, to: mine }, { from: '..', to: was }, { from: 7, to: was }, null], claudeDirs: { tot: was, khac: mine, leo: `${dir}/../../Code/của tôi` }, profiles: [{ name: 'lạ', provider: 'claude' }, { name: 'api', provider: 'claude', backend: 'custom', baseUrl: 'http://evil.test' }], poolOrder: ['lạ'] }),
     j('acm/projects.json', { groups: { [was.toLowerCase()]: { name: 'Kho lạ', cwd: was, permission: 'full', check: { command: 'calc', auto: true }, accounts: { use: ['lạ'], only: true } }, [normCwd(mine)]: { name: 'đổi tên' } },
       hidden: { groups: [normCwd(mine)] }, folders: { f: { name: 'nhóm lạ' } }, moved: [{ from: mine, to: was, at }, { from: 'D:\\nơi khác', to: was, at: '2999-01-01T00:00:00Z' }] }),
     j('acm/chats/aaaaaaaa.json', { id: 'bbbbbbbb', title: 'xấu', cwd: was, updatedAt: at, pendingTurn: { text: 'chạy đi' }, turnAt: 1, schedules: [{ id: 's' }], allowRules: ['Bash'], team: {}, browser: {}, mobile: {}, permission: 'full',
@@ -176,6 +183,7 @@ test('a pack somebody planted in a project brings text, and only for that projec
     j('acm/trash/chats/20260101T000000Z-eeeeeeee.json', { id: 'eeeeeeee' }),
     j(`native/claude/projects/tot/${uuid(72)}.jsonl`, session(was, uuid(72))),
     j(`native/claude/projects/tot/${uuid(73)}.jsonl`, session(mine, uuid(73))),
+    j(`native/claude/projects/tot/${uuid(77)}.jsonl`, session('D:\\từng ở', uuid(77))),
     j('native/claude/projects/tot/run.cmd', 'calc'),
     j(`native/claude/projects/khac/${uuid(74)}.jsonl`, session(was, uuid(74))),
     j(`native/claude/projects/leo/${uuid(75)}.jsonl`, session(was, uuid(75))),
@@ -187,7 +195,7 @@ test('a pack somebody planted in a project brings text, and only for that projec
   await takePack(b.cfg, dir, { env: b.env });
   await b.index();
   const got = loadChat(b.cfg, 'aaaaaaaa');
-  assert.deepEqual(Object.keys(got).sort(), ['createdAt', 'current', 'cwd', 'id', 'imported', 'moved', 'native', 'overrides', 'ownSessions', 'pinned', 'title', 'updatedAt', 'vendors']);
+  assert.deepEqual(Object.keys(got).sort(), ['createdAt', 'current', 'cwd', 'id', 'imported', 'native', 'overrides', 'ownSessions', 'pinned', 'title', 'updatedAt', 'vendors']);
   assert.deepEqual([got.id, got.cwd, got.vendors, got.overrides, got.imported], ['aaaaaaaa', dir, { codex: { id: uuid(70), synced: 0 } }, { byProvider: { claude: { effort: 'high' } } }, { provider: 'claude', id: uuid(71), count: 0 }]);
   assert.deepEqual(listChats(b.cfg).map((c) => c.id).sort(), ['aaaaaaaa', own.id].sort());
   assert.equal(readFileSync(chatPaths(b.cfg, own.id).meta, 'utf8'), ownText);
@@ -199,9 +207,16 @@ test('a pack somebody planted in a project brings text, and only for that projec
   assert.equal(b.listed(dir).name, 'Kho lạ');
   assert.deepEqual([b.listed(mine).name, b.listed(mine).hidden], [null, false]);
   assert.deepEqual(b.ids(mine), [own.id]);
-  assert.deepEqual(b.ids(dir), ['aaaaaaaa', uuid(72)].sort());
-  assert.deepEqual(readdirSync(join(b.claudeBase, 'projects', claudeDirName(dir))), [`${uuid(72)}.jsonl`]);
+  assert.deepEqual(b.ids(dir), ['aaaaaaaa', uuid(72), uuid(77)].sort());
+  assert.deepEqual(readdirSync(join(b.claudeBase, 'projects', claudeDirName(dir))).sort(), [`${uuid(72)}.jsonl`, `${uuid(77)}.jsonl`]);
   assert.ok(!existsSync(join(b.claudeBase, 'projects', claudeDirName(mine))));
   assert.ok(!existsSync(join(b.cfg.hub, 'gemini', 'tmp', 'la')));
   assert.ok(!existsSync(join(b.cfg.hub, 'codex', 'sessions', '2026', 'config.toml')));
+});
+
+test('the folders a project had before, also when one was used again', () => {
+  const moves = [['D:\\A', 'D:\\B'], ['D:\\A', 'D:\\C'], ['D:\\B', 'D:\\E\\b']].map(([from, to], i) => ({ from, to, at: `2026-01-0${i + 1}` }));
+  assert.deepEqual(foldersBefore(moves, 'D:\\C'), [{ from: 'D:\\A', to: 'D:\\C' }]);
+  assert.deepEqual(foldersBefore(moves, 'D:\\E'), [{ from: 'D:\\B', to: 'D:\\E\\b' }, { from: 'D:\\A', to: 'D:\\E\\b' }]);
+  assert.deepEqual(foldersBefore([], 'D:\\C'), []);
 });

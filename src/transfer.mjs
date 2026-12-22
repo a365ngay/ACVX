@@ -21,7 +21,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, readJsonOr, writeJsonAtomic } from './fsx.mjs';
-import { claudeDirName, cleanRoot, movedPath, normalizeMap, remapPath, textRemapper, winLike, within } from './path-map.mjs';
+import { claudeDirName, cleanRoot, normalizeMap, remapPath, textRemapper, winLike, within } from './path-map.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { geminiFiles } from './history/indexer.mjs';
 import { addProfile, keyState } from './profiles.mjs';
@@ -32,6 +32,8 @@ export { claudeDirName, normalizeMap, remapPath, textRemapper };
 export const FORMAT = 'acm-export';
 export const VERSION = 1;
 export const PACK_EXT = '.acm.tar.gz';
+/** What Claude Code keeps with a session: text, and the pictures its tools gave it. Nothing that runs. */
+export const CARRIED = /\.(jsonl|json|md|txt|png|jpe?g|gif|webp|pdf)$/i;
 const MANIFEST = 'acm-export.json';
 const CHAT_ID = /^[0-9a-zA-Z-]{1,40}$/;
 const CREDENTIALS = /^(\.credentials\.json|auth\.json|\.claude\.json)$/i;
@@ -407,11 +409,10 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
 
   const chatDecision = new Map(); // id -> 'write' | 'aside' | 'same'
   let projectsText = null;
-  let packMoves = [];
   /** Is this session of the project the pack is for? By the folder it was recorded in. */
   const belongs = (tmp) => {
     const m = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(headText(tmp));
-    try { return !m || here(movedPath(packMoves, JSON.parse(`"${m[1]}"`))); } catch { return false; }
+    try { return !m || here(JSON.parse(`"${m[1]}"`)); } catch { return false; }
   };
   const codexLines = {};
   const progress = { files: 0, totalFiles: manifest.files ?? 0, bytes: 0, totalBytes: manifest.bytes ?? 0, file: null };
@@ -445,7 +446,7 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
     const [top, kind] = parts;
     const isJson = /\.jsonl?$/.test(name);
 
-    if (top === 'acm' && name === 'acm/projects.json') return collectSink((t) => { projectsText = t; packMoves = movesIn(JSON.parse(t), pairs); });
+    if (top === 'acm' && name === 'acm/projects.json') return collectSink((t) => { projectsText = t; });
 
     if (top === 'acm' && kind === 'chats' && parts.length === 3) {
       const m = /^(.+)\.(json|jsonl)$/.exec(parts[2]);
@@ -518,7 +519,7 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
       let rel = null;
       if (kind === 'claude' && parts[2] === 'projects' && parts.length >= 5) {
         const dir = claudeDir(parts[3]);
-        if (dir && (!only || /\.(jsonl|json|md|txt)$/i.test(name))) rel = ['claude', 'projects', dir, ...parts.slice(4)];
+        if (dir && (!only || CARRIED.test(name))) rel = ['claude', 'projects', dir, ...parts.slice(4)];
       } else if (kind === 'gemini' && parts[2] === 'tmp' && parts.length === 6 &&
           parts[4] === 'chats' && /^session-.*\.jsonl?$/.test(parts[5]) && geminiHere(parts[3])) {
         rel = parts.slice(1);
@@ -578,7 +579,6 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
       const groups = Object.entries(incoming?.groups ?? {}).filter(([k, g]) => mine(k) && (!g?.cwd || mine(g.cwd)));
       mergeProjects(cfg, {
         groups: Object.fromEntries(groups.map(([k, g]) => [k, { ...(typeof g?.name === 'string' ? { name: g.name.slice(0, 80) } : {}), ...(g?.cwd ? { added: true, cwd: g.cwd } : {}) }])),
-        moved: (Array.isArray(incoming?.moved) ? incoming.moved : []).filter((m) => mine(m?.to)),
       }, pairs, acct, report);
     } else mergeProjects(cfg, incoming, pairs, acct, report);
   }
@@ -604,7 +604,6 @@ function plainChat(chat, id, local) {
     ownSessions: (Array.isArray(chat.ownSessions) ? chat.ownSessions : []).filter(session).slice(-100),
     native: Object.fromEntries(Object.entries(chat.native && typeof chat.native === 'object' ? chat.native : {}).filter(([k, v]) => session(k) && (v === 'rebase' || Number.isSafeInteger(v)))),
     ...(CHAT_ID.test(chat.branchOf?.id ?? '') ? { branchOf: { id: chat.branchOf.id, upto: count(chat.branchOf.upto) } } : {}),
-    moved: (Array.isArray(chat.moved) ? chat.moved : []).filter((m) => ['from', 'to', 'at'].every((k) => typeof m?.[k] === 'string')).map(({ from, to, at }) => ({ from, to, at })),
   };
 }
 

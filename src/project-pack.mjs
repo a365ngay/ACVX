@@ -13,10 +13,10 @@ import { basename, dirname, join } from 'node:path';
 import { listChats } from './chats.mjs';
 import { ensureDir, writeJsonAtomic } from './fsx.mjs';
 import { transcriptExists } from './history/parse.mjs';
-import { claudeDirName, cleanRoot, movedPath, movesOf, within } from './path-map.mjs';
+import { claudeDirName, cleanRoot, foldersBefore, movedPath, movesOf, remapPath, winLike, within } from './path-map.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
-import { FORMAT, PACK_EXT, VERSION, claudeDirCwds, exportPack, importPack, inspectPack, walk } from './transfer.mjs';
+import { CARRIED, FORMAT, PACK_EXT, VERSION, claudeDirCwds, exportPack, importPack, inspectPack, walk } from './transfer.mjs';
 
 export const PACK_DIR = '.acvx';
 export const packFile = (folder) => join(folder, PACK_DIR, `lich-su${PACK_EXT}`);
@@ -39,11 +39,9 @@ export function planProject(cfg, folder) {
   }
   counts.chats = chats.length;
 
-  const { groups, moved = [] } = readMeta(cfg);
+  const { groups } = readMeta(cfg);
   const inside = (key) => within(key, normCwd(root));
-  // its folders before this one are in what Codex and Gemini recorded
-  const meta = { groups: Object.fromEntries(Object.entries(groups).filter(([k]) => inside(k)).map(([k, g]) => [k, { ...(g?.name ? { name: g.name } : {}), ...(g?.cwd ? { added: true, cwd: g.cwd } : {}) }])),
-    moved: moved.filter((m) => within(movedPath(moved, m.from), root)).map(({ from, to, at }) => ({ from, to, at })) };
+  const meta = { groups: Object.fromEntries(Object.entries(groups).filter(([k]) => inside(k)).map(([k, g]) => [k, { ...(g?.name ? { name: g.name } : {}), ...(g?.cwd ? { added: true, cwd: g.cwd } : {}) }])) };
   entries.unshift({ name: 'acm/projects.json', data: Buffer.from(JSON.stringify(meta)), size: 0 });
 
   // Claude Code: whole folders, with their memory and what its helpers wrote. Only those named like this one are
@@ -52,7 +50,7 @@ export function planProject(cfg, folder) {
   const head = claudeDirName(root).toLowerCase();
   const claudeDirs = Object.fromEntries(Object.entries(claudeDirCwds(projects, (name) => name.toLowerCase().startsWith(head))).map(([d, cwd]) => [d, movedPath(movesOf(hub), cwd)]).filter(([, cwd]) => within(cwd, root)));
   if (existsSync(join(projects, claudeDirName(root)))) claudeDirs[claudeDirName(root)] ??= root; // only a memory in it
-  const claude = Object.keys(claudeDirs).flatMap((d) => walk(join(projects, d), `native/claude/projects/${d}`, []));
+  const claude = Object.keys(claudeDirs).flatMap((d) => walk(join(projects, d), `native/claude/projects/${d}`, [])).filter((e) => CARRIED.test(e.name));
   counts.claude = claude.filter((e) => /^[^/]+\/[^/]+\/[^/]+\/[^/]+\/[^/]+\.jsonl$/.test(e.name)).length;
   entries.push(...claude);
 
@@ -91,6 +89,7 @@ export function planProject(cfg, folder) {
   const manifest = {
     format: FORMAT, version: VERSION, createdAt: new Date().toISOString(),
     source: { platform: process.platform }, native: true, counts, folder: root,
+    before: foldersBefore(movesOf(hub), root), // named in what was recorded there
     files: entries.length, bytes: entries.reduce((s, e) => s + e.size, 0),
     roots: [{ path: root, home: false, folders: 1 }], claudeDirs,
     profiles: Object.entries(cfg.profiles).filter(([n]) => used.has(n)).map(([name, p]) => ({ name, provider: p.provider })),
@@ -138,7 +137,10 @@ export async function packIn(cfg, folder) {
 export async function takePack(cfg, folder, { env, onProgress } = {}) {
   const man = await inspectPack(packFile(folder));
   if (typeof man.folder !== 'string') throw new Error('Không phải lịch sử của một dự án');
-  const report = await importPack(cfg, man.file, { map: [{ from: man.folder, to: folder }], only: cleanRoot(folder), env, onProgress });
+  // everything in it names the folder it has here, also what was recorded before it had the one it comes from
+  const here = [{ from: man.folder, to: folder }];
+  const before = (Array.isArray(man.before) ? man.before : []).slice(0, 100).filter((m) => typeof m?.from === 'string' && m.from.length < 1000 && (winLike(m.from) || m.from.startsWith('/')) && within(m.to, man.folder)).map((m) => ({ from: m.from, to: remapPath(m.to, here) }));
+  const report = await importPack(cfg, man.file, { map: [...here, ...before], only: cleanRoot(folder), env, onProgress });
   setTaken(cfg, folder, String(man.createdAt ?? ''));
   return report;
 }
