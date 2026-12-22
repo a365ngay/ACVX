@@ -9,16 +9,16 @@ import { processesBelow, processTable } from '../src/proc-tree.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { runTurn } from '../src/runners.mjs';
 
-import { makeSandbox, silent } from './helpers.mjs';
+import { makeSandbox, pidsToEnd, silent } from './helpers.mjs';
 
 const root = makeSandbox().root;
 const cfg = initAcm({ log: silent });
 const calls = join(root, 'calls.jsonl');
 const pids = join(root, 'pids');
-const all = new Set();
+const all = pidsToEnd();
 // on Windows the first process list can take seconds, and then Stop rightly does not wait for it
 before(async () => { for (let i = 0; i < 5; i += 1) if (await processesBelow(process.pid).catch(() => null)) return; });
-after(() => { closeWarmCodex(); for (const pid of all) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } });
+after(() => { closeWarmCodex(); all.end(); });
 beforeEach(() => { closeWarmCodex(); for (const f of [calls, pids]) rmSync(f, { force: true }); });
 
 /* Like the real one: a turn's words say what it does, an interrupt leaves its commands running. */
