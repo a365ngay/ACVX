@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v1.8.1](https://github.com/a365ngay/ACVX/releases/tag/v1.8.1)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v1.9.0](https://github.com/a365ngay/ACVX/releases/tag/v1.9.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -86,6 +86,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 ### ⚡ Automation, context and costs
 
+- **Workflows:** steps you use again and again, each with its own permission whatever the chat is set to. A workflow waits for you when a step does not succeed or the agent asks something. Type `/flow`.
 - Schedule messages daily, on weekdays or at intervals; share skills and MCP servers across compatible accounts.
 - Normal, Balanced and Most compact context modes, an 80% budget warning and optional lightweight models for short requests.
 - Reports for runs, time, tokens and API-equivalent costs when available, including failed, stopped and retried runs; missing usage is not treated as zero cost. An estimate shows the tokens ACVX itself adds.
@@ -588,7 +589,7 @@ stops the time measurements (kept on this computer for 30 days, without content)
 
 **Updating and going back.** Close ACVX, copy `~/.acm` somewhere safe, then install the new version. To go back, install
 the older version over it: chats, projects and accounts stay readable, and fields the older version does not know are
-ignored. A key that was moved into the key store has to be entered again in versions that have no key store.
+ignored. End a workflow that waits in the middle of a step first: versions before 1.9 do not know workflows. A key that was moved into the key store has to be entered again in versions that have no key store.
 
 **Checking the CLIs.** `node tools/cli-matrix.mjs --probe` (from source) checks that the installed Claude and Codex still
 speak the way ACVX expects. It calls no model and uses no login.
