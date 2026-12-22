@@ -83,6 +83,15 @@ export function movedPath(moves, p, at = null) {
   return now;
 }
 
+/**
+ * The project a history folder of Claude Code is for now: `name`, with `cwd` recorded in it. When a project moved, its
+ * history folder went along under a new name, so the name tells which move it was: a folder may have been used again.
+ */
+export function claudePlace(moves, name, cwd) {
+  const its = (p) => claudeDirName(p).toLowerCase() === name.toLowerCase();
+  return [cwd, ...(moves ?? []).map((_, i) => movedPath(moves.slice(i), cwd))].find(its) ?? movedPath(moves, cwd);
+}
+
 /** The folders `root` (and what is in it) had before: [{ from, to }]. A folder used again after a move is judged from that move on. */
 export function foldersBefore(moves, root) {
   const seen = new Set();

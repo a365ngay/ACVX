@@ -32,6 +32,7 @@ const TEXTS = [
   ['không cài được bản mới, bản cũ vẫn dùng được', 'the new version could not be installed; the old one still works'],
   ['không cài lại được bản cũ, hãy cài bằng npm', 'the old version could not be put back, install it with npm'],
   ['Thiếu auto', 'auto is missing'],
+  ['.acvx trong dự án này là một liên kết. Xoá nó rồi thử lại.', '.acvx in this project is a link. Delete it and try again.'],
   ['Có lượt đang chạy trong thư mục này. Chờ xong rồi nhận.', 'A turn is running in this folder. Take it in once that is done.'],
   ['Không phải lịch sử của một dự án', 'This is not the history of one project'],
   ['Dự án này chưa có lịch sử nào để mang đi', 'This project has no history to carry yet'],

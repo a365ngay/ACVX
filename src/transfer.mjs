@@ -21,9 +21,10 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, readJsonOr, writeJsonAtomic } from './fsx.mjs';
-import { claudeDirName, cleanRoot, normalizeMap, remapPath, textRemapper, winLike, within } from './path-map.mjs';
+import { claudeDirName, claudePlace, cleanRoot, movesOf, normalizeMap, remapPath, textRemapper, winLike, within } from './path-map.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { geminiFiles } from './history/indexer.mjs';
+import { readTranscript, sessionIdFromFile } from './history/parse.mjs';
 import { addProfile, keyState } from './profiles.mjs';
 import { readTarGz, StopTar, writeTarGz } from './tar.mjs';
 import { SECRET } from './web/files.mjs';
@@ -162,7 +163,7 @@ export function planExport(cfg, { native = false } = {}) {
   let claudeDirs = {};
   const counts = { chats: entries.filter((e) => e.name.startsWith('acm/chats/') && e.name.endsWith('.json')).length, attachments: entries.filter((e) => e.name.startsWith('acm/attachments/')).length, trash: entries.filter((e) => e.name.startsWith('acm/trash/') && e.name.endsWith('.json')).length, claude: 0, codex: 0, gemini: 0 };
   if (native) {
-    claudeDirs = claudeDirCwds(join(hub, 'claude', 'projects'));
+    claudeDirs = Object.fromEntries(Object.entries(claudeDirCwds(join(hub, 'claude', 'projects'))).map(([d, cwd]) => [d, claudePlace(movesOf(hub), d, cwd)]));
     const claude = walk(join(hub, 'claude', 'projects'), 'native/claude/projects', []);
     const codex = [
       ...walk(join(hub, 'codex', 'sessions'), 'native/codex/sessions', []),
@@ -409,18 +410,27 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
 
   const chatDecision = new Map(); // id -> 'write' | 'aside' | 'same'
   let projectsText = null;
-  /** Is this session of the project the pack is for? By the folder it was recorded in. */
-  const belongs = (tmp) => {
-    const m = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(headText(tmp));
-    try { return !m || here(JSON.parse(`"${m[1]}"`)); } catch { return false; }
-  };
+  /** Is this session of the project the pack is for? By the folder the list of sessions will read in it. */
+  const belongs = async (provider, f) => { const { cwd } = await readTranscript(provider, f, { maxMessages: 1 }); return cwd ? here(cwd) : provider === 'claude'; };
+  const codexIds = new Set(); // sessions of Codex that do
   const codexLines = {};
   const progress = { files: 0, totalFiles: manifest.files ?? 0, bytes: 0, totalBytes: manifest.bytes ?? 0, file: null };
   const claudeDir = (dir) => {
     const cwd = manifest.claudeDirs?.[dir];
     const moved = remapPath(cwd, pairs);
-    if (only) return here(moved) ? claudeDirName(resolve(moved)) : null;
+    if (only) return here(moved) && claudeHere(claudeDirName(resolve(moved))) ? claudeDirName(resolve(moved)) : null;
     return !cwd || moved === cwd ? dir : claudeDirName(moved);
+  };
+
+  // Claude Code gives D:\a\b and D:\a-b the same history folder: it may be that of another project here
+  const claudeNames = new Map();
+  const claudeHere = (name) => {
+    const same = (x) => x.toLowerCase() === name.toLowerCase();
+    if (!claudeNames.has(name)) {
+      const cwd = Object.values(claudeDirCwds(join(hub, 'claude', 'projects'), same))[0];
+      claudeNames.set(name, cwd ? here(claudePlace(movesOf(hub), name, cwd)) : !knownFolders(cfg, {}).some((f) => same(claudeDirName(f)) && !here(f)));
+    }
+    return claudeNames.get(name);
   };
 
   // Gemini names a project's folder after the project: another one of that name may be here
@@ -429,8 +439,8 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
     if (!only) return true;
     if (!geminiDirs.has(dir)) {
       const root = join(hub, 'gemini', 'tmp', dir);
-      let ok = !existsSync(root);
-      if (!ok) try { ok = here(readFileSync(join(root, '.project_root'), 'utf8').trim()); } catch { /* nobody knows whose it is */ }
+      let ok = false; // a new one: when the pack says it is of this project (.project_root)
+      if (existsSync(root)) try { ok = here(readFileSync(join(root, '.project_root'), 'utf8').trim()); } catch { /* nobody knows whose it is */ }
       geminiDirs.set(dir, ok);
     }
     return geminiDirs.get(dir);
@@ -525,17 +535,18 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
         rel = parts.slice(1);
       } else if (kind === 'gemini' && parts[2] === 'tmp' && parts.length === 5 && parts[4] === '.project_root') {
         const marker = inside(hub, parts.slice(1));
-        if (!marker || size > 8192 || existsSync(marker) || !geminiHere(parts[3])) return null;
+        if (!marker || size > 8192 || existsSync(only ? dirname(marker) : marker)) return null;
         return collectSink(text => {
           if (text.length > 8192 || !/^(?:[a-z]:[\\/]|\/)/i.test(text.trim())) return;
           const root = remapPath(text.trim(), pairs);
           if (only && !here(root)) return;
           ensureDir(dirname(marker));
           writeFileSync(marker, root, { flag: 'wx' });
+          geminiDirs.set(parts[3], true);
         });
       } else if (kind === 'codex' && (parts[2] === 'sessions' || parts[2] === 'archived_sessions') && parts.length >= 4 && (!only || /^rollout-.*\.jsonl$/.test(parts.at(-1)))) {
         rel = parts.slice(1);
-      } else if (kind === 'codex' && parts.length === 3 && (parts[2] === 'session_index.jsonl' || parts[2] === 'history.jsonl')) {
+      } else if (kind === 'codex' && parts.length === 3 && (parts[2] === 'session_index.jsonl' || (parts[2] === 'history.jsonl' && !only))) {
         return collectSink((t) => { codexLines[parts[2]] = remap ? remap(t) : t; });
       }
       if (rel) dest = inside(hub, rel);
@@ -546,7 +557,11 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
         write: sink.write,
         end: async () => {
           await sink.end();
-          if (only && isJson && !belongs(tmp)) { rmSync(tmp, { force: true }); report.skipped += 1; return; }
+          // the sessions themselves; what lies beside one of Claude Code's is not listed anywhere
+          if (only && name.endsWith('.jsonl') && (kind === 'codex' || (kind === 'claude' && parts.length === 5))) {
+            if (!await belongs(kind, tmp) || (kind === 'codex' && existsSync(dest) && !await belongs(kind, dest))) { rmSync(tmp, { force: true }); report.skipped += 1; return; }
+            if (kind === 'codex') codexIds.add(sessionIdFromFile('codex', dest));
+          }
           const have = fileSize(dest);
           const got = fileSize(tmp);
           if (have < 0) { moveFile(tmp, dest); report.native.added += 1; } else if (have === got && sameContent(dest, tmp)) { rmSync(tmp, { force: true }); report.native.same += 1; } else if (have >= got) { aside(rel, tmp); report.native.keptAside += 1; } else {
@@ -568,7 +583,8 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
     const dest = join(hub, 'codex', f);
     ensureDir(dirname(dest));
     const have = new Set(existsSync(dest) ? readFileSync(dest, 'utf8').split('\n').filter(Boolean) : []);
-    const add = text.split('\n').filter((l) => l && !have.has(l));
+    const mine = (l) => { try { return codexIds.has(JSON.parse(l).id); } catch { return false; } };
+    const add = text.split('\n').filter((l) => l && !have.has(l) && (!only || mine(l)));
     if (add.length) { appendFileSync(dest, `${add.join('\n')}\n`); report.native.merged += add.length; }
   }
 
