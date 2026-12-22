@@ -4,7 +4,7 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 
 import { findNpm } from '../src/cli-install.mjs';
-import { createCliUpdates, newer, npmCopy, npmRunner } from '../src/cli-update.mjs';
+import { createCliUpdates, newer, npmCopy, npmRunner, run } from '../src/cli-update.mjs';
 import { resolveRunSettings } from '../src/config.mjs';
 import { claudeModels } from '../src/models.mjs';
 import { initAcm } from '../src/profiles.mjs';
@@ -122,6 +122,131 @@ test('ACVX ended in the middle of an update: the old one is put back if the comm
   assert.equal(JSON.parse(readFileSync(join(box.dir, 'package.json'), 'utf8')).version, '2.1.336');
   assert.ok(!existsSync(marker));
   assert.equal(updates.recover(), null);
+});
+
+const marker = join(process.env.ACM_HOME, 'cli-update.json');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** A process of our own that goes on until it is ended. */
+async function other() {
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  return { pid: child.pid, end: () => new Promise((r) => { child.on('exit', r); child.kill('SIGKILL'); }) };
+}
+
+test('an npm that hangs is ended with what it started, and the messages behind it go on', async () => {
+  const pids = join(root, 'pids');
+  const hang = `const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' }); require('fs').writeFileSync(${JSON.stringify(pids)}, process.pid + ' ' + c.pid); setInterval(() => {}, 1000);`;
+  const t = Date.now();
+  const r = await run(process.execPath, ['-e', hang], { env: process.env, timeout: 2500 });
+  assert.equal(r.code, null);
+  assert.ok(Date.now() - t < 20_000);
+  const both = readFileSync(pids, 'utf8').split(' ').map(Number);
+  for (let i = 0; i < 50 && both.some(alive); i += 1) await new Promise((ok) => { setTimeout(ok, 100); });
+  assert.deepEqual(both.filter(alive), []);
+});
+
+test('a package file cut short stops neither ACVX nor the repair', async () => {
+  const box = await sandbox('cut', '2.1.355');
+  writeFileSync(join(box.dir, 'package.json'), '');
+  writeFileSync(join(box.dir, 'cli.js'), '');
+  assert.equal(npmCopy('claude', null, box.env), null);
+  writeFileSync(marker, JSON.stringify({ id: 'claude', prefix: box.prefix, from: '2.1.336' }));
+  const { npm } = fakeNpm(box, '2.1.355');
+  const updates = createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => false, npm });
+  updates.want('claude');
+  assert.doesNotThrow(() => updates.list());
+  await updates.recover();
+  assert.equal(claude(updates).version, '2.1.336');
+  assert.ok(!existsSync(marker));
+});
+
+test('settings that cannot be read right now do not end ACVX from its timer', async () => {
+  const box = await sandbox('settings', '2.1.336');
+  const { npm } = fakeNpm(box, '2.1.355');
+  let broken = false;
+  const updates = createCliUpdates({ cfg: () => { if (broken) throw new Error('Cannot read JSON'); return cfg; }, env: box.env, busy: () => false, npm });
+  await updates.check();
+  broken = true;
+  assert.doesNotThrow(() => { updates.want('claude'); updates.tick(); });
+});
+
+test('nothing could be downloaded: what was there is kept as it is, and it may be tried again', async () => {
+  const box = await sandbox('offline', '2.1.336');
+  const { npm, calls } = fakeNpm(box, '2.1.355');
+  const updates = createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => false, auto: () => true, npm: async (args) => (args[0] === 'view' ? npm(args) : (calls.push(args.join(' ')), { code: 1, out: 'ENOTFOUND' })) });
+  await updates.check();
+  updates.tick();
+  await until(updates);
+  assert.equal(calls.filter((c) => c.startsWith('install')).length, 1, 'no second install to go back');
+  assert.match(claude(updates).last.error, /bản cũ vẫn dùng được/);
+  assert.ok(!existsSync(marker));
+  assert.equal(updates.tick(), null, 'not again at once');
+});
+
+test('neither version could be installed: the next start knows it and repairs it', async () => {
+  const box = await sandbox('both', '2.1.336');
+  const { npm } = fakeNpm(box, '2.1.355');
+  const spoil = async (args) => { if (args[0] === 'view') return npm(args); writeFileSync(join(box.dir, 'cli.js'), 'process.exit(3);'); return { code: 1, out: 'EPERM' }; };
+  const updates = createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => false, npm: spoil });
+  await updates.check();
+  updates.want('claude');
+  await until(updates);
+  assert.match(claude(updates).last.error, /hãy cài bằng npm/);
+  assert.equal(JSON.parse(readFileSync(marker, 'utf8')).from, '2.1.336');
+  assert.equal(updates.tick(), null, 'not again at once');
+  const later = createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => false, npm });
+  await later.recover();
+  assert.equal(claude(later).version, '2.1.336');
+  assert.ok(!existsSync(marker));
+});
+
+test('another ACVX that is at it is left alone; its npm that outlived it is waited for', async () => {
+  const box = await sandbox('second', '2.1.336');
+  writeFileSync(join(box.dir, 'cli.js'), 'process.exit(3);');
+  const { npm, calls } = fakeNpm(box, '2.1.355');
+  const [first, theirs] = [await other(), await other()];
+  try {
+    const mark = { id: 'claude', prefix: box.prefix, from: '2.1.336', at: Date.now(), owner: first.pid, npm: theirs.pid };
+    writeFileSync(marker, JSON.stringify(mark));
+    const updates = createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => false, npm });
+    assert.equal(updates.recover(), null);
+    assert.ok(existsSync(marker));
+    await first.end();
+    const done = updates.recover();
+    await new Promise((r) => { setTimeout(r, 1500); });
+    assert.deepEqual(calls, []);
+    await theirs.end();
+    await done;
+    assert.equal(calls.length, 1);
+    assert.ok(!existsSync(marker));
+  } finally { for (const p of [first, theirs]) if (alive(p.pid)) await p.end(); }
+});
+
+test('ACVX that is quitting starts no update, whatever ends then', async () => {
+  const box = await sandbox('quit', '2.1.336');
+  const { npm, calls } = fakeNpm(box, '2.1.355');
+  let turns = 1;
+  const updates = createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => turns > 0, npm });
+  await updates.check();
+  updates.want('claude');
+  updates.close();
+  turns = 0;
+  assert.equal(updates.tick(), null);
+  assert.ok(!calls.some((c) => c.startsWith('install')));
+});
+
+test('a sign-in window opens after the update, not in the middle of it', async () => {
+  const { createLogins } = await import('../src/web/logins.mjs');
+  let over;
+  const opened = [];
+  const { logins, startLogin } = createLogins({ env: process.env, spawnLogin: (name) => { opened.push(name); }, updating: () => new Promise((r) => { over = r; }) });
+  startLogin('claude-main');
+  assert.ok(logins.has('claude-main'), 'and no other update begins before it');
+  await new Promise((r) => { setImmediate(r); });
+  assert.deepEqual(opened, []);
+  over();
+  await new Promise((r) => { setImmediate(r); });
+  assert.deepEqual(opened, ['claude-main']);
 });
 
 test('the real npm: asked for the newest version, it replaces the copy in its own folder', { skip: !findNpm() }, async () => {
