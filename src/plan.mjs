@@ -58,12 +58,13 @@ export function planWatch() {
 }
 
 const STATES = new Set(['pending', 'in_progress', 'completed']);
+const wordsOf = (x) => (typeof x === 'string' ? x.trim().slice(0, 300) : ''); // what an agent sends can be anything
 
 /** What a call with { title, steps } or { advance } makes of the list. */
 function nextPlan(list, { title, steps, advance }) {
   let todos;
   if (Array.isArray(steps) && steps.length) {
-    todos = steps.map((s) => ({ text: String((typeof s === 'string' ? s : s?.text) ?? '').trim().slice(0, 300), status: STATES.has(s?.status) ? s.status : 'pending' })).filter((t) => t.text).slice(0, 50);
+    todos = steps.map((s) => ({ text: wordsOf(typeof s === 'string' ? s : s?.text), status: STATES.has(s?.status) ? s.status : 'pending' })).filter((t) => t.text).slice(0, 50);
     if (!todos.length) return { error: 'Every step needs its "text".' };
   } else if (!list) {
     return { error: 'There is no list in this turn yet: send all its "steps" first.' };
@@ -78,7 +79,7 @@ function nextPlan(list, { title, steps, advance }) {
   if (next >= 0) todos[next] = { ...todos[next], status: 'in_progress' };
   const now = todos.find((t) => t.status === 'in_progress');
   return {
-    plan: { title: String(title ?? '').trim().slice(0, 300) || (list?.title ?? null), todos },
+    plan: { title: wordsOf(title) || (list?.title ?? null), todos },
     said: `${todos.filter((t) => t.status === 'completed').length}/${todos.length} done${now ? `, now: ${now.text}` : ''}`,
   };
 }

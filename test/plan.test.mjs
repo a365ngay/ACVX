@@ -86,8 +86,9 @@ test('plan: what each call of the tool makes of the list', () => {
   assert.match(short(w.call({})), /no list in this turn yet/);
   assert.equal(short(w.call({ title: ' Ba việc ', steps: [{ text: 'A' }, { text: ' B ' }, { text: 'C' }] })), 'Ba việc: A> B C (0/3 done, now: A)');
   assert.equal(short(w.call({ advance: true })), 'Ba việc: A+ B> C (1/3 done, now: B)');
-  assert.match(short(w.call({})), /Send "steps"/);
-  assert.match(short(w.call({ steps: [{}, { text: ' ' }] })), /needs its "text"/);
+  assert.match(short(w.call({ title: { toString: 1 } })), /Send "steps"/);
+  const odd = { toString: 1, valueOf: 1 }; // JSON an agent can send, and no text can be made of it
+  assert.match(short(w.call({ steps: [{}, null, 5, { text: ' ' }, { text: odd }] })), /needs its "text"/);
   assert.equal(short(w.call({ advance: true })), 'Ba việc: A+ B+ C> (2/3 done, now: C)', 'a call that cannot be read changes nothing');
   assert.equal(short(w.call({ advance: true })), 'Ba việc: A+ B+ C+ (3/3 done)');
   assert.equal(short(w.call({ advance: true })), 'Ba việc: A+ B+ C+ (3/3 done)');
@@ -110,6 +111,8 @@ test('plan: the tool is given over the turn itself, in the words Claude Code exp
   const call = (input, id) => ({ said: `${JSON.stringify(input)} ${id}` });
   assert.deepEqual(ask('tools/call', { name: 'update_plan', arguments: { advance: true }, _meta: { 'claudecode/toolUseId': 't1' } }, call), { jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: '{"advance":true} t1' }] } });
   assert.deepEqual(ask('tools/call', { name: 'update_plan' }, () => ({ error: 'no' })).result, { content: [{ type: 'text', text: 'no' }], isError: true });
+  const broken = ask('tools/call', { name: 'update_plan' }, () => { throw new Error('x'); }).result;
+  assert.deepEqual(broken, { content: [{ type: 'text', text: 'The list was not changed: x' }], isError: true }, 'claude waits for an answer, whatever happens');
   assert.equal(ask('tools/call', { name: 'other' }).error.code, -32601);
   assert.equal(ask('resources/list').error.code, -32601);
   assert.deepEqual(planReply({ jsonrpc: '2.0', method: 'notifications/initialized' }), { jsonrpc: '2.0', id: 0, result: {} });

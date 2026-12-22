@@ -351,6 +351,8 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
 - **To-dos**: the agent's task list (Codex plans, Gemini write_todos; Claude ticks its steps off with `update_plan`, a tool
   ACVX gives it; Antigravity and ZCode write the `acm-plan` block ACVX asks for) shows as a checklist with its summary line;
   turn off with `ui.planCards: false`; sub-agent steps are indented (↳) and kept out of the answer.
+- **Permission mode**: each chat has its own. A new chat starts with the one you last picked in its project; open chats
+  and other projects keep theirs.
 - **Windows notifications** when a turn finishes, fails, or needs your approval / decision (only when the ACVX window
   isn't in front).
 

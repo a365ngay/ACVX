@@ -23,19 +23,13 @@ const scaleOf = ({ w, h }) => Math.min(1, LONG / Math.max(w, h));
 const short = (s) => JSON.stringify(s.length > 80 ? `${s.slice(0, 80)}…` : s);
 // clocks, progress and ages ("2 min ago") go on by themselves
 const TICKS = /\d+(?::\d\d)+|\d+(?:[.,]\d+)? ?(?:%|(?:[KMGkmg]?B(?:\/s|ps)?|m?s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|giây|phút|giờ)(?![\p{L}\p{N}]))/gu;
-const calm = (s) => s.replace(TICKS, '0');
-/** Whether both looks show the same screen; `places`: with everything where it was. One that never rests has only its app. */
+const calm = (s) => s.replace(TICKS, '\0'); // no text has one of these itself
+/** All a look says, in full, to compare it with another one. A place counts only where there are no words. */
+const told = ({ app, front, keyboard, scrolls, items }) => JSON.stringify([app, front, Boolean(keyboard), scrolls.length, items.map(({ label, box, area, ...it }) => [calm(label) || middle({ box }), it])]);
+/** Whether both looks show the same, but for clocks and such; `places`: with everything where it was. One that never rests has only its app. */
 const same = (a, b, places) => (a.items && b.items
-  ? a.front === b.front && calm(describe(a)) === calm(describe(b)) && (!places || a.items.every(({ box }, i) => ['x', 'y', 'w', 'h'].every((k) => box[k] === b.items[i].box[k])))
+  ? told(a) === told(b) && (!places || a.items.every(({ box }, i) => ['x', 'y', 'w', 'h'].every((k) => box[k] === b.items[i].box[k])))
   : !a.items && !b.items && a.app === b.app);
-/** The same thing in a later look: nothing changed, or it is the only one of its kind both times and beside the same texts. */
-function again(it, was, now) {
-  if (describe(was) === describe(now)) return now.items.find((x) => x.n === it.n);
-  const alike = (x) => x.n && x.type === it.type && x.id === it.id && x.label === it.label && (x.label || x.id || (x.box.x === it.box.x && x.box.y === it.box.y));
-  const [had, has] = [was, now].map(({ items }) => items.filter(alike));
-  const beside = (x, { items }) => { const i = items.indexOf(x); return calm(JSON.stringify([items.slice(0, i).findLast((y) => y.label)?.label, items.slice(i + 1).find((y) => y.label)?.label])); };
-  return had.length === 1 && has.length === 1 && beside(it, was) === beside(has[0], now) ? has[0] : undefined;
-}
 /** A thing in words for you. Where others look like it, as a "Delete" in each row, also which one it is. */
 function nameOf(it, items) {
   const name = it.label ? short(it.label) : `[${it.n}] ${it.type}${it.id ? ` #${it.id}` : ''}`;
@@ -209,10 +203,28 @@ export function createDesk({ cfg, env = process.env, proc }) {
         .sort((i, j) => i.box.w * i.box.h - j.box.w * j.box.h)[0];
       return { ...at, app: turn.seen?.app ?? s.app, say: `${under?.label || under?.id ? `${nameOf(under, turn.seen.items)} at ` : ''}${Math.round(x)},${Math.round(y)}` };
     };
+    /**
+     * Whether the newest look shows what `was` did: the agent's numbers then hold in it. A clock or a progress may have
+     * gone on since, if it is seen to go on; one that stands still now never did, so that is another row.
+     */
+    const holds = async (was, places) => {
+      const now = turn.seen;
+      if (now === was) return true;
+      if (!same(was, now, places)) return false;
+      let went = (was.items ?? []).flatMap((it, i) => (it.label === now.items[i].label ? [] : [i]));
+      for (let looks = 0; went.length; looks += 1) {
+        if (looks === 3) return false;
+        await sleep(500);
+        if (!same(now, await look(), places)) return false;
+        went = went.filter((i) => turn.seen.items[i].label === now.items[i].label);
+      }
+      if (turn.list === was) turn.list = turn.seen;
+      return true;
+    };
     /** What has number n in the agent's list, in the newest look. */
-    const numbered = (n, s) => {
-      const it = turn.list?.items?.find((x) => x.n === n);
-      return it && turn.list !== s ? again(it, turn.list, s) : it;
+    const numbered = async (n) => {
+      const i = turn.list.items?.findIndex((x) => x.n === n) ?? -1;
+      return i >= 0 && await holds(turn.list) ? turn.seen.items[i] : null;
     };
     const target = async ({ n, label, x, y }) => {
       if (n == null && !label) {
@@ -223,7 +235,8 @@ export function createDesk({ cfg, env = process.env, proc }) {
       if (n == null && !named(s.items ?? [], label).length) s = await look(); // it may have come up since
       if (!s.items) throw new Error('This screen has no list of elements: give x and y of a screenshot.');
       if (n != null && !turn.list) throw new Error(`You have no list of this turn yet, so [${n}] says nothing. The screen now:\n${tell(s)}`);
-      const hits = n == null ? named(s.items, label) : [numbered(n, s)].filter(Boolean);
+      const hits = n == null ? named(s.items, label) : [await numbered(n)].filter(Boolean);
+      s = turn.seen; // it may have looked again
       if (!hits.length) {
         const lost = n == null ? `${short(label)} is not on the screen now` : turn.list.items?.some((x) => x.n === n) ? `The screen has changed, and it is not sure what your [${n}] is now. Choose again, by label if it keeps changing` : `Your list has no [${n}]`;
         throw new Error(`${lost}:\n${tell(s)}`);
@@ -314,7 +327,7 @@ export function createDesk({ cfg, env = process.env, proc }) {
       if (!here || !was || d.auto) return what;
       await recent();
       if (turn.seen === was) return what;
-      const anew = same(was, turn.seen, !what.to?.it) ? await tools[tool.name](a).catch(() => null) : null; // things may have moved
+      const anew = await holds(was, !what.to?.it) ? await tools[tool.name](a).catch(() => null) : null; // things may have moved
       if (anew?.say !== what.say) throw new Error(`The user allowed it, but the screen had changed by then, so nothing was done.\n${tell(turn.seen)}`);
       return anew;
     }
