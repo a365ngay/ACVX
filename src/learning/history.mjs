@@ -19,11 +19,13 @@ function locate(cfg,key) {
   if (!lstatSync(meta).isFile() || !lstatSync(path).isFile()) return;
   const chat=JSON.parse(readFileSync(meta,'utf8'));
   if (chat.id!==id || !chat.cwd) return;
-  return {path,scope:project(chat.cwd),chat:source==='main'?'main-'+id:id};
+  // where the project was before counts too: the lessons follow it a moment later (op 'move')
+  const scopes=[chat.cwd,...(Array.isArray(chat.moved)?chat.moved:[]).map(m=>m?.from).filter(Boolean)].map(project);
+  return {path,scope:scopes[0],scopes,chat:source==='main'?'main-'+id:id};
 }
 
 export function available(cfg,key,scope) {
-  try { return locate(cfg,key)?.scope===scope; } catch { return false; }
+  try { return Boolean(locate(cfg,key)?.scopes.includes(scope)); } catch { return false; }
 }
 
 function* lines(path) {
@@ -122,7 +124,7 @@ export function inspectHistory(cfg,settings,body,now,selected=false) {
 
 export function historicalEntries(cfg,row) {
   const info=locate(cfg,row.source);
-  if (!info || info.scope!==row.scope || info.chat!==row.chat || row.bytes>maxTurn) throw Error('Source unavailable');
+  if (!info || !info.scopes.includes(row.scope) || info.chat!==row.chat || row.bytes>maxTurn) throw Error('Source unavailable');
   const fd=openSync(info.path,'r');
   try {
     const buf=Buffer.alloc(row.bytes);

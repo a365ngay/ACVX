@@ -159,7 +159,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const chatId = fileKeys.get(key);
     const chat = chatId ? loadChat(cfg(), chatId) : null;
     if (!chat) throw new HttpError(404, 'Liên kết file đã hết hạn, mở lại file trong ACVX');
-    const { abs } = resolveInside(chat.cwd, rest.map(decodeURIComponent).join('/'));
+    const { abs } = resolveInside(chat.cwd, rest.map(decodeURIComponent).join('/'), chat.moved);
     if (statSync(abs).isDirectory()) throw new HttpError(400, 'Đây là thư mục');
     const part = url.searchParams.get('part');
     if (part) {
@@ -289,8 +289,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     release: () => { closeWarmCodex(); closeWarmClaude(); },
     auto: () => cfg().ui?.cliAutoUpdate === true && Date.now() - Math.max(0, ...turnEndedAt.values()) > 5 * 60_000,
   });
-  // The daily clearing of undo points: never where a turn or a check is at work.
-  const upkeep = createUpkeep({ cfg: () => cfg(), env, busy: (key) => (key ? [...turns.values()].some((t) => t.cwd === key) || checks.at(key) : running.size > 0) });
+  // The daily clearing of undo points, and giving a project another folder: never where a turn or a check is at work.
+  const folderBusy = (key) => [...turns.values()].some((t) => t.cwd === key) || checks.at(key);
+  const upkeep = createUpkeep({ cfg: () => cfg(), env, busy: (key) => (key ? folderBusy(key) : running.size > 0) });
   // version: bumped whenever the index gained or changed a session, so the page knows to refresh.
   const indexing = { running: false, lastAt: null, last: null, error: null, version: 0 };
   let queued = null; // files (Map) or 'all' waiting for the running pass to finish
@@ -1136,7 +1137,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     apiClis({ cfg, clis, env }),
     apiStorage({ cfg, upkeep, env }),
     apiTeams({ cfg, env, flows, overview, turns }),
-    apiProjects({ cfg, env, externalOf, relay, runIndex, running }),
+    apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex, running }),
     apiChat({
       approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, queueChanged,
       mobiles, recount: () => { scheduleCount = null; }, relay, resendItem, resumeInterrupted, running, sendAfterStop, streamTurn, turns, unpainted,

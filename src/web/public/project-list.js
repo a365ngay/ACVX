@@ -83,14 +83,75 @@ async function removeGroup(p) {
   });
 }
 
-async function renameProject(p) {
-  const next = await askText(tf`Tên hiển thị cho thư mục\n${p.cwd}\n(để trống = dùng tên tự động):`, p.name ?? p.autoName ?? baseName(p.cwd));
-  if (next === null) return;
-  await guard(async () => {
-    const t = next.trim();
-    await api('projects', { method: 'PATCH', body: { cwd: p.cwd, name: t === (p.autoName ?? baseName(p.cwd)) && !p.name ? '' : t } });
-    await refreshProjects();
+/** A project's name and folder. The folder: where you moved it to; ACVX moves what it keeps about it, never your files. */
+function editProject(p, { at = 'name' } = {}) {
+  const auto = p.autoName ?? baseName(p.cwd);
+  const name = h('input', { type: 'text', maxlength: 80, autocomplete: 'off', value: p.name ?? auto });
+  const path = h('input', { type: 'text', required: true, spellcheck: 'false', autocomplete: 'off', value: p.cwd });
+  const pick = h('button', { type: 'button', class: 'btn with-icon' }, icon('folder', { size: 14 }), tr('Chọn…'));
+  const err = h('p', { class: 'hint form-error', role: 'alert' });
+  const ok = h('button', { type: 'submit', class: 'btn primary' }, tr('Lưu'));
+  const dlg = h('dialog', { class: 'small-dialog', 'aria-label': tr('Sửa dự án') });
+  const close = () => dlg.close();
+  pick.addEventListener('click', async () => {
+    pick.disabled = true;
+    err.textContent = tr('Đang mở hộp chọn thư mục trên máy…');
+    try {
+      const r = await api('pick-folder', { method: 'POST', body: { start: path.value.trim() } });
+      if (r.path) path.value = r.path;
+      err.textContent = '';
+    } catch (e) { err.textContent = e.message; } finally { pick.disabled = false; }
   });
+  const save = async (e) => {
+    e.preventDefault();
+    if (ok.disabled) return;
+    ok.disabled = true;
+    err.textContent = '';
+    try {
+      const t = name.value.trim();
+      if (t !== (p.name ?? auto)) await api('projects', { method: 'PATCH', body: { cwd: p.cwd, name: t } });
+      const to = path.value.trim().replace(/^"(.*)"$/, '$1');
+      if (to !== p.cwd) {
+        err.textContent = tr('Đang chuyển những gì ACVX giữ của dự án…');
+        const moved = await moveProjectPath(p, to);
+        close();
+        toast(tf`Đã đổi thư mục của dự án, ${moved.chats} chat đi theo`);
+        if (moved.undo === false) toast(tr('Mốc hoàn tác cũ không theo được, vì thư mục mới đã có mốc riêng.'));
+        await alsoMoved(moved.others);
+      } else close();
+      await app.loadChats();
+      await refreshProjects();
+      if (S.chat) await refreshChat();
+    } catch (e2) { err.textContent = e2.message; } finally { ok.disabled = false; }
+  };
+  dlg.append(h('form', { class: 'dialog-form', onsubmit: save },
+    h('div', { class: 'dialog-head' }, h('h2', {}, tr('Sửa dự án')), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: close }, icon('x', { size: 16 }))),
+    h('label', { class: 'field' }, tr('Tên hiển thị (để trống = tên tự động)'), name),
+    h('label', { class: 'field' }, tr('Thư mục dự án'), h('span', { class: 'field-row' }, path, pick)),
+    h('p', { class: 'hint' }, tr('Đã chuyển hoặc đổi tên thư mục ở ngoài? Chọn chỗ mới ở đây: chat, tên, tài khoản, mốc hoàn tác và lịch sử Claude, Codex, Gemini của dự án đi theo. ACVX không động vào file trong thư mục.')),
+    err,
+    h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'btn', onclick: close }, tr('Huỷ')), ok)));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  (at === 'path' ? path : name).select();
+}
+
+async function moveProjectPath(p, path) {
+  const r = await api('projects', { method: 'PATCH', body: { cwd: p.cwd, path } });
+  if (S.openProjects.delete(p.key ?? folderKey(p.cwd))) S.openProjects.add(r.key);
+  localStorage.setItem('acm.openProjects', JSON.stringify([...S.openProjects]));
+  return r;
+}
+
+/** Projects next to it that are gone from the old place and there in the new one. */
+async function alsoMoved(others) {
+  if (!others?.length) return;
+  const names = others.slice(0, 8).map((o) => `• ${o.name ?? baseName(o.cwd)}: ${o.to}`).join('\n') + (others.length > 8 ? '\n…' : '');
+  if (!await askYes(tf`${others.length} dự án khác cũng đã nằm ở chỗ mới. Đổi thư mục cho chúng luôn?\n${names}`)) return;
+  const failed = [];
+  for (const o of others) try { await moveProjectPath(o, o.to); } catch (e) { failed.push(`${baseName(o.cwd)}: ${e.message}`); }
+  toast(failed.length ? failed.join('\n') : tf`Đã đổi thư mục của ${others.length} dự án`);
 }
 
 /**
@@ -424,8 +485,8 @@ function drawProjects(list) {
         onclick: (e) => { e.stopPropagation(); app.newChat(p.cwd); },
       }, icon('plus', { size: 13 })),
       h('button', {
-        class: 'btn ghost icon rename', type: 'button', title: tr('Đặt tên hiển thị'), 'aria-label': tf`Đặt tên ${p.name ?? baseName(p.cwd)}`,
-        onclick: (e) => { e.stopPropagation(); renameProject(p); },
+        class: 'btn ghost icon rename', type: 'button', title: tr('Sửa tên và thư mục'), 'aria-label': tf`Sửa dự án ${p.name ?? baseName(p.cwd)}`,
+        onclick: (e) => { e.stopPropagation(); editProject(p); },
       }, icon('pencil', { size: 13 })),
       h('button', {
         class: 'btn ghost icon rename', type: 'button', title: p.folder ? tf`Nhóm: ${folderPath(p.folder, byId)} · bấm để chuyển` : tr('Chuyển vào nhóm…'), 'aria-label': tf`Chuyển ${label} vào nhóm`,
@@ -435,7 +496,11 @@ function drawProjects(list) {
         ? h('button', { class: 'btn ghost icon rename', type: 'button', title: tr('Hiện lại dự án'), 'aria-label': tr('Hiện lại dự án'), onclick: (e) => { e.stopPropagation(); hideItem({ cwd: p.cwd }, false); } }, icon('eye', { size: 13 }))
         : h('button', { class: 'btn ghost icon rename', type: 'button', title: tr('Ẩn / xoá dự án'), 'aria-label': tf`Ẩn dự án ${label}`, onclick: (e) => { e.stopPropagation(); removeGroup(p); } }, icon('trash', { size: 13 }))),
     h('span', { class: 'proj-meta' },
-    h('span', { class: 'proj-path mono' }, p.cwd)));
+      p.missing ? h('button', {
+        class: 'proj-missing', type: 'button', title: tf`Không thấy ${p.cwd}. Đã chuyển hay đổi tên? Bấm để chọn chỗ mới.`,
+        onclick: (e) => { e.stopPropagation(); editProject(p, { at: 'path' }); },
+      }, tr('Đổi thư mục')) : null,
+      h('span', { class: 'proj-path mono' }, p.cwd)));
     const li = h('li', { class: `proj${open ? ' open' : ''}${p.key === activeKey ? ' current' : ''}${p.hidden ? ' hidden-group' : ''}` }, head);
     if (open) li.append(projectBody(p));
     return li;

@@ -7,6 +7,7 @@ import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
 import { PERMISSION_MODES } from './config.mjs';
 import { readJsonOr, writeJsonAtomic } from './fsx.mjs';
 import { isExternal } from './history/sources.mjs';
+import { pathNow, remapPath } from './path-map.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
 import { CHECK_MINUTES, CHECK_MINUTES_MAX, commandProblem } from './verify.mjs';
 
@@ -41,14 +42,15 @@ function namesFile(cfg) {
 /**
  * { groups: { key: { name, folder } }, order: [key, ...], folders: { id: { name, parent } }, folderOrder: [id, ...] }
  * — order is the user's manual arrangement; folders are the user's own tree of nhóm (IOC › Web › …)
- * that project folders are filed under.
+ * that project folders are filed under; moved: [{ from, to, at, dirs }], the projects you gave another folder (relocate.mjs).
  */
 export function readMeta(cfg) {
   const raw = readJsonOr(namesFile(cfg), {}) ?? {};
   const hidden = { groups: raw.hidden?.groups ?? [], sessions: raw.hidden?.sessions ?? [] };
   const folders = raw.folders && typeof raw.folders === 'object' && !Array.isArray(raw.folders) ? raw.folders : {};
   const folderOrder = Array.isArray(raw.folderOrder) ? raw.folderOrder.filter((id) => folders[id]) : [];
-  if (raw.groups || raw.order || raw.hidden || raw.folders) return { groups: raw.groups ?? {}, order: Array.isArray(raw.order) ? raw.order : [], hidden, folders, folderOrder };
+  const moved = Array.isArray(raw.moved) ? { moved: raw.moved } : {};
+  if (raw.groups || raw.order || raw.hidden || raw.folders || raw.moved) return { groups: raw.groups ?? {}, order: Array.isArray(raw.order) ? raw.order : [], hidden, folders, folderOrder, ...moved };
   return { groups: raw, order: [], hidden, folders, folderOrder }; // first version stored names only
 }
 
@@ -277,6 +279,27 @@ export function addProject(cfg, cwd, name) {
   return { key, cwd: path, name: meta.groups[key].name ?? null };
 }
 
+/**
+ * A project and those below it have another folder: name, nhóm, accounts, check command, permission, order and what is
+ * hidden go along. What the new folder already has set stays. `move`: { from, to, at, dirs }, kept for what is read later.
+ */
+export function moveProjectPaths(cfg, move) {
+  const meta = readMeta(cfg);
+  const pair = { from: normCwd(move.from), to: normCwd(move.to) };
+  const now = (key) => remapPath(key, [pair]);
+  const groups = {};
+  for (const [key, g] of Object.entries(meta.groups)) if (now(key) === key) groups[key] = g;
+  for (const [key, g] of Object.entries(meta.groups)) {
+    const to = now(key);
+    if (to !== key) groups[to] = { ...g, ...(g?.cwd ? { cwd: remapPath(g.cwd, [move]) } : {}), ...(groups[to] ?? {}) };
+  }
+  meta.groups = groups;
+  meta.order = [...new Set(meta.order.map(now))];
+  meta.hidden.groups = [...new Set(meta.hidden.groups.map(now))].filter((key) => key !== pair.to);
+  meta.moved = [...(meta.moved ?? []), move];
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
+}
+
 export function setProjectOrder(cfg, cwds) {
   const meta = readMeta(cfg);
   const seen = new Set();
@@ -382,6 +405,9 @@ function nothingLeft({ key, cwd, names, files }) {
   return here && existsSync(root) && ![key, ...names.keys()].some((dir) => existsSync(dir));
 }
 
+/** Not there (moved, renamed, or its drive is not plugged in). A network folder is not asked: that can take long. */
+const gone = (cwd) => !cwd.startsWith('\\\\') && !cwd.startsWith('//') && !existsSync(cwd);
+
 /** Every project folder with counts, most recent activity first. */
 export function listProjects(cfg, { includeTemp = false, includeHidden = false } = {}) {
   const groups = new Map();
@@ -417,14 +443,15 @@ export function listProjects(cfg, { includeTemp = false, includeHidden = false }
     }
   }, null);
 
+  const { groups: names, order, hidden, folders, moved } = readMeta(cfg);
   // Group names set in the Claude desktop app's sidebar, by folder.
   const claudeNames = new Map();
-  for (const [cwd, v] of claudeAppGroupNames()) {
+  for (const [said, v] of claudeAppGroupNames()) {
+    const cwd = pathNow(moved, said);
     const k = normCwd(cwd);
     if (k && (!claudeNames.has(k) || v.at > claudeNames.get(k).at)) claudeNames.set(k, v);
     group(cwd); // a folder named in Claude shows even before it has history
   }
-  const { groups: names, order, hidden, folders } = readMeta(cfg);
   for (const g of Object.values(names)) if (g?.added && g.cwd) group(g.cwd); // added by hand
   const rank = new Map(order.map((k, i) => [k, i]));
   const hiddenGroups = new Set(hidden.groups);
@@ -446,6 +473,7 @@ export function listProjects(cfg, { includeTemp = false, includeHidden = false }
       cwd: [...spellings.entries()].sort((a, b) => b[1] - a[1])[0][0],
       total: g.claude + g.codex + g.chats,
     }))
+    .map((g) => (gone(g.cwd) ? { ...g, missing: true } : g))
     .map((g) => ({ ...g, pinned: rank.has(g.key) }))
     .sort((a, b) => {
       const ra = rank.get(a.key) ?? Infinity;

@@ -216,6 +216,8 @@ details > summary { cursor: pointer; font-size: 12px; color: var(--ink-soft); ma
 .proj-meta { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .proj-head .proj-path { display: none; }
 .proj-path { color: var(--mute); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; min-width: 0; flex: 1; }
+.proj-missing { flex: none; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px; background: none; color: var(--mute); font: inherit; font-size: 11px; cursor: pointer; }
+.proj-missing:hover, .proj-missing:focus-visible { color: var(--ink); border-color: var(--mute); }
 .proj-counts { display: flex; gap: 4px; flex: none; }
 .count { font-size: 10.5px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line-strong); color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .count.claude { border-color: var(--claude-line); }

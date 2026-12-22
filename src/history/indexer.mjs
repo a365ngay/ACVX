@@ -2,6 +2,7 @@ import { existsSync, readdirSync, realpathSync, renameSync, rmSync, statSync } f
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { movedPath, movesOf, remapPath } from '../path-map.mjs';
 import { readTranscript, sessionIdFromFile } from './parse.mjs';
 import { EXTERNAL, isExternal } from './sources.mjs';
 
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   file_mtime REAL,
   external_ts INTEGER
 );
+CREATE TABLE IF NOT EXISTS moves (at TEXT PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS sessions_id ON sessions(id);
 CREATE INDEX IF NOT EXISTS sessions_last ON sessions(last_ts);
 CREATE TABLE IF NOT EXISTS msgs (
@@ -113,6 +115,42 @@ export function geminiFiles(hub) {
   return files;
 }
 
+/**
+ * A session is listed under the folder it was recorded in. For a project you gave another folder (relocate.mjs) that
+ * is the new one: what was indexed before follows here, each move once; what is read later, as it is written.
+ * `dirs`: Claude Code's folders that got another name with it; its sessions are known by their files.
+ */
+export function applyMoves(db, moves) {
+  const known = db.prepare('SELECT 1 FROM moves WHERE at = ?');
+  if (moves.every((m) => known.get(m.at))) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const m of moves) {
+      if (known.get(m.at)) continue;
+      for (const { cwd } of db.prepare('SELECT DISTINCT cwd FROM sessions WHERE cwd IS NOT NULL').all()) {
+        const now = remapPath(cwd, [m]);
+        if (now !== cwd) db.prepare('UPDATE sessions SET cwd = ? WHERE cwd = ? AND (first_ts IS NULL OR first_ts < ?)').run(now, cwd, m.at);
+      }
+      const names = new Map((m.dirs ?? []).map(([a, b]) => [a.toLowerCase(), b]));
+      for (const { key, file } of names.size ? db.prepare("SELECT key, file FROM sessions WHERE provider = 'claude'").all() : []) {
+        const parts = file.split(/([\\/])/);
+        const name = names.get(parts.at(-3)?.toLowerCase());
+        if (!name) continue;
+        parts[parts.length - 3] = name;
+        const next = parts.join('');
+        if (!existsSync(next) || db.prepare('SELECT 1 FROM sessions WHERE key = ?').get(`claude:${next}`)) continue;
+        db.prepare('UPDATE sessions SET key = ?, file = ? WHERE key = ?').run(`claude:${next}`, next, key);
+        db.prepare('UPDATE msgs SET key = ? WHERE key = ?').run(`claude:${next}`, key);
+      }
+      db.prepare('INSERT INTO moves VALUES (?)').run(m.at);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 /** Every transcript file reachable from the hub. */
 export function discoverTranscripts(hub) {
   const files = [];
@@ -141,6 +179,7 @@ export async function indexAll(db, hub, { onProgress, limit = Infinity, provider
   // them, see sources.mjs). Without it none are read. A watcher entry of such a source means
   // "check that source" (listing it is cheap; only changed chats are read).
   const ext = external ?? (zcodeDb ? { zcode: zcodeDb } : {});
+  applyMoves(db, movesOf(hub));
   const sources = Object.keys(EXTERNAL).filter((id) => ext[id] && (!provider || provider === id) && (!only || only.some((f) => f.provider === id)));
   let files = only ? only.filter((f) => !isExternal(f.provider) && existsSync(f.file)) : discoverTranscripts(hub);
   if (provider) files = files.filter((f) => f.provider === provider);
@@ -202,7 +241,9 @@ export async function indexAll(db, hub, { onProgress, limit = Infinity, provider
         }
         delFts.run(key);
         delMsgs.run(key);
-        upsert.run(key, t.id, f.provider, f.file, t.cwd, t.title, t.firstTs, t.lastTs, t.messages.length, f.st.size, f.st.mtimeMs, t.external);
+        // read here, with the index already held: a move made meanwhile waits, and then sees this row
+        const cwd = movedPath(movesOf(hub), t.cwd, t.firstTs);
+        upsert.run(key, t.id, f.provider, f.file, cwd, t.title, t.firstTs, t.lastTs, t.messages.length, f.st.size, f.st.mtimeMs, t.external);
         t.messages.forEach((m, seq) => {
           const { lastInsertRowid } = insMsg.run(key, m.role, m.ts, seq, m.text);
           insFts.run(lastInsertRowid, fold(m.text));
