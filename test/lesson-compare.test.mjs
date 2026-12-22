@@ -24,6 +24,8 @@ function store({ compare = true } = {}) {
   const set = (more) => { const { mode, reports, trial, muted, ai, epoch } = f().settings; return f('settings', { mode, profiles: [P], reports, trial, muted, ai, agentConsent: ai, epoch, ...more }); };
   const chat = () => createChat(cfg, { cwd, profile: P });
   const send = (c, text = 'Làm việc tiếp theo', tokens = { input: 100, cached: 9000, output: 20 }) => {
+    // two messages of a person never have the same time; on a fast computer two of these would
+    for (const now = Date.now(); Date.now() === now;);
     const turn = learningTurn(cfg, c, text, P);
     appendChatTranscript(cfg, c.id, [{ role: 'user', text }, { role: 'assistant', text: 'xong', tokens }], turn);
     return turn;
