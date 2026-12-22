@@ -489,10 +489,18 @@ test('a card is about the screen as it is then, and your answer counts only whil
 
   refused(await tried('tap', { x: 337.5, y: 225 }, () => { p.xml = shop('Rút tiền').replace('"Mua"', '"Rút 20%"'); }));
 
-  // so do an age, a speed and a size
+  // an age, a speed and a size go on by themselves: each look shows another one
+  const live = (words, y) => { let i = 0; return () => shop(words(i++), y); };
   p.xml = shop('2 phút trước · 3.4 MB/s · 1,2 GB · 59 min');
   t.mock.timers.tick(5000);
-  assert.deepEqual(await tried('tap', { label: 'Mua' }, () => { p.xml = shop('3 phút trước · 980 KB/s · 1,3 GB · 1 h'); }), ['input tap 360 240']);
+  assert.deepEqual(await tried('tap', { label: 'Mua' }, () => { p.xml = live((i) => `3 phút trước · ${980 - i} KB/s · 1,3 GB · 1 h`); }), ['input tap 360 240']);
+  // one that stands still did not go on: it may be something else, however alike. So a clock without seconds costs a
+  // second try when its minute is over
+  for (const [was, now] of [['Họp 10:00', 'Họp 14:00'], ['Giảm 10%', 'Giảm 90%'], ['2 phút trước', '1 phút trước']]) {
+    p.xml = shop(was);
+    t.mock.timers.tick(5000);
+    refused(await tried('tap', { label: 'Mua' }, () => { p.xml = shop(now); }));
+  }
   p.xml = shop('Gói 5M');
   t.mock.timers.tick(5000);
   refused(await tried('tap', { label: 'Mua' }, () => { p.xml = shop('Gói 9M'); }));
@@ -500,29 +508,32 @@ test('a card is about the screen as it is then, and your answer counts only whil
   // also when the agent goes by its number: the time beside it does not make it another button
   p.xml = shop('Đã chạy 10:31');
   await call('elements');
-  p.xml = shop('Đã chạy 10:36');
+  p.xml = live((i) => `Đã chạy 10:${36 + i}`);
   t.mock.timers.tick(5000);
-  assert.deepEqual(await tried('tap', { n: 1 }, () => { p.xml = shop('Đã chạy 10:41'); }), ['input tap 360 240']);
+  assert.deepEqual(await tried('tap', { n: 1 }, () => { p.xml = live((i) => `Đã chạy 10:${43 + i}`); }), ['input tap 360 240']);
 
   // a clock goes on by itself, and the button is pressed where it is now
   p.xml = shop('Còn 10:31, 45%');
   t.mock.timers.tick(5000);
-  assert.deepEqual(await tried('tap', { label: 'Mua' }, () => { p.xml = shop('Còn 10:26, 47%', 600); }), ['input tap 360 640']);
+  assert.deepEqual(await tried('tap', { label: 'Mua' }, () => { p.xml = live((i) => `Còn 10:${26 - i}, 47%`, 600); }), ['input tap 360 640']);
+  p.xml = shop('Còn 10:22, 47%', 600);
+  t.mock.timers.tick(5000);
   // a point has no words to find it again: nothing may have moved. The card says what is there
   assert.deepEqual(await tried('tap', { x: 337.5, y: 600 }), ['input tap 360 640']);
   assert.equal(card(), 'tap "Mua" at 338,600 · com.demo');
   refused(await tried('tap', { x: 337.5, y: 600 }, () => { p.xml = shop('Còn 10:26, 47%', 640); }));
 
-  // the numbers are those of the list the agent has, also after the screen went on
+  // the numbers are those of the list the agent has: once the screen is another one it gets the new list, and you are not asked
   const chats = (...names) => screen(node([0, 0, 720, 1280], {}, ...names.map((text, i) => node([0, 100 + i * 100, 720, 200 + i * 100], { as: 'LinearLayout', id: 'row', text, is: 'clickable' }))));
   p.xml = chats('An', 'Bình', 'Chi');
   assert.match((await call('elements')).text, /\[2\] "Bình"/);
   p.xml = chats('Dũng', 'An', 'Bình', 'Chi');
   t.mock.timers.tick(5000);
+  assert.match((await tried('tap', { n: 2 }))[1], /^The screen has changed, and it is not sure what your \[2\] is now\. .*:\nApp: com\.demo\n\[1\] "Dũng"\n\[2\] "An"\n\[3\] "Bình"/);
   answer = { allow: false, message: 'thôi' };
-  assert.deepEqual(await tried('tap', { n: 2 }), [0, 'thôi']);
+  assert.deepEqual(await tried('tap', { n: 3 }), [0, 'thôi']);
   answer = { allow: true };
-  assert.deepEqual(await tried('tap', { n: 2 }), ['input tap 360 350']);
+  assert.deepEqual(await tried('tap', { n: 3 }), ['input tap 360 350']);
   assert.equal(card(), 'tap "Bình" · com.demo');
   // what is gone is not asked about
   p.xml = chats('Dũng');
@@ -546,10 +557,15 @@ test('a card is about the screen as it is then, and your answer counts only whil
   t.mock.timers.tick(5000);
   const before = cards.length;
   assert.match((await tried('tap', { n: 2 }))[1], /^The screen has changed, and it is not sure what your \[2\] is now\. Choose again, by label if it keeps changing:\nApp/);
+  const row = (...texts) => screen(node([0, 0, 720, 1280], {}, ...texts.map((text, i) => node([0, 100 + i * 50, 500, 150 + i * 50], { as: 'TextView', text })), node([500, 100, 720, 200], { as: 'Button', text: 'Xoá', is: 'clickable' })));
+  const long = (...ends) => chats(...ends.map((end) => 'x'.repeat(170) + end));
   const box = (text) => screen(node([0, 0, 720, 1280], {}, node([0, 100, 100, 200], { as: 'CheckBox', id: 'pick', is: 'checkable clickable' }), node([100, 100, 720, 200], { as: 'TextView', text })));
   for (const [was, now, why] of [
     [chats('Mẹ · 10:42', 'Mẹ · 09:15'), chats('Mẹ · 09:15'), 'only its time tells it from the other one'],
     [calls('Mẹ · 10:42'), calls('An · 08:00'), 'the only one both times, but of another row'],
+    [row('An', 'Đã gửi'), row('Bình', 'Đã gửi'), 'what tells them apart is two texts away'],
+    [row('Họp 10:00'), row('Họp 14:00'), 'the time stands still, so it is another row'],
+    [long('A', 'B'), long('B', 'A'), 'what tells them apart is not on the card nor in the list'],
     [box('Mẹ'), box('An'), 'what tells them apart comes after it'],
   ]) {
     p.xml = was;

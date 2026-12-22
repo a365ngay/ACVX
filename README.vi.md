@@ -356,6 +356,8 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
 - **Việc cần làm**: danh sách việc của agent (kế hoạch của Codex, write_todos của Gemini; Claude tích từng bước bằng
   `update_plan`, công cụ do ACVX cấp; Antigravity, ZCode viết khối `acm-plan` mà ACVX dặn sẵn) hiện thành checklist có tiêu
   đề; tắt bằng `ui.planCards: false`; bước của subagent hiện thụt vào (↳) và không lẫn vào câu trả lời.
+- **Chế độ quyền**: mỗi chat có chế độ riêng. Chat mới dùng chế độ bạn chọn gần nhất trong dự án đó; chat đang mở và dự
+  án khác giữ nguyên.
 - **Thông báo Windows** khi xong lượt, lỗi, hoặc agent cần bạn duyệt/quyết định (chỉ khi cửa sổ acm không ở trước mặt).
 
 ### Tài khoản theo dự án và chiến lược chọn tài khoản

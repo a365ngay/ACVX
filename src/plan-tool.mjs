@@ -38,14 +38,15 @@ Mark only what is really done. This is the only list the user sees (not TodoWrit
   _meta: { 'anthropic/alwaysLoad': true }, // else claude is told only its name and has to look it up first
 };
 
-/** The answer to one message claude has for this server. `call(input, toolUseId)` gives { said } or { error }. */
+/** The answer to one message claude has for this server: always one, as it waits for it. `call(input, toolUseId)` gives { said } or { error }. */
 export function planReply(message, call) {
   const answer = (x) => ({ jsonrpc: '2.0', id: message?.id ?? 0, ...x });
   const { method = '', params } = message ?? {};
   if (method === 'initialize') return answer({ result: { protocolVersion: params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: PLAN_SERVER, version: '1.0.0' } } });
   if (method === 'tools/list') return answer({ result: { tools: [TOOL] } });
   if (method === 'tools/call' && params?.name === TOOL.name) {
-    const { said, error } = call(params.arguments ?? {}, params._meta?.['claudecode/toolUseId']);
+    let said, error;
+    try { ({ said, error } = call(params.arguments ?? {}, params._meta?.['claudecode/toolUseId'])); } catch (e) { error = `The list was not changed: ${e.message}`; }
     return answer({ result: { content: [{ type: 'text', text: error ?? said }], ...(error ? { isError: true } : {}) } });
   }
   if (method === 'ping' || method.startsWith('notifications/')) return answer({ result: {} });
