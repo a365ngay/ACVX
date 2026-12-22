@@ -62,7 +62,9 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 - **Board:** what waits for you in every project, what is running and what was done lately. Allow or deny right there. Two chats that change one file while both run are told at once.
 - Group ACVX chats and history from Claude, Codex, Gemini, Antigravity, ZCode, VS Code (Copilot Chat) and Cursor by project folder.
 - Accent-insensitive full-text search, live indexing, reopen sessions or transfer context to another agent. Native session resumption depends on provider support.
-- Export/import data, remap project paths and merge history across machines without exporting logins or API keys.
+- **Change a project's folder** after you moved or renamed it: chats, name, accounts, undo points, lessons and the Claude, Codex and Gemini history go along.
+- **Carry one project to another computer:** put its history into the project folder, copy the folder, add it there and take the history in; paths change by themselves. You can also export and import everything, never logins or API keys.
+- **Storage is cleared every day:** copies of large files leave the undo store; chats and the project's own files are never touched.
 
 ### 👥 Agent teams
 
@@ -348,6 +350,11 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   diff, and **Undo** restores a file to how it was before the turn; files edited again afterwards are kept and
   reported. A file over 50 MB is only marked as changed: its content is not copied, so it has no diff and no undo. The same
   goes for the largest files when one turn brings more than 512 MB of new content. Disable: `acm config set checkpoints.enabled false`.
+- **Storage**: the undo store is what takes most of ACVX's space. Once a day, while no turn runs, ACVX drops from it the copies of
+  files over 50 MB, and of the largest files when a project's store is over 1 GB. Those files can no longer be undone; code and
+  documents still can. Points older than 30 days (7 or 90 if you choose) go when that frees at least 50 MB, and a store unused for that
+  long goes whole. Chats, attachments and the project's own files are not touched. See the sizes, turn it off or clear now in
+  **Settings → Data & transfer**. The history of Claude Code and Codex themselves (`~/.claude`, `~/.codex`) is not ACVX's and stays.
 - **Composer suggestions**: `@` inserts a project file path, `/` at the start picks a skill.
 - **To-dos**: the agent's task list (Codex plans, Gemini write_todos; Claude ticks its steps off with `update_plan`, a tool
   ACVX gives it; Antigravity and ZCode write the `acm-plan` block ACVX asks for) shows as a checklist with its summary line;
@@ -515,9 +522,28 @@ acm sessions --cwd .              # recent Claude, Codex and Gemini sessions for
 acm show <id> --last 30
 ```
 
+## Changing a project's folder
+
+When you moved or renamed the folder outside ACVX, click the pencil at the project in the list (or **Change folder** when ACVX no
+longer finds the old one) and pick the new place. Chats, name, order, accounts, check command, undo points, lessons and the Claude,
+Codex and Gemini history go along. ACVX does not touch the files in the folder. Other projects that went to the same place are offered
+too. Old messages stay as they were: an old path in them opens the file in its new place, and each agent is told once. It is refused
+while a turn runs in the folder.
+
 ## Moving to another machine
 
-In the app: **Settings → Data & transfer**. Or:
+**One project:** click the pencil at the project → **Put the history into the folder** → copy the whole project folder to the other
+computer (drive, network, cloud) → add that folder to ACVX there. ACVX offers to take the history in and changes the old paths to the
+ones on that computer.
+
+- The pack is `.acvx/lich-su.acm.tar.gz` in the project folder, with the chats, attachments and original Claude, Codex and Gemini
+  sessions of that project. These are your conversations: a `.gitignore` in `.acvx` keeps the pack out of git. Do not send it to
+  anyone who should not read them.
+- Work on over there and bring it back the same way: the newer copy of a chat is used, the other one is kept aside.
+- Take a pack in only when you know where it comes from. It adds chats and sessions to that one project; permissions, schedules,
+  accounts and check commands are not taken in. Undo points do not travel.
+
+**Everything:** in the app, **Settings → Data & transfer**. Or:
 
 ```powershell
 acm export D:\acm-export.acm.tar.gz            # chats, project groups (names/order/accounts), attachments, trash
