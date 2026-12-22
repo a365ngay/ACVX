@@ -16,7 +16,7 @@ import { repoFor, whileUnused } from './checkpoint.mjs';
 import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
 import { applyMoves, geminiFiles } from './history/indexer.mjs';
 import { learningRequest, root as learningRoot } from './learning/client.mjs';
-import { claudeDirName, cleanRoot, movedPath, movesOf, remapPath, within } from './path-map.mjs';
+import { claudeDirName, claudePlace, cleanRoot, movesOf, remapPath, within } from './path-map.mjs';
 import { listProjects, moveProjectPaths, normCwd } from './projects.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
 import { moveExperience } from './team-experience.mjs';
@@ -49,7 +49,7 @@ function claudeDirs(cfg, moves, pair) {
   const cwds = claudeDirCwds(root, (name) => name.toLowerCase().startsWith(head));
   const names = existsSync(root) ? readdirSync(root).filter((n) => n.toLowerCase().startsWith(head)) : [];
   return names.map((name) => {
-    const was = cwds[name] ? movedPath(moves, cwds[name]) : name.toLowerCase() === head ? pair.from : null; // a folder with only its memory
+    const was = cwds[name] ? claudePlace(moves, name, cwds[name]) : name.toLowerCase() === head ? pair.from : null; // a folder with only its memory
     return was && within(was, pair.from) ? [name, claudeDirName(remapPath(was, [pair]))] : null;
   }).filter((x) => x && x[0] !== x[1]);
 }

@@ -84,7 +84,7 @@ export function tooMuch(sizes, recent, { file, most }) {
  * Makes one store smaller. `cwd`: the folder it is for, null when that is not known or gone.
  * Returns 'gone' (removed whole), 'less' (content or old points went), 'packed' or null (nothing to do).
  */
-export function tidyStore(gitDir, { cwd = null, days = 30, limits = LIMITS, most = STORE_MAX, worth = WORTH, now = Date.now(), env = process.env, signal = null } = {}) {
+export function tidyStore(gitDir, { cwd = null, days = 30, limits = LIMITS, most = STORE_MAX, worth = WORTH, expire = '1.hour.ago', now = Date.now(), env = process.env, signal = null } = {}) {
   return whileUnused(gitDir, async (stop) => {
     const here = cwd && existsSync(cwd) ? cwd : null;
     const run = (args, more) => git([...QUIET, ...args], { gitDir, cwd: here ?? gitDir, env, timeout: 30 * 60_000, quiet: true, signal: stop, ...more });
@@ -128,10 +128,11 @@ export function tidyStore(gitDir, { cwd = null, days = 30, limits = LIMITS, most
     if (lessen) await rewrite({ run, firm, gitDir, cwd: here, env, points: points.slice(first), changed, base: first === from ? base : listed(raw(await run(['ls-tree', '-r', '-z', points[first].id]))), drop, sizes, tip });
     else {
       const n = Object.fromEntries(raw(await run(['count-objects', '-v'])).split('\n').map((l) => l.trim().split(': ')));
-      if (Number(n.count) < 2000 && Number(n.packs) < 30) return null;
+      if (Number(n.count) < 2000 && Number(n.packs) < 30 && Number(n.size) * 1024 < worth) return null;
     }
     await run(['repack', '-a', '-d', '-q']);
-    await run(['prune', '--expire=now']);
+    // not what is only minutes old: another ACVX may be at a snapshot here, and has named nothing yet. It goes the next time
+    await run(['prune', `--expire=${expire}`]);
     return lessen ? 'less' : 'packed';
   }, signal);
 }

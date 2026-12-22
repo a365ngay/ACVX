@@ -103,18 +103,38 @@ test('tidy: points older than the days asked for go, the ones within them all st
   for (const days of [50, 40, 31, 20, 10]) { writeFileSync(join(dir, 'a.txt'), noise(1000 + days)); writeFileSync(join(dir, `f${days}`), `${days}\n`); ids.push(await snap(dir, days)); }
   const store = repoFor(cfg, dir);
   assert.equal(await tidyStore(store, { cwd: dir, worth: 100_000 }), null, 'too little to be worth it');
-  assert.equal(await tidyStore(store, { cwd: dir, worth: 1 }), 'less');
+  assert.equal(await tidyStore(store, { cwd: dir, worth: 1, expire: 'now' }), 'less');
   whole(dir);
   assert.equal(git(dir, 'rev-list', '--count', 'refs/acm/latest').trim(), '3');
   await assert.rejects(changes(cfg, dir, ids[0], ids[1]), /đã được dọn/);
   await assert.rejects(undo(cfg, dir, ids[1], ids[2]), /đã được dọn/);
   assert.deepEqual(shown(await changes(cfg, dir, ids[2], ids[3])), ['A f20', 'M a.txt'], 'the first turn within them, whole');
   // once more, some days later: the names the chats have still lead there
-  assert.equal(await tidyStore(store, { cwd: dir, worth: 1, now: Date.now() + 15 * DAY }), 'less');
+  assert.equal(await tidyStore(store, { cwd: dir, worth: 1, expire: 'now', now: Date.now() + 15 * DAY }), 'less');
   await assert.rejects(changes(cfg, dir, ids[2], ids[3]), /đã được dọn/);
   assert.deepEqual(shown(await changes(cfg, dir, ids[3], ids[4])), ['A f10', 'M a.txt']);
   writeFileSync(join(dir, 'a.txt'), 'tiếp\n');
   assert.deepEqual(shown(await changes(cfg, dir, ids[4], await snap(dir))), ['M a.txt']);
+});
+
+test('tidy: what another ACVX is just writing there stays, and goes later when nothing names it', async () => {
+  const dir = project({ [FILM]: noise(300_000) });
+  await snap(dir, 3);
+  writeFileSync(join(dir, 'a.txt'), 'hai\n');
+  await snap(dir, 2);
+  const store = repoFor(cfg, dir);
+  writeFileSync(join(root, 'đang ghi'), noise(200_000));
+  const id = git(dir, 'hash-object', '-w', join(root, 'đang ghi')).trim(); // a snapshot of the other one: no index, no commit names it yet
+  assert.equal(await tidyStore(store, { cwd: dir, limits: small }), 'less');
+  assert.equal(git(dir, 'cat-file', '-t', id).trim(), 'blob');
+  assert.equal(await tidyStore(store, { cwd: dir, limits: small, worth: 100_000 }), 'packed');
+  assert.equal(git(dir, 'cat-file', '-t', id).trim(), 'blob');
+  const file = join(store, 'objects', id.slice(0, 2), id.slice(2));
+  utimesSync(file, new Date(Date.now() - DAY), new Date(Date.now() - DAY));
+  assert.equal(await tidyStore(store, { cwd: dir, limits: small, worth: 100_000 }), 'packed');
+  assert.ok(!existsSync(file));
+  assert.equal(await tidyStore(store, { cwd: dir, limits: small, worth: 100_000 }), null);
+  whole(dir);
 });
 
 test('tidy: a store unused for that long goes whole, and the next turn there starts a new one', async () => {

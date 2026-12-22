@@ -7,13 +7,13 @@
  * somebody else with the project: taking it in brings text, never what an agent may do or what runs by itself
  * (importPack `only`), and nothing outside this project.
  */
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { listChats } from './chats.mjs';
 import { ensureDir, writeJsonAtomic } from './fsx.mjs';
 import { transcriptExists } from './history/parse.mjs';
-import { claudeDirName, cleanRoot, foldersBefore, movedPath, movesOf, remapPath, winLike, within } from './path-map.mjs';
+import { claudeDirName, cleanRoot, claudePlace, foldersBefore, movesOf, remapPath, winLike, within } from './path-map.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
 import { CARRIED, FORMAT, PACK_EXT, VERSION, claudeDirCwds, exportPack, importPack, inspectPack, walk } from './transfer.mjs';
@@ -48,8 +48,10 @@ export function planProject(cfg, folder) {
   // looked into: there can be thousands
   const projects = join(hub, 'claude', 'projects');
   const head = claudeDirName(root).toLowerCase();
-  const claudeDirs = Object.fromEntries(Object.entries(claudeDirCwds(projects, (name) => name.toLowerCase().startsWith(head))).map(([d, cwd]) => [d, movedPath(movesOf(hub), cwd)]).filter(([, cwd]) => within(cwd, root)));
-  if (existsSync(join(projects, claudeDirName(root)))) claudeDirs[claudeDirName(root)] ??= root; // only a memory in it
+  const cwds = claudeDirCwds(projects, (name) => name.toLowerCase().startsWith(head));
+  const claudeDirs = Object.fromEntries(Object.entries(cwds).map(([d, cwd]) => [d, claudePlace(movesOf(hub), d, cwd)]).filter(([, cwd]) => within(cwd, root)));
+  const own = claudeDirName(root); // D:\a.b and D:\a-b have the same name there
+  if (!cwds[own] && existsSync(join(projects, own))) claudeDirs[own] = root; // only a memory in it
   const claude = Object.keys(claudeDirs).flatMap((d) => walk(join(projects, d), `native/claude/projects/${d}`, [])).filter((e) => CARRIED.test(e.name));
   counts.claude = claude.filter((e) => /^[^/]+\/[^/]+\/[^/]+\/[^/]+\/[^/]+\.jsonl$/.test(e.name)).length;
   entries.push(...claude);
@@ -68,8 +70,9 @@ export function planProject(cfg, folder) {
     const path = r.file.split(/[\\/]/);
     if (r.provider === 'gemini') {
       const dir = dirname(dirname(r.file));
+      if (!existsSync(join(dir, '.project_root'))) continue; // nobody could tell whose it is
+      add(`native/gemini/tmp/${basename(dir)}/.project_root`, join(dir, '.project_root')); // first: import goes by it
       add(`native/gemini/tmp/${basename(dir)}/chats/${basename(r.file)}`, r.file);
-      if (existsSync(join(dir, '.project_root'))) add(`native/gemini/tmp/${basename(dir)}/.project_root`, join(dir, '.project_root'));
       counts.gemini += 1;
     } else {
       const at = path.findLastIndex((x) => x === 'sessions' || x === 'archived_sessions');
@@ -111,7 +114,11 @@ export async function packProject(cfg, folder, { onProgress } = {}) {
   const plan = planProject(cfg, folder);
   const { chats, claude, codex, gemini } = plan.manifest.counts;
   if (!(chats + claude + codex + gemini)) throw new Error('Dự án này chưa có lịch sử nào để mang đi');
+  // a project from somebody else may have a link there, to a file of yours that would be written over
+  const link = (p) => lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink();
+  if (link(join(folder, PACK_DIR))) throw new Error('.acvx trong dự án này là một liên kết. Xoá nó rồi thử lại.');
   const dir = ensureDir(join(folder, PACK_DIR));
+  for (const f of [join(dir, '.gitignore'), packFile(folder)]) if (link(f)) rmSync(f);
   writeFileSync(join(dir, '.gitignore'), '# ACVX: your conversations, not for git\n*\n');
   const r = await exportPack(cfg, packFile(folder), { plan, overwrite: true, onProgress });
   setTaken(cfg, folder, plan.manifest.createdAt);

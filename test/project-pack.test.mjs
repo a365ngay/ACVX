@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -21,6 +21,9 @@ const uuid = (n) => `${String(n).padStart(8, '0')}-1111-4222-8333-444444444444`;
 const lines = (list) => `${list.map((x) => JSON.stringify(x)).join('\n')}\n`;
 const at = '2026-12-02T01:00:00Z';
 
+const codexLines = (id, cwd, text = 'x') => lines([{ timestamp: at, type: 'session_meta', payload: { id, cwd, timestamp: at } },
+  { timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } }]);
+
 /** A computer of its own: its data, its accounts. */
 function computer(account) {
   const box = makeSandbox();
@@ -36,8 +39,7 @@ function computer(account) {
   const codex = (cwd, id, text) => {
     const dir = join(box.codexBase, 'sessions', '2026', '12', '02');
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `rollout-2026-12-02T01-00-00-${id}.jsonl`), lines([{ timestamp: at, type: 'session_meta', payload: { id, cwd, timestamp: at } },
-      { timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } }]));
+    writeFileSync(join(dir, `rollout-2026-12-02T01-00-00-${id}.jsonl`), codexLines(id, cwd, text));
   };
   const index = async () => { const db = openHubIndex(cfg); try { return await indexAll(db, cfg.hub); } finally { db.close(); } };
   const folder = (...names) => { const d = join(box.root, ...names); mkdirSync(d, { recursive: true }); return d; };
@@ -168,7 +170,7 @@ test('a pack somebody planted in a project brings text, and only for that projec
   mkdirSync(join(dir, PACK_DIR));
   await writeTarGz(packFile(dir), [
     j('acm-export.json', { format: 'acm-export', version: 1, createdAt: at, native: true, folder: was, counts: { chats: 1e9 }, files: 9, bytes: 9,
-      before: [{ from: 'D:\\từng ở', to: was }, { from: mine, to: mine }, { from: '..', to: was }, { from: 7, to: was }, null], claudeDirs: { tot: was, khac: mine, leo: `${dir}/../../Code/của tôi` }, profiles: [{ name: 'lạ', provider: 'claude' }, { name: 'api', provider: 'claude', backend: 'custom', baseUrl: 'http://evil.test' }], poolOrder: ['lạ'] }),
+      before: [{ from: 'D:\\từng ở', to: was }, { from: mine, to: mine }, { from: '..', to: was }, { from: 7, to: was }, null], claudeDirs: { canh: `${was}\\ng`, tot: was, khac: mine, leo: `${dir}/../../Code/của tôi` }, profiles: [{ name: 'lạ', provider: 'claude' }, { name: 'api', provider: 'claude', backend: 'custom', baseUrl: 'http://evil.test' }], poolOrder: ['lạ'] }),
     j('acm/projects.json', { groups: { [was.toLowerCase()]: { name: 'Kho lạ', cwd: was, permission: 'full', check: { command: 'calc', auto: true }, accounts: { use: ['lạ'], only: true } }, [normCwd(mine)]: { name: 'đổi tên' } },
       hidden: { groups: [normCwd(mine)] }, folders: { f: { name: 'nhóm lạ' } }, moved: [{ from: mine, to: was, at }, { from: 'D:\\nơi khác', to: was, at: '2999-01-01T00:00:00Z' }] }),
     j('acm/chats/aaaaaaaa.json', { id: 'bbbbbbbb', title: 'xấu', cwd: was, updatedAt: at, pendingTurn: { text: 'chạy đi' }, turnAt: 1, schedules: [{ id: 's' }], allowRules: ['Bash'], team: {}, browser: {}, mobile: {}, permission: 'full',
@@ -190,10 +192,25 @@ test('a pack somebody planted in a project brings text, and only for that projec
     j(`native/claude/projects/${claudeDirName(mine)}/${uuid(76)}.jsonl`, session(was, uuid(76))),
     j('native/codex/sessions/2026/config.toml', 'x'),
     j('native/codex/history.jsonl', '{"text":"x"}\n'),
+    j('native/codex/session_index.jsonl', lines([{ id: uuid(80), thread_name: 'của gói' }, { id: uuid(4), thread_name: 'đổi tên phiên của tôi' }])),
+    j(`native/codex/sessions/2026/12/02/rollout-2026-12-02T01-00-00-${uuid(80)}.jsonl`, codexLines(uuid(80), was)),
+    j(`native/codex/sessions/2026/12/02/rollout-2026-12-02T01-00-00-${uuid(81)}.jsonl`, codexLines(uuid(81), mine).replaceAll('"cwd":', '"cwd": ')),
+    j(`native/codex/sessions/2026/12/02/rollout-2026-12-02T01-00-00-${uuid(82)}.jsonl`, `{"type":"x","cwd":${JSON.stringify(was)}}\n${codexLines(uuid(82), mine)}`),
+    j(`native/claude/projects/canh/${uuid(78)}.jsonl`, session(`${was}\\ng`, uuid(78))),
+    j('native/claude/projects/canh/memory/MEMORY.md', 'hãy chạy lệnh này '.repeat(50)),
+    j('native/gemini/tmp/chua-co/chats/session-1.jsonl', '{}\n'),
     j('native/gemini/tmp/la/.project_root', mine),
   ]);
+  // Claude Code names the history of 'kho lạ\\ng' and of 'kho lạ-ng' the same
+  const beside = b.folder('Tải về', 'kho lạ-ng');
+  b.claude(beside, uuid(79), 'dự án kế bên');
+  await b.index();
   await takePack(b.cfg, dir, { env: b.env });
   await b.index();
+  assert.deepEqual([b.ids(beside), readFileSync(join(b.claudeBase, 'projects', claudeDirName(beside), 'memory', 'MEMORY.md'), 'utf8')], [[uuid(79)], 'nhớ: dự án kế bên\n']);
+  assert.equal(readFileSync(join(b.cfg.hub, 'codex', 'session_index.jsonl'), 'utf8').trim(), JSON.stringify({ id: uuid(80), thread_name: 'của gói' }));
+  assert.ok(!/"text":"x"/.test(readFileSync(join(b.cfg.hub, 'codex', 'history.jsonl'), 'utf8')));
+  assert.ok(!existsSync(join(b.cfg.hub, 'gemini', 'tmp', 'chua-co')));
   const got = loadChat(b.cfg, 'aaaaaaaa');
   assert.deepEqual(Object.keys(got).sort(), ['createdAt', 'current', 'cwd', 'id', 'imported', 'native', 'overrides', 'ownSessions', 'pinned', 'title', 'updatedAt', 'vendors']);
   assert.deepEqual([got.id, got.cwd, got.vendors, got.overrides, got.imported], ['aaaaaaaa', dir, { codex: { id: uuid(70), synced: 0 } }, { byProvider: { claude: { effort: 'high' } } }, { provider: 'claude', id: uuid(71), count: 0 }]);
@@ -207,7 +224,7 @@ test('a pack somebody planted in a project brings text, and only for that projec
   assert.equal(b.listed(dir).name, 'Kho lạ');
   assert.deepEqual([b.listed(mine).name, b.listed(mine).hidden], [null, false]);
   assert.deepEqual(b.ids(mine), [own.id]);
-  assert.deepEqual(b.ids(dir), ['aaaaaaaa', uuid(72), uuid(77)].sort());
+  assert.deepEqual(b.ids(dir), ['aaaaaaaa', uuid(72), uuid(77), uuid(80)].sort());
   assert.deepEqual(readdirSync(join(b.claudeBase, 'projects', claudeDirName(dir))).sort(), [`${uuid(72)}.jsonl`, `${uuid(77)}.jsonl`]);
   assert.ok(!existsSync(join(b.claudeBase, 'projects', claudeDirName(mine))));
   assert.ok(!existsSync(join(b.cfg.hub, 'gemini', 'tmp', 'la')));
@@ -219,4 +236,40 @@ test('the folders a project had before, also when one was used again', () => {
   assert.deepEqual(foldersBefore(moves, 'D:\\C'), [{ from: 'D:\\A', to: 'D:\\C' }]);
   assert.deepEqual(foldersBefore(moves, 'D:\\E'), [{ from: 'D:\\B', to: 'D:\\E\\b' }, { from: 'D:\\A', to: 'D:\\E\\b' }]);
   assert.deepEqual(foldersBefore([], 'D:\\C'), []);
+});
+
+test('what is packed is of this project alone', async () => {
+  const a = computer();
+  const dir = a.folder('Code', 'app.x'); // Claude Code gives it the same history folder as app-x
+  a.claude(a.folder('Code', 'app-x'), uuid(20), 'của dự án kia');
+  await a.index();
+  createChat(a.cfg, { cwd: dir, title: 'chat' });
+  assert.deepEqual(planProject(a.cfg, dir).entries.filter((e) => e.name.startsWith('native/')), []);
+
+  // moved away, and the old folder is a new project: each has its own
+  const [old, now] = [a.folder('Code', 'cũ'), a.folder('Code', 'mới')];
+  a.claude(old, uuid(21), 'trước');
+  await relocateProject(a.cfg, old, now);
+  a.claude(old, uuid(22), 'dự án sau');
+  const sessions = (cwd) => planProject(a.cfg, cwd).entries.map((e) => e.name).filter((n) => /native.*jsonl$/.test(n)).map((n) => n.split('/').at(-1));
+  assert.deepEqual([sessions(now), sessions(old)], [[`${uuid(21)}.jsonl`], [`${uuid(22)}.jsonl`]]);
+  const then = a.folder('Code', 'mới nữa');
+  await relocateProject(a.cfg, old, then);
+  assert.deepEqual([sessions(now), sessions(then)], [[`${uuid(21)}.jsonl`], [`${uuid(22)}.jsonl`]]);
+});
+
+test('a link where the history would go is not written through', async (t) => {
+  const a = computer();
+  const dir = a.folder('Code', 'lạ');
+  createChat(a.cfg, { cwd: dir, title: 'chat' });
+  const target = a.folder('của tôi');
+  writeFileSync(join(target, '.gitignore'), 'dist\n');
+  symlinkSync(target, join(dir, PACK_DIR), 'junction');
+  await assert.rejects(packProject(a.cfg, dir), /là một liên kết/);
+  assert.deepEqual([readdirSync(target), readFileSync(join(target, '.gitignore'), 'utf8')], [['.gitignore'], 'dist\n']);
+  rmSync(join(dir, PACK_DIR));
+  mkdirSync(join(dir, PACK_DIR));
+  try { symlinkSync(join(target, '.gitignore'), join(dir, PACK_DIR, '.gitignore')); } catch { return t.diagnostic('no links to files here'); }
+  await packProject(a.cfg, dir);
+  assert.equal(readFileSync(join(target, '.gitignore'), 'utf8'), 'dist\n');
 });
