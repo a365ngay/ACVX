@@ -8,6 +8,7 @@ import {
   addProject, createFolder, deleteFolder, listFolders, listProjects, normCwd, projectCheck, projectItems, setFolderOrder, setHidden,
   setProjectAccounts, setProjectCheck, setProjectFolder, setProjectName, setProjectOrder, updateFolder,
 } from '../projects.mjs';
+import { within } from '../path-map.mjs';
 import { packFile, packIn, packProject, planProject, takePack } from '../project-pack.mjs';
 import { relocateProject } from '../relocate.mjs';
 import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
@@ -118,7 +119,7 @@ export function apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex,
       }
       if (!c2 && method === 'POST') { startTransfer('export', packFile(cwd), (onProgress) => packProject(c, cwd, { onProgress })); return sendJson(res, 202, transfer); }
       if (c2 === 'take' && method === 'POST') {
-        if (folderBusy(normCwd(cwd))) throw new HttpError(409, 'Có lượt đang chạy trong thư mục này. Chờ xong rồi nhận.');
+        if ([cwd, ...listChats(c).map((x) => x.cwd).filter((x) => within(x, cwd))].some((f) => folderBusy(normCwd(f)))) throw new HttpError(409, 'Có lượt đang chạy trong thư mục này. Chờ xong rồi nhận.');
         startTransfer('import', packFile(cwd), (onProgress) => takePack(c, cwd, { env, onProgress }));
         return sendJson(res, 202, transfer);
       }
