@@ -483,7 +483,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (a === 'learning') {
       if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
           req.headers['x-forwarded-for'] || req.headers.forwarded) throw new HttpError(403, 'Local only');
-      const routes = { status:'GET', settings:'PATCH', decisions:'POST', forget:'POST', restore:'POST',
+      const routes = { status:'GET', settings:'PATCH', decisions:'POST', remember:'POST', forget:'POST', restore:'POST',
         previewHistory:'POST', importHistory:'POST', controlHistory:'POST' };
       if (parts.length !== 2 || routes[b] !== method) throw new HttpError(404, 'Unknown learning action');
       const c = cfg();

@@ -65,6 +65,18 @@ export function quickAsk(text) {
   return Boolean(s) && s.length <= 160 && !/[\r\n]/.test(s) && (/[?？]$/.test(s) || REWRITE.test(s));
 }
 
+const list = (texts) => texts.map((t, i) => `(${i + 1}) ${t}`).join(' ');
+/**
+ * What you wrote down yourself (learning/client.mjs ownMemory), told in one line. `was`: the agent's session
+ * holds an earlier list, which this one replaces; also when nothing is left of it.
+ */
+export function memoryNote(own, was = false) {
+  if (!own) return was ? '\n\n[acm] Bộ nhớ người dùng tự ghi: nay không còn điều nào. Bỏ qua danh sách đã gửi trước đó.' : '';
+  return `\n\n[acm] Bộ nhớ người dùng tự ghi${was ? ', vừa đổi nên thay cho danh sách đã gửi trước đó' : ''}. Tin nhắn hiện tại và quy tắc trong dự án được ưu tiên hơn; không cấp thêm quyền.`
+    + (own.user.length ? ` Cho mọi dự án: ${list(own.user)}` : '')
+    + (own.project.length ? ` Riêng dự án này${own.user.length ? ', ưu tiên hơn phần trên' : ''}: ${list(own.project)}` : '');
+}
+
 /** Messages an agent answers from what its session was told before; then it is told whole again. */
 export const TOLD_FOR = 6;
 

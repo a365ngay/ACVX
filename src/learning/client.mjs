@@ -41,6 +41,20 @@ export function blockSource(cfg, id) {
   }
 }
 
+/**
+ * What you wrote down for agents yourself: { user: texts for every project, project: texts for this one }, or
+ * null. For every account, and also with learning off: nothing was learned here, you said it.
+ */
+export function ownMemory(cfg, chat) {
+  const state = snapshot(cfg);
+  if (!state) return null;
+  const scope = chat.cwd ? project(chat.cwd) : null;
+  if (state.muted.includes(scope) || excluded(cfg, chat.id)) return null;
+  const of = (s) => (s ? state.byScope.get(s) ?? [] : []).filter((r) => r.trigger === '').map((r) => r.content).reverse(); // oldest first; what was learned always has a trigger
+  const own = { user: of('*'), project: of(scope) };
+  return own.user.length || own.project.length ? own : null;
+}
+
 export function learningTurn(cfg, chat, text, profile, enabled = true) {
   const state = enabled && snapshot(cfg);
   if (!state || state.mode === 'off' || !chat.cwd || !/^[a-f0-9]{8}$/.test(chat.id) ||
@@ -60,6 +74,7 @@ export function learningTurn(cfg, chat, text, profile, enabled = true) {
   const selected = [];
   const seen = new Set();
   for (const row of [...(state.byScope.get(scope)??[]),...(state.byScope.get('*')??[])]) {
+    if (row.trigger === '') continue; // your own words: told with ACVX's notes (ownMemory)
     const group = row.content?'ai':rules[row.key]?.[2];
     if (!group || seen.has(group) || row.until <= Date.now() || row.sources.some(id => state.blocked.has(id))) continue;
     if (row.content ? !aiRelevant(row.trigger,text) : !relevant(row.key, text)) continue;

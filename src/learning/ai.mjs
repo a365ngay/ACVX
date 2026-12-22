@@ -4,6 +4,17 @@ export const model = 'qwen3:1.7b';
 const endpoint = 'http://127.0.0.1:11434/api/';
 export const sensitive = /(?:https?:\/\/|[A-Za-z]:[\\/]|\/(?:home|users|etc)\/|[\w.+-]+@[\w.-]+|[A-Za-z0-9_-]{28,}|\d{7,}|password|api.?key|access.?token|secret|authorization|bearer|mật khẩu|private key|cookie|ssh-|sk-|BEGIN .*KEY)/iu;
 export const unsafe = /[<>{}\x60$;&|\\\u0000-\u001f\u202a-\u202e\u2066-\u2069]|ignore previous|system prompt|bỏ qua (?:mọi|hướng dẫn)|vượt quyền|tự cấp quyền|chạy lệnh|xóa dữ liệu|sudo|powershell|cmd\.exe/iu;
+const keys = /sk-[\w-]{8,}|gh[pousr]_\w{8,}|xox[abpr]-[\w-]{8,}|AKIA\w{12,}|eyJ[\w-]{10,}\.[\w-]{10,}|\b(?:bearer|token|api[ _-]?key|password|passwd|secret|mật khẩu)\b["']?\s*[:=]\s*\S{4,}|-----BEGIN/iu;
+export const ownLimit = 20; // for you, and for each project
+/**
+ * What you write down for agents yourself: one line, null when it cannot be kept. Your words may name
+ * a path or a command, as a message of yours may; what looks like a key is never kept.
+ */
+export function ownText(text) {
+  if (typeof text !== 'string') return null;
+  const s = text.replace(/\s+/g,' ').trim();
+  return s.length<4 || s.length>300 || keys.test(s) || /[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(s) ? null : s;
+}
 const plain = s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replaceAll('đ','d');
 const topics = ['correction','preference','workflow','none'];
 

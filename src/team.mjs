@@ -1,4 +1,5 @@
-import { learningTurn } from './learning/client.mjs';
+import { learningTurn, ownMemory } from './learning/client.mjs';
+import { memoryNote } from './notes.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat } from './chats.mjs';
 import { keepWithin, openState, profileState, resolveRunSettings } from './config.mjs';
 import { saverNote } from './token-saver.mjs';
@@ -366,7 +367,7 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
     const note = experience?.note ?? '';
     const fits = (ctx.noteSize ?? 0) + note.length <= 450;
     if (fits) ctx.noteSize = (ctx.noteSize ?? 0) + note.length;
-    const task = prompt + saverNote(cfg, chat) + (fits ? note : '');
+    const task = prompt + memoryNote(ownMemory(cfg, chat)) + saverNote(cfg, chat) + (fits ? note : '');
     if (readOnly) {
       // headless "default" mode: reading is allowed, edits are refused (nobody to approve them)
       if (profile.provider === 'claude') settings.permissionMode = 'default';

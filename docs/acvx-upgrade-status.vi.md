@@ -148,3 +148,16 @@ Token ghi chú cộng dồn cho cả chat. Đây là **ước tính từ độ d
 | 20 | 5.317 | 2.867 (−46 %) | 3.221 (−39 %) |
 
 Phần ghi chú chỉ là một phần nhỏ của token một lượt, nên mức giảm này không đồng nghĩa tổng token hay chi phí giảm 25 %.
+
+## 1.7.0 — bốn loại bộ nhớ, tách riêng
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24. Agent giả; giao diện xem trên trang thật với `ACM_HOME` tách riêng, khổ rộng và 375 px |
+| Phát hiện | Kho học đã tách theo dự án và "mọi dự án", chat đã có danh sách ràng buộc, nhóm agent đã có kinh nghiệm theo dự án. Thiếu: tự viết điều cần nhớ, xem theo từng loại, và dùng được khi chế độ học đang tắt |
+| Thay đổi | Ghi điều cần nhớ cho "mọi dự án" hoặc "chỉ dự án này" (tối đa 20 điều mỗi nơi, 300 ký tự mỗi điều, từ chối chuỗi giống khoá bí mật). Gửi cho mọi tài khoản và mọi vai trong nhóm agent, một lần mỗi phiên, gửi lại khi thay đổi và báo khi không còn điều nào. Trang Tự học xếp theo bốn loại: về bạn, của dự án, của chat, kinh nghiệm nhóm agent. Mục nào cũng có nguồn, tạm tắt, sửa (đổi cả phạm vi) và xoá; quy tắc có sẵn thì "Viết lại" thành lời của bạn. Câu trả lời ghi lại bộ nhớ nào đã gửi |
+| Không đổi | Không đổi schema SQLite. Không cấp thêm quyền; tin nhắn hiện tại và quy tắc trong dự án được ưu tiên hơn |
+| Kiểm chứng | `npm test`: 697 test, 691 đạt, 0 lỗi, 6 skip. `test/own-memory.test.mjs`: hai repo không nhận nhầm quy tắc của nhau, sửa, đổi phạm vi, xoá, bị dừng giữa chừng, nhóm agent. Chạy mã 1.6.6 thật trên kho do 1.7.0 ghi: đọc được, thao tác được, quay lại 1.7.0 vẫn đủ dữ liệu |
+| Chưa xác minh | Chưa thử với CLI thật agent có làm theo bộ nhớ hay không. Dự án được nhận theo đường dẫn: đổi chỗ thư mục thì quy tắc không theo, đặt repo khác vào đúng đường dẫn cũ thì repo đó nhận quy tắc cũ; thư mục con là dự án khác |
+| Quay lui | Cài lại 1.6.7 hoặc cũ hơn: điều bạn tự ghi vẫn còn trong kho nhưng không được gửi cho agent |
+| Kết luận | Đạt tiêu chí của 1.7.0 |
