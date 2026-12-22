@@ -55,6 +55,9 @@ Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu
 | Bị tắt đột ngột | `tools/kill-soak.mjs`: giết tiến trình ở thời điểm ngẫu nhiên rồi mở lại | 170 lần tắt đột ngột trong 3 máy chủ thử, 2.964 tin đã nhận: không mất tin nào, không giao việc nào hai lần |
 | Ổ đĩa đầy hoặc tệp bị khoá | `test/full-disk.test.mjs` | Không mất tin; lượt đã trả lời được giữ và ghi sau |
 | Mất điện để lại tệp rỗng hoặc toàn số 0 | `test/damaged-files.test.mjs`, và làm hỏng lần lượt từng tệp dữ liệu | 22/22 ca vẫn mở, gửi và tạo chat được; cấu hình, chat, dự án lấy lại từ bản sao. Riêng tệp nội dung chat (`.jsonl`) không có bản sao: hỏng cả tệp thì mất nội dung hiển thị của chat đó, phiên gốc của agent vẫn còn |
+| Kho hoàn tác được dọn | `test/checkpoint-tidy.test.mjs`, `test/storage.test.mjs`, và bốn kho thật trên bản sao | Đạt: còn 335 đến 1.063 MB từ tối đa 13 GB, mọi mốc còn mở được; bị ngắt ở bước nào cũng không mất mốc |
+| Dự án đổi thư mục | `test/relocate.test.mjs`, và bốn dự án thật trên bản sao | Đạt: chat, mốc hoàn tác, bài học, phiên Claude, Codex, Gemini đi theo; dự án khác không đổi |
+| Lịch sử một dự án mang sang máy khác | `test/project-pack.test.mjs`, và bốn dự án thật trên bản sao, hai máy giả trên cùng một máy Windows | Đạt: đủ chat, tin và phiên; nhận hai lần không thêm gì; gói của người lạ không ghi được ra ngoài dự án. Chưa thử giữa hai máy thật hay giữa hai hệ điều hành |
 | Chạy lâu | `tools/server-soak.mjs`, agent giả | 30 phút, 3 chat song song: 3.535 lượt, 459 lần dừng, 553 tin chờ, 320 lần trang bị đóng giữa lượt; mỗi câu trả lời có đúng một lần; bộ nhớ dùng tăng 1,1 MB, tổng bộ nhớ của tiến trình giữ quanh 250 MB |
 
 Khi quay về bản cũ: nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước. Bản cũ không biết quy trình và sẽ tiếp tục bước đó với quyền của chat.

@@ -67,8 +67,15 @@ export function movedAlong(cfg, from, to) {
     .filter((p) => p.to !== p.cwd && existsSync(p.to));
 }
 
-/** `busy(key)`: something runs in that folder. Returns { key, cwd, chats, others }. */
-export async function relocateProject(cfg, from, to, { busy = () => false, env = process.env, now = new Date() } = {}) {
+let last = Promise.resolve();
+/** `busy(key)`: something runs in that folder. Returns { key, cwd, chats, others }. One at a time. */
+export function relocateProject(...args) {
+  const next = last.then(() => relocate(...args));
+  last = next.catch(() => {});
+  return next;
+}
+
+async function relocate(cfg, from, to, { busy = () => false, env = process.env, now = new Date() } = {}) {
   const pair = { from: cleanRoot(from), to: cleanRoot(to) };
   if (!pair.from || !pair.to) throw new Error('Thiếu thư mục');
   let st;

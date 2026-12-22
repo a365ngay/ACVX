@@ -305,3 +305,21 @@ Bộ thử trên Linux của GitHub tìm thêm một điểm: Linux và macOS ch
 Kiểm chứng trên mã đã gộp: `npm test` 819 test, 810 đạt, 0 lỗi, 9 skip; trang điện thoại 18/18; `tools/ui-check.mjs` 22/22; nâng cấp và quay về từ 19 bản cũ, 45 lần tắt đột ngột và các ca tệp hỏng đều đạt.
 
 Quay lui: dữ liệu không đổi. Tệp `cli-update.json` trong `~/.acm` chỉ có trong lúc cập nhật; bản cũ bỏ qua nó.
+
+### Dọn dung lượng, đổi thư mục dự án, mang lịch sử sang máy khác
+
+Chủ dự án yêu cầu ba phần này ngày 2026-12-22, vào thẳng bản 2.0.0.
+
+| Mục | Nội dung |
+|---|---|
+| Vì sao đầy ổ | Đo trên máy thật (chỉ đọc): `~/.acm` 52 GB, trong đó kho hoàn tác 49,7 GB. Gần như toàn bộ là bản chép của tệp lớn trong dự án (video, ảnh đĩa, model) mà các bản cũ chép nguyên; tệp còn trong dự án thì bản chép còn mãi. Chat chỉ 23 MB |
+| Dọn mỗi ngày | `src/checkpoint-tidy.mjs`, `src/storage.mjs`. Mỗi ngày một lần khi không có lượt nào chạy. Kho được đưa về giới hạn của một lần chụp hôm nay (tệp 50 MB) và 1 GB mỗi dự án; tệp vượt mức còn lại một ghi chú, đúng như tệp quá lớn được ghi từ trước. Mốc quá 30 ngày (7 hoặc 90) bỏ khi giải phóng từ 50 MB. Tên mốc cũ vẫn dẫn tới mốc mới. Có lượt mới thì việc dọn nhường ngay |
+| Đo trên bản sao kho thật | 12.209 còn 335 MB, 13.064 còn 1.063 MB, 2.249 còn 633 MB, 429 còn 115 MB. Mọi mốc còn mở được, `git fsck` sạch. Chưa chạy trên kho thật |
+| Đổi thư mục | `src/relocate.mjs`, `src/path-map.mjs`. Phần có thể bị từ chối (đổi tên thư mục lịch sử của Claude Code) làm trước, hỏng thì trả lại như cũ. Phiên Codex, Gemini và chỉ mục không bị viết lại: `projects.json` nhớ lần chuyển (`moved`), những gì ghi trước lúc đó thuộc về thư mục mới. Thư mục cũ dùng lại cho dự án khác thì tính riêng |
+| Mang sang máy khác | `src/project-pack.mjs`: gói `.acvx/lich-su.acm.tar.gz` trong thư mục dự án, có `.gitignore`. Khi thêm thư mục ở máy kia, ACVX hỏi nhận. Mọi đường dẫn, kể cả các thư mục dự án từng ở, đổi sang thư mục mới. Gói có thể đi kèm mã của người lạ nên chỉ thêm chat và phiên cho đúng dự án đó, không nhận quyền, lịch chạy, tài khoản hay lệnh kiểm tra |
+| Thử với CLI thật | Claude Code 2.1.336 và Codex 0.177.1, không đăng nhập, API giả: mở tiếp được phiên cũ từ thư mục mới |
+| Thử trên bản sao dữ liệu thật | Bốn dự án (5, 17, 17 và 65 chat; gói 47 đến 337 MB): đổi thư mục hai lần liền rồi mang sang một máy giả. Số chat, số tin, phiên Claude và Codex khớp; chat của dự án khác không đổi; nhận lần hai không thêm gì. Đổi thư mục mất khoảng 1 giây trở xuống |
+| Lỗi tìm ra khi thử trên bản sao | (1) Máy kia còn một thư mục ở đường dẫn cũ thì phiên ghi trước khi đổi bị bỏ lại: dự án lớn nhất chỉ nhận 421 trên 1.344 tệp. (2) Windows từ chối đổi tên thư mục khi phần mềm diệt virus đang đọc: nay thử lại trong vài giây. Cả hai đã sửa và có test |
+| Soát độc lập | 8 điểm, đều đã sửa và có test. Nặng nhất: `D:\a\b` và `D:\a-b` có cùng tên thư mục lịch sử ở Claude Code, nên một gói lạ có thể ghi vào bộ nhớ của dự án kế bên; phiên Codex giả cách viết để nằm vào dự án khác; việc dọn có thể xoá thứ một ACVX thứ hai vừa ghi |
+| Giới hạn | Mốc hoàn tác không đi sang máy khác. Hai dự án trùng tên thư mục lịch sử ở Claude Code thì phiên gốc Claude của dự án nhận sau bị bỏ qua, chat vẫn nhận đủ. `~/.claude` và `~/.codex` không thuộc ACVX nên không được dọn. Phần nhận lịch sử trên macOS và Linux mới qua test, chưa thử với dữ liệu thật |
+| Quay lui | Bản cũ mở được dữ liệu. Nó không biết lần đổi thư mục, nên phiên Codex và Gemini cũ có thể hiện lại ở đường dẫn cũ. Tệp đã dọn khỏi kho hoàn tác không lấy lại được |

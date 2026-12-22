@@ -14,6 +14,7 @@ import { addProject, listProjects, normCwd, projectAccounts, projectCheck, proje
 import { relocateProject } from '../src/relocate.mjs';
 import { openHubIndex } from '../src/sessions.mjs';
 import { writeTarGz } from '../src/tar.mjs';
+import { createAcmServer } from '../src/web/server.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
@@ -236,6 +237,43 @@ test('the folders a project had before, also when one was used again', () => {
   assert.deepEqual(foldersBefore(moves, 'D:\\C'), [{ from: 'D:\\A', to: 'D:\\C' }]);
   assert.deepEqual(foldersBefore(moves, 'D:\\E'), [{ from: 'D:\\B', to: 'D:\\E\\b' }, { from: 'D:\\A', to: 'D:\\E\\b' }]);
   assert.deepEqual(foldersBefore([], 'D:\\C'), []);
+});
+
+test('over HTTP: change the folder, put the history in, take it in on the other computer', async () => {
+  const a = computer();
+  const [from, to] = [a.folder('Code', 'web'), a.folder('Code', 'web mới')];
+  createChat(a.cfg, { cwd: from, title: 'chat' });
+  const pages = [];
+  const open = async (box) => {
+    const { server, token, stopAll } = createAcmServer({ env: box.env });
+    await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
+    pages.push(() => { stopAll(); server.closeAllConnections(); server.close(); });
+    const call = async (method, path, body) => {
+      const r = await fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, { method, headers: { 'x-acm-token': token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+      return [r.status, await r.json()];
+    };
+    const done = async () => { for (;;) { const [, t] = await call('GET', 'transfer'); if (!t.running) return t; await new Promise((ok) => { setTimeout(ok, 50); }); } };
+    return { call, done };
+  };
+  try {
+    const one = await open(a);
+    assert.equal((await one.call('PATCH', 'projects', { cwd: from, path: 'web mới' }))[0], 400);
+    const both = await Promise.all([1, 2].map(() => one.call('PATCH', 'projects', { cwd: from, path: to }))); // pressed twice
+    assert.deepEqual([both[0][0], both[0][1].chats, listChats(a.cfg).map((c) => c.cwd)], [200, 1, [to]]);
+    assert.deepEqual((await one.call('GET', `projects/pack?cwd=${encodeURIComponent(to)}`))[1].would.chats, 1);
+    assert.equal((await one.call('POST', 'projects/pack', { cwd: to }))[0], 202);
+    assert.equal((await one.done()).error ?? null, null);
+    const b = computer();
+    const there = join(b.root, 'web');
+    cpSync(to, there, { recursive: true });
+    const two = await open(b);
+    const [, added] = await two.call('POST', 'projects', { cwd: there });
+    assert.deepEqual([added.pack.chats, added.pack.from], [1, to]);
+    assert.equal((await two.call('POST', 'projects/pack/take', { cwd: there }))[0], 202);
+    assert.equal((await two.done()).error ?? null, null);
+    assert.deepEqual(listChats(b.cfg).map((c) => c.cwd), [there]);
+    assert.equal((await two.call('POST', 'projects', { cwd: there }))[1].pack, undefined, 'not offered again');
+  } finally { for (const close of pages) close(); }
 });
 
 test('what is packed is of this project alone', async () => {
