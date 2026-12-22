@@ -23,6 +23,7 @@ import { createChecks, followChecks } from './checks.mjs';
 import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
 import { normalizeTeam, runTeam, turnTeamMode, globalTeamMode } from '../team.mjs';
+import { createCliUpdates } from '../cli-update.mjs';
 import { closeWarmCodex } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
 import { diagnostics } from '../diagnostics.mjs';
@@ -51,6 +52,7 @@ import { createExtHub, extensionDir, writeExtension } from '../ext-hub.mjs';
 import { listTabs, newTab, setExtHub } from '../cdp.mjs';
 import { apiAccounts } from './api-accounts.mjs';
 import { apiBrowsers } from './api-browsers.mjs';
+import { apiClis } from './api-clis.mjs';
 import { apiMobiles } from './api-mobiles.mjs';
 import { apiTeams } from './api-teams.mjs';
 import { apiProjects } from './api-projects.mjs';
@@ -279,6 +281,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     });
   }
   const { agentKinds, logins, missingBins, startLogin } = createLogins({ env, spawnLogin });
+  // The agents' own programs. By itself only when you turned it on, and not between two messages of yours.
+  const clis = createCliUpdates({
+    cfg: () => cfg(), env, busy: () => running.size > 0 || logins.size > 0,
+    release: () => { closeWarmCodex(); closeWarmClaude(); },
+    auto: () => cfg().ui?.cliAutoUpdate === true && Date.now() - Math.max(0, ...turnEndedAt.values()) > 5 * 60_000,
+  });
   // version: bumped whenever the index gained or changed a session, so the page knows to refresh.
   const indexing = { running: false, lastAt: null, last: null, error: null, version: 0 };
   let queued = null; // files (Map) or 'all' waiting for the running pass to finish
@@ -882,6 +890,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
     };
     try {
+      const updating = clis.working();
+      if (updating) {
+        ui.status(`Đang cập nhật ${updating.label}. Lượt này chạy ngay khi xong.`);
+        await Promise.race([updating.done, new Promise((stop) => { controller.signal.addEventListener('abort', stop, { once: true }); })]);
+      }
       const checking = checks.stopFolder(turn.cwd);
       if (checking) {
         await checking;
@@ -1064,6 +1077,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (controller.signal.reason !== updateAbort) flows.turnOver(chat.id, flow, { ...ended, stopped: controller.signal.aborted, asked: Boolean(asks), seen: Boolean(pre) });
       if (changedBy?.ok && !controller.signal.aborted && !running.has(chat.id)) checks.auto(chat.id, changedBy.id);
       turn.over = true;
+      clis.tick(); // an update you asked for was waiting for this
       for (const page of turn.pages) page.end(); // a slow one still gets the rest
       if (!turn.pages.size) turn.log.close();
     }
@@ -1115,6 +1129,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     apiAccounts({ cfg, ensure, env, logins, missingBins, overview, recheckQuota, running, startLogin, syncQuota }),
     apiBrowsers({ browserLog, cfg, env, EXT_WAIT_MS, hub }),
     apiMobiles({ mobiles }),
+    apiClis({ cfg, clis, env }),
     apiTeams({ cfg, env, flows, overview, turns }),
     apiProjects({ cfg, env, externalOf, relay, runIndex, running }),
     apiChat({
@@ -1235,7 +1250,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const status = () => {
     // Paired devices and future schedules keep the server alive, but can survive a restart.
     // Scheduled and remote turns use the same running map as local turns.
-    const updateBlocked = logins.size > 0 || anyUnsaved(); // what could not be written yet would go with this one
+    const updateBlocked = logins.size > 0 || Boolean(clis.working()) || anyUnsaved(); // what could not be written yet would go with this one
     return { lastSeen, turns: running.size, logins: logins.size, updateBlocked,
       busy: running.size > 0 || updateBlocked || remote.active() || (scheduleCount ?? 0) > 0 };
   };
@@ -1251,6 +1266,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const until = Date.now() + waitMs;
     while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
     await treesStopped(); // a few seconds at most
+    await Promise.race([clis.working()?.done, new Promise((r) => setTimeout(r, 60_000).unref())]); // not half a program
     if (!forUpdate) await mobiles.quit(); // after an update the new ACVX goes on with them
   }
   /** Ask the providers for quota (rate-limit aware, see refreshQuotas) and save it. One at a time. */
@@ -1352,6 +1368,9 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   // Give back heap V8 kept after bursts (indexing, long transcripts): see memtrim.mjs
   const stopTrim = startMemoryTrim();
   server.on('close', stopTrim);
+  // The agents' own programs: put one back that was cut off, then look for new versions now and then.
+  clis.recover();
+  setInterval(() => { if (cfg().ui?.cliAutoUpdate === true) clis.check(); clis.tick(); }, 15_000).unref();
   // Quota: once a minute in the background, so the page only reads it (no request per page load).
   syncQuota();
   setInterval(() => syncQuota(), 60_000).unref();

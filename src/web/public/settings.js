@@ -11,6 +11,7 @@ import { dotOf } from './marks.js';
 import { guaranteeOf, permissionOptions } from './permissions.js';
 import { remoteSettings } from './remote.js';
 import { settingsSaver } from './saver.js';
+import { serverText } from './server-text.js';
 import { renderStats } from './stats.js';
 import { renderTeamCopies } from './team-copies.js';
 import { presetName, teamEditor, teamFlow } from './team.js';
@@ -139,7 +140,49 @@ export function renderSettings() {
 }
 
 /** App updates. Only the desktop app can update itself: its window script provides window.acvxUpdates. */
+/** The agents' own programs: their versions, and bringing them up to date. Kept while the page is drawn again and again. */
+let cliPanel = null;
+function cliUpdates() {
+  if (cliPanel && Date.now() - cliPanel.at < 10 * 60_000) { cliPanel.refresh(); return cliPanel.box; }
+  const box = h('section', { class: 'cli-updates' }, h('h3', {}, tr('Phần mềm của các agent')), h('p', { class: 'hint' }, tr('Đang tải…')));
+  let timer = null;
+  let going = false;
+  const said = (c) => {
+    if (c.state === 'updating') return tr('Đang cập nhật…');
+    if (c.state === 'waiting') return c.last?.error ? tr('Đang chờ: một cửa sổ khác đang dùng chương trình này') : tr('Đang chờ các lượt đang chạy xong');
+    if (c.last?.error) return tf`Lần cập nhật trước không thành công: ${serverText(c.last.error, locale())}`;
+    if (!c.npm) return tr('Không cài bằng npm: cập nhật theo cách bạn đã cài');
+    if (c.newer && c.locked) return tf`Có bản ${c.newer}, nhưng ACVX không có quyền ghi vào thư mục cài`;
+    return c.newer ? tf`Có bản ${c.newer}` : c.checked ? tr('Đang là bản mới nhất') : tr('Chưa hỏi được bản mới nhất');
+  };
+  const draw = (d) => {
+    clearTimeout(timer);
+    if (!d) return;
+    const now = d.list.some((c) => c.state);
+    if (going && !now) api('overview').then((ov) => { S.ov = ov; }, () => {}); // the models it can run now
+    going = now;
+    const auto = h('input', { type: 'checkbox', checked: d.auto, onchange: async (e) => draw(await guard(() => api('clis', { method: 'PATCH', body: { auto: e.target.checked } }))) });
+    box.replaceChildren(h('h3', {}, tr('Phần mềm của các agent')),
+      ...d.list.map((c) => h('div', { class: 'cli-row' },
+        h('span', { class: 'cli-name' }, h('strong', {}, c.label), ' ', c.version ?? ''),
+        h('span', { class: 'hint', role: 'status' }, said(c)),
+        c.newer && !c.locked && !c.state
+          ? h('button', { type: 'button', class: 'btn', onclick: async () => draw(await guard(() => api(`clis/${c.id}`, { method: 'POST', body: {} }))) }, tf`Cập nhật lên ${c.newer}`) : null)),
+      h('label', { class: 'check' }, auto, tr('Tự cập nhật khi không có lượt nào chạy')),
+      h('p', { class: 'hint' }, tr('Model mới thường cần bản mới. Các chương trình này chỉ tự cập nhật khi mở trong terminal, còn ACVX chạy chúng ngầm. Nếu bản mới không chạy được, ACVX trả lại bản cũ.')));
+    if (now) timer = setTimeout(async () => { draw(await api('clis').catch(() => null)); }, 2000);
+  };
+  guard(async () => draw(await api('clis?fresh=1')));
+  cliPanel = { box, at: Date.now(), refresh: () => api('clis').then(draw, () => {}) };
+  return box;
+}
+
 function settingsUpdates(body) {
+  settingsAppUpdate(body);
+  body.append(cliUpdates());
+}
+
+function settingsAppUpdate(body) {
   const U = window.acvxUpdates;
   if (!U) {
     body.append(h('section', {}, h('h3', {}, tr('Phiên bản đang dùng')),

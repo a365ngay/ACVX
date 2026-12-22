@@ -236,9 +236,9 @@ export async function fetchClaudeQuota(home, fetchImpl = fetch) {
   return { plan: oauth.subscriptionType ?? null, windows: claudeWindows(data), ...(newFields.length ? { newFields } : {}) };
 }
 
-// Fields of /api/oauth/usage that held data as of 12-2026. Claude's "Limit resets" passes have no known
-// field yet (an account without one sends only null codenamed keys), so anything else that turns up
-// non-null is surfaced on the account card until we learn which key carries it.
+// Fields of /api/oauth/usage that held data as of 12-2026; anything else that turns up is shown on the account
+// card. Claude's "Limit resets" are in `cedar_ember`, sent only when asked for and only to Claude's own apps:
+// ACVX, which says who it is, gets ineligible_reason "surface". The card links to claude.ai instead.
 const KNOWN_CLAUDE_FIELDS = new Set(['five_hour', 'seven_day', 'harbor_lantern', 'extra_usage', 'limits', 'meter', 'spend',
   'member_dashboard_available', 'seven_day_breakdown', 'weekly_scoped_shares', 'usage_credits_settings_path']);
 

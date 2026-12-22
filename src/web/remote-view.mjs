@@ -74,7 +74,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       next: next ? { name: next.name, provider: next.provider, model: settings.model ?? null, effort: settings.effort ?? null } : null,
       providers: Object.fromEntries(ids.map(id => [id, {
         label: PROVIDERS[id].label, efforts: PROVIDERS[id].efforts ?? [], model: c.providers[id]?.model ?? null,
-        models: (modelCache.list?.[id] ?? []).slice(0, 40).map(m => ({ id: m.id, label: m.label ?? m.id, ...(m.efforts?.length ? { efforts: m.efforts } : {}) })),
+        models: (modelCache.list?.[id] ?? []).filter(m => m.needs === undefined).slice(0, 40).map(m => ({ id: m.id, label: m.label ?? m.id, ...(m.efforts?.length ? { efforts: m.efforts } : {}) })),
       }])),
       overrides: Object.fromEntries(ids.map(id => [id, { model: chat.overrides?.byProvider?.[id]?.model ?? null, effort: chat.overrides?.byProvider?.[id]?.effort ?? null }])),
     };
