@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 
@@ -93,7 +93,7 @@ test('an update waits for the running turns, then replaces the copy ACVX runs', 
   assert.equal(claude(updates).version, '2.1.355');
   assert.equal(claude(updates).newer, null);
   assert.equal(claude(updates).state, null);
-  assert.ok(calls.at(-1).includes(`--prefix ${box.prefix}`), 'in the place it is run from');
+  assert.ok(calls.at(-1).includes(`--prefix ${realpathSync(box.prefix)}`), 'in the place it is run from'); // /var is a link on a Mac
   assert.ok(!existsSync(join(process.env.ACM_HOME, 'cli-update.json')));
 });
 
