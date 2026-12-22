@@ -16,6 +16,7 @@ Cảm ơn bạn muốn đóng góp! Nhánh `main` được bảo vệ: không ai
    ```bash
    npm test
    ```
+   Chạy vài file: `node tools/test-run.mjs test/board.test.mjs`. Lệnh này cho test một thư mục tạm riêng và xoá nó khi xong; `node --test` gọi thẳng để lại hàng trăm thư mục `acm-*` trong thư mục tạm của máy (lần chạy `npm test` sau xoá những thư mục cũ hơn một ngày).
 4. Commit, push lên fork của bạn rồi mở **Pull Request** vào `a365ngay/ACVX:main`.
    GitHub Actions tự chạy toàn bộ test trên Windows, Linux và macOS (mục **All tests**).
 5. Chủ repo xem xét. PR chỉ được merge khi:
