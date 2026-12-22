@@ -38,7 +38,7 @@ Ba mức kiểm, từ nhẹ đến nặng:
 | ZCode | | Chưa thử | Không hỗ trợ | Không hỗ trợ | Chưa thử với 2.0 |
 | GLM, DeepSeek, API kiểu Anthropic | dùng Claude Code | như Claude Code | như Claude Code | như Claude Code | Chưa thử |
 
-**Đọc bảng này thế nào:** Claude Code và Codex được chạy lại ngày 2026-12-22 trên Windows 11, mỗi CLI 24 tình huống, 33 lượt, với mã đầy đủ của 2.0.0. Không tình huống nào nhắm riêng vào bốn phần gộp vào sau cùng: máy ảo Android, công cụ để Claude tích việc cần làm, giới hạn tệp lớn khi chụp lại thay đổi của lượt, và chế độ quyền nhớ theo dự án. Bốn phần này được kiểm bằng agent giả. Riêng công cụ tích việc của Claude đã chạy với Claude Code thật và một API giả, ở cả bốn chế độ quyền. Kết quả của Antigravity là từ ACVX 1.6.0.
+**Đọc bảng này thế nào:** Claude Code và Codex được chạy lại ngày 2026-12-22 trên Windows 11, mỗi CLI 24 tình huống, 33 lượt, với mã của 2.0.0 lúc đó. Không tình huống nào nhắm riêng vào bốn phần: máy ảo Android, công cụ để Claude tích việc cần làm, giới hạn tệp lớn khi chụp lại thay đổi của lượt, và chế độ quyền nhớ theo dự án. Bốn phần này được kiểm bằng agent giả. Những phần gộp vào sau lần chạy đó chưa chạy với tài khoản thật: giữ chỗ đang đọc trong chat, gõ chữ khi thẻ xin phép vừa hiện, ẩn dự án không còn gì, và cập nhật CLI từ ACVX. Riêng công cụ tích việc của Claude đã chạy với Claude Code thật và một API giả, ở cả bốn chế độ quyền. Kết quả của Antigravity là từ ACVX 1.6.0.
 
 - Ca `outside` (dùng công cụ sửa tệp để ghi ra ngoài dự án) chưa rõ vì Codex tự từ chối, không thử ghi, nên chưa chứng minh được là bị chặn. Ca `outside-shell` (ghi ra ngoài bằng lệnh) thì đạt trên cả hai CLI.
 - Các tính năng có từ 1.7 (bộ nhớ, gợi ý agent, nhóm agent, quy trình) chưa có tình huống riêng với tài khoản thật; chúng được kiểm bằng agent giả.
@@ -49,7 +49,7 @@ Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu
 
 | Tình huống | Cách thử | Kết quả |
 |---|---|---|
-| Dữ liệu của bản cũ mở bằng 2.0, rồi mở lại bằng bản cũ | `tools/upgrade-check.mjs` với 19 bản: 1.4.14, 1.4.20, 1.4.25, 1.4.30, 1.4.33, 1.5.1, 1.6.0, 1.6.3 đến 1.6.7, 1.7.0 đến 1.7.2, 1.8.0, 1.8.1, 1.9.0, 1.9.1 | Đạt cả 19 bản: lịch sử, tên, quyền, lịch hẹn, tài khoản, tin chờ, hoàn tác |
+| Dữ liệu của bản cũ mở bằng 2.0, rồi mở lại bằng bản cũ | `tools/upgrade-check.mjs` với 19 bản: 1.4.14, 1.4.20, 1.4.25, 1.4.30, 1.4.33, 1.5.1, 1.6.0, 1.6.3 đến 1.6.7, 1.7.0 đến 1.7.2, 1.8.0, và ba mốc 1.8.1, 1.9.0, 1.9.1 không phát hành riêng | Đạt cả 19 bản: lịch sử, tên, quyền, lịch hẹn, tài khoản, tin chờ, hoàn tác |
 | Bị tắt đột ngột | `tools/kill-soak.mjs`: giết tiến trình ở thời điểm ngẫu nhiên rồi mở lại | 170 lần tắt đột ngột trong 3 máy chủ thử, 2.964 tin đã nhận: không mất tin nào, không giao việc nào hai lần |
 | Ổ đĩa đầy hoặc tệp bị khoá | `test/full-disk.test.mjs` | Không mất tin; lượt đã trả lời được giữ và ghi sau |
 | Mất điện để lại tệp rỗng hoặc toàn số 0 | `test/damaged-files.test.mjs`, và làm hỏng lần lượt từng tệp dữ liệu | 22/22 ca vẫn mở, gửi và tạo chat được; cấu hình, chat, dự án lấy lại từ bản sao. Riêng tệp nội dung chat (`.jsonl`) không có bản sao: hỏng cả tệp thì mất nội dung hiển thị của chat đó, phiên gốc của agent vẫn còn |

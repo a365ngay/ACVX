@@ -200,6 +200,8 @@ Phần ghi chú chỉ là một phần nhỏ của token một lượt, nên m�
 | Quay lui | Bản 1.7.x vẫn liệt kê được bản vá còn giữ nhưng ghi "thư mục không còn" và nút xoá của bản cũ sẽ bỏ luôn bản vá: hãy đưa vào dự án hoặc chép `worktrees/*.patch` trước khi quay lui |
 | Kết luận | Đạt phần Team của 1.8.x |
 
+> **1.8.1, 1.9.0 và 1.9.1 không phát hành riêng.** Ngày 2026-12-22 chủ dự án chọn gộp mọi phần đã xong vào một bản 2.0.0, vì mỗi bản phải chờ máy Mac của GitHub nhiều giờ. Người dùng đi thẳng từ 1.8.0 lên 2.0.0. Các mục dưới đây giữ số của mốc trong kế hoạch.
+
 ## 1.8.1 — bảng việc nhiều dự án, hàng chờ duyệt, cảnh báo hai chat cùng sửa
 
 | Mục | Nội dung |
@@ -287,3 +289,13 @@ Bài kiểm tra cửa sổ trên Windows của 1.8.1 hỏng một lần ("Đọc
 Tìm thêm được khi thử với bộ xử lý chậm đi 4 lần: bấm Tab từ ngoài vào nút "Hiện thêm tin cũ hơn" bị kéo xuống cuối khoảng một nửa số lần, và mở tin cũ sau vài lượt vừa chạy có thể lệch vài tin. Cả hai đã sửa. Mỗi tình huống có bài trong `tools/ui-check.mjs`; phần phím Tab có thêm bài trong `test/stream-paint.test.mjs`. Đã chạy cả bộ 21 bài giao diện hai lần ở tốc độ thường và ba lần ở máy chậm 4 lần (Edge, Windows): đều đạt.
 
 Bài cài đặt trên Mac hỏng vì `tools/desktop-check.mjs` bấm vào toạ độ cố định của nút tạo nhóm, mà nút đó đã xuống thấp 43 px từ khi có mục "Bảng việc" (1.8.1). Đó là lỗi của bài kiểm tra, không phải của ACVX.
+
+### Phần gộp thêm từ nhánh sau 2.0.0
+
+- **Cập nhật CLI từ ACVX** (`src/cli-update.mjs`): Claude Code, Codex và Gemini CLI chỉ tự cập nhật khi mở trong terminal, còn ACVX chạy chúng ngầm nên bản cài cứ cũ dần; Opus 5.6 cần Claude Code 2.1.354 trở lên. Cài đặt nay hiện phiên bản từng CLI kèm nút cập nhật. Chỉ đụng bản cài bằng npm, chỉ khi không có lượt nào chạy; tin gửi trong lúc đó chờ rồi chạy. Bản mới không chạy được hoặc ACVX bị tắt giữa chừng thì bản cũ được đặt lại. Tự cập nhật mặc định tắt.
+- **Model cần bản mới hơn** không còn chọn được rồi báo lỗi: ACVX nói cần bản nào và dẫn tới nút cập nhật.
+- **Lượt đặt lại của Claude:** Claude chỉ cho ứng dụng của họ đọc, nên thẻ tài khoản dẫn tới claude.ai.
+- **Dự án không còn gì** (mất thư mục và mọi phiên) rời khỏi danh sách; tìm kiếm vẫn thấy, thư mục có lại thì dự án có lại. Dự án bạn tự đặt tên, tự thêm hoặc xếp nhóm thì giữ nguyên.
+- **Gõ chữ khi thẻ xin phép vừa hiện:** thẻ lấy focus lúc ô soạn còn trống, và chữ gõ ngay sau đó bị mất. Nay chữ đi vào ô soạn; Enter, Space và Tab vẫn thuộc về thẻ.
+
+Quay lui: dữ liệu không đổi. Tệp `cli-update.json` trong `~/.acm` chỉ có trong lúc cập nhật; bản cũ bỏ qua nó.

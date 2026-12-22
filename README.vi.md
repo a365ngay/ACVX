@@ -44,6 +44,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 - Bảng chọn agent gợi ý tài khoản phù hợp hơn khi có lý do rõ ràng, và nêu lý do đó. ACVX không bao giờ tự đổi theo gợi ý.
 - Failover ưu tiên cùng nền tảng rồi mới chuyển nền tảng nếu được bật. Ngữ cảnh bàn giao có giới hạn, hiển thị phần bị lược và cho phép chỉnh ràng buộc cần giữ. Không tự gửi lại tin khi chưa rõ agent đã nhận.
 - Giữ tiến trình Claude và Codex giữa các lượt khi phù hợp; hỗ trợ cài CLI còn thiếu nếu có trình cài tương thích.
+- Cập nhật Claude Code, Codex và Gemini CLI ngay trong Cài đặt (bản cài bằng npm), chỉ khi không có lượt nào chạy. Bản mới không chạy được thì ACVX trả lại bản cũ. Tự cập nhật là tùy chọn, mặc định tắt.
 
 ### 💬 Chat và kiểm soát thay đổi
 
