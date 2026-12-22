@@ -1,6 +1,6 @@
 import { learningTurn, ownMemory } from './learning/client.mjs';
 import { memoryNote } from './notes.mjs';
-import { appendChatTranscript, chatPaths, loadChat, readChatTranscript, saveChat } from './chats.mjs';
+import { chatPaths, keepChat, keepChatTranscript, loadChat, readChatTranscript, saveChat } from './chats.mjs';
 import { keepWithin, openState, profileState, resolveRunSettings } from './config.mjs';
 import { saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
@@ -1036,7 +1036,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   const now = new Date().toISOString();
   reported = true;
   const details = [...results.values()].map((r) => `### ${r.id} · ${r.title} (${r.profile ?? '?'})\n${String(r.text ?? r.error ?? '').slice(-3000)}`).join('\n\n');
-  appendChatTranscript(cfg, chat.id, [
+  keepChatTranscript(cfg, chat.id, [
     { ts: now, role: 'user', text: request, team: true, ...(chat.pendingTurn?.turn ? { turn: chat.pendingTurn.turn } : {}) },
     { ts: now, role: 'assistant', text: `${summary}\n\n---\n**Chi tiết từng agent**\n\n${details}`, profile: 'nhóm agent', provider: 'team', cost: used.cost, tokens: used.tokens, ms: Date.now() - startedAt, usage: usageByAccount(ctx.attempts), attempts: ctx.attempts, team: { outcome, plan, review, results: [...results.values()].map(({ text, ...r }) => r) } },
   ], ctx.experience);
@@ -1051,7 +1051,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       ...(p?.attachments?.length ? { attachments: p.attachments.slice(0, 20) } : {}),
     };
   }
-  saveChat(cfg, chat);
+  keepChat(cfg, chat);
   // not passed is a conclusion, not a reason to run the work again
   const executionOk = [...results.values()].every((r) => r.ok);
   const why = !executionOk ? (ctx.spend.stopped() ? 'Nhóm dừng vì hết ngân sách đã đặt, có task chưa làm' : 'Có task chưa hoàn tất') : outcome === 'failed' ? `Review: còn ${review.fixes.length} điểm cần sửa` : 'Chưa kiểm chứng: review không có kết luận';

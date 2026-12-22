@@ -185,9 +185,11 @@ async function stopTurn(proc, turnId, completed, limit = STOP_MS) {
       // again when the list could not be read (a busy computer), or one had just started another
       for (const wait of [500, 500, 1500]) {
         await new Promise((ok) => setTimeout(ok, wait));
+        const at = Date.now();
         const left = await look().catch(() => null);
         if (left && !left.length) return;
-        endNow(left ?? []);
+        // Windows gives a number out again after some 5 s: an older list may name another program by now
+        if (Date.now() - at < 3000) endNow(left ?? []);
       }
     })();
   }

@@ -86,6 +86,7 @@ export function saveState(state, env = process.env) {
 /**
  * The state for a turn. It runs for minutes while other chats, the quota watcher and you write the same file:
  * refresh() takes in what they wrote, save() also writes, and only what this turn changed itself.
+ * What cannot be written (a full disk) goes with the next save(): it does not make an answered turn a failed one.
  */
 export function openState(env = process.env) {
   const state = loadState(env);
@@ -107,7 +108,7 @@ export function openState(env = process.env) {
     Object.assign(state, now);
     seen = theirs;
   };
-  return { state, refresh, save() { refresh(); saveState(state, env); seen = structuredClone(state.profiles); } };
+  return { state, refresh, save() { refresh(); try { saveState(state, env); } catch (error) { if (error.code) return; throw error; } seen = structuredClone(state.profiles); } };
 }
 
 export function profileState(state, name) {
