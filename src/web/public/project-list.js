@@ -4,6 +4,7 @@
 import { $, S, ago, api, app, askText, askYes, baseName, emptyState, fmtTime, guard, h, keepFocus, toast } from './ui.js';
 import { tf, tr } from './i18n.js';
 import { refreshChat } from './accounts.js';
+import { carrySection } from './carry.js';
 import { icon } from './icons.js';
 import { appName, branchMark, deleteAction, dotOf, folderKey, itemAction, itemName, providerOf, runMark, runText } from './marks.js';
 import { serverText } from './server-text.js';
@@ -130,6 +131,7 @@ function editProject(p, { at = 'name' } = {}) {
     h('label', { class: 'field' }, tr('Thư mục dự án'), h('span', { class: 'field-row' }, path, pick)),
     h('p', { class: 'hint' }, tr('Đã chuyển hoặc đổi tên thư mục ở ngoài? Chọn chỗ mới ở đây: chat, tên, tài khoản, mốc hoàn tác và lịch sử Claude, Codex, Gemini của dự án đi theo. ACVX không động vào file trong thư mục.')),
     err,
+    p.missing ? null : carrySection(p),
     h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'btn', onclick: close }, tr('Huỷ')), ok)));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);

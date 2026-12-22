@@ -21,7 +21,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, readJsonOr, writeJsonAtomic } from './fsx.mjs';
-import { claudeDirName, cleanRoot, movedPath, normalizeMap, remapPath, textRemapper, winLike } from './path-map.mjs';
+import { claudeDirName, cleanRoot, movedPath, normalizeMap, remapPath, textRemapper, winLike, within } from './path-map.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { geminiFiles } from './history/indexer.mjs';
 import { addProfile, keyState } from './profiles.mjs';
@@ -55,7 +55,7 @@ export function rootOf(p, home = homedir()) {
 
 /* ---------------- export ---------------- */
 
-function walk(root, prefix, out) {
+export function walk(root, prefix, out) {
   if (!existsSync(root)) return out;
   const real = realpathSync(root);
   const visit = (dir, rel) => {
@@ -207,14 +207,14 @@ export function planExport(cfg, { native = false } = {}) {
 }
 
 /** Write the pack. onProgress({ files, totalFiles, bytes, totalBytes, file }). */
-export async function exportPack(cfg, out, { native = false, overwrite = false, onProgress = () => {} } = {}) {
+export async function exportPack(cfg, out, { native = false, overwrite = false, plan = null, onProgress = () => {} } = {}) {
   let target = resolve(String(out ?? '').trim().replace(/^"(.*)"$/, '$1'));
   if (!/\.(tar\.gz|tgz)$/i.test(target)) target += PACK_EXT;
   const hubReal = realpathSync(cfg.hub).toLowerCase();
   if (target.toLowerCase().startsWith(`${hubReal}${sep}`)) throw new Error('Không lưu file xuất vào trong thư mục dữ liệu của ACVX');
   if (!existsSync(dirname(target))) throw new Error(`Không có thư mục ${dirname(target)}`);
   if (existsSync(target) && !overwrite) throw new Error(`Đã có file ${target}`);
-  const { entries, manifest } = planExport(cfg, { native });
+  const { entries, manifest } = plan ?? planExport(cfg, { native });
   const all = [{ name: MANIFEST, data: Buffer.from(JSON.stringify(manifest, null, 2)), mtimeMs: Date.now() }, ...entries];
   const progress = { files: 0, totalFiles: entries.length, bytes: 0, totalBytes: manifest.bytes, file: null };
   let last = null;
@@ -353,12 +353,16 @@ function sameContent(a, b) {
 /**
  * Import a pack into this machine.
  *   map: [{from, to}] folder roots to move; native: also import the Claude/Codex history in it.
+ *   only: a folder of this machine; the pack lay in it (project-pack.mjs) and may be anybody's. Nothing outside that
+ *     project is touched, no account is made, and a chat brings what was said and with which agent: not what an agent
+ *     may do, and nothing that would start by itself (schedules, a turn to go on with).
  * Returns a report of what was added / updated / skipped / kept aside.
  */
-export async function importPack(cfg, file, { map = [], native = true, env = process.env, onProgress = () => {} } = {}) {
+export async function importPack(cfg, file, { map = [], native = true, only = null, env = process.env, onProgress = () => {} } = {}) {
   const manifest = await inspectPack(file);
   const pairs = normalizeMap(map);
   const remap = textRemapper(pairs);
+  const here = (p) => typeof p === 'string' && /^([a-z]:[\\/]|\/)/i.test(p) && within(resolve(p), resolve(only)); // `only`: however it is written
   const hub = cfg.hub;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const conflictsRoot = join(hub, '_conflicts', `import-${stamp}`);
@@ -379,6 +383,7 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
   const rename = {};
   for (const p of manifest.profiles ?? []) {
     if (!p?.name || cfg.profiles[p.name]) continue;
+    if (only) { rename[p.name] = listProfiles(cfg).filter((x) => x.provider === p.provider).sort((a, b) => Number(Boolean(b.base)) - Number(Boolean(a.base)))[0]?.name ?? null; continue; }
     const localBase = p.base ? listProfiles(cfg).find((x) => x.provider === p.provider && x.base) : null;
     if (localBase) { rename[p.name] = localBase.name; report.profiles.mapped[p.name] = localBase.name; continue; }
     try {
@@ -389,26 +394,45 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
       report.profiles.skipped.push(p.name);
     }
   }
-  const acct = (n) => rename[n] ?? n;
+  const acct = (n) => (only ? (cfg.profiles[n] ? n : rename[n] ?? null) : rename[n] ?? n);
   // a key never travels: these have to be given one here; the others sign in with their own CLI
-  report.profiles.needsKey = (manifest.profiles ?? []).map((p) => acct(p?.name)).filter((n) => {
+  report.profiles.needsKey = (only ? [] : manifest.profiles ?? []).map((p) => acct(p?.name)).filter((n) => {
     const p = cfg.profiles[n];
     return p && (p.backend || p.provider === 'gemini') && ['absent', 'reentry'].includes(keyState({ name: n, ...p }));
   });
-  if (!cfg.pool.order.length && manifest.poolOrder?.length) {
+  if (!only && !cfg.pool.order.length && manifest.poolOrder?.length) {
     cfg.pool.order = [...new Set(manifest.poolOrder.map(acct))].filter((n) => cfg.profiles[n]);
   }
-  saveConfig(cfg, env);
+  if (!only) saveConfig(cfg, env);
 
   const chatDecision = new Map(); // id -> 'write' | 'aside' | 'same'
   let projectsText = null;
+  let packMoves = [];
+  /** Is this session of the project the pack is for? By the folder it was recorded in. */
+  const belongs = (tmp) => {
+    const m = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(headText(tmp));
+    try { return !m || here(movedPath(packMoves, JSON.parse(`"${m[1]}"`))); } catch { return false; }
+  };
   const codexLines = {};
   const progress = { files: 0, totalFiles: manifest.files ?? 0, bytes: 0, totalBytes: manifest.bytes ?? 0, file: null };
   const claudeDir = (dir) => {
     const cwd = manifest.claudeDirs?.[dir];
-    if (!cwd || !pairs.length) return dir;
     const moved = remapPath(cwd, pairs);
-    return moved === cwd ? dir : claudeDirName(moved);
+    if (only) return here(moved) ? claudeDirName(resolve(moved)) : null;
+    return !cwd || moved === cwd ? dir : claudeDirName(moved);
+  };
+
+  // Gemini names a project's folder after the project: another one of that name may be here
+  const geminiDirs = new Map();
+  const geminiHere = (dir) => {
+    if (!only) return true;
+    if (!geminiDirs.has(dir)) {
+      const root = join(hub, 'gemini', 'tmp', dir);
+      let ok = !existsSync(root);
+      if (!ok) try { ok = here(readFileSync(join(root, '.project_root'), 'utf8').trim()); } catch { /* nobody knows whose it is */ }
+      geminiDirs.set(dir, ok);
+    }
+    return geminiDirs.get(dir);
   };
 
   await readTarGz(manifest.file, async ({ name, size }) => {
@@ -421,7 +445,7 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
     const [top, kind] = parts;
     const isJson = /\.jsonl?$/.test(name);
 
-    if (top === 'acm' && name === 'acm/projects.json') return collectSink((t) => { projectsText = t; });
+    if (top === 'acm' && name === 'acm/projects.json') return collectSink((t) => { projectsText = t; packMoves = movesIn(JSON.parse(t), pairs); });
 
     if (top === 'acm' && kind === 'chats' && parts.length === 3) {
       const m = /^(.+)\.(json|jsonl)$/.exec(parts[2]);
@@ -430,7 +454,10 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
       const dest = join(hub, 'chats', parts[2]);
       if (ext === 'json') {
         return collectSink((raw) => {
-          const chat = JSON.parse(remap ? remap(raw) : raw);
+          const had = JSON.parse(remap ? remap(raw) : raw);
+          const local = only ? readJson(dest, null) : null;
+          const chat = only ? plainChat(had, id, local) : had;
+          if (only && (!here(chat.cwd) || !here((local ?? chat).cwd))) { chatDecision.set(id, 'none'); report.skipped += 1; return; }
           if (chat.current) chat.current = acct(chat.current);
           if (chat.context?.profile) chat.context.profile = acct(chat.context.profile);
           const text = `${JSON.stringify(chat, null, 2)}\n`;
@@ -453,8 +480,8 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
           }
         });
       }
-      const decision = chatDecision.get(id) ?? (existsSync(dest) ? 'aside' : 'write');
-      if (decision === 'same') return null;
+      const decision = chatDecision.get(id) ?? (only ? 'none' : existsSync(dest) ? 'aside' : 'write');
+      if (decision === 'same' || decision === 'none') return null;
       const target = decision === 'write' ? dest : join(conflictsRoot, 'chats', parts[2]);
       if (decision === 'aside') report.conflictsDir = conflictsRoot;
       const tmp = `${target}.acm-import`;
@@ -464,7 +491,7 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
 
     if (top === 'acm' && kind === 'attachments' && parts.length === 4 && CHAT_ID.test(parts[2])) {
       const dest = inside(join(hub, 'attachments'), parts.slice(2));
-      if (!dest) { report.skipped += 1; return null; }
+      if (!dest || (only && !['write', 'same', 'aside'].includes(chatDecision.get(parts[2])))) { report.skipped += 1; return null; }
       const tmp = `${dest}.acm-import`;
       const sink = fileSink(tmp, null);
       return {
@@ -476,7 +503,7 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
       };
     }
 
-    if (top === 'acm' && kind === 'trash' && parts[2] === 'chats' && parts.length === 4) {
+    if (!only && top === 'acm' && kind === 'trash' && parts[2] === 'chats' && parts.length === 4) {
       const dest = inside(join(hub, 'trash', 'chats'), [parts[3]]);
       if (!dest) { report.skipped += 1; return null; }
       if (existsSync(dest)) { report.trash.same += 1; return null; }
@@ -490,19 +517,22 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
       let dest = null;
       let rel = null;
       if (kind === 'claude' && parts[2] === 'projects' && parts.length >= 5) {
-        rel = ['claude', 'projects', claudeDir(parts[3]), ...parts.slice(4)];
+        const dir = claudeDir(parts[3]);
+        if (dir && (!only || /\.(jsonl|json|md|txt)$/i.test(name))) rel = ['claude', 'projects', dir, ...parts.slice(4)];
       } else if (kind === 'gemini' && parts[2] === 'tmp' && parts.length === 6 &&
-          parts[4] === 'chats' && /^session-.*\.jsonl?$/.test(parts[5])) {
+          parts[4] === 'chats' && /^session-.*\.jsonl?$/.test(parts[5]) && geminiHere(parts[3])) {
         rel = parts.slice(1);
       } else if (kind === 'gemini' && parts[2] === 'tmp' && parts.length === 5 && parts[4] === '.project_root') {
         const marker = inside(hub, parts.slice(1));
-        if (!marker || size > 8192 || existsSync(marker)) return null;
+        if (!marker || size > 8192 || existsSync(marker) || !geminiHere(parts[3])) return null;
         return collectSink(text => {
           if (text.length > 8192 || !/^(?:[a-z]:[\\/]|\/)/i.test(text.trim())) return;
+          const root = remapPath(text.trim(), pairs);
+          if (only && !here(root)) return;
           ensureDir(dirname(marker));
-          writeFileSync(marker, remapPath(text.trim(), pairs), { flag: 'wx' });
+          writeFileSync(marker, root, { flag: 'wx' });
         });
-      } else if (kind === 'codex' && (parts[2] === 'sessions' || parts[2] === 'archived_sessions') && parts.length >= 4) {
+      } else if (kind === 'codex' && (parts[2] === 'sessions' || parts[2] === 'archived_sessions') && parts.length >= 4 && (!only || /^rollout-.*\.jsonl$/.test(parts.at(-1)))) {
         rel = parts.slice(1);
       } else if (kind === 'codex' && parts.length === 3 && (parts[2] === 'session_index.jsonl' || parts[2] === 'history.jsonl')) {
         return collectSink((t) => { codexLines[parts[2]] = remap ? remap(t) : t; });
@@ -515,6 +545,7 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
         write: sink.write,
         end: async () => {
           await sink.end();
+          if (only && isJson && !belongs(tmp)) { rmSync(tmp, { force: true }); report.skipped += 1; return; }
           const have = fileSize(dest);
           const got = fileSize(tmp);
           if (have < 0) { moveFile(tmp, dest); report.native.added += 1; } else if (have === got && sameContent(dest, tmp)) { rmSync(tmp, { force: true }); report.native.same += 1; } else if (have >= got) { aside(rel, tmp); report.native.keptAside += 1; } else {
@@ -540,9 +571,48 @@ export async function importPack(cfg, file, { map = [], native = true, env = pro
     if (add.length) { appendFileSync(dest, `${add.join('\n')}\n`); report.native.merged += add.length; }
   }
 
-  if (projectsText) mergeProjects(cfg, JSON.parse(projectsText), pairs, acct, report);
+  if (projectsText) {
+    const incoming = JSON.parse(projectsText);
+    if (only) {
+      const mine = (p) => typeof p === 'string' && here(remapPath(p, pairs));
+      const groups = Object.entries(incoming?.groups ?? {}).filter(([k, g]) => mine(k) && (!g?.cwd || mine(g.cwd)));
+      mergeProjects(cfg, {
+        groups: Object.fromEntries(groups.map(([k, g]) => [k, { ...(typeof g?.name === 'string' ? { name: g.name.slice(0, 80) } : {}), ...(g?.cwd ? { added: true, cwd: g.cwd } : {}) }])),
+        moved: (Array.isArray(incoming?.moved) ? incoming.moved : []).filter((m) => mine(m?.to)),
+      }, pairs, acct, report);
+    } else mergeProjects(cfg, incoming, pairs, acct, report);
+  }
   return report;
 }
+
+/** A chat from a pack that lay in a project's folder: what was said there, and with which agent. Every value is looked at: an id or a model goes to an agent's command line. */
+function plainChat(chat, id, local) {
+  const text = (x, max = 500) => (typeof x === 'string' ? x.slice(0, max) : undefined);
+  const session = (x) => (typeof x === 'string' && /^[a-z0-9][\w-]{5,99}$/i.test(x) ? x : null);
+  const count = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : 0);
+  const known = (x) => Object.entries(x && typeof x === 'object' ? x : {}).filter(([p, v]) => /^[a-z]{2,12}$/.test(p) && v && typeof v === 'object');
+  const date = (x) => (Number.isNaN(Date.parse(x)) ? new Date().toISOString() : new Date(x).toISOString());
+  const { imported: im } = chat;
+  return {
+    ...(local ?? { pinned: false }), // what you set for it on this machine stays
+    id, title: text(chat.title) ?? null, cwd: text(chat.cwd, 1000), createdAt: date(chat.createdAt), updatedAt: date(chat.updatedAt),
+    current: text(chat.current, 100) ?? null,
+    vendors: Object.fromEntries(known(chat.vendors).filter(([, v]) => session(v.id)).map(([p, v]) => [p, { id: v.id, synced: count(v.synced) }])),
+    overrides: { ...local?.overrides, byProvider: Object.fromEntries(known(chat.overrides?.byProvider).map(([p, o]) => [p, {
+      ...(/^[a-z0-9][\w.:/[\]-]{1,99}$/i.test(o.model ?? '') ? { model: o.model } : {}), ...(/^[a-z]{2,12}$/.test(o.effort ?? '') ? { effort: o.effort } : {}) }])) },
+    imported: session(im?.id) && /^[a-z]{2,12}$/.test(im.provider ?? '') ? { provider: im.provider, id: im.id, count: count(im.count) } : null,
+    ownSessions: (Array.isArray(chat.ownSessions) ? chat.ownSessions : []).filter(session).slice(-100),
+    native: Object.fromEntries(Object.entries(chat.native && typeof chat.native === 'object' ? chat.native : {}).filter(([k, v]) => session(k) && (v === 'rebase' || Number.isSafeInteger(v)))),
+    ...(CHAT_ID.test(chat.branchOf?.id ?? '') ? { branchOf: { id: chat.branchOf.id, upto: count(chat.branchOf.upto) } } : {}),
+    moved: (Array.isArray(chat.moved) ? chat.moved : []).filter((m) => ['from', 'to', 'at'].every((k) => typeof m?.[k] === 'string')).map(({ from, to, at }) => ({ from, to, at })),
+  };
+}
+
+/** The moves of project folders a projects.json tells of, with the paths of this machine. */
+const movesIn = (raw, pairs) => (Array.isArray(raw?.moved) ? raw.moved : [])
+  .filter((m) => typeof m?.from === 'string' && typeof m.to === 'string' && Date.parse(m.at) <= Date.now())
+  .map((m) => ({ from: remapPath(m.from, pairs), to: remapPath(m.to, pairs), at: m.at }))
+  .filter((m) => normCwd(m.from) !== normCwd(m.to) && !existsSync(m.from)); // a folder that is here is a project of its own
 
 function mergeProjects(cfg, incoming, pairs, acct, report) {
   const raw = incoming ?? {};
@@ -567,9 +637,7 @@ function mergeProjects(cfg, incoming, pairs, acct, report) {
     }
   }
   // projects that had another folder before, over there: their older sessions name that one (applyMoves)
-  const moves = (Array.isArray(raw.moved) ? raw.moved : []).filter((m) => typeof m?.from === 'string' && typeof m.to === 'string' && typeof m.at === 'string')
-    .map((m) => ({ from: remapPath(m.from, pairs), to: remapPath(m.to, pairs), at: m.at }))
-    .filter((m) => normCwd(m.from) !== normCwd(m.to) && !existsSync(m.from) && !meta.moved?.some((x) => x.at === m.at)); // a folder that is here is a project of its own
+  const moves = movesIn(raw, pairs).filter((m) => !meta.moved?.some((x) => x.at === m.at));
   if (moves.length) meta.moved = [...(meta.moved ?? []), ...moves].sort((a, b) => a.at.localeCompare(b.at));
   const order = (Array.isArray(inc.order) ? inc.order : []).map(key).filter(Boolean);
   if (order.length) meta.order = [...new Set([...meta.order, ...order])];

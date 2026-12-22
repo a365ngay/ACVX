@@ -8,6 +8,7 @@ import {
   addProject, createFolder, deleteFolder, listFolders, listProjects, normCwd, projectCheck, projectItems, setFolderOrder, setHidden,
   setProjectAccounts, setProjectCheck, setProjectFolder, setProjectName, setProjectOrder, updateFolder,
 } from '../projects.mjs';
+import { packFile, packIn, packProject, planProject, takePack } from '../project-pack.mjs';
 import { relocateProject } from '../relocate.mjs';
 import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
 import { suggestChecks } from '../verify.mjs';
@@ -101,7 +102,26 @@ export function apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex,
     }
     if (a === 'projects' && !b && method === 'POST') {
       const body = await readBody(req);
-      return sendJson(res, 200, addProject(cfg(), str(body.cwd, 1000), body.name ?? ''));
+      const c = cfg();
+      const added = addProject(c, str(body.cwd, 1000), body.name ?? '');
+      const pack = await packIn(c, added.cwd); // it was carried here with its history
+      return sendJson(res, 200, { ...added, ...(pack && !pack.taken ? { pack } : {}) });
+    }
+    // the history of one project, put into its folder to carry along (project-pack.mjs)
+    if (a === 'projects' && b === 'pack') {
+      const cwd = str(method === 'GET' ? url.searchParams.get('cwd') : (await readBody(req)).cwd, 1000);
+      if (!cwd || !isAbsolute(cwd)) throw new HttpError(400, 'Thiếu thư mục');
+      const c = cfg();
+      if (!c2 && method === 'GET') {
+        const { counts, bytes } = planProject(c, cwd).manifest;
+        return sendJson(res, 200, { found: await packIn(c, cwd), would: { chats: counts.chats, sessions: counts.claude + counts.codex + counts.gemini, bytes } });
+      }
+      if (!c2 && method === 'POST') { startTransfer('export', packFile(cwd), (onProgress) => packProject(c, cwd, { onProgress })); return sendJson(res, 202, transfer); }
+      if (c2 === 'take' && method === 'POST') {
+        if (folderBusy(normCwd(cwd))) throw new HttpError(409, 'Có lượt đang chạy trong thư mục này. Chờ xong rồi nhận.');
+        startTransfer('import', packFile(cwd), (onProgress) => takePack(c, cwd, { env, onProgress }));
+        return sendJson(res, 202, transfer);
+      }
     }
     if (a === 'transfer') {
       if (!b && method === 'GET') return sendJson(res, 200, transfer);
