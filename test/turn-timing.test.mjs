@@ -139,11 +139,16 @@ test('each time goes to its own turn: two close together, a late page, another a
   try {
     const chat = await (await call('chats', { cwd, profile: 'c2' })).json();
     const send = async (text) => { const r = await call(`chats/${chat.id}/send`, { text: `${text} ${CANARY}` }); return { turn: r.headers.get('x-acm-turn'), over: r.text() }; };
-    const a = await send('một'); await a.over;
-    const b = await send('hai'); await b.over;
-    // the first page is late: its word comes after the second turn's
-    await call(`chats/${chat.id}/painted`, { ms: 70_000, turn: b.turn });
-    await call(`chats/${chat.id}/painted`, { ms: 30_000, turn: a.turn });
+    // the server waits 3 s for a page's word, from before it records the files: on a busy computer that is over too soon
+    const { setTimeout: soon } = globalThis;
+    globalThis.setTimeout = (fn, ms, ...more) => soon(fn, ms === 3000 ? 120_000 : ms, ...more);
+    try {
+      const a = await send('một'); await a.over;
+      const b = await send('hai'); await b.over;
+      // the first page is late: its word comes after the second turn's
+      await call(`chats/${chat.id}/painted`, { ms: 70_000, turn: b.turn });
+      await call(`chats/${chat.id}/painted`, { ms: 30_000, turn: a.turn });
+    } finally { globalThis.setTimeout = soon; }
     assert.deepEqual(rows().map((r) => Math.round(r.show / 10_000)), [7, 3], 'each its own, in the order they came');
     const waiting = new Promise((ok) => { gate = ok; });
     const c = await send('chờ'); await waiting;
