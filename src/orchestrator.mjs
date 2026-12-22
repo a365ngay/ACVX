@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { learningTurn, ownMemory } from './learning/client.mjs';
-import { appendChatTranscript, chatPaths, loadChat, readChatTail, saveChat } from './chats.mjs';
+import { chatPaths, keepChat, keepChatTranscript, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
 import { keepWithin, listProfiles, openState, profileState, resolveRunSettings } from './config.mjs';
 import { allLimits, handoffBrief } from './handoff.mjs';
@@ -428,7 +428,7 @@ function saveTurnChat(cfg, chat) {
     for (const k of USER_FIELDS) { if (k in disk) chat[k] = disk[k]; else delete chat[k]; }
     if (disk.pinned) chat.current = disk.current;
   }
-  saveChat(cfg, chat);
+  keepChat(cfg, chat);
 }
 
 export async function sendMessage(cfg, chat, userText, opts = {}) {
@@ -453,7 +453,7 @@ export async function sendMessage(cfg, chat, userText, opts = {}) {
 /** A turn that failed for good stays in the history: your messages, what the agent did, and why it ended. */
 function keepFailed(cfg, chat, { entries, message }, userText) {
   Object.assign(entries.at(-1), { cut: 'failed', error: String(message ?? '').slice(0, 500) });
-  appendChatTranscript(cfg, chat.id, entries);
+  keepChatTranscript(cfg, chat.id, entries);
   chat.title ??= titleFrom(userText);
   saveTurnChat(cfg, chat);
 }
@@ -543,7 +543,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     // the runner as before: it ends at once and the turn keeps your message as stopped.)
     if (signal?.aborted && failed) {
       failed.entries.at(-1).cut = 'stopped';
-      appendChatTranscript(cfg, chat.id, failed.entries);
+      keepChatTranscript(cfg, chat.id, failed.entries);
       chat.title ??= titleFrom(userText);
       saveTurnChat(cfg, chat);
       save();
@@ -588,7 +588,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     if (compacted && vendor) { const { told, ...rest } = vendor; chat.vendors[profile.provider] = { ...rest, ...heard(told) }; }
     if (res.ok) {
       const entries = turnEntries(res.text);
-      appendChatTranscript(cfg, chat.id, entries, inject?.skipLearning ? null : experience);
+      keepChatTranscript(cfg, chat.id, entries, inject?.skipLearning ? null : experience);
       chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: total + entries.length, ...(compacted ? heard(noted?.told) : { told: noted.told }) };
       if (res.context) chat.context = { ...res.context, provider: profile.provider, profile: profile.name, at: Date.now() };
       chat.current = profile.name;
@@ -606,7 +606,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       // Stopped by you: keep your message and what the agent did so far, so the chat does not lose them.
       const entries = turnEntries(res.text || null);
       entries.at(-1).cut = 'stopped';
-      appendChatTranscript(cfg, chat.id, entries);
+      keepChatTranscript(cfg, chat.id, entries);
       const sid = res.vendorSessionId ?? vendor?.id;
       // the native session holds this part too: the same agent resumes it, already caught up
       if (sid) chat.vendors[profile.provider] = { id: sid, synced: total + entries.length, ...heard(vendor?.told?.mem ? vendor.told : noted?.told) };

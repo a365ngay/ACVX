@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { chatsDir, createChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
+import { anyUnsaved, chatsDir, createChat, isUnsaved, keepChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_MCP_NAME, setExtBrowsers, allBrowsers, browserMcp, browserPoint, profileContext, routeViaExtension, startBrowser, debugEndpoint } from '../chrome.mjs';
 import { loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees } from '../config.mjs';
 import { followPage, holdsBack } from './follower.mjs';
@@ -428,7 +428,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     start(id, { text, flow }) {
       const port = server.address()?.port;
       const c = cfg();
-      streamTurn({ flow, acmBody: { text }, headers: { host: `127.0.0.1:${port}` }, socket: { localPort: port } }, null, c, loadChat(c, id)).catch(() => {});
+      streamTurn({ flow, acmBody: { text }, headers: { host: `127.0.0.1:${port}` }, socket: { localPort: port } }, null, c, loadChat(c, id))
+        .catch((e) => flows.turnOver(id, flow, { ok: false, error: e.message })); // it did not start: the step waits for you
       return running.has(id);
     },
     resume: (id) => { const port = server.address()?.port; return resumeInterrupted(id, `127.0.0.1:${port}`, port); } });
@@ -739,6 +740,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const shownFiles = attachments.map(({ id, name, mime, size, image, folder, files }) => ({ id, name, mime, size, image, ...(folder ? { folder, files } : {}) }));
 
     // the step of a workflow it belongs to, with what that step may do
+    // a turn that cannot be recorded does not start: your message stays where it is
+    try { saveChat(c, chat); } catch (e) { throw new HttpError(507, `Chưa gửi được: không ghi được vào thư mục dữ liệu của ACVX (${e.code ?? e.message}). Kiểm tra dung lượng ổ đĩa rồi gửi lại.`); }
     const flow = flows.turn(chat.id, req.flow ?? null, Boolean(res || req.queueIds));
     browserLog.flush(chat.id); // your browser steps so far go before this message
     const controller = new AbortController();
@@ -780,14 +783,14 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     };
     delete chat.interrupted;
     // what the turn is doing could not be written: the chat's file says so, for the next start
-    const run = followRun(c, chat.id, turn.id, { onBroken: () => keepPending((p) => { p.ledgerBroken = true; }) });
+    const run = followRun(c, chat.id, turn.id, { onBroken: () => keepPending((p) => { p.ledgerBroken = true; }, keepChat) });
     try { saveChat(c, chat); } catch { /* recovery only */ }
     /** Change what is kept for recovery, on disk and in the copy the turn saves. */
-    const keepPending = (change) => {
+    const keepPending = (change, write = saveChat) => {
       const fresh = loadChat(c, chat.id);
       if (fresh.pendingTurn?.turn !== turn.id) return;
       change(fresh.pendingTurn);
-      saveChat(c, fresh);
+      write(c, fresh);
       if (chat.pendingTurn) change(chat.pendingTurn);
     };
     turn.keepPending = keepPending;
@@ -796,10 +799,17 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const why = controller.signal.reason;
       turn.timing.stop();
       const mark = why?.name === 'AbortError' ? 'stopped' : why === updateAbort ? 'update' : null;
-      if (mark) try { keepPending((p) => { p[mark] = true; }); } catch { /* chat gone */ }
+      if (mark) try { keepPending((p) => { p[mark] = true; }, keepChat); } catch { /* chat gone */ }
     }, { once: true });
     // out of the queue only now that the turn has them on disk
-    if (req.queueIds) writeQueue(c, chat.id, readQueue(c, chat.id).filter((x) => !req.queueIds.includes(x.id)));
+    if (req.queueIds) try { writeQueue(c, chat.id, readQueue(c, chat.id).filter((x) => !req.queueIds.includes(x.id))); } catch (e) {
+      // they would go out again after this turn: it does not start, and they wait
+      run.over();
+      running.delete(chat.id);
+      turns.delete(chat.id);
+      try { const fresh = loadChat(c, chat.id); delete fresh.pendingTurn; keepChat(c, fresh); } catch { /* chat gone */ }
+      throw e;
+    }
     if (req.lostFiles) emit({ type: 'warn', text: `${req.lostFiles} tệp đính kèm của tin chờ không còn nữa, nên tin đi mà không có chúng.` });
     if (req.acmResume) emit({ type: 'warn', text: 'ACVX tự tiếp tục lượt bị ngắt lần trước (ACVX đã tắt giữa chừng).' });
     if (flow) emit({ type: 'flow', flow: flows.view(chat.id) });
@@ -841,6 +851,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let changedBy = null; // the change this turn left
     let finished = false;
     let ended = { ok: false, error: '' }; // for the workflow this turn is a step of
+    const sayUnsaved = () => { if (isUnsaved(c, chat.id)) emit({ type: 'warn', text: 'Chưa ghi được lượt này vào thư mục dữ liệu của ACVX (ổ đĩa đầy hoặc tệp đang bị khoá). ACVX đang giữ nó trong bộ nhớ và sẽ ghi ngay khi ghi được. Hãy giải phóng dung lượng và đừng tắt ACVX lúc này.' }); };
     const recordCheckpoint = async (ok, outcome) => { // outcome: a team run's conclusion
       if (!pre) return;
       try {
@@ -853,7 +864,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (shared.length) cp.shared = shared.slice(0, 20);
         const fresh = loadChat(c, chat.id);
         fresh.checkpoints = [...(fresh.checkpoints ?? []), cp].slice(-50);
-        saveChat(c, fresh);
+        keepChat(c, fresh);
         changedBy = cp;
         emit({ type: 'checkpoint', checkpoint: cp });
       } catch (e) {
@@ -976,12 +987,14 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       finished = result?.ok || !controller.signal.aborted;
       ended = { ok: Boolean(result?.ok), error: result?.error?.message ?? '' };
       await recordCheckpoint(result?.ok, result?.outcome);
+      sayUnsaved();
       emit({ type: 'done', result });
       if (!controller.signal.aborted) remote.notify(chat, result?.ok ? 'done' : result?.outcome === 'unverified' ? 'unverified' : 'failed');
     } catch (error) {
       finished = !controller.signal.aborted;
       ended = { ok: false, error: error.message };
       await recordCheckpoint(false);
+      sayUnsaved();
       emit({ type: 'done', result: { ok: false, error: { kind: 'error', message: error.message } } });
       if (!controller.signal.aborted) remote.notify(chat, 'failed');
     } finally {
@@ -994,7 +1007,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       for (const a of [...approvals.values()]) if (a.chatId === chat.id) a.finish({ allow: false, message: 'Lượt đã kết thúc.' });
       // Startup recovery needs the saved request only for turns interrupted by the updater.
       if (finished || controller.signal.reason !== updateAbort) {
-        try { const fresh = loadChat(c, chat.id); if (fresh.pendingTurn) { delete fresh.pendingTurn; saveChat(c, fresh); } } catch { /* chat deleted */ }
+        try { const fresh = loadChat(c, chat.id); if (fresh.pendingTurn) { delete fresh.pendingTurn; keepChat(c, fresh); } } catch { /* chat deleted */ }
         run.over();
       }
       // given to the agent, never confirmed: its saved session may tell, else you decide
@@ -1009,7 +1022,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         try {
           const fresh = loadChat(c, chat.id);
           // stopped with a step in doubt (no quota left): it goes on as this step, with what it may do
-          if (flow && fresh.interrupted && !fresh.interrupted.flow) { fresh.interrupted.flow = flow; saveChat(c, fresh); }
+          if (flow && fresh.interrupted && !fresh.interrupted.flow) { fresh.interrupted.flow = flow; keepChat(c, fresh); }
           if (ended.ok) asks = asked(readChatTranscript(c, chat.id).at(-1) ?? {});
         } catch { /* chat deleted */ }
       }
@@ -1183,7 +1196,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const status = () => {
     // Paired devices and future schedules keep the server alive, but can survive a restart.
     // Scheduled and remote turns use the same running map as local turns.
-    const updateBlocked = logins.size > 0;
+    const updateBlocked = logins.size > 0 || anyUnsaved(); // what could not be written yet would go with this one
     return { lastSeen, turns: running.size, logins: logins.size, updateBlocked,
       busy: running.size > 0 || updateBlocked || remote.active() || (scheduleCount ?? 0) > 0 };
   };

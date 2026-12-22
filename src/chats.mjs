@@ -1,6 +1,6 @@
 import { blockSource, recordTurn } from './learning/client.mjs';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ensureDir, readJson, writeJsonAtomic } from './fsx.mjs';
@@ -69,12 +69,70 @@ export function branchChat(cfg, chat, upto, { title = null } = {}) {
 
 export function saveChat(cfg, chat) {
   chat.updatedAt = new Date().toISOString();
-  writeJsonAtomic(chatPaths(cfg, chat.id).meta, chat);
+  const { meta } = chatPaths(cfg, chat.id);
+  writeJsonAtomic(meta, chat);
+  unsaved.delete(meta); // it is in this one: what is kept is what loadChat gave
+}
+
+/*
+ * The data folder can stop taking writes while a turn runs: the disk is full, or another program holds
+ * the file. What the turn leaves then is kept here, is what ACVX shows and goes on with, and is written
+ * as soon as that works again. Only what a turn leaves: a change you make yourself fails, and says so.
+ */
+const unsaved = new Map(); // file → { chat } (a chat's .json) or { lines: [{ cfg, entries, learning }] } (its .jsonl)
+let retry = null;
+
+function keep(file, what) {
+  unsaved.set(file, what);
+  if (retry) return;
+  process.once('exit', writeUnsaved);
+  retry = setInterval(writeUnsaved, 3000);
+  retry.unref();
+}
+
+/** Write what is kept. The history goes before the chat's own file, which counts its lines. */
+export function writeUnsaved() {
+  for (const [file, { lines }] of [...unsaved]) {
+    if (!lines) continue;
+    try {
+      while (lines.length) { appendLines(file, lines[0]); lines.shift(); }
+      unsaved.delete(file);
+    } catch { /* next time */ }
+  }
+  for (const [file, { chat }] of [...unsaved]) {
+    if (!chat || unsaved.has(file.replace(/json$/, 'jsonl'))) continue;
+    try { writeJsonAtomic(file, chat); unsaved.delete(file); } catch { /* next time */ }
+  }
+  if (unsaved.size) return;
+  clearInterval(retry);
+  retry = null;
+  process.off('exit', writeUnsaved);
+}
+
+/** Is part of this chat (of any chat) only in memory? */
+export const isUnsaved = (cfg, id) => { const p = chatPaths(cfg, id); return unsaved.has(p.meta) || unsaved.has(p.transcript); };
+export const anyUnsaved = () => unsaved.size > 0;
+
+/** saveChat for what a turn leaves. Not before its history: until then the disk says the turn is not over. */
+export function keepChat(cfg, chat) {
+  const p = chatPaths(cfg, chat.id);
+  if (!unsaved.has(p.transcript)) try { return saveChat(cfg, chat); } catch (error) { if (!error.code) throw error; }
+  keep(p.meta, { chat: structuredClone(chat) });
+}
+
+/** appendChatTranscript for what a turn leaves. */
+export function keepChatTranscript(cfg, id, entries, learning = null) {
+  const file = chatPaths(cfg, id).transcript;
+  try { appendChatTranscript(cfg, id, entries, learning); } catch (error) {
+    if (!error.code) throw error;
+    keep(file, { lines: [...(unsaved.get(file)?.lines ?? []), { cfg, entries: structuredClone(entries), learning }] });
+  }
 }
 
 export function loadChat(cfg, idOrPrefix) {
   const dir = chatsDir(cfg);
   const exact = join(dir, `${idOrPrefix}.json`);
+  if (unsaved.has(exact)) return structuredClone(unsaved.get(exact).chat);
   if (existsSync(exact)) return readJson(exact);
   const hits = readdirSync(dir).filter((f) => f.endsWith('.json') && f.startsWith(idOrPrefix));
   if (hits.length === 1) return readJson(join(dir, hits[0]));
@@ -86,7 +144,7 @@ export function listChats(cfg) {
   const dir = chatsDir(cfg);
   return readdirSync(dir)
     .filter((f) => f.endsWith('.json'))
-    .map((f) => readJson(join(dir, f)))
+    .map((f) => structuredClone(unsaved.get(join(dir, f))?.chat) ?? readJson(join(dir, f)))
     .filter(Boolean)
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
@@ -100,10 +158,13 @@ export function deleteChat(cfg, id) {
   blockSource(cfg, chat.id);
   const trash = ensureDir(join(cfg.hub, 'trash', 'chats'));
   const p = chatPaths(cfg, chat.id);
+  if (isUnsaved(cfg, chat.id)) writeUnsaved(); // into the trash with the rest
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   for (const f of [p.meta, p.transcript]) {
     if (existsSync(f)) renameSync(f, join(trash, `${stamp}-${f.split(/[\\/]/).pop()}`));
   }
+  unsaved.delete(p.meta);
+  unsaved.delete(p.transcript);
   rmSync(p.run, { force: true });
   rmSync(p.queue, { force: true }); // unsent messages are not kept with a deleted chat
   rmSync(p.flow, { force: true }); // nor where its workflow was (flows.mjs)
@@ -165,6 +226,12 @@ function remember(file, stamp, total) {
 
 export function readChatTail(cfg, id, synced = 0) {
   const file = chatPaths(cfg, id).transcript;
+  const { entries, total } = readTail(file, synced);
+  const kept = (unsaved.get(file)?.lines ?? []).flatMap((l) => l.entries);
+  return kept.length ? { entries: [...entries, ...structuredClone(kept.slice(Math.max(0, synced - total)))], total: total + kept.length } : { entries, total };
+}
+
+function readTail(file, synced) {
   const stamp = version(file);
   if (!stamp) return { entries: [], total: 0 };
   const prior = cursors.get(file);
@@ -189,11 +256,22 @@ export function readChatTail(cfg, id, synced = 0) {
 
 export function appendChatTranscript(cfg, id, entries, learning = null) {
   const file = chatPaths(cfg, id).transcript;
+  const kept = unsaved.get(file)?.lines;
+  while (kept?.length) { appendLines(file, kept[0]); kept.shift(); } // what came before goes before
+  unsaved.delete(file);
+  appendLines(file, { cfg, entries, learning });
+}
+
+function appendLines(file, { cfg, entries, learning }) {
   const prior = cursors.get(file);
   const before = version(file);
   // after a line cut short, start on a new line so this entry is not glued onto it
   const data = (before?.size && !endsWithNewline(file, before.size) ? '\n' : '') + entries.map((e) => `${JSON.stringify(e)}\n`).join('');
-  appendFileSync(file, data);
+  try { appendFileSync(file, data); } catch (error) {
+    // a disk that got full took part of it: that goes, so these entries are not there twice later
+    if (['ENOSPC', 'EDQUOT'].includes(error.code)) try { truncateSync(file, Number(before?.size ?? 0)); } catch { /* not a byte went in */ }
+    throw error;
+  }
   if (learning) recordTurn(cfg, learning, Number(before?.size ?? 0), Buffer.byteLength(data));
   if (!before || prior?.stamp === before.key) {
     const after = version(file);

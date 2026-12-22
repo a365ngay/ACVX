@@ -1376,7 +1376,8 @@ async function send({ answers = null, attach = false } = {}) {
     drop(el) { el?.replaceWith(); st.nodes = st.nodes.filter((n) => n !== el); },
   };
   const setHint = (t) => { st.hint = t; if (here()) $('#composer-hint').textContent = t; };
-  if (!attach) box.append(messageEl({ role: 'user', text, ts: new Date().toISOString(), attachments: ready }));
+  const mine = attach ? null : messageEl({ role: 'user', text, ts: new Date().toISOString(), attachments: ready });
+  if (mine) box.append(mine);
 
   let live = null; // current assistant bubble while streaming
   let liveBody = null;
@@ -1656,7 +1657,9 @@ async function send({ answers = null, attach = false } = {}) {
       });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      throw new Error(data.error ?? `HTTP ${res.status}`);
+      // refused, so it is in no chat: your words go back to the box
+      if (!attach && !answers && here() && !input.value.trim()) { input.value = text; autosize(); S.pending.set(chatId, ready); renderAttachments(); box.drop(mine); }
+      throw new Error(serverText(data.error) ?? `HTTP ${res.status}`);
     }
     turnId = res.headers.get('x-acm-turn');
     await followTurn({

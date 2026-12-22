@@ -1,10 +1,10 @@
 /*
  * Data written by an older ACVX, opened by this one, then by the older one again (the way back).
  * Everything is in a throwaway home: no real account, chat or CLI is used.
- *   node tools/upgrade-check.mjs v1.4.29 v1.4.30
+ *   node tools/upgrade-check.mjs v1.4.29 v1.4.30          tags or commits, three at a time
  */
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -62,7 +62,11 @@ if (process.argv[2] === '--stage') {
       const accounts = (await call('overview')).profiles.map((p) => p.name);
       assert.ok(accounts.includes('key-acc') && accounts.includes('claude-main'), accounts.join());
       if (stage === 'upgrade') {
-        assert.deepEqual(await recoverInterrupted(c), [ids.cut], 'a turn cut off under the old one goes on');
+        // from 1.6.4 a turn says what it is doing; one without that is not run again by itself
+        assert.deepEqual(await recoverInterrupted(c), [], 'a turn cut off under the old one waits for you');
+        const cut = chats.loadChat(c, ids.cut).interrupted;
+        assert.equal(cut.text, 'việc dở');
+        assert.equal(cut.ask, 'unknown');
         assert.equal(chats.readQueue(c, ids.cut)[0].text, 'tin chờ cũ');
         const cp = view.chat.checkpoints.at(-1);
         await call(`chats/${ids.chat}/checkpoints/${cp.id}/undo`, {});
@@ -80,18 +84,27 @@ if (process.argv[2] === '--stage') {
 
 const { makeSandbox } = await import('../test/helpers.mjs');
 let failed = 0;
-for (const tag of process.argv.slice(2)) {
+const stage = (args, env) => new Promise((done) => {
+  const p = spawn(process.execPath, [fileURLToPath(import.meta.url), '--stage', ...args], { env, timeout: 60_000 });
+  let out = ''; let err = '';
+  p.stdout.on('data', (d) => { out += d; });
+  p.stderr.on('data', (d) => { err += d; });
+  p.on('close', (status) => done({ status, out, err }));
+});
+async function check(tag) {
   const { root, env } = makeSandbox();
   const old = join(root, 'old'); const cwd = join(root, 'repo');
   mkdirSync(old); mkdirSync(cwd);
   execFileSync('tar', ['-xf', '-', '-C', '.'], { cwd: old, input: execFileSync('git', ['archive', tag], { cwd: here, maxBuffer: 1e9 }) });
   let ids = '';
-  for (const [stage, src] of [['write', old], ['upgrade', here], ['back', old]]) {
-    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--stage', stage, src, cwd], { env: { ...env, UPGRADE_IDS: ids }, encoding: 'utf8', timeout: 60_000 });
-    console.log(`${tag} ${stage}: ${r.status === 0 ? 'ok' : 'FAILED'}${r.stderr.trim() ? `\n${r.stderr.trim().split('\n').slice(0, 12).join('\n')}` : ''}`);
+  for (const [name, src] of [['write', old], ['upgrade', here], ['back', old]]) {
+    const r = await stage([name, src, cwd], { ...env, UPGRADE_IDS: ids });
+    console.log(`${tag} ${name}: ${r.status === 0 ? 'ok' : 'FAILED'}${r.err.trim() ? `\n${r.err.trim().split('\n').slice(0, 12).join('\n')}` : ''}`);
     if (r.status !== 0) { failed += 1; break; }
-    if (stage === 'write') ids = r.stdout.trim().split('\n').at(-1);
+    if (name === 'write') ids = r.out.trim().split('\n').at(-1);
   }
   rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
+const tags = process.argv.slice(2);
+await Promise.all([0, 1, 2].map(async () => { while (tags.length) await check(tags.shift()); }));
 process.exitCode = failed ? 1 : 0;

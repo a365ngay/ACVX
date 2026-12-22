@@ -116,6 +116,9 @@ const TEXTS = [
   ['Thư mục này đang được kiểm tra', 'This folder is being checked already'],
   ['Không tìm thấy VS Code hoặc tệp', 'VS Code or the file was not found'],
   ['Mốc đã hoàn tác hoặc có lượt chạy cùng thư mục', 'Already undone, or a turn is running in the same folder'],
+  ['Chưa ghi được lượt này vào thư mục dữ liệu của ACVX (ổ đĩa đầy hoặc tệp đang bị khoá). ACVX đang giữ nó trong bộ nhớ và sẽ ghi ngay khi ghi được. Hãy giải phóng dung lượng và đừng tắt ACVX lúc này.',
+    'This turn could not be written to the ACVX data folder yet (the disk is full or a file is locked). ACVX keeps it in memory and writes it as soon as it can. Free some space, and do not close ACVX now.'],
+  ['Chưa gửi được: không ghi được vào thư mục dữ liệu của ACVX ({}). Kiểm tra dung lượng ổ đĩa rồi gửi lại.', 'Not sent: the ACVX data folder cannot be written to ({}). Check the free disk space, then send it again.'],
   ['Không ghi được thay đổi của lượt này: {}', 'Could not record what this turn changed: {}'],
   ['Không chụp được trạng thái thư mục (sẽ không hoàn tác được lượt này): {}', 'Could not record the folder (this turn cannot be undone): {}'],
   // installing a CLI
