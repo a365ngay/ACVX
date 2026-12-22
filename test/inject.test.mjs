@@ -10,7 +10,7 @@ import { sendMessage } from '../src/orchestrator.mjs';
 import { addProfile, initAcm } from '../src/profiles.mjs';
 import { backgroundTask, closeWarmClaude, runClaudeTurn, warmClaudeInfo } from '../src/runners.mjs';
 
-import { makeSandbox, silent } from './helpers.mjs';
+import { makeSandbox, pidsToEnd, silent } from './helpers.mjs';
 
 makeSandbox();
 initAcm({ log: silent });
@@ -291,9 +291,10 @@ test('claude: closing a warm process, or stopping a turn, also ends what it had 
   closeWarmClaude();
   const kids = [];
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  t.after(() => { for (const pid of kids) try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ } });
+  const left = pidsToEnd();
+  t.after(() => left.end());
   const gone = async (pid) => { for (const end = Date.now() + 10_000; alive(pid) && Date.now() < end;) await new Promise((r) => setTimeout(r, 30)); return !alive(pid); };
-  const seen = (ev) => { const pid = ev.type === 'text' && /^helper (\d+)/.exec(ev.text)?.[1]; if (pid) kids.push(Number(pid)); return Boolean(pid); };
+  const seen = (ev) => { const pid = ev.type === 'text' && /^helper (\d+)/.exec(ev.text)?.[1]; if (pid) { kids.push(Number(pid)); left.add(Number(pid)); } return Boolean(pid); };
   const a = await runClaudeTurn({ ...baseOpts(), vendorSessionId: 'sess-fake', prompt: 'x [helper]', inject: { fn: null }, onEvent: seen });
   assert.equal(a.ok, true, a.error?.message);
   assert.ok(alive(kids[0]) && warmClaudeInfo().length === 1);

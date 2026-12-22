@@ -8,14 +8,14 @@ import { belowIn, processTable, stopTree } from '../src/proc-tree.mjs';
 import { runCodexTurn } from '../src/runners.mjs';
 import { killTree, runJsonLines } from '../src/spawnx.mjs';
 
-import { makeSandbox } from './helpers.mjs';
+import { makeSandbox, pidsToEnd } from './helpers.mjs';
 
 const dir = mkdtempSync(join(makeSandbox().root, 'stop-'));
 const posix = { skip: process.platform === 'win32' && 'Windows uses taskkill' };
-const all = new Set();
+const all = pidsToEnd();
 const gone = (pid) => { try { process.kill(pid, 0); } catch { return true; } return process.platform !== 'win32' && !processTable().has(pid); };
 const until = async (f, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end;) { const v = f(); if (v) return v; await new Promise((ok) => setTimeout(ok, 20)); } return assert.fail(`timeout: ${f}`); };
-after(() => { for (const pid of all) try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ } });
+after(() => all.end());
 
 /* A CLI that runs a command (its own session, ignores SIGTERM), which runs another one. */
 const cli = join(dir, 'cli.mjs');

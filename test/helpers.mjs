@@ -12,6 +12,21 @@ export function keepWriting(write, everyMs = 500) {
   return () => clearInterval(timer);
 }
 
+/**
+ * Processes a test started and that should be gone by its end; end() stops what is left. Windows gives the
+ * number of an ended process to another one after some 5 seconds (measured: 331 of 2166 within 25 s), and a
+ * number killed later took another test file down with it. So a number is forgotten as soon as it is free.
+ */
+export function pidsToEnd() {
+  const seen = new Set(); const live = new Set();
+  const timer = setInterval(() => { for (const pid of live) try { process.kill(pid, 0); } catch { live.delete(pid); } }, 300);
+  timer.unref();
+  return {
+    add(pid) { if (!seen.has(pid)) { seen.add(pid); live.add(pid); } },
+    end() { clearInterval(timer); for (const pid of live) try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ } },
+  };
+}
+
 /** Fake machine: ACM_HOME plus "already logged in" Claude and Codex homes with some history. */
 export function makeSandbox() {
   const root = mkdtempSync(join(tmpdir(), 'acm-test-'));
