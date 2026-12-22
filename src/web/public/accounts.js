@@ -39,8 +39,12 @@ function resetLabel(w) {
     resetText(w.resetsAt, w.active === false));
 }
 
-/** ChatGPT limit-reset passes ("Đặt lại giới hạn sử dụng"); Claude's usage API has no such count. */
+/** ChatGPT limit-reset passes ("Đặt lại giới hạn sử dụng"). Claude has them too, but tells only its own apps: a way there. */
 function resetCreditsLine(p, rc) {
+  if (p.provider === 'claude' && !p.backend) {
+    return h('div', { class: 'acct-detail', title: tr('Claude chỉ cho ứng dụng của họ đọc và dùng lượt đặt lại, nên ACVX không biết bạn còn mấy lượt.') },
+      tr('Lượt đặt lại giới hạn: '), h('a', { href: 'https://claude.ai/settings/usage', target: '_blank', rel: 'noopener noreferrer' }, tr('xem trên claude.ai')));
+  }
   if (!rc) return null;
   const why = rc.available > 0 && rc.usable === 0 ? tr(' · chỉ dùng được khi chạm giới hạn 5h/tuần') : '';
   // Spent through the account's own Codex app-server (account/rateLimitResetCredit/consume).
@@ -313,7 +317,8 @@ export function modelSelect(providerId, value, onchange, emptyLabel = tr('mặc 
   const known = list.some((m) => m.id === value);
   const sel = h('select', { 'aria-label': 'Model' },
     h('option', { value: '' }, emptyLabel),
-    ...list.map((m) => h('option', { value: m.id, selected: m.id === value, title: m.description ?? '' }, m.label === m.id ? m.id : `${m.label} · ${m.id}`)),
+    ...list.map((m) => (m.needs !== undefined ? h('option', { value: m.id, disabled: true }, tf`${m.label} (cần Claude Code ${m.needs} trở lên)`)
+      : h('option', { value: m.id, selected: m.id === value, title: m.description ?? '' }, m.label === m.id ? m.id : `${m.label} · ${m.id}`))),
     value && !known ? h('option', { value, selected: true }, tf`${value} (tự nhập)`) : null,
     h('option', { value: '__custom' }, tr('Nhập tên model khác…')));
   sel.addEventListener('change', async () => {

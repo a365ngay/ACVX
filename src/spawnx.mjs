@@ -6,6 +6,9 @@ import { signalTree, stopTree } from './proc-tree.mjs';
 
 const cache = new Map();
 
+/** Look the commands up again: one of them was just replaced. */
+export const forgetBins = () => cache.clear();
+
 function pathDirs(env) {
   const raw = env.PATH ?? env.Path ?? '';
   const dirs = raw.split(delimiter).filter(Boolean);

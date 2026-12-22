@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { newer, npmCopy } from './cli-update.mjs';
 import { readJson } from './fsx.mjs';
 import { claudeGlobalConfigFile, defaultProviderHome } from './paths.mjs';
 import { BACKENDS, PROVIDERS, provider } from './providers.mjs';
@@ -12,6 +13,7 @@ import { agyModels } from './agy.mjs';
  *   <CODEX_HOME>/models_cache.json; read it from the base Codex account.
  * - Claude Code has no catalogue file: offer its aliases, the current model ids, and any extra
  *   options the CLI cached in .claude.json. Any other id can still be typed by hand.
+ *   A model that needs a newer Claude Code than the one here is shown with `needs`, not offered.
  */
 
 const CLAUDE_EFFORTS = provider('claude').efforts;
@@ -20,6 +22,8 @@ const CLAUDE_MODELS = [
   { id: 'sonnet', label: 'Sonnet (alias, bản mới nhất)' },
   { id: 'haiku', label: 'Haiku (alias, bản mới nhất)' },
   { id: 'claude-fable-5-2', label: 'Fable 5.2' },
+  { id: 'claude-opus-5-6', label: 'Opus 5.6', needs: '2.1.354' },
+  { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', needs: '2.1.354' },
   { id: 'claude-opus-5-5', label: 'Opus 5.5' },
   { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
   { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
@@ -56,10 +60,22 @@ export function codexModels(cfg, env = process.env) {
 }
 
 export function claudeModels(cfg, env = process.env) {
-  const out = CLAUDE_MODELS.map((m) => ({ ...m, efforts: CLAUDE_EFFORTS }));
+  const have = npmCopy('claude', cfg?.providers?.claude?.bin, env)?.version ?? null;
+  const tooOld = (needs) => Boolean(needs && have && newer(needs, have));
+  const out = CLAUDE_MODELS.map(({ needs, ...m }) => ({ ...m, efforts: CLAUDE_EFFORTS, ...(tooOld(needs) ? { needs, have } : {}) }));
   const json = readCached(claudeGlobalConfigFile(baseHome(cfg, 'claude', env), env));
   for (const o of json?.additionalModelOptionsCache ?? []) {
     const id = typeof o?.value === 'string' ? o.value : null;
+    if (o?.disabled || /^cc-update-required/.test(id ?? '')) {
+      // it names a model this Claude Code cannot run yet: { label: 'Opus 5.6 (disabled)', description: 'Update to 2.1.354+ …' }
+      const label = String(o.label ?? '').replace(/\s*\(disabled\)$/i, '');
+      const needs = /\d+\.\d+\.\d+/.exec(o.description ?? '')?.[0] ?? null;
+      const known = out.find((m) => m.label === label);
+      if (!label || (needs && have && !tooOld(needs))) continue; // said before the last update
+      if (known) Object.assign(known, { needs: needs ?? '', have });
+      else out.push({ id, label, efforts: CLAUDE_EFFORTS, needs: needs ?? '', have });
+      continue;
+    }
     if (id && !out.some((m) => m.id === id)) out.push({ id, label: `${o.label ?? id}${/\[1m\]$/i.test(id) ? ' (1M ngữ cảnh)' : ''}`, description: o.description ?? null, efforts: CLAUDE_EFFORTS });
   }
   return out;

@@ -2042,7 +2042,10 @@ function renderAgentMenu() {
     h('button', { type: 'button', class: id === prov ? 'on' : '', 'aria-pressed': String(id === prov), onclick: (e) => { e.stopPropagation(); S.pickProv = id; renderAgentMenu(); } }, S.ov.providers[id].label))) : null;
   const list = S.ov.models?.[prov] ?? [];
   const models = [item(!o.model, tr('Mặc định'), pinfo.model ? tf`Theo tài khoản / nền tảng (${shortModel(prov, pinfo.model)})` : tr('Theo tài khoản / nền tảng'), () => setOverride(prov, { model: null }))];
-  for (const m of list) models.push(item(o.model === m.id, m.label === m.id ? m.id : m.label, m.description ?? (m.label === m.id ? null : m.id), () => setOverride(prov, { model: m.id })));
+  for (const m of list) if (m.needs !== undefined) {
+    // this Claude Code is too old for it: the way to get it, not a choice that would fail
+    models.push(item(false, m.label, tf`Cần Claude Code ${m.needs} trở lên. Bấm để cập nhật.`, () => { closeAgentMenu(); openSettings('updates'); }, null, icon('arrowDown', { size: 15 })));
+  } else models.push(item(o.model === m.id, m.label === m.id ? m.id : m.label, m.description ?? (m.label === m.id ? null : m.id), () => setOverride(prov, { model: m.id })));
   if (o.model && !list.some((m) => m.id === o.model)) models.push(item(true, o.model, tr('Tự nhập'), () => {}));
   models.push(item(false, tr('Nhập tên model khác…'), null, async () => {
     const typed = await askText(tr('Tên model (id đầy đủ hoặc alias):'), o.model ?? '');

@@ -240,8 +240,8 @@ function backendModel(profile, overrides) {
 export function resolveRunSettings(cfg, profile, overrides = {}) {
   const prov = cfg.providers[profile.provider] ?? {};
   const pick = (key) => {
-    const byProvider = overrides.byProvider?.[profile.provider]?.[key];
-    return byProvider ?? profile[key] ?? prov[key] ?? null;
+    // "cc-update-required-1" is Claude Code saying that a model needs a newer Claude Code, not a model
+    return [overrides.byProvider?.[profile.provider]?.[key], profile[key], prov[key]].find((v) => v != null && !/^cc-update-required/.test(v)) ?? null;
   };
   provider(profile.provider);
   return {

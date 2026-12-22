@@ -1683,6 +1683,10 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
 .update-dot { margin-left: auto; flex: none; }
 .update-card { display: flex; width: fit-content; min-width: 320px; gap: 32px; padding: 14px 16px; margin-bottom: 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); }
 .update-card.ready { border-color: var(--accent); }
+.cli-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 44px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.cli-row .cli-name { min-width: 190px; font-variant-numeric: tabular-nums; }
+.cli-row .hint { flex: 1 1 200px; margin: 0; }
+.cli-updates .check { margin-top: 12px; }
 .update-card div { display: grid; gap: 2px; }
 .update-card small { color: var(--mute); font-size: 12px; }
 .update-card strong { font-size: 18px; font-variant-numeric: tabular-nums; }
