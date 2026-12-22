@@ -458,8 +458,10 @@ function keepFailed(cfg, chat, { entries, message }, userText) {
   saveTurnChat(cfg, chat);
 }
 
-async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true } = {}) {
+async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true, permission = null } = {}) {
   const { state, save } = openState(env);
+  // `permission`: of this turn alone (a workflow's step), whatever the chat is set to
+  const overrides = () => (permission ? { ...chat.overrides, permission } : chat.overrides);
   const tried = new Set();
   let interrupted = false; // or, once a try was cut off after steps ran, what the next one is told (step-ledger.mjs)
   const ranSteps = []; // steps that may change something and ended, over every try of this turn
@@ -472,9 +474,9 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
   while (profile) {
     const vendor = chat.vendors[profile.provider];
     const { entries: transcript, total } = readChatTail(cfg, chat.id, vendor ? vendor.synced ?? Infinity : 0);
-    let settings = resolveRunSettings(cfg, profile, chat.overrides);
+    let settings = resolveRunSettings(cfg, profile, overrides());
     first ??= { provider: profile.provider, settings };
-    const within = keepWithin(first, { provider: profile.provider, settings }, chat.overrides?.permission);
+    const within = keepWithin(first, { provider: profile.provider, settings }, overrides()?.permission);
     settings = within.settings;
     if (within.kept) ui.warn?.(`${profile.name} được đặt quyền rộng hơn tài khoản đầu của lượt này: lượt này vẫn giữ mức quyền cũ.`);
     const light = !attachments.length && !browser && !interrupted && economyModel(cfg, chat, profile, userText);

@@ -47,7 +47,7 @@ export function asked(e) {
   return text ? text.slice(0, 300) : null;
 }
 
-export function createBoard({ cfg, turns, approvals, checkOf }) {
+export function createBoard({ cfg, turns, approvals, checkOf, flowOf = () => null }) {
   const tails = new Map(); // chat -> what lastEntry() found
   // which turn changed which file: of every folder, so nested projects meet too
   let ledger = fileLedger();
@@ -89,21 +89,27 @@ export function createBoard({ cfg, turns, approvals, checkOf }) {
       const x = byId.get(a.chatId);
       if (x) waiting.push({ kind: 'approval', id, ...where(x), at: a.at, account: x.current ?? null, ev: a.ev });
     }
+    let files = [];
+    try { files = readdirSync(resolve(chatPaths(c, 'x').queue, '..')); } catch { /* no chats yet */ }
+    const ids = (kind) => files.filter((f) => f.endsWith(kind)).map((f) => f.slice(0, -kind.length));
+    const unsure = new Map(ids('.queue').map((id) => [id, readQueue(c, id).filter((q) => q.state === 'unknown').length]));
+    // where a workflow stands in a chat (flows.mjs)
+    const flows = new Map(ids('.flow').map((id) => [id, flowOf(id)]));
+    const stepOf = (id) => { const f = flows.get(id); return f && f.at < f.steps.length ? { name: f.name, at: f.at + 1, of: f.steps.length, title: f.steps[f.at].title } : null; };
     const running = [];
     for (const [id, t] of turns) {
       const x = byId.get(id);
       if (!x) continue;
       const beside = [...turns].filter(([other, o]) => other !== id && o.cwd === t.cwd).map(([other]) => where(byId.get(other) ?? { id: other, cwd: x.cwd }));
-      running.push({ ...where(x), at: t.startedAt, account: x.current ?? null, ...(t.now ? { step: { ...t.now, detail: EDITS.test(t.now.name ?? '') || isAbsolute(t.now.detail) ? seenFrom(t.now.detail, x.cwd) : t.now.detail } } : {}), ...(t.todos ? { todos: t.todos } : {}), ...(beside.length ? { beside } : {}) });
+      running.push({ ...where(x), at: t.startedAt, account: x.current ?? null, ...(t.now ? { step: { ...t.now, detail: EDITS.test(t.now.name ?? '') || isAbsolute(t.now.detail) ? seenFrom(t.now.detail, x.cwd) : t.now.detail } } : {}), ...(t.todos ? { todos: t.todos } : {}), ...(beside.length ? { beside } : {}), ...(flows.get(id)?.state === 'running' ? { flow: stepOf(id) } : {}) });
     }
-    let queues = [];
-    try { queues = readdirSync(resolve(chatPaths(c, 'x').queue, '..')).filter((f) => f.endsWith('.queue')).map((f) => f.slice(0, -6)); } catch { /* no chats yet */ }
-    const unsure = new Map(queues.map((id) => [id, readQueue(c, id).filter((q) => q.state === 'unknown').length]));
     const done = [];
     for (const x of all) {
       if (unsure.get(x.id)) { waiting.push({ kind: 'delivery', ...where(x), at: Date.parse(x.updatedAt), n: unsure.get(x.id) }); continue; }
       if (turns.has(x.id)) continue;
       if (x.interrupted?.text) { waiting.push({ kind: 'cut', ...where(x), at: x.interrupted.at, text: String(x.interrupted.text).slice(0, 300), ...(x.interrupted.ask ? { ask: x.interrupted.ask } : {}) }); continue; }
+      const flow = flows.get(x.id);
+      if (flow?.state === 'paused') { waiting.push({ kind: 'flow', ...where(x), at: flow.since, why: flow.why, flow: stepOf(x.id) }); continue; }
       const at = Date.parse(x.updatedAt);
       if (!(now - at < RECENT_MS)) continue;
       const last = lastEntry(chatPaths(c, x.id).transcript, tails.get(x.id));

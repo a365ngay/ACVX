@@ -80,6 +80,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     ask: (x) => [tr('Agent hỏi bạn'), x.text],
     cut: (x) => [x.ask ? tr('Lượt bị ngắt, có bước chưa rõ đã chạy hay chưa') : tr('Lượt bị ngắt, chưa tiếp tục'), x.text],
     delivery: (x) => [tf`${x.n} tin chưa rõ agent đã nhận chưa`, ''],
+    flow: (x) => [tf`Quy trình chờ bạn ở bước ${x.flow.at}/${x.flow.of}`, `${x.flow.name} · ${x.flow.title}`],
     failed: (x) => [tr('Kiểm tra thất bại'), x.files ? tf`${x.files} tệp đã đổi` : ''],
   };
   function waitingRow(x, names) {
@@ -97,7 +98,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
 
   function runningRow(x, names) {
     const stopped = data.waiting.some((w) => w.kind === 'approval' && w.chat === x.chat);
-    const bits = [x.account, stopped ? tr('Chờ bạn duyệt') : null, x.todos ? tf`${x.todos.done}/${x.todos.all} bước` : null, x.step ? `${toolIcon(x.step.name).label}${x.step.detail ? `: ${x.step.detail}` : ''}` : null].filter(Boolean);
+    const bits = [x.account, x.flow ? `${x.flow.name}: ${tf`Bước ${x.flow.at}/${x.flow.of} · ${x.flow.title}`}` : null, stopped ? tr('Chờ bạn duyệt') : null, x.todos ? tf`${x.todos.done}/${x.todos.all} bước` : null, x.step ? `${toolIcon(x.step.name).label}${x.step.detail ? `: ${x.step.detail}` : ''}` : null].filter(Boolean);
     return h('li', { class: 'board-item' },
       h('div', { class: 'board-line' }, h('i', { class: 'pulse', 'aria-hidden': 'true' }), chatLink(x, names), h('span', { class: 'board-when' }, ago(x.at))),
       bits.length ? h('p', { class: 'board-what one' }, bits.join(' · ')) : null,
