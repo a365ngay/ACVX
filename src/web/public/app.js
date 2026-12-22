@@ -1412,6 +1412,7 @@ function renderTranscript() {
     const next = all[at + 1];
     if (e.handoff) box.append(contextLine(e.handoff, e.profile));
     if (e.lessons?.length) box.append(h('details', { class: 'relay info' }, h('summary', {}, tf`Đã nhắc agent ${e.lessons.length} điều học từ chat của bạn`), h('ul', {}, e.lessons.map((t) => h('li', {}, t)))));
+    if (e.memory?.length) box.append(h('details', { class: 'relay info' }, h('summary', {}, tf`Đã gửi agent ${e.memory.length} điều trong bộ nhớ của bạn`), h('ul', {}, e.memory.map((t) => h('li', {}, t)))));
     box.append(messageEl(e, { last: at === all.length - 1, reply: next?.role === 'user' ? next : null, todosOpen: leftOpen(all, at), at }));
     for (const cp of cps.get(at) ?? []) box.append(checkpointCard(cp));
     if (e.role === 'assistant') lastAgent = src === 'acm' ? e.profile : 'imported';
@@ -3178,11 +3179,12 @@ function renderAgentMenu() {
       o.effort && efforts.length && !efforts.includes(o.effort) ? h('span', { class: 'hint' }, tf`${o.effort}: model này không hỗ trợ, sẽ tự hạ`) : null),
     efforts.length ? effortSeg : h('p', { class: 'hint am-pad' }, tr('Model này không chỉnh effort.'))),
     h('div', { class: 'am-foot' }, h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openSettings('accounts'); } }, tr('Quota và tài khoản…')),
+      h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openSettings('learning'); } }, `${tr('Bộ nhớ')}…`),
       h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openHandoff(chat.id); } }, tr('Ràng buộc khi bàn giao…'))));
 }
 
 /** What an agent that takes the chat over is told: your limits (yours to change) and the whole brief. */
-async function openHandoff(chatId) {
+async function openHandoff(chatId, done = null) {
   const d = await guard(() => api(`chats/${encodeURIComponent(chatId)}/handoff`));
   if (!d) return;
   const limits = h('textarea', { rows: 8, maxlength: 4000 });
@@ -3198,7 +3200,7 @@ async function openHandoff(chatId) {
     h('div', { class: 'dialog-actions' },
       d.own ? h('button', { type: 'button', class: 'btn', onclick: () => save(null) }, tr('Lấy lại từ tin nhắn')) : null,
       h('button', { class: 'btn primary', type: 'submit' }, tr('Lưu')))));
-  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('close', () => { dlg.remove(); done?.(); });
   document.body.append(dlg);
   dlg.showModal();
   limits.focus();
@@ -3317,7 +3319,7 @@ function renderSettings() {
     body.dataset.tab = 'learning';
     const panel = h('div', { class: 'fs-inner fs-learning' });
     body.replaceChildren(panel);
-    guard(() => learningSettings(panel, { h, api, guard, chat: S.chat, lang: locale(), askYes }));
+    guard(() => learningSettings(panel, { h, api, guard, chat: S.chat, lang: locale(), askYes, openLimits: openHandoff }));
     return;
   }
   if (tab.id === 'remote') {

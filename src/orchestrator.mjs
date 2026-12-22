@@ -1,4 +1,5 @@
-import { learningTurn } from './learning/client.mjs';
+import { createHash } from 'node:crypto';
+import { learningTurn, ownMemory } from './learning/client.mjs';
 import { appendChatTranscript, chatPaths, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
 import { keepWithin, listProfiles, openState, profileState, resolveRunSettings } from './config.mjs';
@@ -11,7 +12,7 @@ import { kindLabel } from './providers.mjs';
 import { blockingWindow, fetchQuota, maxUsed } from './quota.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
 import { stepNames, stepNote, stepTracker } from './step-ledger.mjs';
-import { chooseNotes, estimateTokens, shortNote } from './notes.mjs';
+import { chooseNotes, estimateTokens, memoryNote, shortNote } from './notes.mjs';
 import { NATIVE_TODOS, PLAN_NOTE, PLAN_NOTE_COMPACT, splitPlan } from './plan.mjs';
 
 /* ---------------- picking an account ---------------- */
@@ -259,18 +260,22 @@ export function buildPrompt(cfg, chat, transcript, providerId, userText, { inter
   // agents without their own task-list tool in headless mode write an acm-plan block instead
   const cards = { ask: cfg.ui?.askCards !== false, next: cfg.ui?.nextSuggest !== false, plan: cfg.ui?.planCards !== false && !NATIVE_TODOS.has(providerId) };
   const saver = saverMode(cfg, chat);
+  const own = ownMemory(cfg, chat); // what you wrote down: with the notes, and again as soon as it changes
+  const mem = own ? createHash('sha256').update(JSON.stringify(own)).digest('hex').slice(0, 12) : '';
+  const key = [saver, ...Object.values(cards).map(Number), mem].join('');
   // in the normal mode every message has them all, as before (notes.mjs)
-  const pick = saver === 'normal' ? { preview: true, plan: true, short: false }
-    : chooseNotes({ text: userText, cwd: chat.cwd, last: vendor?.told, key: [saver, ...Object.values(cards).map(Number)].join(''), attachments: attachments.length });
+  const pick = saver === 'normal' ? { preview: true, plan: true, short: false, told: { key, n: 1, preview: true, plan: true } }
+    : chooseNotes({ text: userText, cwd: chat.cwd, last: vendor?.told, key, attachments: attachments.length });
+  const memory = pick.short ? '' : memoryNote(own, Boolean(vendor?.told?.mem) && vendor.told.mem !== mem);
   const plan = !cards.plan || !pick.plan ? '' : compact ? `\n${PLAN_NOTE_COMPACT}` : `\n\n${PLAN_NOTE}`;
   // the checklist keeps its own words: shorter ones were measured, and agents stopped making a list
   const notes = pick.short ? shortNote({ ...cards, preview: pick.preview }) + plan
     : (compact ? compactNotes(cfg, pick) + plan :
       (cards.ask ? `\n\n${ASK_NOTE}` : '') + (cards.next ? `\n\n${NEXT_NOTE}` : '') + plan + (pick.preview ? `\n\n${UI_PREVIEW_NOTE}` : ''))
       + saverNote(cfg, chat);
-  onNotes?.({ tokens: estimateTokens(notes), told: pick.told ?? null });
+  onNotes?.({ tokens: estimateTokens(notes), memory: memory && own ? [...own.user, ...own.project] : null, memoryTokens: estimateTokens(memory), told: { ...pick.told, ...(mem ? { mem } : { mem: undefined }) } });
   const ask = (browser ? `\n\n${browserNote(browser)}` : browserIssue ? `\n\n${browserIssueNote(browserIssue)}` : '')
-    + notes;
+    + memory + notes;
   const body = (interrupted
     ? `(Lượt trước bị ngắt giữa chừng vì tài khoản hết quota/đăng nhập. Kiểm tra lại những gì đã làm dở rồi hoàn thành yêu cầu.)\n${typeof interrupted === 'string' ? `${interrupted}\n\n` : ''}${userText}`
     : userText) + (attachments.length ? `\n\n${attachmentNote(attachments)}` : '') + ask;
@@ -483,7 +488,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     let compacted = false; // the agent's session was shortened: what it was told may be gone
     const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, attachments, tailOnly: true, onContext: (x) => { handed = x; }, onNotes: (x) => { noted = x; } }) + (experience?.note ?? '');
     // what ACVX put into the message, about: no CLI tells it apart from the rest
-    const added = { notes: noted?.tokens ?? 0, ...(handed ? { handoff: handed.tokens } : {}), ...(experience?.note ? { lessons: estimateTokens(experience.note) } : {}) };
+    const added = { notes: noted?.tokens ?? 0, ...(handed ? { handoff: handed.tokens } : {}), ...(experience?.note || noted?.memoryTokens ? { lessons: estimateTokens(experience?.note) + (noted?.memoryTokens ?? 0) } : {}) };
     try {
       prepareProfile(cfg, profile, { forTurn: true });
     } catch (error) {
@@ -561,7 +566,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       segs.forEach((seg, i) => {
         if (i > 0) entries.push({ ts: seg.ts, role: 'user', text: seg.user, ...who, injected: true, ...(seg.attachments ? { attachments: seg.attachments } : {}) });
         const end = segs[i + 1]?.at ?? Date.now();
-        entries.push({ ts: now, role: 'assistant', text: segs.length > 1 || finalText == null ? seg.text : splitPlan(finalText).text, ...who, ...(handed && !i ? { handoff: handed } : {}), ...(experience?.lessons?.length && !i ? { lessons: experience.lessons } : {}), ...seg.flow.entry(end - (i ? seg.at : startedAt)) });
+        entries.push({ ts: now, role: 'assistant', text: segs.length > 1 || finalText == null ? seg.text : splitPlan(finalText).text, ...who, ...(handed && !i ? { handoff: handed } : {}), ...(experience?.lessons?.length && !i ? { lessons: experience.lessons } : {}), ...(noted?.memory && !i ? { memory: noted.memory } : {}), ...seg.flow.entry(end - (i ? seg.at : startedAt)) });
       });
       const last = entries.at(-1);
       if (Number.isFinite(res.cost)) {
@@ -576,12 +581,13 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       return entries;
     };
 
-    // a session that was shortened is told again, however this turn ended
-    if (compacted && vendor) delete vendor.told;
+    // a session that was shortened, or a turn cut off, is told again; it may still hold the memory it was given
+    const heard = (t) => (t?.mem ? { told: { mem: t.mem } } : {});
+    if (compacted && vendor) { const { told, ...rest } = vendor; chat.vendors[profile.provider] = { ...rest, ...heard(told) }; }
     if (res.ok) {
       const entries = turnEntries(res.text);
       appendChatTranscript(cfg, chat.id, entries, inject?.skipLearning ? null : experience);
-      chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: total + entries.length, ...(noted?.told && !compacted ? { told: noted.told } : {}) };
+      chat.vendors[profile.provider] = { id: res.vendorSessionId, synced: total + entries.length, ...(compacted ? heard(noted?.told) : { told: noted.told }) };
       if (res.context) chat.context = { ...res.context, provider: profile.provider, profile: profile.name, at: Date.now() };
       chat.current = profile.name;
       chat.title ??= titleFrom(userText);
@@ -601,7 +607,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       appendChatTranscript(cfg, chat.id, entries);
       const sid = res.vendorSessionId ?? vendor?.id;
       // the native session holds this part too: the same agent resumes it, already caught up
-      if (sid) chat.vendors[profile.provider] = { id: sid, synced: total + entries.length };
+      if (sid) chat.vendors[profile.provider] = { id: sid, synced: total + entries.length, ...heard(vendor?.told?.mem ? vendor.told : noted?.told) };
       chat.title ??= titleFrom(userText);
       saveTurnChat(cfg, chat);
       save();

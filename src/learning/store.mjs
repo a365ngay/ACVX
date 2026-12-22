@@ -1,11 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { closeSync, existsSync, mkdirSync, openSync, readSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { writeJsonAtomic } from '../fsx.mjs';
-import { root, blockSource, excluded } from './client.mjs';
+import { root, blockSource, excluded, project } from './client.mjs';
 import { detect, rules, safe, week, weekId } from './policy.mjs';
-import { conversation, sensitive, unsafe } from './ai.mjs';
+import { conversation, ownLimit, ownText, sensitive, unsafe } from './ai.mjs';
 import { available, historicalEntries, inspectHistory } from './history.mjs';
 import { candidateText, signals } from './agent.mjs';
 
@@ -230,6 +230,29 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
         db.exec("UPDATE ai_turns SET state='pending',retry=0,ready=0 WHERE event LIKE 'history:%' AND state='failed'");
       }
     }
+    const isOwn = id => one('SELECT kind FROM ai_details WHERE lesson=?',id)?.kind==='own';
+    const place = to => typeof to!=='string' || !to || to.length>2048 ? fail() : to==='*'?'*':project(to);
+    const roomFor = scope => { if (one(`SELECT count(*) n FROM lessons l JOIN ai_details d ON d.lesson=l.id WHERE d.kind='own' AND l.scope=?`,scope).n>=ownLimit) fail(); };
+    // Your own words. Kept as a lesson whose evidence is that you wrote it, so versions before 1.7.0 read the store too.
+    if (op === 'remember') {
+      const text=ownText(body.text);
+      const scope=place(body.scope);
+      if (!text) fail();
+      const old=body.replaces;
+      if (old && one('SELECT version FROM lessons WHERE id=?',old.id)?.version!==old.version) fail(409);
+      const same=one(`SELECT l.id,l.state FROM lessons l JOIN ai_details d ON d.lesson=l.id WHERE d.kind='own' AND l.scope=? AND d.content=?`,scope,text);
+      if (same) { if (same.state!=='active') change(same.id,'active'); }
+      else {
+        roomFor(scope);
+        const event='own:'+randomUUID();
+        run("INSERT INTO events VALUES(?,'',?,'',?,'[]',1)",event,scope,now);
+        const {lastInsertRowid:id}=run("INSERT INTO lessons(scope,key,state,changed) VALUES(?,?,'active',?)",scope,'ai:'+createHash('sha256').update(event).digest('hex'),now);
+        run("INSERT INTO ai_details VALUES(?,?,'','own')",id,text);
+        run('INSERT INTO evidence VALUES(?,?,?,1,?)',event,id,'',now);
+        run("INSERT INTO audit(lesson,version,action,at) VALUES(?,1,'active',?)",id,now);
+      }
+      if (old) change(old.id,'suspended');
+    }
     if (op === 'decisions') {
       const {requestId,items} = body;
       if (!/^[\da-f-]{36}$/i.test(requestId) || !Array.isArray(items) || !items.length || items.length>100) fail();
@@ -246,8 +269,15 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
           if (!['approve','reject','suspend','later','delete','edit'].includes(action)) fail();
           if (action==='edit') {
             // only what was learned in words of its own; the built-in rules stay as they are
-            const text=typeof item.text==='string'?item.text.trim():'';
-            if (!one('SELECT 1 FROM ai_details WHERE lesson=?',id) || text.length<12 || text.length>180 || sensitive.test(text) || unsafe.test(text)) fail();
+            const own=isOwn(id);
+            const text=own?ownText(item.text):typeof item.text==='string'?item.text.trim():'';
+            if (!one('SELECT 1 FROM ai_details WHERE lesson=?',id) || !text || (!own && (text.length<12 || text.length>180 || sensitive.test(text) || unsafe.test(text)))) fail();
+            const scope=item.scope===undefined?row.scope:place(item.scope);
+            if (scope!==row.scope) {
+              if (own) roomFor(scope);
+              if (one('SELECT 1 FROM lessons WHERE scope=? AND key=?',scope,row.key)) fail(409);
+              run('UPDATE lessons SET scope=? WHERE id=?',scope,id);
+            }
             run('UPDATE ai_details SET content=? WHERE lesson=?',text,id);
             change(id,row.state,row.until);
             continue;
@@ -449,7 +479,7 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       max(e.explicit) explicit FROM lessons l JOIN evidence e ON e.lesson=l.id
       LEFT JOIN ai_details d ON d.lesson=l.id
       GROUP BY l.id ORDER BY l.scope='*', l.changed DESC, l.id DESC`)
-      .map(r=>({...r,sources:r.sources.split(','),safe:safe(r.key),text:r.content??rules[r.key][0],english:r.content??rules[r.key][1]}));
+      .map(r=>({...r,own:r.kind==='own',sources:r.sources.split(',').filter(Boolean),safe:safe(r.key),text:r.content??rules[r.key][0],english:r.content??rules[r.key][1]}));
     const pendingCount = files.length-processed.length;
     let waiting=false;
     if (op==='tick' && body.scheduled && eligibleFiles.length===processed.length) {
@@ -474,14 +504,14 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
           end.setTime(+from);
           continue;
         }
-        const rows = all("SELECT chat,shadow,applied FROM events WHERE at>=? AND at<? AND id NOT LIKE 'history:%'",+from,+end);
+        const rows = all("SELECT chat,shadow,applied FROM events WHERE at>=? AND at<? AND id NOT LIKE 'history:%' AND id NOT LIKE 'own:%'",+from,+end);
         if (rows.length) {
           const summary = {week:id, turns:rows.length, chats:new Set(rows.map(r=>r.chat)).size,
             suggested:rows.filter(r=>!r.shadow && r.applied!=='[]').length,
             observed:rows.filter(r=>r.shadow && r.applied!=='[]').length,
             corrections:one("SELECT count(DISTINCT event) n FROM corrections JOIN events ON event=events.id WHERE at>=? AND at<? AND event NOT LIKE 'history:%'",+from,+end).n,
-            learned:one("SELECT count(DISTINCT lesson) n FROM evidence WHERE at>=? AND at<? AND event NOT LIKE 'history:%'",+from,+end).n,
-            topics:all("SELECT lesson,count(DISTINCT chat) chats FROM evidence WHERE at>=? AND at<? AND event NOT LIKE 'history:%' GROUP BY lesson ORDER BY chats DESC,lesson DESC LIMIT 3",+from,+end),
+            learned:one("SELECT count(DISTINCT lesson) n FROM evidence WHERE at>=? AND at<? AND event NOT LIKE 'history:%' AND event NOT LIKE 'own:%'",+from,+end).n,
+            topics:all("SELECT lesson,count(DISTINCT chat) chats FROM evidence WHERE at>=? AND at<? AND event NOT LIKE 'history:%' AND event NOT LIKE 'own:%' GROUP BY lesson ORDER BY chats DESC,lesson DESC LIMIT 3",+from,+end),
             changes:all('SELECT lesson,action,version FROM audit WHERE at>=? AND at<? ORDER BY id DESC LIMIT 20',+from,+end),
             repeated:one("SELECT count(*) n FROM (SELECT lesson FROM evidence WHERE at>=? AND at<? AND event NOT LIKE 'history:%' GROUP BY lesson HAVING count(DISTINCT chat)>1)",+from,+end).n};
           run('INSERT INTO reports VALUES(?,?)',id,JSON.stringify(summary));

@@ -1009,7 +1009,10 @@ dialog.fullscreen::backdrop { background: var(--desk); }
 .fs-learning .learn-kind { display: inline-block; margin-bottom: 4px; font-size: 12px; color: var(--mute); }
 .fs-learning h4 { margin: 18px 0 8px; font-size: 13px; }
 .fs-learning .learn-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
-.fs-learning label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.fs-learning .learn-write { display: grid; gap: 8px; }
+.fs-learning label.field { display: grid; }
+.fs-learning ul { margin: 0; padding-left: 20px; overflow-wrap: anywhere; }
+.fs-learning label:not(.field) { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; overflow-wrap: anywhere; }
 .fs-learning article { border-top: 1px solid var(--line); padding: 12px 0 2px; display: grid; gap: 7px; overflow-wrap: anywhere; }
 .fs-learning summary { cursor: pointer; }
 .fs-learning input { accent-color: var(--ink); }

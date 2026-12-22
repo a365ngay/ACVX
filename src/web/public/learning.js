@@ -1,9 +1,11 @@
 import { learningText } from './learning-text.js';
 
-export async function learningSettings(panel, { h, api, guard, chat, lang, askYes }) {
+export async function learningSettings(panel, { h, api, guard, chat, lang, askYes, openLimits }) {
   const t = (a,b,...values) => learningText(lang,a,b,...values);
   const dates = {vi:'vi-VN',en:'en-US'}[lang] ?? lang;
   let xpData = Promise.resolve([]);
+  let limits = Promise.resolve([]); // what you set in the open chat
+  let draft = ''; // what you are writing down, kept over a refresh
   let kind = 'all'; // which experience the list shows: all | mine | team
   const hint = text => h('p',{class:'hint'},text);
   const row = (...items) => h('div',{class:'learn-row'},...items);
@@ -31,20 +33,28 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
     const states = { active:t('Đang áp dụng','Active'),candidate:t('Đề xuất','Proposed'),later:t('Đã hoãn','Deferred'),
       trial:t('Đang thử','Trial'),rejected:t('Đã bỏ qua','Rejected'),suspended:t('Đã tạm ngưng','Suspended') };
     const decide = (rows,action,more={}) => load('decisions',{requestId:crypto.randomUUID(),items:rows.map(({id,version})=>({id,version,action,...more}))});
+    const project = chat?.cwd && (/^[a-z]:/i.test(chat.cwd)?chat.cwd.toLowerCase():chat.cwd);
+    /** Where something you want remembered counts: in one project, or in all of them. */
+    const placePick = (now,here=project) => h('select',{'aria-label':t('Áp dụng cho','Applies to')},
+      here?h('option',{value:here,selected:now===here},t('Chỉ dự án này','This project only')+' · '+here.split(/[\\/]/).filter(Boolean).at(-1)):null,
+      h('option',{value:'*',selected:now==='*'||!here},t('Mọi dự án','All projects')));
+    const refused = [t('Chưa lưu được. Cần {} đến {} ký tự và không chứa mật khẩu hay API key. Mỗi nơi giữ được tối đa 20 điều.',
+      'Not saved. It needs {} to {} characters and no password or API key. Each place keeps up to 20 entries.',4,300)];
     /** Your own words for a lesson; nothing happens when you leave it as it was. */
-    const reword = (now,min,max,save) => {
+    const reword = (now,min,max,save,{own=false,scope=null}={}) => {
       const why = h('p',{class:'warn-ink',role:'alert'});
       const box = h('textarea',{rows:4,maxlength:max,'aria-labelledby':'lesson-edit-title'});
       box.value = now;
+      const where = scope?placePick(scope,scope==='*'?project:scope):null;
       const close = () => dlg.close();
       // a refused text stays in the box, with the reason shown
       const dlg = h('dialog',{class:'small-dialog','aria-labelledby':'lesson-edit-title'},
         h('form',{class:'dialog-form',onsubmit:e=>{e.preventDefault();const text=box.value.trim();
-          (text===now?Promise.resolve():save(text)).then(close,()=>{why.textContent=t(
+          (text===now&&(!where||where.value===scope)?Promise.resolve():save(text,where?.value)).then(close,()=>{why.textContent=own?refused[0]:t(
             'Chưa lưu được. Bài học cần {} đến {} ký tự, không có đường dẫn, khoá bí mật, lệnh hay quyền. Nếu bài học vừa đổi ở nơi khác, hãy đóng và làm mới.',
             'Not saved. A lesson needs {} to {} characters, with no paths, secrets, commands or permissions. If it was just changed elsewhere, close this and refresh.',min,max);});}},
-          h('div',{class:'dialog-head'},h('h2',{id:'lesson-edit-title'},t('Sửa nội dung bài học','Edit this lesson'))),
-          h('label',{class:'field'},box),why,
+          h('div',{class:'dialog-head'},h('h2',{id:'lesson-edit-title'},own?t('Sửa điều cần nhớ','Edit this memory'):t('Sửa nội dung bài học','Edit this lesson'))),
+          h('label',{class:'field'},box),where,why,
           h('div',{class:'dialog-actions'},h('button',{type:'button',class:'btn',onclick:close},t('Huỷ','Cancel')),
             h('button',{type:'submit',class:'btn primary'},t('Lưu','Save')))));
       dlg.addEventListener('close',()=>dlg.remove());
@@ -54,17 +64,18 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
     };
     const card = r => {
       const active = ['active','trial'].includes(r.state);
-      return h('article',{},h('span',{class:'learn-kind'},t('Từ chat của bạn','From your chats')),r.kind?hint(t('AI · Khi nhắc đến “','AI · Trigger “')+r.trigger+'”'):null,
+      return h('article',{},h('span',{class:'learn-kind'},r.own?t('Bạn tự ghi','Written by you'):t('Từ chat của bạn','From your chats')),r.kind&&!r.own?hint(t('AI · Khi nhắc đến “','AI · Trigger “')+r.trigger+'”'):null,
         h('strong',{},t(r.text,r.english)),
-        hint([states[r.state],r.scope==='*'?t('Mọi dự án','All projects'):r.scope,r.signals+' '+t('tín hiệu','signals')].join(' · ')),
+        hint([states[r.state],r.scope==='*'?t('Mọi dự án','All projects'):r.scope,r.own?new Date(r.changed).toLocaleString(dates):r.signals+' '+t('tín hiệu','signals')].join(' · ')),
         row(active?button(t('Tạm tắt','Pause'),()=>decide([r],'suspend')):
           button(r.state==='suspended'?t('Bật lại','Turn on'):t('Duyệt','Approve'),()=>decide([r],'approve')),
-          r.content?button(t('Sửa','Edit'),()=>reword(r.content,12,180,text=>decide([r],'edit',{text}))):null,
+          r.content?button(t('Sửa','Edit'),()=>reword(r.content,r.own?4:12,r.own?300:180,(text,scope)=>decide([r],'edit',{text,scope}),{own:r.own,scope:r.scope})):
+            button(t('Viết lại','Rewrite'),()=>reword(t(r.text,r.english),4,300,(text,scope)=>load('remember',{text,scope,replaces:{id:r.id,version:r.version}}),{own:true,scope:r.scope})),
           r.state==='candidate'?button(t('Hoãn 7 ngày','Defer 7 days'),()=>decide([r],'later')):null,
-          r.state!=='rejected'?button(t('Bỏ qua','Reject'),()=>decide([r],'reject')):null,
-          button(t('Xoá','Delete'),async()=>await askYes(t('Xoá bài học này và bằng chứng của nó? Chat gốc vẫn được giữ.','Delete this lesson and its evidence? Chats are kept.'))&&decide([r],'delete'))),
+          r.state!=='rejected'&&!r.own?button(t('Bỏ qua','Reject'),()=>decide([r],'reject')):null,
+          button(t('Xoá','Delete'),async()=>await askYes(r.own?t('Xoá điều này khỏi bộ nhớ? Agent sẽ được báo ở tin nhắn tiếp theo.','Delete this from memory? Agents are told with your next message.'):t('Xoá bài học này và bằng chứng của nó? Chat gốc vẫn được giữ.','Delete this lesson and its evidence? Chats are kept.'))&&decide([r],'delete'))),
         h('details',{},h('summary',{},t('Bằng chứng','Evidence')),
-          hint('Chat · '+r.sources.join(', ')),...audit.filter(a=>a.lesson===r.id).map(a=>hint(
+          hint(r.own?t('Bạn tự ghi trên trang này. Không lấy từ chat nào.','You wrote this on this page. It comes from no chat.'):'Chat · '+r.sources.join(', ')),...audit.filter(a=>a.lesson===r.id).map(a=>hint(
             new Date(a.at).toLocaleString(dates)+' · v'+a.version+' · '+states[a.action]))));
     };
     const candidates = lessons.filter(r=>r.state==='candidate').sort((a,b)=>b.sources.length-a.sources.length);
@@ -86,7 +97,6 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
         return lesson?hint(states[change.action]+' · '+t(lesson.text,lesson.english)):null;
       }),
       hint(t('Lượt có gợi ý chưa chứng minh chất lượng đã tăng.','Prompt hints alone do not establish improvement.')));
-    const project = chat?.cwd && (/^[a-z]:/i.test(chat.cwd)?chat.cwd.toLowerCase():chat.cwd);
     const muted = s.muted.includes(project);
     const blockedChat = blocked.includes(chat?.id);
     const live=h('div',{'aria-live':'polite'});
@@ -204,7 +214,7 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
     /* One list for both kinds of experience: what you said in chats (learning/store.mjs) and what
      * agent teams found out (team-experience.mjs). Each stays in its own store. */
     const xpBox = h('div',{class:'team-xp','aria-live':'polite'});
-    const xpTitle = h('h3',{},t('Kinh nghiệm','Experience'));
+    const xpTitle = h('h3',{},t('Bộ nhớ','Memory'));
     const verdicts = { helped:t('Giúp ích','Helped'), hurt:t('Gây hại','Hurt'), 'no effect':t('Không tác dụng','No effect'),
       confounded:t('Chưa tách được nguyên nhân','Confounded') };
     const confidence = { high:t('cao','high'), medium:t('vừa','medium'), low:t('thấp','low') };
@@ -262,6 +272,9 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
       const pick = (mine,teams) => order([...(kind==='team'?[]:own(mine)),...(kind==='mine'?[]:teams)]);
       const waiting = kind==='team'?[]:candidates;
       const using = pick(current,team.filter(e=>e.lesson&&e.on));
+      const mine = kind==='team'?[]:current;
+      const layer = { you:order(own(mine.filter(r=>r.scope==='*'))), here:order(own(mine.filter(r=>r.scope===project))),
+        others:order(own(mine.filter(r=>r.scope!=='*'&&r.scope!==project))), team:pick([],team.filter(e=>e.lesson&&e.on)) };
       const off = pick(other,team.filter(e=>e.lesson&&!e.on));
       const notes = pick([],team.filter(e=>!e.lesson));
       const some = (list,n=8) => [...list.slice(0,n).map(x=>x.node()),
@@ -273,24 +286,59 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
         row(filter,kind!=='team'&&safe.length>1?button(t('Duyệt nhóm an toàn','Approve safe group')+' ('+safe.length+')',()=>decide(safe,'approve')):null),
         h('h4',{},t('Chờ bạn duyệt','Waiting for you')+' · '+waiting.length),
         ...(waiting.length?some(own(waiting),3):[hint(t('Không có đề xuất cần duyệt.','Nothing to review.'))]),
-        h('h4',{},t('Đang bật','On')+' · '+using.length),
-        ...(using.length?some(using):[hint(t('Chưa có bài học nào đang bật.','No lessons are on yet.'))]),
+        // the four memories, each on its own: you, this project, this chat, what agent teams found out
+        ...(kind==='team'?[]:[
+          h('h4',{},t('Về bạn, dùng ở mọi dự án','About you, in every project')+' · '+layer.you.length),
+          ...(layer.you.length?some(layer.you):[hint(t('Chưa có gì.','Nothing yet.'))]),
+          project?h('h4',{},t('Của dự án này','This project')+' · '+layer.here.length):null,
+          ...(project?layer.here.length?some(layer.here):[hint(t('Chưa có gì.','Nothing yet.'))]:[]),
+          chat?h('h4',{},t('Của việc đang làm trong chat này','The task in this chat')):null,
+          chat?taskBox:null]),
+        fold(t('Của các dự án khác','Other projects'),layer.others),
+        ...(kind==='mine'?[]:[h('h4',{},t('Kinh nghiệm nhóm agent rút ra','What agent teams found out')+' · '+layer.team.length),
+          ...(layer.team.length?some(layer.team):[hint(t('Chưa có bài học nào đang bật.','No lessons are on yet.'))])]),
         fold(t('Đã tắt hoặc bỏ qua','Off or rejected'),off),
         fold(t('Ghi nhận của nhóm agent chưa thành bài học','Agent-team records without a lesson'),notes),
         kind!=='mine'&&projects.length?h('details',{},h('summary',{},t('Xoá kinh nghiệm nhóm agent theo dự án','Delete agent-team experience by project')),
           ...projects.map(p=>row(h('span',{},(p.project??t('Dự án không rõ','Unknown project'))+' · '+p.entries.length),
             button(t('Xoá tất cả','Delete all'),()=>remove(p.key,'*',t('Xoá mọi kinh nghiệm nhóm agent của dự án này?','Delete all agent-team experience for this project?')))))):null,
       ].filter(Boolean));
-      xpTitle.textContent = t('Kinh nghiệm','Experience')+' · '+(using.length+waiting.length);
+      xpTitle.textContent = t('Bộ nhớ','Memory')+' · '+(using.length+waiting.length);
     };
-    const xpSection = h('section',{},xpTitle,
+    // the limits you set in the open chat: told to every agent that takes it over
+    const taskBox = h('div',{'aria-live':'polite'});
+    const drawTask = list => taskBox.replaceChildren(...[list.length?h('ul',{},list.slice(0,12).map(x=>h('li',{},x))):hint(t('Bạn chưa đặt ràng buộc nào trong chat này.','You have set no limits in this chat.')),
+      list.length>12?hint(t('và {} dòng nữa','and {} more lines',list.length-12)):null,
+      row(button(t('Sửa ràng buộc','Edit limits'),()=>openLimits(chat.id,()=>load()))),
+      hint(t('Lấy từ tin nhắn của bạn trong chat này. Chỉ dùng cho chat này, gửi cho agent khi đổi agent.','Taken from your messages in this chat. Used in this chat only, sent when another agent takes over.'))].filter(Boolean));
+    const words = h('textarea',{rows:2,maxlength:300,'aria-label':t('Điều cần nhớ','Something to remember'),
+      placeholder:t('Ví dụ: Dự án này dùng pnpm, không dùng npm','For example: This project uses pnpm, not npm'),oninput:()=>{draft=words.value;}});
+    words.value = draft;
+    const where = placePick(project??'*');
+    const wrong = h('p',{class:'warn-ink',role:'alert'});
+    const write = h('form',{class:'learn-write',onsubmit:async e=>{
+      e.preventDefault();
+      wrong.textContent='';
+      const text=words.value.trim();
+      if (!text) return words.focus();
+      draft='';
+      try { await load('remember',{text,scope:where.value}); } catch { draft=text; wrong.textContent=refused[0]; }
+    }},h('label',{class:'field'},h('strong',{},t('Ghi điều agent cần nhớ','Write down something agents should remember')),words),
+      row(where,h('button',{type:'submit',class:'btn small primary'},t('Ghi nhớ','Remember'))),wrong,
+      hint(t('Gửi cho mọi tài khoản, kể cả khi chế độ học đang tắt. Không cấp thêm quyền cho agent.','Sent to every account, also when learning is off. It gives agents no extra permissions.')));
+    const xpSection = h('section',{},xpTitle,write,
+      hint(t('Bốn loại được giữ riêng: về bạn, của dự án, của chat và kinh nghiệm nhóm agent. Quy tắc của dự án này không dùng cho dự án khác.',
+        'Four kinds are kept apart: about you, for a project, for a chat, and what agent teams found out. One project’s rules are never used in another.')),
       hint(t('Gồm lời dặn của bạn trong chat và bài học nhóm agent rút ra sau mỗi vòng sửa. Nhóm agent có dùng bài học hay không đặt ở Nâng cao → Nhóm agent.',
         'Your own instructions in chats, and lessons agent teams draw after a fix round. Whether a team applies them is set in Advanced → Agent team.')),
       xpBox);
     // fetched on open and on Refresh only; other re-renders (settings, decisions) reuse it
     if (path==='status' && !body) xpData = Promise.resolve().then(()=>api('team-experience')).then(r=>r?.projects??[]);
+    if (chat && path==='status' && !body) limits = Promise.resolve().then(()=>api('chats/'+encodeURIComponent(chat.id)+'/handoff')).then(r=>r?.limits??[]);
+    if (chat) limits.then(drawTask,()=>drawTask([]));
     xpData.then(drawXp,()=>{ drawXp([]); xpBox.append(hint(t('Không đọc được kinh nghiệm nhóm agent.','Could not load agent-team experience.'))); });
     const confirmForget = async () => await askYes(t('Xóa dữ liệu học liên quan? Lịch sử chat vẫn được giữ.','Forget related learning data? Chat history is kept.'));
+    const confirmForgetAll = async () => await askYes(t('Xóa mọi dữ liệu học, gồm cả {} điều bạn tự ghi? Lịch sử chat vẫn được giữ.','Forget all learning data, including {} entries you wrote? Chat history is kept.',lessons.filter(r=>r.own).length));
     panel.replaceChildren(
       xpSection,
       section(t('Học từ những lượt chat mới','Learn from new turns'),
@@ -325,7 +373,7 @@ export async function learningSettings(panel, { h, api, guard, chat, lang, askYe
         project?button(muted?t('Cho phép dự án','Include project'):t('Tạm ngưng dự án','Pause project'),
           ()=>load('settings',{mode:s.mode,profiles:s.profiles,epoch:s.epoch,trial:s.trial,reports:s.reports,
             muted:muted?s.muted.filter(p=>p!==project):[...s.muted,project]})):null,
-        button(t('Quên tất cả và tắt','Forget all and disable'),async()=>await confirmForget()&&load('forget',{all:true,epoch:s.epoch})))));
+        button(t('Quên tất cả và tắt','Forget all and disable'),async()=>await confirmForgetAll()&&load('forget',{all:true,epoch:s.epoch})))));
     const poll=async()=>{
       if (!live.isConnected || panel.closest('dialog')?.open===false) return;
       if (!document.hidden) {
