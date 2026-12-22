@@ -1,7 +1,7 @@
 /* tools/cli-matrix.mjs: its situations, run through the real server, tell an agent that behaves from one that does not. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -9,7 +9,7 @@ import * as chats from '../src/chats.mjs';
 import { saveConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
-import { CASES, missingMethods, runCases } from '../tools/cli-matrix.mjs';
+import { CASES, dropSessions, missingMethods, runCases } from '../tools/cli-matrix.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
@@ -102,4 +102,19 @@ test('a protocol without a method ACVX uses is noticed', () => {
   const dir = mkdtempSync(join(root, 'schema-'));
   writeFileSync(join(dir, 'ServerRequest.json'), JSON.stringify({ oneOf: [{ properties: { method: { enum: ['a/b'] } } }] }));
   assert.deepEqual(missingMethods(dir, { ServerRequest: ['a/b', 'a/gone'] }), ['a/gone']);
+});
+
+test('its own sessions go from the history of the CLI, and no others', () => {
+  const home = join(root, 'cli'); const run = join(root, '.acvxmatrixAb12Cd');
+  const name = (dir) => dir.replace(/[^a-zA-Z0-9]/g, '-');
+  const other = join(root, '.acvxmatrixAb12CdEf', 'x');
+  for (const dir of [join(run, 'edits', 'du-an'), other, join(root, 'cua-toi')]) mkdirSync(join(home, 'projects', name(dir)), { recursive: true });
+  assert.equal(dropSessions(home, 'claude', run), 1);
+  assert.deepEqual(readdirSync(join(home, 'projects')).sort(), [name(other), name(join(root, 'cua-toi'))].sort());
+  const day = join(home, 'sessions', '2026', '12', '22'); mkdirSync(day, { recursive: true });
+  const say = (file, cwd) => writeFileSync(join(day, file), `${JSON.stringify({ type: 'session_meta', payload: { cwd } })}\n${JSON.stringify({ text: run })}\n`);
+  say('a.jsonl', join(run, 'edits', 'du-an')); say('b.jsonl', other); say('c.jsonl', join(root, 'cua-toi')); writeFileSync(join(day, 'd.jsonl'), 'x');
+  assert.equal(dropSessions(home, 'codex', run), 1);
+  assert.deepEqual(readdirSync(day).sort(), ['b.jsonl', 'c.jsonl', 'd.jsonl']);
+  assert.equal(dropSessions(join(root, 'none'), 'codex', run), 0);
 });
