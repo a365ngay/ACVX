@@ -13,7 +13,7 @@ import { makeSandbox, silent } from './helpers.mjs';
 
 makeSandbox();
 initAcm({ log: silent });
-const app = readFileSync(new URL('../src/web/public/app.js', import.meta.url), 'utf8');
+const app = readFileSync(new URL('../src/web/public/permissions.js', import.meta.url), 'utf8');
 const table = app.slice(app.indexOf('const guarantees = '), app.indexOf('const guaranteeOf'));
 
 test('every agent and mode has its own guarantee, with a label in every language', () => {
@@ -39,7 +39,7 @@ test('only a sandbox is called a sandbox, and only an agent that can ask is said
   assert.deepEqual(all('plan'), { claude: 'rules-ask', codex: 'sandbox-read', gemini: 'rules', agy: 'plan-open', zcli: 'rules' });
   assert.equal(permissionSettings('agy', 'ask').permissionMode, permissionSettings('agy', 'edits').permissionMode);
   assert.equal(all('ask').agy, 'as-edits');
-  assert.doesNotMatch(app, /Chỉ đọc và lên kế hoạch/);
+  assert.doesNotMatch(app + readFileSync(new URL('../src/web/public/app.js', import.meta.url), 'utf8'), /Chỉ đọc và lên kế hoạch/);
 });
 
 test('the page gets them, and they follow the Codex switch', async (t) => {

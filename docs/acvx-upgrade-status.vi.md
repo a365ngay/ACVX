@@ -228,3 +228,16 @@ Phần ghi chú chỉ là một phần nhỏ của token một lượt, nên m�
 | Chưa xác minh | "Lên kế hoạch" chặn mạnh hay yếu tuỳ từng CLI, như trong chat thường. Trang điện thoại chưa có thẻ quy trình (vẫn trả lời được câu hỏi). Lịch hẹn chưa gọi được quy trình. Chưa chạy với CLI thật |
 | Quay lui | Bản 1.8.x bỏ qua quy trình và không chạy tiếp bước nào. Nếu một bước đang bị ngắt, hãy kết thúc nó trước khi quay lui: bản cũ tiếp tục lượt đó bằng quyền của chat, không phải quyền của bước |
 | Kết luận | Đạt phần quy trình của 1.9.x; phần tách module làm ở 1.9.1 |
+
+## 1.9.1 — tách hai tệp lớn nhất
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24 |
+| Phát hiện | `src/web/server.mjs` 2.317 dòng và `src/web/public/app.js` 4.371 dòng gom nhiều phần không liên quan |
+| Thay đổi | `server.mjs` còn 1.319 dòng: phần nhận yêu cầu của trang tách theo chủ đề thành `api-accounts`, `api-browsers`, `api-teams`, `api-projects`, `api-chat`, và `logins`. Lượt chạy, hàng chờ, phục hồi vẫn ở `server.mjs` vì chúng dùng chung trạng thái và là chỗ dễ mất dữ liệu nhất. `app.js` còn khoảng 2.660 dòng: tách `marks`, `permissions`, `steps`, `project-list`, `accounts`, `settings`. Không thêm framework, không thêm thư viện |
+| Hành vi | Không đổi. Mã được chuyển nguyên văn bằng công cụ, rồi so từng dòng trước và sau: ở máy chủ chỉ khác hai dòng (xuất một hàm, gọi lại hàm đếm lịch); ở trang chỉ khác tiền tố `app.` khi gọi sang tệp khác |
+| Kiểm chứng | Mọi tên dùng trong 13 tệp đều được khai báo (kiểm bằng cây cú pháp), toàn bộ `npm test` 742 test: 736 đạt, 0 lỗi, 6 skip. Hai test đọc thẳng `app.js` được trỏ sang tệp mới, nội dung kiểm không đổi. Trên trang: mở hết 14 trang Cài đặt, 4 menu của ô nhắn, 3 danh sách bên, nhóm dự án, hộp thêm tài khoản, bảng việc; không có lỗi nào |
+| Chưa làm | `team.mjs` (1.060 dòng) và `runners.mjs` (1.295 dòng) giữ nguyên: phần chạy CLI thật chưa kiểm được bằng test nên chưa nên chuyển |
+| Quay lui | Không đổi dữ liệu |
+| Kết luận | Đạt mốc 1.9.x |
