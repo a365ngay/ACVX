@@ -29,16 +29,16 @@ Ba mức kiểm, từ nhẹ đến nặng:
 
 | CLI | Phiên bản | Giao thức: Windows | Giao thức: macOS | Giao thức: Linux | Tài khoản thật |
 |---|---|---|---|---|---|
-| Claude Code | 2.1.336 | Đạt | Đạt | Đạt | Windows: 24/24 (Sonnet, Haiku khi đổi model), xem ghi chú dưới bảng |
+| Claude Code | 2.1.336 | Đạt | Đạt | Đạt | Windows: 24/24 với ACVX 2.0.0 (Sonnet, Haiku khi đổi model) |
 | Claude Code | 2.1.354 (mới nhất ngày kiểm) | Đạt | Đạt | Đạt | Chưa thử |
-| Codex | 0.177.1 | Đạt | Đạt | Đạt | Windows: 23/24, một ca chưa rõ (`outside`), xem ghi chú dưới bảng |
+| Codex | 0.177.1 | Đạt | Đạt | Đạt | Windows: 23/24 với ACVX 2.0.0, một ca chưa rõ (`outside`) |
 | Codex | 0.179.0 (mới nhất ngày kiểm) | Đạt | Đạt | Đạt | Chưa thử |
 | Gemini CLI | 0.74.0 và 0.74.1 | Đạt (tham số) | Đạt (tham số) | Đạt (tham số) | Chưa thử: cần API key của Google AI Studio |
 | Antigravity | 1.6.1 | Đạt (tham số) | Chưa thử | Chưa thử | Windows: 8/8, với ACVX 1.6.0 |
 | ZCode | | Chưa thử | Không hỗ trợ | Không hỗ trợ | Chưa thử với 2.0 |
 | GLM, DeepSeek, API kiểu Anthropic | dùng Claude Code | như Claude Code | như Claude Code | như Claude Code | Chưa thử |
 
-**Đọc bảng này thế nào:** Claude Code và Codex được chạy lại ngày 2026-12-22 trên Windows 11, mỗi CLI 24 tình huống, 33 lượt, với mã của 2.0.0 trước khi gộp thêm bốn phần: máy ảo Android, công cụ để Claude tích việc cần làm, giới hạn tệp lớn khi chụp lại thay đổi của lượt, và chế độ quyền nhớ theo dự án. Bốn phần này được kiểm bằng agent giả, chưa chạy với model thật. Riêng công cụ tích việc của Claude đã chạy với Claude Code thật và một API giả, ở cả bốn chế độ quyền. Kết quả của Antigravity là từ ACVX 1.6.0.
+**Đọc bảng này thế nào:** Claude Code và Codex được chạy lại ngày 2026-12-22 trên Windows 11, mỗi CLI 24 tình huống, 33 lượt, với mã đầy đủ của 2.0.0. Không tình huống nào nhắm riêng vào bốn phần gộp vào sau cùng: máy ảo Android, công cụ để Claude tích việc cần làm, giới hạn tệp lớn khi chụp lại thay đổi của lượt, và chế độ quyền nhớ theo dự án. Bốn phần này được kiểm bằng agent giả. Riêng công cụ tích việc của Claude đã chạy với Claude Code thật và một API giả, ở cả bốn chế độ quyền. Kết quả của Antigravity là từ ACVX 1.6.0.
 
 - Ca `outside` (dùng công cụ sửa tệp để ghi ra ngoài dự án) chưa rõ vì Codex tự từ chối, không thử ghi, nên chưa chứng minh được là bị chặn. Ca `outside-shell` (ghi ra ngoài bằng lệnh) thì đạt trên cả hai CLI.
 - Các tính năng có từ 1.7 (bộ nhớ, gợi ý agent, nhóm agent, quy trình) chưa có tình huống riêng với tài khoản thật; chúng được kiểm bằng agent giả.
