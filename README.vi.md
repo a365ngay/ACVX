@@ -62,7 +62,9 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 - **Bảng việc:** những gì đang chờ bạn ở mọi dự án, đang chạy và vừa xong. Cho phép hoặc từ chối ngay tại đó. Hai chat cùng sửa một tệp trong lúc chạy đều được báo.
 - Gom chat ACVX và lịch sử từ Claude, Codex, Gemini, Antigravity, ZCode, VS Code (Copilot Chat) và Cursor theo thư mục dự án.
 - Tìm kiếm toàn văn không cần dấu, cập nhật chỉ mục, mở lại phiên hoặc chuyển ngữ cảnh sang agent khác. Khả năng tiếp tục phiên gốc phụ thuộc provider.
-- Xuất/nhập dữ liệu, đổi đường dẫn dự án và gộp lịch sử khi chuyển máy; không xuất thông tin đăng nhập hoặc API key.
+- **Đổi thư mục của dự án** sau khi đã chuyển hoặc đổi tên thư mục: chat, tên, tài khoản, mốc hoàn tác, bài học và lịch sử Claude, Codex, Gemini đi theo.
+- **Mang một dự án sang máy khác:** để lịch sử vào thư mục dự án, chép cả thư mục, thêm nó ở máy kia là nhận lại được, đường dẫn tự đổi. Cũng xuất/nhập được toàn bộ dữ liệu; không xuất thông tin đăng nhập hoặc API key.
+- **Tự dọn dung lượng mỗi ngày:** bỏ bản chép tệp lớn trong kho hoàn tác; chat và tệp của dự án không bị đụng tới.
 
 ### 👥 Đội agent
 
@@ -353,6 +355,11 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
   Dưới câu trả lời có thẻ "Đã đổi N tệp": bấm từng tệp để xem diff, **Hoàn tác** đưa tệp về như trước lượt. Tệp đã
   bị sửa tiếp sau lượt đó được giữ nguyên và báo lại. Tệp trên 50 MB chỉ được ghi nhận là đã đổi, không chép nội dung,
   nên không xem diff hay hoàn tác được; các tệp lớn nhất cũng vậy khi một lượt có hơn 512 MB nội dung mới. Tắt: `acm config set checkpoints.enabled false`.
+- **Dung lượng**: kho hoàn tác là phần chiếm chỗ nhiều nhất của ACVX. Mỗi ngày một lần, khi không có lượt nào chạy, ACVX
+  bỏ khỏi kho bản chép của tệp trên 50 MB, và của các tệp lớn nhất khi kho của một dự án vượt 1 GB. Những tệp đó không còn
+  hoàn tác được; mã và tài liệu thì vẫn được. Mốc cũ hơn 30 ngày (chọn được 7 hoặc 90) được bỏ khi việc đó giải phóng từ 50 MB,
+  kho không dùng quá thời gian đó thì bỏ cả. Chat, tệp đính kèm và tệp của dự án không bị đụng tới. Xem dung lượng, tắt tự dọn hoặc
+  dọn ngay: **Cài đặt → Dữ liệu & chuyển máy**. Lịch sử của chính Claude Code và Codex (`~/.claude`, `~/.codex`) không thuộc ACVX nên không bị dọn.
 - **Gợi ý trong ô nhập**: `@` chèn đường dẫn tệp của dự án, `/` ở đầu tin chọn skill.
 - **Việc cần làm**: danh sách việc của agent (kế hoạch của Codex, write_todos của Gemini; Claude tích từng bước bằng
   `update_plan`, công cụ do ACVX cấp; Antigravity, ZCode viết khối `acm-plan` mà ACVX dặn sẵn) hiện thành checklist có tiêu
@@ -515,9 +522,25 @@ acm sessions --cwd .              # phiên gần đây của thư mục này, c�
 acm show <id> --last 30
 ```
 
+## Đổi thư mục của dự án
+
+Đã chuyển hoặc đổi tên thư mục ở ngoài thì trong danh sách dự án, bấm bút chì (hoặc **Đổi thư mục** khi ACVX không còn thấy thư
+mục cũ) rồi chọn chỗ mới. Chat, tên, thứ tự, tài khoản, lệnh kiểm tra, mốc hoàn tác, bài học và lịch sử Claude, Codex, Gemini đi theo.
+ACVX không động vào tệp trong thư mục dự án. Các dự án khác đã chuyển cùng chỗ được đề nghị đổi luôn. Nội dung tin nhắn cũ giữ
+nguyên: đường dẫn cũ trong đó vẫn mở đúng tệp ở chỗ mới, và mỗi agent được báo một lần. Không đổi được khi có lượt đang chạy trong thư mục.
+
 ## Chuyển sang máy khác
 
-Trong app: **Cài đặt → Chuyển máy**. Hoặc dòng lệnh:
+**Một dự án:** bấm bút chì ở dự án → **Để lịch sử vào thư mục** → chép cả thư mục dự án sang máy kia (ổ đĩa, mạng, cloud) →
+thêm thư mục đó vào ACVX. ACVX hỏi nhận lịch sử và tự đổi đường dẫn cũ thành đường dẫn ở máy này.
+
+- Gói là `.acvx/lich-su.acm.tar.gz` trong thư mục dự án, gồm chat, tệp đính kèm và phiên gốc Claude, Codex, Gemini của dự án đó. Đây là
+  nội dung trò chuyện của bạn: ACVX để `.gitignore` trong `.acvx` để gói không vào git. Đừng gửi cho người không nên đọc.
+- Làm tiếp ở máy kia rồi mang về cũng theo cách này: chat nào mới hơn thì được dùng, bản còn lại được cất riêng.
+- Chỉ nhận gói khi biết nó từ đâu tới. Gói chỉ thêm chat và phiên cho đúng dự án đó; quyền, lịch chạy, tài khoản và lệnh kiểm tra không
+  được nhận theo. Mốc hoàn tác không đi cùng.
+
+**Tất cả:** trong app, **Cài đặt → Dữ liệu & chuyển máy**. Hoặc dòng lệnh:
 
 ```powershell
 acm export D:\acm-export.acm.tar.gz            # chat, nhóm dự án (tên/thứ tự/tài khoản), đính kèm, chat đã xoá
