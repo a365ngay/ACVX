@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v1.7.2](https://github.com/a365ngay/ACVX/releases/tag/v1.7.2)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v1.8.0](https://github.com/a365ngay/ACVX/releases/tag/v1.8.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -70,6 +70,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 - Assign roles to different agents or accounts; use Default, Jira BA → Dev → Test, Bug fix, UI, Website, Slides, Video or custom presets.
 - Isolate tasks in Git worktrees when configured; inspect retained copies, preserve patches before deletion and resolve conflicts.
+- Tasks that name the same file run one after the other. If two agents change one file at the same time anyway, ACVX says so and asks the reviewer to look. A failed or stopped task keeps what it did. When tasks share one folder, files changed by a command are not noticed.
 - Limit calls, with soft time and token budgets. Distinguish passed, failed and unverified outcomes; missing review is not success.
 - Optionally try two approaches on a difficult task and review the evidence. If neither is good enough, retain both copies for inspection.
 - Teams and two-approach trials are off by default. Teams suit complex work and can cost more than solo runs on small tasks.
