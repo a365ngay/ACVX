@@ -12,7 +12,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import {
-  appendFileSync, closeSync, copyFileSync, createWriteStream, existsSync, openSync, readdirSync, readFileSync, readSync,
+  appendFileSync, closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, openSync, readdirSync, readFileSync, readSync,
   realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -21,7 +21,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, readJsonOr, writeJsonAtomic } from './fsx.mjs';
-import { claudeDirName, claudePlace, cleanRoot, movesOf, normalizeMap, remapPath, textRemapper, winLike, within } from './path-map.mjs';
+import { claudeDirName, claudePlace, cleanRoot, foldersBefore, movedPath, movesOf, normalizeMap, remapPath, textRemapper, winLike, within } from './path-map.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { geminiFiles } from './history/indexer.mjs';
 import { readTranscript, sessionIdFromFile } from './history/parse.mjs';
@@ -411,7 +411,19 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
   const chatDecision = new Map(); // id -> 'write' | 'aside' | 'same'
   let projectsText = null;
   /** Is this session of the project the pack is for? By the folder the list of sessions will read in it. */
-  const belongs = async (provider, f) => { const { cwd } = await readTranscript(provider, f, { maxMessages: 1 }); return cwd ? here(cwd) : provider === 'claude'; };
+  const belongs = async (provider, f, moves = []) => {
+    const { cwd, firstTs } = await readTranscript(provider, f, { maxMessages: 1 });
+    return cwd ? here(movedPath(moves, cwd, firstTs)) : provider === 'claude';
+  };
+  /** What is here may still name the folder the project had before; the pack never does. To compare the two: `f` written as of now. */
+  const renamed = only ? textRemapper(normalizeMap(foldersBefore(movesOf(hub), resolve(only)))) : null;
+  const asOfNow = async (f) => {
+    if (!renamed || !f.endsWith('.jsonl') || !existsSync(f)) return f;
+    const sink = fileSink(`${f}.acm-now`, renamed);
+    for await (const chunk of createReadStream(f)) await sink.write(chunk);
+    await sink.end();
+    return `${f}.acm-now`;
+  };
   const codexIds = new Set(); // sessions of Codex that do
   const codexLines = {};
   const progress = { files: 0, totalFiles: manifest.files ?? 0, bytes: 0, totalBytes: manifest.bytes ?? 0, file: null };
@@ -424,11 +436,15 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
 
   // Claude Code gives D:\a\b and D:\a-b the same history folder: it may be that of another project here
   const claudeNames = new Map();
+  const beside = (name) => { // the folders next to this one, for what claims to be of a folder in it
+    if (name === claudeDirName(resolve(only))) return [];
+    try { return readdirSync(dirname(resolve(only))).map((n) => join(dirname(resolve(only)), n)); } catch { return []; }
+  };
   const claudeHere = (name) => {
     const same = (x) => x.toLowerCase() === name.toLowerCase();
     if (!claudeNames.has(name)) {
       const cwd = Object.values(claudeDirCwds(join(hub, 'claude', 'projects'), same))[0];
-      claudeNames.set(name, cwd ? here(claudePlace(movesOf(hub), name, cwd)) : !knownFolders(cfg, {}).some((f) => same(claudeDirName(f)) && !here(f)));
+      claudeNames.set(name, cwd ? here(claudePlace(movesOf(hub), name, cwd)) : !knownFolders(cfg, {}).concat(beside(name)).some((f) => same(claudeDirName(f)) && !here(f)));
     }
     return claudeNames.get(name);
   };
@@ -474,7 +490,7 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
           const text = `${JSON.stringify(chat, null, 2)}\n`;
           const cur = readJson(dest, null);
           if (!cur) { writeJsonAtomic(dest, chat); chatDecision.set(id, 'write'); report.chats.added += 1; return; }
-          if (JSON.stringify(cur) === JSON.stringify(chat)) { chatDecision.set(id, 'same'); report.chats.same += 1; return; }
+          if (JSON.stringify(cur) === JSON.stringify(chat) || (only && cur.updatedAt === chat.updatedAt)) { chatDecision.set(id, 'same'); report.chats.same += 1; return; }
           if (String(chat.updatedAt ?? '') > String(cur.updatedAt ?? '')) {
             aside(['chats', `${id}.json`], dest);
             const tr = join(hub, 'chats', `${id}.jsonl`);
@@ -559,12 +575,15 @@ export async function importPack(cfg, file, { map = [], native = true, only = nu
           await sink.end();
           // the sessions themselves; what lies beside one of Claude Code's is not listed anywhere
           if (only && name.endsWith('.jsonl') && (kind === 'codex' || (kind === 'claude' && parts.length === 5))) {
-            if (!await belongs(kind, tmp) || (kind === 'codex' && existsSync(dest) && !await belongs(kind, dest))) { rmSync(tmp, { force: true }); report.skipped += 1; return; }
+            if (!await belongs(kind, tmp) || (kind === 'codex' && existsSync(dest) && !await belongs(kind, dest, movesOf(hub)))) { rmSync(tmp, { force: true }); report.skipped += 1; return; }
             if (kind === 'codex') codexIds.add(sessionIdFromFile('codex', dest));
           }
-          const have = fileSize(dest);
+          const now = await asOfNow(dest);
+          const have = fileSize(now);
           const got = fileSize(tmp);
-          if (have < 0) { moveFile(tmp, dest); report.native.added += 1; } else if (have === got && sameContent(dest, tmp)) { rmSync(tmp, { force: true }); report.native.same += 1; } else if (have >= got) { aside(rel, tmp); report.native.keptAside += 1; } else {
+          const same = have === got && sameContent(now, tmp);
+          if (now !== dest) rmSync(now, { force: true });
+          if (have < 0) { moveFile(tmp, dest); report.native.added += 1; } else if (same) { rmSync(tmp, { force: true }); report.native.same += 1; } else if (have >= got) { aside(rel, tmp); report.native.keptAside += 1; } else {
             // transcripts only grow: the longer copy is the newer one; keep the shorter aside
             // (a tie that differs keeps this machine's copy)
             aside(rel, dest);

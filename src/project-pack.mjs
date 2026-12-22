@@ -118,7 +118,7 @@ export async function packProject(cfg, folder, { onProgress } = {}) {
   const link = (p) => lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink();
   if (link(join(folder, PACK_DIR))) throw new Error('.acvx trong dự án này là một liên kết. Xoá nó rồi thử lại.');
   const dir = ensureDir(join(folder, PACK_DIR));
-  for (const f of [join(dir, '.gitignore'), packFile(folder)]) if (link(f)) rmSync(f);
+  for (const f of [join(dir, '.gitignore'), packFile(folder), `${packFile(folder)}.part`]) if (link(f)) rmSync(f);
   writeFileSync(join(dir, '.gitignore'), '# ACVX: your conversations, not for git\n*\n');
   const r = await exportPack(cfg, packFile(folder), { plan, overwrite: true, onProgress });
   setTaken(cfg, folder, plan.manifest.createdAt);

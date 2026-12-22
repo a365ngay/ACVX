@@ -89,7 +89,8 @@ export function movedPath(moves, p, at = null) {
  */
 export function claudePlace(moves, name, cwd) {
   const its = (p) => claudeDirName(p).toLowerCase() === name.toLowerCase();
-  return [cwd, ...(moves ?? []).map((_, i) => movedPath(moves.slice(i), cwd))].find(its) ?? movedPath(moves, cwd);
+  // 'my app' and 'my-app' have one name: renamed so, it is the later one
+  return [...(moves ?? []).map((_, i) => movedPath(moves.slice(i), cwd)), cwd].find(its) ?? movedPath(moves, cwd);
 }
 
 /** The folders `root` (and what is in it) had before: [{ from, to }]. A folder used again after a move is judged from that move on. */
