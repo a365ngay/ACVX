@@ -257,7 +257,7 @@ export const mobileNote = (m) => `[acm] Android for this chat: the emulator "${m
 export const mobileIssueNote = (x) => `[acm] Android for this chat: the emulator "${x.name}", but there are no tools for it this turn (${String(x.reason ?? '').replace(/\s+/g, ' ').slice(0, 300)}). If the work needs it, tell the user this and how to fix it, then stop; do not start an emulator yourself.`;
 
 /** The project has another folder than when this agent's session last ran. Said once: the next turn's record has no `from`. */
-const movedNote = (from, cwd) => `[acm] Thư mục dự án của chat này đã đổi từ ${from} sang ${cwd}. Đường dẫn cũ ở các lượt trước giờ tính theo thư mục mới; chỉ đọc và ghi trong thư mục mới.`;
+const movedNote = (from, cwd) => `[acm] Thư mục dự án của chat này đã đổi từ ${from} sang ${cwd}. Đường dẫn cũ ở các lượt trước giờ tính theo thư mục mới; đừng đọc hay ghi ở chỗ cũ.`;
 
 export function buildPrompt(cfg, chat, transcript, providerId, userText, { interrupted = false, browser = null, browserIssue = null, mobile = null, mobileIssue = null, attachments = [], tailOnly = false, onContext = null, onNotes = null } = {}) {
   // what another agent is given of this chat, for you to see; nothing new is asked of any agent

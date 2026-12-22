@@ -28,7 +28,7 @@ export function settingsStorage(body) {
       h('p', {}, use ? tf`ACVX đang dùng ${fmtSize(total)}: mốc hoàn tác ${fmtSize(use.undo)} · chat ${fmtSize(use.chats)} · tệp đính kèm ${fmtSize(use.attachments)} · chỉ mục tìm kiếm ${fmtSize(use.index)}` : tr('Đang tính…')),
       h('p', { class: 'hint' }, tr('Mốc hoàn tác là bản chép tệp của dự án trước và sau mỗi lượt. Khi dọn, ACVX bỏ bản chép của tệp trên 50 MB, và của các tệp lớn nhất khi một dự án vượt 1 GB. Mã và tài liệu vẫn hoàn tác được; chat và tệp gốc trong dự án không bị đụng tới.')),
       h('label', { class: 'check' }, auto, tr('Tự dọn mỗi ngày')),
-      h('div', { class: 'field' }, h('label', { for: 'storage-days' }, tr('Giữ mốc hoàn tác ít nhất')), days),
+      h('div', { class: 'storage-days' }, h('label', { for: 'storage-days' }, tr('Giữ mốc hoàn tác ít nhất')), days),
       h('p', {}, w
         ? h('button', { type: 'button', class: 'btn', onclick: () => send('storage/tidy', { method: 'DELETE' }) }, tr('Dừng'))
         : h('button', { type: 'button', class: 'btn', onclick: () => send('storage/tidy', { method: 'POST' }) }, tr('Dọn ngay'))),
