@@ -55,8 +55,8 @@ export function economyModel(cfg, chat, profile, text) {
 }
 
 // Shorter UI protocol for maximum mode, without dropping the ask or preview capabilities.
-export function compactNotes(cfg) {
+export function compactNotes(cfg, { preview = true } = {}) {
   return (cfg.ui?.askCards === false ? '' : '\n\n[acm] If blocked on a decision, ask and stop with a fenced acm-ask JSON block {"questions":[{"question":"…","header":"…","options":[{"label":"…","description":"…"}],"multiSelect":false}]} (2–4 choices, recommended first).')
     + (cfg.ui?.nextSuggest === false ? '' : '\n[acm] Otherwise optionally end with a fenced acm-next block: one likely next user message in their language, <15 words.')
-    + '\n[acm] For visual changes capture the real UI in the project, embed ![preview](relative-path) on its own line or explain why unavailable.';
+    + (preview ? '\n[acm] For visual changes capture the real UI in the project, embed ![preview](relative-path) on its own line or explain why unavailable.' : '');
 }

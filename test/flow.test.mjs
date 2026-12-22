@@ -27,7 +27,7 @@ test('thinking, tool steps and questions are saved with the reply, in order; oth
   assert.ok(r.ok);
   assert.ok(prompt.includes(ASK_NOTE), 'agents are told how to ask for a decision');
   assert.ok(prompt.includes(NEXT_NOTE), 'agents are told how to suggest your next message');
-  assert.ok(prompt.includes(UI_PREVIEW_NOTE));
+  assert.ok(!prompt.includes(UI_PREVIEW_NOTE), 'this folder has no pages and the message asks for no picture');
 
   const a = readChatTranscript(cfg, chat.id).at(-1);
   assert.equal(a.role, 'assistant');

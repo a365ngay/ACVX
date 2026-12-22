@@ -12,6 +12,7 @@ import { acmHome } from './paths.mjs';
 import { lazyServers } from './lazy-config.mjs';
 import { hasApiKey, profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
+import { estimateTokens } from './notes.mjs';
 import { planWatch } from './plan.mjs';
 import { stopDesk } from './task-stop.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
@@ -376,6 +377,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   const limits = warmLimits(cfg);
   const canWarm = Boolean(inject) && limits.max > 0 && limits.idleMs > 0;
   const planHook = cfg.ui?.planCards !== false;
+  let reminded = 0; // tokens of the reminders the agent got while it worked, about
   const plan = planWatch();
   const sig = createHash('sha256').update(JSON.stringify({ bin, planHook, profile: profile.name,
     home: baseEnv.CLAUDE_CONFIG_DIR ?? null, cwd, args, servers,
@@ -453,10 +455,12 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       if (ev.type === 'control_request' && ev.request?.subtype === 'hook_callback') {
         // a subagent's steps are not steps of this list
         const note = ev.request.callback_id === PLAN_HOOK && !ev.request.input?.agent_id && !stopping ? plan.step() : null;
+        if (note) reminded += estimateTokens(note);
         try { child.stdin.write(hookAnswer(ev.request_id, note)); } catch { /* it is ending */ }
         return;
       }
       if (ev.type === 'control_response') { asked.get(ev.response?.request_id)?.(ev.response.subtype === 'success'); return; }
+      if (ev.type === 'system' && ev.subtype === 'compact_boundary') { onEvent?.({ type: 'compacted' }); return; }
       if (ev.type === 'system' && ev.subtype === 'task_started' && ev.task_id && ev.tool_use_id && !ev.is_backgrounded) {
         // a step that takes a while; the ones in the background come with the list below
         tools.stoppable(ev.tool_use_id, stopOne(ev.task_id, ev.tool_use_id));
@@ -607,7 +611,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
     tools.finish(failed || signal?.aborted ? 'stopped' : undefined);
     const errText = [result?.is_error ? result.result : '', result?.subtype !== 'success' ? result?.subtype : '', ...errorTexts, stderr]
       .filter(Boolean).join('\n');
-    return finish({
+    return { ...(reminded ? { reminded } : {}), ...finish({
       ok: !failed,
       text: text || result?.result || '',
       vendorSessionId: result?.session_id ?? sessionId,
@@ -618,7 +622,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       tokens: turnTokens('claude', result?.usage),
       aborted: signal?.aborted,
       context: claudeContext(lastUsage, result),
-    });
+    }) };
   });
 }
 
@@ -710,7 +714,8 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
             onEvent?.({ type: 'thinking', text: item.text });
           } else if (item?.type === 'error' && item.message) {
             errors.push(item.message);
-          } else if (item) codexStep(tools, item, true);
+          } else if (item?.type === 'context_compaction') onEvent?.({ type: 'compacted' });
+          else if (item) codexStep(tools, item, true);
           break;
         case 'turn.completed':
           markCompleted();

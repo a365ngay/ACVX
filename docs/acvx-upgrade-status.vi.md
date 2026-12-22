@@ -124,3 +124,27 @@ Mỗi lần chạy lưu cùng chat: lệnh (che chuỗi giống khoá), mã tho�
 | Quá giờ hoặc test bị bỏ qua không tính là đạt | Quá giờ, bị dừng, không khởi động được, 0 test → chưa kiểm chứng; có test bị bỏ qua → một phần | "a run tells how it ended…", `test-counts.test.mjs` |
 
 Giới hạn đã biết: file bị `.gitignore` bỏ qua (và `dist/`, `node_modules/`, `*.log`…) không nằm trong snapshot nên đổi chúng không làm kết quả hết hiệu lực. Lệnh kiểm tra ghi đè lên file được theo dõi thì kết quả là "chưa kiểm chứng: tệp thay đổi trong lúc kiểm tra". Với công cụ test mà ACVX không đọc được số lượng, kết quả dựa vào mã thoát.
+
+## 1.6.7 — G4: đo và giảm token ACVX thêm vào
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24. Runner giả; chưa chạy tài khoản thật cho mốc này |
+| Phát hiện | Mỗi tin đều mang đủ các ghi chú của ACVX, kể cả khi phiên của agent đã có sẵn, dự án không có giao diện, hoặc tin chỉ là một câu hỏi. Không có chỗ nào cho biết phần ACVX thêm tốn bao nhiêu |
+| Thay đổi | `src/notes.mjs` chọn ghi chú theo tin: ghi chú xem trước chỉ khi dự án có giao diện hoặc tin nói tới hình ảnh; ghi chú checklist không đi kèm câu hỏi một dòng, dịch, tóm tắt; agent đã được dặn thì chỉ nhắc một dòng, dặn lại đủ sau 6 tin, khi đổi cài đặt, khi phiên mới và ngay sau khi phiên bị nén. Mỗi câu trả lời lưu `added` (ghi chú, nhắc checklist, bàn giao, bài học); Báo cáo có bảng "Token ACVX thêm vào mỗi lượt" theo loại lượt |
+| Giữ nguyên | Quyền duyệt, quy tắc dự án, ghi chú trình duyệt, chế độ "Bình thường" (gửi đủ như cũ). Câu nhắc checklist ở các tin sau giữ đúng lời của 1.6.6, vì bản ngắn hơn từng làm agent bỏ checklist (0/15 so với 7/16 lượt) |
+| Kiểm chứng | `npm test`: 688 test, 682 đạt, 0 lỗi, 6 skip |
+| Chưa xác minh | **Chưa so sánh thật** cùng model, task, snapshot và ngân sách, nên chưa biết tỷ lệ hoàn thành có giữ nguyên hay không. Cần chủ dự án duyệt ngân sách |
+| Quay lui | Chọn "Bình thường" ở Ngữ cảnh & chi phí là gửi đủ ghi chú như trước; hoặc cài lại 1.6.6 (trường `told`, `added` bị bỏ qua) |
+| Kết luận | Đạt mục tiêu giảm 25 % **theo ước tính**; tiêu chí so sánh thật còn mở |
+
+Token ghi chú cộng dồn cho cả chat. Đây là **ước tính từ độ dài văn bản**, không phải số CLI báo (cách ước tính khớp với một lần đo thật: 2.100 ký tự ≈ 1.090 token):
+
+| Số tin trong chat | 1.6.6 | 1.6.7, dự án không có giao diện | 1.6.7, dự án có giao diện |
+|---|---|---|---|
+| 1 | 567 | 443 (−22 %) | 567 (0 %) |
+| 3 | 1.067 | 665 (−38 %) | 805 (−25 %) |
+| 7 | 2.067 | 1.214 (−41 %) | 1.412 (−32 %) |
+| 20 | 5.317 | 2.867 (−46 %) | 3.221 (−39 %) |
+
+Phần ghi chú chỉ là một phần nhỏ của token một lượt, nên mức giảm này không đồng nghĩa tổng token hay chi phí giảm 25 %.

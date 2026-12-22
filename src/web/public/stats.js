@@ -28,6 +28,19 @@ function speedSection({ providers, keepDays, counts = {}, on = true, again }) {
       h('button', { type: 'button', class: 'btn small', onclick: () => guard(async () => { await api('timings', { method: 'DELETE' }); again(); }) }, tr('Xoá số đo'))));
 }
 
+/** What ACVX puts into messages itself, by kind of turn. Estimated from the text: no CLI counts it apart. */
+function addedSection(rows) {
+  const names = { edit: tr('Sửa tệp'), look: tr('Đọc và chạy lệnh'), answer: tr('Chỉ trả lời') };
+  const per = (r, k) => h('td', { class: 'num' }, r[k] ? tokNum(Math.round(r[k] / r.turns)) : '—');
+  const all = (r) => r.notes + r.reminders + r.handoff + r.lessons;
+  return h('section', { class: 'stats-sec' }, h('h3', {}, tr('Token ACVX thêm vào mỗi lượt (ước tính)')),
+    h('div', { class: 'speed-scroll' }, h('table', { class: 'stats-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, tr('Loại lượt')), ...[tr('Lượt'), tr('Hướng dẫn'), tr('Nhắc checklist'), tr('Bàn giao ngữ cảnh'), tr('Bài học'), tr('So với token vào')].map((t) => h('th', { class: 'num' }, t)))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, names[r.kind]), h('td', { class: 'num' }, String(r.turns)), per(r, 'notes'), per(r, 'reminders'), per(r, 'handoff'), per(r, 'lessons'),
+        h('td', { class: 'num' }, r.input ? `${((100 * all(r)) / r.turns / (r.input / r.inputTurns)).toFixed(1)}%` : '—')))))),
+    h('p', { class: 'hint' }, tr('Trung bình mỗi lượt, chỉ tính lượt một agent từ bản 1.6.7. Phần ACVX thêm được ước tính từ độ dài văn bản; token vào là số CLI báo, gồm cả phần đọc từ cache.')));
+}
+
 /** Counts and versions for finding a fault: shown before anything is saved, and only saved by you. */
 function diagnosticsSection() {
   const body = h('div', { hidden: true });
@@ -96,6 +109,7 @@ export async function renderStats(box, days = 30) {
     h('div', { class: 'stats-pair' },
       table(tr('Theo tài khoản'), st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), tr('Tài khoản')),
       table(tr('Theo dự án'), st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), tr('Dự án'))),
+    st.added?.length ? addedSection(st.added) : null,
     speed ? speedSection({ ...speed, again: () => renderStats(box, days) }) : null,
     diagnosticsSection(),
     st.team?.runs ? h('p', { class: 'hint' }, tf`Nhóm agent: ${st.team.runs} lượt, ${st.team.passed} đạt, ${st.team.failed} còn điểm cần sửa, ${st.team.unverified} chưa kiểm chứng (${Math.round((100 * st.team.unverified) / st.team.runs)}%).`) : null,
