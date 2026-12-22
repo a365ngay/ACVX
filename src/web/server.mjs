@@ -37,7 +37,7 @@ import { askedChange } from '../ask-change.mjs';
 import { sessionIdFromFile } from '../history/parse.mjs';
 import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
-import { chatForSession, dropDuplicateChats, originalOf, normCwd, projectAccounts, projectCheck } from '../projects.mjs';
+import { chatForSession, dropDuplicateChats, originalOf, normCwd, projectAccounts, projectCheck, projectPermission } from '../projects.mjs';
 import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
 import { earliestRecovery, pickProfile, poolProfiles, refreshQuotas, sendMessage, unavailableReason } from '../orchestrator.mjs';
 import { accountIdentity, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, sealsKeys, securePrivateFiles, usesApiKey } from '../profiles.mjs';
@@ -586,7 +586,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         const body = await readBody(req);
         const cwd = resolve(str(body.cwd, 1000) || process.cwd());
         if (!existsSync(cwd)) throw new HttpError(400, `Thư mục không tồn tại: ${cwd}`);
-        const chat = createChat(c, { cwd, profile: null });
+        const chat = createChat(c, { cwd, profile: null, permission: projectPermission(c, cwd) }); // as last picked in this project
         return sendJson(res, 200, chatView(c, chat));
       }
     }

@@ -23,6 +23,7 @@ export function diffEl(text, split = false) {
   return pre;
 }
 
+const keptLarge = (n) => (n ? tf`, giữ ${n} tệp quá lớn` : '');
 const CUT = 'ACVX bị tắt giữa lượt này. Thẻ gồm cả những gì bạn tự sửa trước khi ACVX mở lại.';
 
 export function checkpointCard(cp, chatId = S.chat?.id) {
@@ -30,7 +31,7 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
   const head = h('span', { class: 'cp-title' }, tf`${cp.ok === false && !cp.outcome ? tr('Lượt dừng giữa chừng đã đổi') : tr('Đã đổi')} ${cp.files} tệp`);
   const stat = h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${cp.add ?? 0}`), ' ', h('b', { class: 'del' }, `−${cp.del ?? 0}`));
   const unsure = cp.outcome && cp.outcome !== 'passed' ? (cp.outcome === 'unverified' ? tr('chưa kiểm chứng') : tr('chưa đạt')) : '';
-  const state = h('span', { class: 'cp-state' }, unsure && cp.undone ? `${unsure} · ` : unsure, cp.undone ? tf`đã hoàn tác${cp.undone.conflicts?.length ? tf`, giữ ${cp.undone.conflicts.length} tệp đã sửa tiếp` : ''}` : '');
+  const state = h('span', { class: 'cp-state' }, unsure && cp.undone ? `${unsure} · ` : unsure, cp.undone ? tf`đã hoàn tác${cp.undone.conflicts?.length ? tf`, giữ ${cp.undone.conflicts.length} tệp đã sửa tiếp` : ''}` + keptLarge(cp.undone.large) : '');
   const undoBtn = h('button', {
     type: 'button', class: 'btn ghost small', disabled: Boolean(cp.undone || cp.live || cp.concurrent), title: tr('Đưa các tệp lượt này đã đổi về như trước lượt (tệp đã bị sửa tiếp sau đó được giữ nguyên)'),
     onclick: (e) => { e.preventDefault(); guard(() => undoCheckpoint(cp, chatId, card)); },
@@ -60,10 +61,10 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
             } }, tr('Song song'));
             tools.append(toggle);
             content.append(diffEl(d.text));
-          } else content.append(f.binary ? tr('Tệp nhị phân: không hiện diff.') : tr('Không có khác biệt về nội dung.'));
+          } else content.append(f.large ? tr('Tệp quá lớn: ACVX chỉ ghi nhận tệp đã đổi, không lưu nội dung nên không xem hay hoàn tác được.') : f.binary ? tr('Tệp nhị phân: không hiện diff.') : tr('Không có khác biệt về nội dung.'));
           if (f.status !== 'D') tools.append(h('button', { class: 'btn small', type: 'button',
             onclick: () => guard(() => api(base + '/vscode', { method: 'POST', body: { path: f.path } })) }, 'VS Code'));
-          if (!cp.live && !cp.undone && !cp.concurrent && !reverted) tools.append(h('button', {
+          if (!cp.live && !cp.undone && !cp.concurrent && !reverted && !f.large) tools.append(h('button', {
             class: 'btn small', type: 'button', onclick: () => guard(async () => {
               if (!await askYes(tr('Hoàn tác') + ' ' + f.path + '?\n' + undoBtn.title)) return;
               const r = await api(base + '/undo-file', { method: 'POST', body: { path: f.path } });
@@ -75,7 +76,7 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
         slot.hidden = false;
       }),
     }, h('span', { class: `cp-badge ${cls}` }, label), h('span', { class: 'cp-path mono' }, f.path),
-    f.binary ? h('span', { class: 'hint' }, tr('nhị phân')) : h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${f.add}`), ' ', h('b', { class: 'del' }, `−${f.del}`)));
+    f.binary ? h('span', { class: 'hint' }, f.large ? tr('tệp quá lớn') : tr('nhị phân')) : h('span', { class: 'cp-stat' }, h('b', { class: 'add' }, `+${f.add}`), ' ', h('b', { class: 'del' }, `−${f.del}`)));
     return h('li', { class: reverted ? 'reverted' : '' }, row, slot);
   }));
   if (cp.files > files.length) list.append(h('li', {}, h('button', { type: 'button', class: 'btn small',
@@ -105,7 +106,8 @@ async function undoCheckpoint(cp, chatId, card) {
   const r = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/undo`, { method: 'POST' });
   if (S.chat?.id === chatId) app.refreshChanges(r.chat);
   const n = r.restored.length + r.removed.length;
-  card.mark(tf`đã hoàn tác${r.conflicts.length ? tf`, giữ ${r.conflicts.length} tệp đã sửa tiếp` : ''}`);
-  toast(r.conflicts.length ? tf`Đã hoàn tác ${n} tệp; giữ nguyên ${r.conflicts.length} tệp đã bị sửa tiếp: ${r.conflicts.slice(0, 3).join(', ')}${r.conflicts.length > 3 ? '…' : ''}` : tf`Đã hoàn tác ${n} tệp`, Boolean(r.conflicts.length));
+  card.mark(tf`đã hoàn tác${r.conflicts.length ? tf`, giữ ${r.conflicts.length} tệp đã sửa tiếp` : ''}` + keptLarge(r.large.length));
+  const text = r.conflicts.length ? tf`Đã hoàn tác ${n} tệp; giữ nguyên ${r.conflicts.length} tệp đã bị sửa tiếp: ${r.conflicts.slice(0, 3).join(', ')}${r.conflicts.length > 3 ? '…' : ''}` : tf`Đã hoàn tác ${n} tệp`;
+  toast(r.large.length ? `${text}. ${tf`${r.large.length} tệp quá lớn được giữ nguyên.`}` : text, Boolean(r.conflicts.length || r.large.length));
   app.viewer?.refresh();
 }

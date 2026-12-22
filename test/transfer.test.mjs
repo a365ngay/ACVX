@@ -7,7 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import { createChat, loadChat, saveChat } from '../src/chats.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { addProfile, initAcm, keyState, profileEnv, setApiKey } from '../src/profiles.mjs';
-import { readMeta, setProjectAccounts, setProjectName } from '../src/projects.mjs';
+import { projectPermission, readMeta, setProjectAccounts, setProjectName, setProjectPermission } from '../src/projects.mjs';
 import { readTarGz, writeTarGz } from '../src/tar.mjs';
 import { exportPack, importPack, inspectPack, normalizeMap, remapPath, rootOf, suggestMap, textRemapper } from '../src/transfer.mjs';
 
@@ -38,6 +38,8 @@ test('export on one machine, import on another: chats, projects, accounts and hi
   writeFileSync(join(cfgA.hub, 'attachments', chat.id, '20261201000000-abcdef-ảnh.png'), 'png');
   setProjectName(cfgA, 'D:\\work\\app', 'App chính');
   setProjectAccounts(cfgA, 'D:\\work\\app', { use: ['claude-2'], only: true });
+  setProjectPermission(cfgA, 'd:/work/app/', 'full');
+  assert.equal(projectPermission(cfgA, 'D:\\work\\app'), 'full');
   const pack = join(a.root, 'move');
   const out = await exportPack(cfgA, pack, { native: true });
   assert.match(out.file, /\.acm\.tar\.gz$/);
@@ -71,6 +73,7 @@ test('export on one machine, import on another: chats, projects, accounts and hi
   const meta = readMeta(cfgB);
   assert.equal(meta.groups['e:\\proj\\app'].name, 'App chính');
   assert.deepEqual(meta.groups['e:\\proj\\app'].accounts, { use: ['claude-2'], only: true });
+  assert.equal(projectPermission(cfgB, 'E:\\proj\\app'), null, 'full access given on the old machine is not given here');
   // Claude history goes to the folder Claude uses for the new path, with the path inside moved too
   const moved1 = join(b.claudeBase, 'projects', 'E--proj-app', '11111111-2222-3333-4444-555555555555.jsonl');
   assert.ok(existsSync(moved1));

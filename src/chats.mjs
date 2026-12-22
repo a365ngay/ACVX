@@ -37,14 +37,14 @@ export function writeQueue(cfg, id, items) {
   else rmSync(file, { force: true });
 }
 
-export function createChat(cfg, { cwd, title = null, profile = null }) {
+export function createChat(cfg, { cwd, title = null, profile = null, permission = null }) {
   const id = randomUUID().slice(0, 8);
   const now = new Date().toISOString();
   const chat = {
     id, title, cwd, createdAt: now, updatedAt: now,
     current: profile, pinned: Boolean(profile),
     vendors: {},
-    overrides: { byProvider: {} },
+    overrides: { byProvider: {}, ...(permission ? { permission } : {}) },
     imported: null,
   };
   saveChat(cfg, chat, { copy: true });

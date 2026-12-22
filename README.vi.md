@@ -333,7 +333,8 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
 - **Thay đổi của lượt**: trước và sau mỗi lượt acm chụp thư mục vào kho git riêng `~/.acm/shared/checkpoints/`
   (không đụng `.git` của dự án; bỏ `node_modules`, `dist`, `.venv`…; không chụp ở chế độ Plan, ổ gốc hay thư mục home).
   Dưới câu trả lời có thẻ "Đã đổi N tệp": bấm từng tệp để xem diff, **Hoàn tác** đưa tệp về như trước lượt. Tệp đã
-  bị sửa tiếp sau lượt đó được giữ nguyên và báo lại. Tắt: `acm config set checkpoints.enabled false`.
+  bị sửa tiếp sau lượt đó được giữ nguyên và báo lại. Tệp trên 50 MB chỉ được ghi nhận là đã đổi, không chép nội dung,
+  nên không xem diff hay hoàn tác được; các tệp lớn nhất cũng vậy khi một lượt có hơn 512 MB nội dung mới. Tắt: `acm config set checkpoints.enabled false`.
 - **Gợi ý trong ô nhập**: `@` chèn đường dẫn tệp của dự án, `/` ở đầu tin chọn skill.
 - **Việc cần làm**: danh sách việc của agent (kế hoạch của Codex, write_todos của Gemini; Claude, Antigravity, ZCode viết
   khối `acm-plan` mà ACVX dặn sẵn) hiện thành checklist có tiêu đề; tắt bằng `ui.planCards: false`; bước của

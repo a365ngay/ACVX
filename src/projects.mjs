@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { deleteChat, listChats, readChatTranscript } from './chats.mjs';
 import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
+import { PERMISSION_MODES } from './config.mjs';
 import { readJsonOr, writeJsonAtomic } from './fsx.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
 import { CHECK_MINUTES, CHECK_MINUTES_MAX, commandProblem } from './verify.mjs';
@@ -213,6 +214,26 @@ export function setProjectCheck(cfg, cwd, check) {
   if (meta.groups[key] && !Object.keys(meta.groups[key]).length) delete meta.groups[key];
   writeJsonAtomic(namesFile(cfg), meta, { copy: true });
   return projectCheck(cfg, cwd);
+}
+
+/** The permission mode last picked in a chat of this project: new chats there start with it. Null: none picked. */
+export function projectPermission(cfg, cwd) {
+  const key = normCwd(cwd);
+  const mode = key ? readMeta(cfg).groups[key]?.permission : null;
+  return Object.hasOwn(PERMISSION_MODES, String(mode)) ? mode : null;
+}
+
+export function setProjectPermission(cfg, cwd, mode) {
+  const key = normCwd(cwd);
+  if (!key) return null;
+  const next = Object.hasOwn(PERMISSION_MODES, String(mode)) ? mode : null;
+  const meta = readMeta(cfg);
+  if ((meta.groups[key]?.permission ?? null) === next) return next;
+  if (next) meta.groups[key] = { ...(meta.groups[key] ?? {}), permission: next };
+  else delete meta.groups[key].permission;
+  if (!Object.keys(meta.groups[key]).length) delete meta.groups[key];
+  writeJsonAtomic(namesFile(cfg), meta, { copy: true });
+  return next;
 }
 
 export function projectNames(cfg) {

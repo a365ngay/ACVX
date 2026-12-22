@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,6 +88,105 @@ test('checkpoint: undo one file literally, then skip it on whole-turn undo', asy
   const rest = await undo(cfg, dir, pre, post, { skip: ['[a].txt'] });
   assert.deepEqual(rest.restored, ['a.txt']);
   assert.ok(existsSync(join(dir, '[a].txt')));
+});
+
+/* ---- files too large to copy (here: over 1000 bytes, or all new ones together over 3000) ---- */
+
+const small = { limits: { file: 1000, total: 3000 } };
+const shown = (list) => list.map((f) => `${f.status} ${f.path}${f.large ? ' (large)' : ''}`).sort();
+const stores = () => readdirSync(join(cfg.hub, 'checkpoints')).map((name) => join(cfg.hub, 'checkpoints', name));
+
+test('checkpoint: a file too large is only noted: shown when it changed, never put back or removed', async () => {
+  const dir = project();
+  const image = 'ảnh đĩa/[1] máy ảo.img'; // a name with glob characters
+  mkdirSync(join(dir, 'ảnh đĩa'));
+  writeFileSync(join(dir, image), 'x'.repeat(5000));
+  writeFileSync(join(dir, 'model.bin'), 'm'.repeat(5000));
+  const pre = await snapshot(cfg, dir, 'pre', small);
+  assert.equal(await snapshot(cfg, dir, 'again', small), pre, 'nothing changed: the same snapshot');
+  writeFileSync(join(dir, image), 'y'.repeat(6000));
+  writeFileSync(join(dir, 'a.txt'), 'agent sửa\n');
+  writeFileSync(join(dir, 'made.iso'), 'z'.repeat(5000));
+  const post = await snapshot(cfg, dir, 'post', small);
+  const list = await changes(cfg, dir, pre, post);
+  assert.deepEqual(shown(list), ['A made.iso (large)', 'M a.txt', `M ${image} (large)`]);
+  assert.deepEqual(list.find((f) => f.large && f.status === 'M'), { status: 'M', path: image, add: 0, del: 0, binary: true, large: true });
+  assert.doesNotMatch((await fileDiff(cfg, dir, pre, post, image)).text, /xxxx|yyyy/, 'the content is not in the snapshot');
+  const r = await undo(cfg, dir, pre, post);
+  assert.deepEqual([r.restored, r.removed, r.conflicts, r.large.sort()], [['a.txt'], [], [], ['made.iso', image].sort()]);
+  assert.equal(readFileSync(join(dir, image), 'utf8'), 'y'.repeat(6000));
+  assert.equal(readFileSync(join(dir, 'made.iso'), 'utf8'), 'z'.repeat(5000));
+  assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'một\nhai\n');
+});
+
+test('checkpoint: a file that grows over the limit, shrinks under it or is deleted is not lost by an undo', async () => {
+  const dir = project();
+  writeFileSync(join(dir, 'grows.log2'), 'nhỏ\n');
+  writeFileSync(join(dir, 'shrinks.bin'), 's'.repeat(5000));
+  writeFileSync(join(dir, 'goes.bin'), 'g'.repeat(5000));
+  const pre = await snapshot(cfg, dir, 'pre', small);
+  writeFileSync(join(dir, 'grows.log2'), 'to'.repeat(3000));
+  writeFileSync(join(dir, 'shrinks.bin'), 'còn ít\n');
+  rmSync(join(dir, 'goes.bin'));
+  const post = await snapshot(cfg, dir, 'post', small);
+  assert.deepEqual(shown(await changes(cfg, dir, pre, post)), ['D goes.bin (large)', 'M grows.log2 (large)', 'M shrinks.bin (large)']);
+  const r = await undo(cfg, dir, pre, post);
+  assert.deepEqual([r.restored, r.removed, r.conflicts], [[], [], []]);
+  assert.equal(readFileSync(join(dir, 'grows.log2'), 'utf8'), 'to'.repeat(3000));
+  assert.equal(readFileSync(join(dir, 'shrinks.bin'), 'utf8'), 'còn ít\n');
+  assert.equal(existsSync(join(dir, 'goes.bin')), false, 'no note is written in its place');
+  // small from now on: recorded, shown and undone like any other
+  writeFileSync(join(dir, 'shrinks.bin'), 'đổi tiếp\n');
+  const next = await snapshot(cfg, dir, 'next', small);
+  assert.deepEqual(shown(await changes(cfg, dir, post, next)), ['M shrinks.bin']);
+  await undo(cfg, dir, post, next);
+  assert.equal(readFileSync(join(dir, 'shrinks.bin'), 'utf8'), 'còn ít\n');
+});
+
+test('checkpoint: much new content at once: the largest files are left out, and stay so while they do not change', async () => {
+  const dir = project();
+  for (const [name, size] of [['b900', 900], ['b800', 800], ['b700', 700], ['b600', 600], ['b500', 500]]) writeFileSync(join(dir, name), 'n'.repeat(size));
+  const pre = await snapshot(cfg, dir, 'pre', small); // 3500 and the two small texts: the largest one does not fit
+  assert.equal(await snapshot(cfg, dir, 'again', small), pre, 'there is room now, but it did not change');
+  writeFileSync(join(dir, 'a.txt'), 'agent sửa\n');
+  const mid = await snapshot(cfg, dir, 'mid', small);
+  assert.deepEqual(shown(await changes(cfg, dir, pre, mid)), ['M a.txt']);
+  for (const name of ['b900', 'b800']) writeFileSync(join(dir, name), 'k'.repeat(400));
+  const post = await snapshot(cfg, dir, 'post', small);
+  assert.deepEqual(shown(await changes(cfg, dir, mid, post)), ['M b800', 'M b900 (large)']);
+});
+
+test('checkpoint: a large file an older ACVX recorded whole stays as it is until it changes', async () => {
+  const dir = project();
+  const all = { limits: { file: Infinity, total: Infinity } };
+  writeFileSync(join(dir, 'old.bin'), 'o'.repeat(5000));
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(join(dir, 'old.bin'), past, past);
+  const old = await snapshot(cfg, dir, 'old', all);
+  assert.equal(await snapshot(cfg, dir, 'now', small), old, 'not a change');
+  rmSync(join(dir, 'old.bin'));
+  const post = await snapshot(cfg, dir, 'post', small);
+  assert.deepEqual(shown(await changes(cfg, dir, old, post)), ['D old.bin']);
+  await undo(cfg, dir, old, post);
+  assert.equal(readFileSync(join(dir, 'old.bin'), 'utf8'), 'o'.repeat(5000), 'its content was recorded: undone');
+});
+
+test('checkpoint: a git that takes too long is ended for real, and the next snapshot works', async () => {
+  const dir = project();
+  writeFileSync(join(dir, 'huge.bin'), '');
+  truncateSync(join(dir, 'huge.bin'), 2 * 1024 ** 3);
+  const before = new Set(existsSync(join(cfg.hub, 'checkpoints')) ? stores() : []);
+  await assert.rejects(snapshot(cfg, dir, 'slow', { limits: { file: Infinity, total: Infinity }, timeout: 1500 }), /git chạy quá lâu/);
+  const store = stores().find((s) => !before.has(s));
+  const left = () => [...readdirSync(store), ...readdirSync(join(store, 'objects', 'pack'))].filter((name) => /\.lock$|^tmp_|^index$/.test(name));
+  assert.deepEqual(left(), [], 'no lock and no half-made copy');
+  await new Promise((ok) => setTimeout(ok, 1000));
+  assert.deepEqual(left(), [], 'nobody is still writing there');
+  const pre = await snapshot(cfg, dir);
+  writeFileSync(join(dir, 'a.txt'), 'agent sửa\n');
+  assert.deepEqual(shown(await changes(cfg, dir, pre, await snapshot(cfg, dir))), ['M a.txt']);
+  const size = (d) => readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? size(join(d, e.name)) : statSync(join(d, e.name)).size), 0);
+  assert.ok(size(store) < 1024 * 1024, 'the huge file is not in it');
 });
 
 test('checkpoint: refuses a drive root or the home folder', () => {
@@ -180,6 +279,7 @@ const seen = [];
 const runTurn = async (opts) => {
   seen.push(opts);
   writeFileSync(join(opts.cwd, 'by-agent.txt'), 'xin chào\n');
+  if (opts.prompt.includes('tạo ảnh đĩa')) { writeFileSync(join(opts.cwd, 'disk.img'), ''); truncateSync(join(opts.cwd, 'disk.img'), 51 * 1024 * 1024); }
   if (opts.prompt.startsWith('preview test')) {
     const base = '/api/chats/' + opts.prompt.split(' ')[2].split('\n')[0] + '/checkpoints/';
     const live = await call('POST', base + 'preview');
@@ -272,6 +372,21 @@ test('web: saver preferences and single-file undo validate inputs and persist', 
   assert.equal(res.status, 200);
   assert.deepEqual(res.json().chat.checkpoints[0].reverted, ['by-agent.txt']);
   assert.equal(existsSync(join(dir, 'by-agent.txt')), false);
+});
+
+test('web: a file too large is marked in the turn\'s changes and kept by an undo, which says so', async () => {
+  const dir = project();
+  const chat = (await call('POST', '/api/chats', { body: { cwd: dir } })).json();
+  const url = '/api/chats/' + chat.id;
+  await call('POST', url + '/send', { body: { text: 'tạo ảnh đĩa' } });
+  const [cp] = (await call('GET', url)).json().chat.checkpoints;
+  assert.deepEqual(shown(cp.list), ['A by-agent.txt', 'A disk.img (large)']);
+  const one = (await call('POST', `${url}/checkpoints/${cp.id}/undo-file`, { body: { path: 'disk.img' } })).json();
+  assert.deepEqual([one.large, one.chat.checkpoints[0].reverted], [['disk.img'], undefined]);
+  const all = (await call('POST', `${url}/checkpoints/${cp.id}/undo`)).json();
+  assert.deepEqual([all.removed, all.conflicts, all.large], [['by-agent.txt'], [], ['disk.img']]);
+  assert.equal(all.chat.checkpoints[0].undone.large, 1);
+  assert.ok(existsSync(join(dir, 'disk.img')));
 });
 
 test('web: plan mode takes no snapshot', async () => {

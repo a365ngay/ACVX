@@ -249,7 +249,7 @@ export function createView({ send, notice, query }) {
     const card = el('details', { className: 'cp' + (cp.undone ? ' undone' : '') });
     const state = [cp.outcome === 'unverified' ? tr('chưa kiểm chứng') : cp.outcome === 'failed' ? tr('chưa đạt') : '',
       cp.check && !cp.undone ? tr(cp.check.label) + (cp.check.why ? ' (' + tr(cp.check.why) + ')' : '') : '',
-      cp.undone ? tr('đã hoàn tác') + (cp.undone.conflicts ? tf`, giữ ${cp.undone.conflicts} tệp đã sửa tiếp` : '') : ''].filter(Boolean).join(' · ');
+      cp.undone ? tr('đã hoàn tác') + (cp.undone.conflicts ? tf`, giữ ${cp.undone.conflicts} tệp đã sửa tiếp` : '') + (cp.undone.large ? tf`, giữ ${cp.undone.large} tệp quá lớn` : '') : ''].filter(Boolean).join(' · ');
     card.append(el('summary', {},
       el('span', { className: 'cp-title', textContent: tf`${cp.ok || cp.outcome ? tr('Đã đổi') : tr('Lượt dừng giữa chừng đã đổi')} ${cp.files} tệp` }),
       el('span', { className: 'cp-stat' }, el('b', { className: 'add', textContent: '+' + cp.add }), ' ', el('b', { className: 'del', textContent: '−' + cp.del })),
@@ -261,7 +261,7 @@ export function createView({ send, notice, query }) {
       const slot = el('div', { hidden: true });
       const row = el('button', { type: 'button', className: 'cp-file', disabled: !control || f.binary },
         el('span', { className: 'cp-badge ' + cls, textContent: label }), el('span', { className: 'cp-path', textContent: f.path }),
-        f.binary ? el('small', { textContent: tr('nhị phân') }) : el('span', { className: 'cp-stat' }, el('b', { className: 'add', textContent: '+' + f.add }), ' ', el('b', { className: 'del', textContent: '−' + f.del })));
+        f.binary ? el('small', { textContent: f.large ? tr('tệp quá lớn') : tr('nhị phân') }) : el('span', { className: 'cp-stat' }, el('b', { className: 'add', textContent: '+' + f.add }), ' ', el('b', { className: 'del', textContent: '−' + f.del })));
       row.onclick = () => {
         if (!slot.hidden) { slot.hidden = true; return; }
         slot.hidden = false;

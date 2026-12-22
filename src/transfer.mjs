@@ -622,6 +622,7 @@ function mergeProjects(cfg, incoming, pairs, acct, report) {
     if (next.cwd) next.cwd = remapPath(next.cwd, pairs);
     if (Array.isArray(next.accounts?.use)) next.accounts = { ...next.accounts, use: [...new Set(next.accounts.use.map(acct))].filter((n) => cfg.profiles[n]) };
     if (next.accounts && !next.accounts.use?.length) delete next.accounts;
+    delete next.permission; // what agents may do here is picked on this machine, not brought in by a pack
     if (!meta.groups[nk]) { meta.groups[nk] = next; report.projects.added += 1; } else {
       // this machine's own choices win; fill in only what it has not set
       meta.groups[nk] = { ...next, ...meta.groups[nk] };
