@@ -354,7 +354,7 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   files over 50 MB, and of the largest files when a project's store is over 1 GB. Those files can no longer be undone; code and
   documents still can. Points older than 30 days (7 or 90 if you choose) go when that frees at least 50 MB, and a store unused for that
   long goes whole. Chats, attachments and the project's own files are not touched. See the sizes, turn it off or clear now in
-  **Settings → Data & transfer**. The history of Claude Code and Codex themselves (`~/.claude`, `~/.codex`) is not ACVX's and stays.
+  **Settings → Data & migration**. The history of Claude Code and Codex themselves (`~/.claude`, `~/.codex`) is not ACVX's and stays.
 - **Composer suggestions**: `@` inserts a project file path, `/` at the start picks a skill.
 - **To-dos**: the agent's task list (Codex plans, Gemini write_todos; Claude ticks its steps off with `update_plan`, a tool
   ACVX gives it; Antigravity and ZCode write the `acm-plan` block ACVX asks for) shows as a checklist with its summary line;
@@ -543,7 +543,7 @@ ones on that computer.
 - Take a pack in only when you know where it comes from. It adds chats and sessions to that one project; permissions, schedules,
   accounts and check commands are not taken in. Undo points do not travel.
 
-**Everything:** in the app, **Settings → Data & transfer**. Or:
+**Everything:** in the app, **Settings → Data & migration**. Or:
 
 ```powershell
 acm export D:\acm-export.acm.tar.gz            # chats, project groups (names/order/accounts), attachments, trash
