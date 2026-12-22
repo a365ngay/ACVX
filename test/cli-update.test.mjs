@@ -160,6 +160,16 @@ test('a package file cut short stops neither ACVX nor the repair', async () => {
   assert.ok(!existsSync(marker));
 });
 
+test('a program that ends well but says nothing does not count as working', async () => {
+  const box = await sandbox('silent', '2.1.355');
+  writeFileSync(join(box.dir, 'cli.js'), `#!${process.execPath}\nprocess.exit(0);\n`);
+  writeFileSync(marker, JSON.stringify({ id: 'claude', prefix: box.prefix, from: '2.1.336' }));
+  const { npm, calls } = fakeNpm(box, '2.1.355');
+  await createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => false, npm }).recover();
+  assert.equal(calls.length, 1);
+  assert.ok(!existsSync(marker));
+});
+
 test('settings that cannot be read right now do not end ACVX from its timer', async () => {
   const box = await sandbox('settings', '2.1.336');
   const { npm } = fakeNpm(box, '2.1.355');
