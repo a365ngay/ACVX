@@ -10,9 +10,9 @@ import { runTurn as defaultRunTurn } from './runners.mjs';
 import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, lessonsFor, listExperiences, parseExperience, recordExperience, recordOutcome } from './team-experience.mjs';
 import { budgetNote, normalizeLimits, spending, teamBudget } from './team-budget.mjs';
 import { attemptOf, keepUsage, usageByAccount, usageTotal } from './usage.mjs';
-import { EDITS, checkWatcher } from './team-evidence.mjs';
+import { checkWatcher } from './team-evidence.mjs';
 import { KIND_CHECKS, PROBE_PLAN_NOTE, PROBE_VARIANTS, STRATEGY_SWITCH, TASK_KINDS, needsPreview, normalizeKind, parseSelection, selectorPrompt } from './team-probe.mjs';
-import { fileLedger, inProject, overlap } from './team-files.mjs';
+import { fileLedger, followEdits, inProject, overlap } from './team-files.mjs';
 import { applyWorktree, createWorktree, folderLock, keepWorktree, removeWorktree, setAside, worktreeBlocker, worktreePatch } from './worktree.mjs';
 import { stepNames, stepNote, stepTracker } from './step-ledger.mjs';
 
@@ -662,17 +662,8 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   /** Follows a task that works in the project folder itself: which files its steps change. */
   const following = (task) => {
     const pass = tagged(task);
-    const editing = new Map(); // running step -> the file it names
-    return (ev) => {
-      pass(ev);
-      if (ev?.type === 'tool' && EDITS.test(ev.name ?? '')) editing.set(ev.id, ev.detail);
-      if (ev?.type !== 'tool-end') return;
-      const named = editing.get(ev.id);
-      editing.delete(ev.id);
-      if (ev.status === 'refused' || ev.status === 'error') return;
-      const files = ev.files?.length ? ev.files.flatMap((f) => [f.path, f.to]) : [named];
-      tellShared(ledger.change(task, files.filter(Boolean).map((f) => inProject(f, chat.cwd))));
-    };
+    const edits = followEdits((files) => tellShared(ledger.change(task, files.map((f) => inProject(f, chat.cwd)))));
+    return (ev) => { pass(ev); edits(ev); };
   };
   /** The copy of a task that did not finish: what is in it can still be brought in later. */
   const putAside = async (id, wt) => {

@@ -92,6 +92,7 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
     ontoggle: (e) => { if (e.target.dataset.temp) return; if (e.target.open) S.cpOpen.add(openKey); else S.cpOpen.delete(openKey); } },
     h('summary', {}, icon('chevronRight', { size: 12 }), icon('file', { size: 14 }), head, stat, state, checked.chip, h('span', { class: 'cp-spacer' }), undoBtn),
     cp.concurrent ? h('p', { class: 'hint' }, tr('Nhiều chat cùng sửa thư mục. Đã khóa hoàn tác.')) : null,
+    cp.shared ? h('p', { class: 'cp-shared' }, tf`Chat khác cũng sửa trong lúc lượt này chạy, nên xem lại: ${cp.shared.map((s) => `${s.path} (${s.chats.join(', ')})`).join(', ')}`) : null,
     cp.cut ? h('p', { class: 'hint' }, tr(CUT)) : null, checked.body, list);
   card.mark = (undone) => { card.classList.add('undone'); undoBtn.disabled = true; state.textContent = undone; };
   return card;

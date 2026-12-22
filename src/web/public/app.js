@@ -13,6 +13,7 @@ import { draftText, followBottom, framePainter } from './stream-paint.js';
 import { followTurn } from './stream-read.js';
 import { serverText, teamReport } from './server-text.js';
 import { approvalKeys } from './approval-focus.js';
+import { initBoard } from './board.js';
 import { changeNote, changeOf } from './step-state.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime, ago, baseName, DEFAULT_KINDS, askYes, askText } from './ui.js';
@@ -1533,13 +1534,14 @@ function closePermMenu() {
   $('#perm-btn').setAttribute('aria-expanded', 'false');
 }
 
-/* Approval card: an agent wants to run a command / edit a file and this chat's mode asks first. */
-function approvalCard(ev, profile, chatId = S.chat?.id) {
+/* Approval card: an agent wants to run a command / edit a file and this chat's mode asks first.
+ * `on`: who moves the focus once it is answered, this chat or the board (board.js). */
+function approvalCard(ev, profile, chatId = S.chat?.id, on = approvals) {
   const t = toolIcon(ev.tool);
   const ruleName = ev.rule?.startsWith('mcp:') ? tf`mọi công cụ ${ev.rule.slice(4).replace(/^acm_browser$/, tr('trình duyệt'))}` : ev.rule?.includes(':') ? ev.rule.split(':')[1] : t.label;
   const status = h('span', { class: 'appr-status' });
   const buttons = h('div', { class: 'appr-actions' });
-  const card = h('div', { class: 'appr-card waiting', role: 'group', tabindex: '-1', 'aria-keyshortcuts': 'Alt+A', 'aria-label': tf`${profile ?? 'Agent'} xin quyền ${t.label}`, onkeydown: approvals.onKey },
+  const card = h('div', { class: 'appr-card waiting', role: 'group', tabindex: '-1', 'aria-keyshortcuts': 'Alt+A', 'aria-label': tf`${profile ?? 'Agent'} xin quyền ${t.label}`, onkeydown: on.onKey },
     h('div', { class: 'appr-head' }, icon('shield', { size: 14 }), h('span', {}, tf`${profile ?? 'Agent'} xin quyền `, h('strong', {}, t.label)), status),
     ev.outside ? h('div', { class: 'appr-outside' }, tr('Chạy ngoài sandbox: có thể đụng tới mọi thứ trên máy này mà bạn đụng tới được.')) : null,
     ev.unsure ? h('div', { class: 'hint' }, tr('Codex có thể chạy lệnh này ngoài sandbox mà không nói rõ.')) : null,
@@ -1555,6 +1557,7 @@ function approvalCard(ev, profile, chatId = S.chat?.id) {
     for (const b of buttons.querySelectorAll('button')) b.disabled = true;
     try {
       await api(`chats/${encodeURIComponent(chatId)}/approval`, { method: 'POST', body: { id: ev.id, allow, always } });
+      on.answered?.(allow);
     } catch (e) {
       toast(e.message, true);
       mine = false;
@@ -1574,7 +1577,7 @@ function approvalCard(ev, profile, chatId = S.chat?.id) {
     status.textContent = allow ? tr('Đã cho phép') : tr('Đã từ chối');
     buttons.replaceWith();
     if (card === document.activeElement) card.blur();
-    approvals.settled(focused);
+    on.settled(focused);
   };
   return card;
 }
@@ -4290,16 +4293,26 @@ $('#chat-title').addEventListener('change', (e) => guard(async () => {
   // Conversations inside groups follow real activity (other accounts/agents writing too).
   // Live history: the server indexes a transcript as soon as an agent writes it (file watcher);
   // poll its tiny version counter and refresh the lists only when something changed.
+  const board = initBoard({ button: $('#btn-board'), openChat, approvalCard,
+    // a chat shown in this window tells of its own; the others (a schedule, one you left) only here
+    onWaiting: (x) => { if (!S.streams.has(x.chat)) notify(tr('ACVX: cần bạn duyệt'), x.title ?? '', x.chat); } });
+  board.refresh().catch(() => {});
   let seen = null;
+  let asking = 0;
+  let round = 0;
   setInterval(async () => {
-    if (document.hidden || dragKey || dragFolder) return;
+    round += 1;
+    if ((document.hidden && round % 3) || dragKey || dragFolder) return;
     let v;
     try { v = await api('index/status'); } catch { return; }
+    if (v.waiting !== asking) { asking = v.waiting; board.refresh().catch(() => {}); }
+    if (document.hidden) return;
     const key = `${v.version}|${v.chats}|${v.live ?? ''}`;
     if (seen === null) { seen = key; return; }
     if (key === seen) return;
     seen = key;
     await loadChats().catch(() => {});
+    board.refresh().catch(() => {});
     // the open chat got new messages (e.g. you kept talking in the Claude/Codex app): show them
     if (!pendingOpen && S.chat && !S.streaming) {
       const seq = openSeq;

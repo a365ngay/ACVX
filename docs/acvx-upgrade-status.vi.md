@@ -199,3 +199,16 @@ Phần ghi chú chỉ là một phần nhỏ của token một lượt, nên m�
 | Chưa xác minh | Trong thư mục dùng chung, tệp bị đổi bởi lệnh (script, trình định dạng) không nêu tên nên không phát hiện được; dùng bản sao riêng cho từng task thì có. Chưa chạy với CLI thật |
 | Quay lui | Bản 1.7.x vẫn liệt kê được bản vá còn giữ nhưng ghi "thư mục không còn" và nút xoá của bản cũ sẽ bỏ luôn bản vá: hãy đưa vào dự án hoặc chép `worktrees/*.patch` trước khi quay lui |
 | Kết luận | Đạt phần Team của 1.8.x |
+
+## 1.8.1 — bảng việc nhiều dự án, hàng chờ duyệt, cảnh báo hai chat cùng sửa
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | Windows 11, Node 24, agent giả, trang chạy trên dữ liệu giả |
+| Phát hiện | (1) Muốn biết chat nào đang chờ duyệt phải mở từng chat; lượt do lịch hẹn chạy xin quyền mà không ai thấy. (2) Hai chat chạy cùng thư mục chỉ bị khoá hoàn tác, không ai được báo là chúng vừa sửa cùng một tệp; hai chat ở thư mục cha và con thì không có dấu hiệu nào |
+| Thay đổi | Nút "Bảng việc" ở thanh bên kèm số việc đang chờ. Bảng gồm: chờ bạn (xin quyền, câu hỏi của agent, lượt bị ngắt, tin chưa rõ đã nhận, kiểm tra thất bại), đang chạy, vừa xong kèm kết quả kiểm chứng; lọc theo dự án. Duyệt ngay trên bảng bằng đúng thẻ của chat. Hai chat cùng sửa một tệp: cả hai được báo ngay, bảng nêu tên tệp, thẻ thay đổi giữ lại ghi chú |
+| Kiểm chứng | `test/board.test.mjs` (7 bài). Trên trang: trả lời thẻ thứ nhất thì nút "Cho phép" của thẻ thứ hai không dời chỗ, tiêu điểm sang thẻ kế tiếp chứ không vào nút; 375 px không tràn ngang. Toàn bộ `npm test` và test trang điện thoại không lỗi |
+| Lỗi tìm ra khi kiểm | Ghi chú "cùng sửa" bị mất nếu chat kia xong trước; lần đụng thứ hai của cùng hai chat không được báo. Đã sửa, có bài test riêng |
+| Chưa xác minh | Tệp bị đổi bởi lệnh không nêu tên nên không báo được. Trang điện thoại chưa có bảng này (vẫn duyệt theo từng chat). Chưa thử với CLI thật |
+| Quay lui | Không đổi dữ liệu cũ. Trường `shared` mới trên mốc thay đổi được bản cũ bỏ qua |
+| Kết luận | Đạt mốc 1.8.x |
