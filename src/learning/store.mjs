@@ -8,6 +8,7 @@ import { detect, rules, safe, week, weekId } from './policy.mjs';
 import { conversation, ownLimit, ownText, sensitive, unsafe } from './ai.mjs';
 import { available, historicalEntries, inspectHistory } from './history.mjs';
 import { candidateText, signals } from './agent.mjs';
+import { trialStats } from '../team-experience.mjs';
 
 const day = 86400000;
 const dailyLimit = 100;
@@ -43,6 +44,9 @@ const schema = sql`
   -- turns a deleted lesson came from: going through them again must not bring it back
   CREATE TABLE IF NOT EXISTS places(event TEXT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE, offset INTEGER);
   CREATE TABLE IF NOT EXISTS forgotten(source TEXT, offset INTEGER, PRIMARY KEY(source,offset));
+  -- a comparison you turned on: the lessons a turn could have had, and whether its chat was given them
+  CREATE TABLE IF NOT EXISTS compared(event TEXT REFERENCES events(id) ON DELETE CASCADE, lesson INTEGER, shown INTEGER, PRIMARY KEY(event,lesson));
+  CREATE TABLE IF NOT EXISTS costs(event TEXT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE, fresh INTEGER);
   CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, payload TEXT, at INTEGER);
   PRAGMA user_version=1;
 `;
@@ -133,11 +137,12 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
     }
     if (op === 'settings') {
       if (body.epoch !== settings.epoch) fail(409);
-      if (Object.keys(body).some(k=>!['mode','profiles','reports','epoch','trial','muted','ai','agentConsent','anyAgent'].includes(k))) fail();
+      if (Object.keys(body).some(k=>!['mode','profiles','reports','epoch','trial','muted','ai','agentConsent','anyAgent','compare'].includes(k))) fail();
       if (body.ai===true && body.agentConsent!==true) fail();
       if (body.agentConsent!==undefined && body.agentConsent!==body.ai) fail();
       if (body.ai!==undefined && typeof body.ai!=='boolean') fail();
       if (body.anyAgent!==undefined && typeof body.anyAgent!=='boolean') fail();
+      if (body.compare!==undefined && typeof body.compare!=='boolean') fail();
       if (!['off','shadow','balanced'].includes(body.mode) || !Array.isArray(body.profiles) ||
           body.profiles.some(p=>!cfg.profiles.includes(p)) || typeof body.reports !== 'boolean' ||
           typeof body.trial !== 'boolean' || !Array.isArray(body.muted) ||
@@ -295,7 +300,7 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
             run(`INSERT OR IGNORE INTO forgotten SELECT 'local:'||e.chat,p.offset FROM evidence e JOIN places p ON p.event=e.event WHERE e.lesson=?`,id);
             run(`UPDATE ai_turns SET state='skipped',lease=NULL WHERE event IN (SELECT event FROM evidence WHERE lesson=?)`,id);
             run('DELETE FROM lessons WHERE id=?',id);
-            for (const table of ['evidence','audit','applications','corrections']) run(`DELETE FROM ${table} WHERE lesson=?`,id);
+            for (const table of ['evidence','audit','applications','corrections','compared']) run(`DELETE FROM ${table} WHERE lesson=?`,id);
             continue;
           }
           change(id,{approve:'active',reject:'rejected',suspend:'suspended',later:'later'}[action],action==='later'?now+7*day:null);
@@ -310,6 +315,10 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       run('INSERT OR IGNORE INTO places VALUES(?,?)',event.id,event.offset);
       for (const [i,id] of event.ids.entries())
         run('INSERT OR IGNORE INTO applications VALUES(?,?,?,?)',event.id,id,event.versions?.[i]??1,+!event.apply);
+      for (const [list,shown] of [[event.compare?.shown,1],[event.compare?.held,0]])
+        for (const id of Array.isArray(list)?list:[]) run('INSERT OR IGNORE INTO compared VALUES(?,?,?)',event.id,id,shown);
+      const spent=entries.at(-1).tokens;
+      if (event.compare && spent) run('INSERT OR IGNORE INTO costs VALUES(?,?)',event.id,(spent.input||0)+(spent.output||0));
       if (settings.ai && !entries.some(e=>e.attachments?.length || e.answers?.length)) {
         const useful=entries.some(e=>e.role==='user' && e.text?.length>=12 && !detect(e.text));
         run('INSERT INTO ai_turns(event,offset,bytes,state) VALUES(?,?,?,?)',
@@ -480,6 +489,40 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       LEFT JOIN ai_details d ON d.lesson=l.id
       GROUP BY l.id ORDER BY l.scope='*', l.changed DESC, l.id DESC`)
       .map(r=>({...r,own:r.kind==='own',sources:r.sources.split(',').filter(Boolean),safe:safe(r.key),text:r.content??rules[r.key][0],english:r.content??rules[r.key][1]}));
+    /*
+     * Chats with a lesson against chats without it, for each lesson compared: in how many you had to say the
+     * same again, or correct the agent, after it could have applied; and what else those chats show. A chat
+     * counts once, however long it is. The verdict is trialStats' (three looks, fixed beforehand).
+     */
+    function comparison() {
+      const rows=all(`SELECT c.lesson,e.chat,min(e.at) first,min(c.shown) low,max(c.shown) shown,avg(k.fresh) fresh
+        FROM compared c JOIN events e ON e.id=c.event LEFT JOIN costs k ON k.event=e.id JOIN lessons l ON l.id=c.lesson
+        GROUP BY c.lesson,e.chat HAVING low=max(c.shown) ORDER BY first`);
+      const files=new Map();
+      const marks=(chat,first)=>{
+        if (!files.has(chat)) {
+          let list=[];
+          try { list=JSON.parse(readFileSync(join(cfg.hub,'chats',chat+'.json'),'utf8')).checkpoints??[]; } catch { /* Gone: nothing to add. */ }
+          files.set(chat,list);
+        }
+        const later=files.get(chat).filter(cp=>Date.parse(cp.at)>=first);
+        return {undone:later.some(cp=>cp.undone),failed:later.some(cp=>cp.checks?.at?.(-1)?.exit>0)};
+      };
+      const by=new Map();
+      for (const r of rows) {
+        const again=!!one('SELECT 1 FROM evidence WHERE lesson=? AND chat=? AND at>?',r.lesson,r.chat,r.first);
+        const corrected=!!one('SELECT 1 FROM corrections c JOIN events e ON e.id=c.event WHERE e.chat=? AND e.at>?',r.chat,r.first);
+        if (!by.has(r.lesson)) by.set(r.lesson,[]);
+        by.get(r.lesson).push({...r,again,corrected,...marks(r.chat,r.first)});
+      }
+      const side=list=>({chats:list.length,again:list.filter(r=>r.again).length,corrected:list.filter(r=>r.corrected).length,
+        undone:list.filter(r=>r.undone).length,failed:list.filter(r=>r.failed).length,
+        fresh:list.some(r=>r.fresh!==null)?Math.round(list.filter(r=>r.fresh!==null).reduce((n,r)=>n+r.fresh,0)/list.filter(r=>r.fresh!==null).length):null});
+      return [...by].map(([lesson,list])=>{
+        const stats=trialStats(list.map(r=>({trial:{id:lesson,shown:!!r.shown},firstPass:!r.again&&!r.corrected})),lesson);
+        return {lesson,shown:side(list.filter(r=>r.shown)),held:side(list.filter(r=>!r.shown)),verdict:stats.verdict,next:stats.next,looked:list.length>=40};
+      });
+    }
     const pendingCount = files.length-processed.length;
     let waiting=false;
     if (op==='tick' && body.scheduled && eligibleFiles.length===processed.length) {
@@ -520,12 +563,13 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
         end.setTime(+from);
       }
     }
+    const compared = op==='tick'||op==='finishAI' ? [] : comparison();
     const reports = all('SELECT data FROM reports ORDER BY week DESC').map(r=>JSON.parse(r.data));
     const audit = all('SELECT lesson,version,action,at FROM audit ORDER BY id DESC LIMIT 50');
     settings.revision = randomUUID();
     run('INSERT OR REPLACE INTO settings VALUES(1,?)',JSON.stringify(settings));
     const active = lessons.filter(r=>['active','trial'].includes(r.state) && !settings.muted.includes(r.scope))
-      .map(({id,scope,key,version,until,sources,content,trigger})=>({id,scope,key,version,content,trigger,until:until??Number.MAX_SAFE_INTEGER,sources}));
+      .map(({id,scope,key,version,until,sources,content,trigger,explicit})=>({id,scope,key,version,content,trigger,explicit,until:until??Number.MAX_SAFE_INTEGER,sources}));
     // Serialize publication with SQLite writers. Missing snapshots always disable injection.
     const snapshot = join(dir,'active.json');
     if (existsSync(snapshot)) unlinkSync(snapshot);
@@ -538,6 +582,6 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
     db.exec('COMMIT');
     for (const path of processed) try { unlinkSync(path); } catch { /* idempotent replay */ }
     if (op==='restore' && blocked.includes(body.chat)) unlinkSync(join(dir,'blocked',body.chat));
-    return {dailyLimit,settings,lessons,reports,audit,aiStats,budget:one('SELECT * FROM agent_budget'),history,job,waiting,pending:pendingCount,blocked:blocked.filter(id=>op!=='restore'||id!==body.chat)};
+    return {dailyLimit,settings,lessons,compared,reports,audit,aiStats,budget:one('SELECT * FROM agent_budget'),history,job,waiting,pending:pendingCount,blocked:blocked.filter(id=>op!=='restore'||id!==body.chat)};
   } finally { db.close(); }
 }
