@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 
 import { deleteChat, listChats, readChatTranscript } from './chats.mjs';
 import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
 import { PERMISSION_MODES } from './config.mjs';
 import { readJsonOr, writeJsonAtomic } from './fsx.mjs';
+import { isExternal } from './history/sources.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
 import { CHECK_MINUTES, CHECK_MINUTES_MAX, commandProblem } from './verify.mjs';
 
@@ -368,13 +369,26 @@ function withIndex(cfg, fn, fallback) {
   }
 }
 
+/**
+ * A project with nothing left: its folder is gone and so is every session it had. The index still finds
+ * what was said there (Claude clears old sessions away by itself), so it only leaves the list, and it is
+ * back as soon as the folder is. Where nobody can tell (a drive not plugged in, a network folder), it stays.
+ */
+function nothingLeft({ key, cwd, names, files }) {
+  if (files.some((f) => existsSync(f))) return false;
+  const { root } = parse(cwd);
+  const here = process.platform === 'win32' ? /^[a-z]:[\\/]$/i.test(root) : root === '/' && !/^\/(Volumes|media|mnt|run\/media)\//.test(cwd);
+  // the project itself too (key): what is listed may have run in a worktree of it that is long removed
+  return here && existsSync(root) && ![key, ...names.keys()].some((dir) => existsSync(dir));
+}
+
 /** Every project folder with counts, most recent activity first. */
 export function listProjects(cfg, { includeTemp = false, includeHidden = false } = {}) {
   const groups = new Map();
   const group = (cwd) => {
     const key = normCwd(cwd);
     if (!key) return null;
-    if (!groups.has(key)) groups.set(key, { key, cwd, names: new Map(), claude: 0, codex: 0, chats: 0, last: null });
+    if (!groups.has(key)) groups.set(key, { key, cwd, names: new Map(), claude: 0, codex: 0, chats: 0, last: null, files: [], live: false });
     const g = groups.get(key);
     g.names.set(cwd, (g.names.get(cwd) ?? 0) + 1);
     return g;
@@ -391,12 +405,14 @@ export function listProjects(cfg, { includeTemp = false, includeHidden = false }
   }
   withIndex(cfg, (db) => {
     const copies = codexCopies(db); // a copy is the same conversation as its original: count it once
-    const rows = db.prepare(`SELECT id, cwd, provider, title, last_ts FROM sessions WHERE n_msgs > 0 AND cwd IS NOT NULL`).all();
+    const rows = db.prepare(`SELECT id, cwd, provider, file, title, last_ts FROM sessions WHERE n_msgs > 0 AND cwd IS NOT NULL`).all();
     for (const r of rows) {
       if (linked.has(r.id) || copies.has(r.id) || isTeamAgentSession(r.title)) continue;
       const g = group(r.cwd);
       if (!g) continue;
       g[r.provider] = (g[r.provider] ?? 0) + 1;
+      if (isExternal(r.provider)) g.live = true; // the index drops these itself when that app does
+      else g.files.push(r.file);
       bump(g, r.last_ts);
     }
   }, null);
@@ -415,7 +431,9 @@ export function listProjects(cfg, { includeTemp = false, includeHidden = false }
   return [...groups.values()]
     .filter((g) => includeTemp || names[g.key]?.added || !isTempFolder(g.key))
     .filter((g) => includeHidden || !hiddenGroups.has(g.key))
-    .map(({ names: spellings, ...g }) => ({
+    // what you made or named yourself is never taken away
+    .filter((g) => includeHidden || g.chats || g.live || names[g.key]?.added || names[g.key]?.name || folders[names[g.key]?.folder] || claudeNames.has(g.key) || !nothingLeft(g))
+    .map(({ names: spellings, files, live, ...g }) => ({
       ...g,
       name: names[g.key]?.name ?? null,
       accounts: names[g.key]?.accounts ?? null,
