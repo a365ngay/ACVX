@@ -112,11 +112,17 @@ call('/' + id + '/send', { text: 'triển khai bản mới' }).catch(() => {});
 setTimeout(() => process.exit(4), 20000);
 `);
 
+// The folder of the killed chat. It was the sandbox itself, which also holds the ACVX data of every case: a turn
+// keeps a copy of the project as it was, so each case copied the cases before it, took longer than the one before
+// (0.9 s for the first, 3.5 s for the eighth on a fast PC) and passed the child's 20 s on a slow build machine.
+const killedIn = join(root, 'project-of-the-killed');
+mkdirSync(killedIn);
+
 async function killedAt(point) {
   const home = { ...env, ACM_HOME: join(root, `acm-${point.replace(/\W/g, '-')}`) };
   const effects = join(root, `effects-${point.replace(/\W/g, '-')}.txt`);
   writeFileSync(effects, '');
-  const code = await new Promise((ok) => spawn(process.execPath, [child, point, root, effects], { env: home, stdio: ['ignore', 'ignore', 'inherit'] }).on('exit', (c, s) => ok(s ?? c)));
+  const code = await new Promise((ok) => spawn(process.execPath, [child, point, killedIn, effects], { env: home, stdio: ['ignore', 'ignore', 'inherit'] }).on('exit', (c, s) => ok(s ?? c)));
   assert.ok(code === 'SIGKILL' || code === 1, `${point}: killed, not ${code}`);
   return { c: loadConfig(home), deploys: () => readFileSync(effects, 'utf8').split('\n').filter((l) => l === 'deploy').length };
 }
@@ -145,7 +151,8 @@ test('R01: killed after the step had its result: goes on by itself, once', { tim
 });
 
 test('A01-02/A01-03: killed in a command that hides a write, or after one that failed, looked at since or not: not run again; in a plain look: goes on', { timeout: 180_000 }, async () => {
-  // one after another: six servers starting at once took more than the child's 20 s on a build machine with four cores
+  // one after another, so that a slow case shows as itself and not as the load of the five beside it; 30 s a case,
+  // half of what the two tests above give their one case
   for (const [point, ask, count] of [['command that hides a write', 'step', 1], ['command into a variable', 'step', 1], ['command that failed', 'step', 1], ['command that failed, then a look', 'step', 1], ['command that failed, a test, then a look', 'step', 1], ['command that reads', null, 0]]) {
     const { c, deploys } = await killedAt(point);
     const [{ id }] = listChats(c);
