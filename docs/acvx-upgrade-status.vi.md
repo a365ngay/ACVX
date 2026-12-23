@@ -591,12 +591,14 @@ Bảy lỗi trên đều có bài test đỏ khi chạy với mã trước khi s
 
 ## Sau review độc lập lần 2 — chưa phải bản phát hành
 
-Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử lại, nhập lịch sử mất tin khi thử lại, bản sao chat sai mà báo đúng) và nêu N01 đến N07. Phần sửa nằm ở bảy commit `8ae0b21`, `9518ffa`, `3ada390`, `1c0973b`, `19b95d8`, `d67f854`, `f7c61b8` trên `main` ở máy làm việc, chưa push. Chi tiết, bằng chứng và phần chưa kiểm: [acvx-2.1.1-review-round2-response.vi.md](acvx-2.1.1-review-round2-response.vi.md).
+Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử lại, nhập lịch sử mất tin khi thử lại, bản sao chat sai mà báo đúng) và nêu N01 đến N07. Phần sửa nằm ở tám commit `8ae0b21`, `9518ffa`, `3ada390`, `1c0973b`, `19b95d8`, `d67f854`, `f7c61b8`, `f74e94f`. Bảy commit đầu đã ở trên `main` của GitHub (`ac66b54`); commit cuối chưa push khi viết dòng này. Chi tiết, bằng chứng và phần chưa kiểm: [acvx-2.1.1-review-round2-response.vi.md](acvx-2.1.1-review-round2-response.vi.md).
 
 | Mục | Nội dung |
 |---|---|
-| Phiên bản | Vẫn 2.1.0. Chưa đổi số, chưa tag, chưa CI, chưa phát hành |
-| Cả bộ trên Windows 11, Node 24.19.0 | 1.097 bài: 1.091 đạt, 0 lỗi, 6 bỏ qua (chỉ có nghĩa trên macOS và Linux); mã thoát 0 ở cả ba phần |
+| Phiên bản | Vẫn 2.1.0. Chưa đổi số, chưa tag, chưa phát hành |
+| CI lượt 1 (`ac66b54`), [51370485463](https://github.com/a365ngay/ACVX/actions/runs/51370485463) | Đỏ. Ubuntu đạt cả; Windows Server hỏng một bài (A05-01); macOS chưa chạy vì GitHub hết máy Mac |
+| A05-01, có từ 2.1.0 | Đổi thư mục dự án khi đồng hồ đã bị chỉnh lùi: kinh nghiệm và ghi nhớ ở lại thư mục cũ mà ACVX báo đã chuyển. Đã sửa ở `f74e94f`, chưa chạy trên CI |
+| Cả bộ trên Windows 11, Node 24.19.0, sau bản sửa cuối | 1.120 bài: 1.111 đạt, 0 lỗi, 9 bỏ qua; mã thoát 0 ở mọi phần. Trong chín bài bỏ qua, ba bài đã chạy riêng và đạt, sáu bài chỉ có nghĩa trên macOS và Linux |
 | Bài nhập lịch sử lúc đỏ lúc xanh (F11-05, A03-02), có từ 2.1.0 | Windows giữ một số tệp vừa đặt vào chỗ bằng hard link thêm khoảng 20 giây tới hơn một phút, nên lần nhập bị cắt rồi làm tiếp ngay có lúc dừng với `EPERM`. Đã sửa: trên Windows không đặt tệp bằng hard link nữa |
 | Quay về 2.0.0 | `tools/rollback-check.mjs` nay nêu riêng: dữ liệu còn nguyên trong phạm vi đã thử; chức năng suy giảm (hai dự án chỉ khác chữ hoa); quyền không giữ được (trần "plan" không có hiệu lực ở 2.0.0); và danh sách chưa thử |
 | Đổi hành vi chờ chủ dự án duyệt | "Điều khiển desktop" chỉ áp cho Claude; Codex chỉ được xem trừ khi nêu rõ ở dòng lệnh. Máy đã bật từ 2.1.0 không bị đổi |
