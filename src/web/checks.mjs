@@ -3,10 +3,11 @@
  * during a turn, and runs the project's own check command when you ask (or after each turn, when you
  * set that). See verify.mjs for what a result is worth.
  *
- * Kept with the chat: the command, how it ended, when, and the snapshot it belongs to. What it printed
- * stays in memory only.
+ * Kept with the chat: the command, how it ended, when, the snapshot it belongs to and a mark of each file
+ * outside Git that you named (check-inputs.mjs). What it printed stays in memory only.
  */
 import { changes, snapshot } from '../checkpoint.mjs';
+import { inputsMoved, markInputs } from '../check-inputs.mjs';
 import { loadChat, saveChat } from '../chats.mjs';
 import { normCwd, projectCheck } from '../projects.mjs';
 import { stepDetail } from '../step-ledger.mjs';
@@ -22,17 +23,19 @@ const LOOK_EVERY_MS = 20_000; // a phone asks every few seconds
  * by a command (which no edit step tells of) shows when the turn is over.
  */
 export function followChecks(cfg, cwd) {
-  const watch = checkWatcher({ onCheck: (run) => { run.tree = snapshot(cfg, cwd, 'acm: sau khi kiểm tra').catch(() => null); } });
+  const names = projectCheck(cfg, cwd)?.inputs;
+  const watch = checkWatcher({ onCheck: (run) => { run.inputs = markInputs(cfg, cwd, names); run.tree = snapshot(cfg, cwd, 'acm: sau khi kiểm tra').catch(() => null); } });
   return {
     event(ev) { if (!ev?.task) watch.event('chat', ev); }, // a team follows its own (team.mjs)
     /** The turn is over and left the folder as `post`. */
     async finish(post) {
       const out = [];
+      const inputs = markInputs(cfg, cwd, names);
       for (const r of watch.runs().slice(-RUNS_MAX)) {
         const tree = await r.tree;
-        const same = tree ? await changes(cfg, cwd, tree, post).then((l) => !l.length, () => false) : !r.stale;
+        const same = !inputsMoved(r.inputs, inputs).length && (tree ? await changes(cfg, cwd, tree, post).then((l) => !l.length, () => false) : !r.stale);
         out.push({ by: 'agent', kind: r.kind, wide: r.wide, command: stepDetail(r.text, 200), exit: r.exit ?? (r.ok ? 0 : 1), at: new Date(r.at).toISOString(),
-          ...(r.ms == null ? {} : { ms: r.ms }), ...(r.counts ? { counts: r.counts } : {}), ...(r.stale || !same ? { stale: true } : {}) });
+          ...(r.ms == null ? {} : { ms: r.ms }), ...(r.counts ? { counts: r.counts } : {}), ...(names?.length ? { inputs } : {}), ...(r.stale || !same ? { stale: true } : {}) });
       }
       return out;
     },
@@ -51,11 +54,13 @@ export function createChecks({ cfg, env, busy }) {
 
   async function run(c, chat, cp, check, job) {
     const before = await snapshot(c, chat.cwd, 'acm: trước khi kiểm tra');
+    const had = markInputs(c, chat.cwd, check.inputs);
     const r = await runCheck({ command: check.command, cwd: chat.cwd, env, minutes: check.minutes, signal: job.ctl.signal, onOutput: (d) => { job.tail = (job.tail + d).slice(-4000); } });
     const { output, ...record } = r;
     const after = await snapshot(c, chat.cwd, 'acm: sau khi kiểm tra');
-    const moved = (await changes(c, chat.cwd, before, after)).map((f) => f.path);
-    const kept = { ...record, command: stepDetail(record.command, 200), tree: after, ...(moved.length ? { changed: moved.slice(0, 5) } : {}) };
+    const inputs = markInputs(c, chat.cwd, check.inputs);
+    const moved = [...(await changes(c, chat.cwd, before, after)).map((f) => f.path), ...inputsMoved(had, inputs)];
+    const kept = { ...record, command: stepDetail(record.command, 200), tree: after, ...(check.inputs ? { inputs } : {}), ...(moved.length ? { changed: moved.slice(0, 5) } : {}) };
     printed.delete(`${chat.id}/${cp.id}`);
     printed.set(`${chat.id}/${cp.id}`, output);
     if (printed.size > OUTPUT_KEPT) printed.delete(printed.keys().next().value);
@@ -95,17 +100,22 @@ export function createChecks({ cfg, env, busy }) {
     const out = { runs, project: projectCheck(c, chat.cwd), running: mine ? { ms: Date.now() - mine.at, tail: mine.tail } : null, stale: false, busy: busy(key) };
     const last = runs.findLast((r) => r.by === 'acvx');
     if (!mine && last) out.output = (printed.get(`${id}/${cpId}`) ?? '').slice(-8000);
-    if (!mine && !out.busy) out.stale = await moved(c, chat, cp);
+    if (!mine && !out.busy) {
+      const now = await moved(c, chat, cp);
+      out.stale = now.length > 0;
+      if (now[0]) out.moved = now.slice(0, 5);
+    }
     return out;
   }
 
-  /** Whether a file is different now from what the check of `cp` looked at. */
+  /** The files that are different now from what the check of `cp` looked at, also those outside Git that you named. */
   async function moved(c, chat, cp) {
     const runs = cp.checks ?? [];
-    if (!['passed', 'partial'].includes(verdict(runs).state)) return false; // nothing to lose
-    const tree = runs.findLast((r) => r.by === 'acvx')?.tree ?? cp.post;
-    try { return (await changes(c, chat.cwd, tree, await snapshot(c, chat.cwd, 'acm: xem kết quả kiểm tra'))).length > 0; }
-    catch { return true; } // cannot be compared any more: it does not count
+    if (!['passed', 'partial'].includes(verdict(runs).state)) return []; // nothing to lose
+    const own = runs.findLast((r) => r.by === 'acvx');
+    const inputs = inputsMoved((own ?? runs.at(-1)).inputs, markInputs(c, chat.cwd, projectCheck(c, chat.cwd)?.inputs));
+    try { return [...inputs, ...(await changes(c, chat.cwd, own?.tree ?? cp.post, await snapshot(c, chat.cwd, 'acm: xem kết quả kiểm tra'))).map((f) => f.path)]; }
+    catch { return ['']; } // cannot be compared any more: it does not count
   }
 
   /** How a change stands, at once: the folder is looked at in the background, now and then. */
@@ -118,7 +128,7 @@ export function createChecks({ cfg, env, busy }) {
     if (l?.tree !== tree) looked.set(chat.id, l = { tree, at: 0, stale: null, looking: false });
     if (!l.looking && Date.now() - l.at > LOOK_EVERY_MS) {
       l.looking = true;
-      moved(c, chat, cp).then((x) => { l.stale = x; l.at = Date.now(); l.looking = false; });
+      moved(c, chat, cp).then((x) => { l.stale = x.length > 0; l.at = Date.now(); l.looking = false; });
     }
     return standing(cp.checks, { stale: Boolean(l.stale), known: l.stale !== null });
   }
@@ -127,6 +137,12 @@ export function createChecks({ cfg, env, busy }) {
     start,
     view,
     quick,
+    /** What the check of a change is still worth, against the folder as it is now: { state, why? } (verdict.js). */
+    async holds(id, cpId) {
+      const c = cfg();
+      const { chat, cp } = find(c, id, cpId);
+      return cp ? standing(cp.checks, { stale: (await moved(c, chat, cp)).length > 0 }) : { state: 'unverified', why: 'none' };
+    },
     /** After a turn: the project's check, when you asked for one each time. */
     auto(id, cpId) {
       try { if (projectCheck(cfg(), loadChat(cfg(), id).cwd)?.auto) start(id, cpId); } catch { /* the folder is busy again: you can still start it */ }

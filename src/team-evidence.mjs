@@ -3,6 +3,8 @@
  * (their exit codes, not what an agent says about them), then whether you undid the work, then the
  * reviewer's opinion. team-experience.mjs stores it with each run and judges lessons by it.
  */
+import { judgeRun } from './web/public/verdict.js';
+
 const SHELL = /^(shell|bash|powershell|run_shell_command|run_command|execute_command|exec)$/i;
 const START = String.raw`(?:^|&&|\n)\s*(?:[A-Z_]+=\S+\s+)*(?:npx\s+|pnpm\s+exec\s+|yarn\s+|bunx\s+|uv\s+run\s+|poetry\s+run\s+)?`;
 const TESTS = new RegExp(START + String.raw`(?:(?:npm|pnpm|yarn|bun)\s+(?:--?\S+\s+)*(?:run\s+)?(?:t|test)(?![\w/.\\-])|(?:npm|pnpm|yarn|bun)\s+run\s+test[\w:-]*|node\s+(?:\S+\s+)*--test\b|jest\b|vitest\b|mocha\b|playwright\s+test\b|pytest\b|py(?:thon3?)?\s+-m\s+(?:pytest|unittest)\b|phpunit\b|rspec\b|ctest\b|(?:go|cargo|dotnet|flutter|dart|make|swift)\s+test\b|(?:\.[\\/])?(?:mvnw?|gradlew?)(?:\.\w+)?\s+(?:\S+\s+)*(?:test|verify|check)\b)`, 'i');
@@ -20,7 +22,7 @@ export function checkKind(command) {
   if ((s.match(/"/g)?.length ?? 0) % 2 || (s.match(/'/g)?.length ?? 0) % 2) return null; // the end of a longer text
   // behind a pipe, ";" or "||" the exit code is another command's
   // cut short: what is missing may be just that
-  if (!s || /…$/.test(s) || /;|\|/.test(s) || /(^|[^>&])&\s*$/.test(s)) return null;
+  if (!s || /…$/.test(s) || /;|\|/.test(s) || /(?<![&>])&(?![&>])/.test(s)) return null; // "a & b": both run, and the exit code says nothing of a
   return TESTS.test(s) ? 'tests' : BUILDS.test(s) ? 'build' : null;
 }
 
@@ -48,6 +50,24 @@ export function checkScope(command) {
   const verb = /^(?:go|cargo|dotnet|flutter|dart|make|swift|vite|next|(?:\.[\\/])?(?:mvnw?|gradlew?)(?:\.\w+)?)$/i.test(name) ? rest.shift() ?? '' : '';
   const wide = !own && !rest.some((x) => x !== './...' && x !== '.' && !/^(?:--test|--noEmit|--workspace|--all|-q|-v|--verbose|--coverage|--ci|run)$/.test(x));
   return { kind, dir, family: verb ? `${family} ${verb}` : family, wide, text: step };
+}
+
+const ACTS = /deploy|publish|release|ship|upload|push|migrat|seed|send|notify/i;
+const GOAL = /^(?:-.*|[\w.]+=.*|:?(?:[\w.-]+:)*(?:clean|compile\w*|package|assemble\w*|all|\w*(?:test|check|build|verify|lint|vet|classes)\w*))$/i;
+/** A check and nothing that acts outside: `make test deploy`, `npm run build:deploy`, `npm test $(node send.js)` do more. */
+function justCheck(step) {
+  if (checkKind(step) === null || /\$\(|`|[<>]\(/.test(step)) return false;
+  const [name = '', ...rest] = step.replace(/^(?:[A-Z_]+=\S+\s+)+/, '').replace(/\s*\d?>>?&?\s*\S+/g, '').trim().split(/\s+/);
+  if (/^(?:make|(?:\.[\\/])?(?:mvnw?|gradlew?)(?:\.\w+)?)$/i.test(name)) return rest.every((x) => GOAL.test(x) && !ACTS.test(x)); // each word is one more thing to do
+  if (/^(?:npm|pnpm|yarn|bun)$/i.test(name)) return !ACTS.test(rest.find((x) => !/^(?:-.*|run)$/.test(x)) ?? ''); // the script's name; what follows is files and names of tests
+  return !(/^dotnet$/i.test(name) && rest.some((x) => /^[-/]/.test(x) && ACTS.test(x))); // -t:Publish
+}
+
+/** Every step of the command is a test, a build or a `cd`, and does nothing else: `deploy && npm test` is not. */
+export function onlyChecks(command) {
+  let s = String(command ?? '').trim();
+  s = SHELL_C.exec(s)?.[2] ?? s;
+  return s.split(/&&|\n/).map((x) => x.trim()).filter(Boolean).every((x) => /^cd\s+(?:(?!\$\()[^;|&`])+$/.test(x) || justCheck(x));
 }
 
 export const EDITS = /^(edit|write|multiedit|notebookedit|apply_patch|filechange|file_change|write_file|replace|replace_file_content|write_to_file|create_file)$/i;
@@ -115,19 +135,24 @@ export function checkWatcher({ review = 'review', onCheck = null } = {}) {
     runs: () => [...seen],
     /**
      * How the checks stand now: { tests?: bool, build?: bool }, with `partial` (kinds where only a
-     * part was run) and `stale` (kinds that passed, but before the last change), when there are any.
+     * part was run, or nothing says how many), `unread` (those of them that ended well without a count)
+     * and `stale` (kinds that passed, but before the last change), when there are any.
      */
     state() {
       const out = {};
-      const partial = []; const stale = [];
+      const partial = []; const stale = []; const unread = [];
       for (const kind of ['tests', 'build']) {
         const all = seen.filter((c) => c.kind === kind);
         const now = all.filter((c) => !c.ok || !c.stale);
         if (now.length) out[kind] = now.every((c) => c.ok);
         else if (all.length) stale.push(kind);
-        if (out[kind] && !now.some((c) => c.wide && !c.counts?.skipped)) partial.push(kind);
+        // the same rule as on the change card (verdict.js); of a build, that all of it was built is enough
+        const full = (c) => { const j = judgeRun({ ...c, exit: 0, stale: false }); return j.state === 'passed' || j.why === 'build'; };
+        if (!out[kind] || now.some((c) => c.wide && full(c))) continue;
+        partial.push(kind);
+        if (now.some((c) => c.wide) && now.every((c) => !c.wide || !c.counts)) unread.push(kind);
       }
-      return { ...out, ...(partial.length ? { partial } : {}), ...(stale.length ? { stale } : {}) };
+      return { ...out, ...(partial.length ? { partial } : {}), ...(unread.length ? { unread } : {}), ...(stale.length ? { stale } : {}) };
     },
   };
 }

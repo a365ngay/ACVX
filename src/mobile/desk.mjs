@@ -26,10 +26,18 @@ const TICKS = /\d+(?::\d\d)+|\d+(?:[.,]\d+)? ?(?:%|(?:[KMGkmg]?B(?:\/s|ps)?|m?s|
 const calm = (s) => s.replace(TICKS, '\0'); // no text has one of these itself
 /** All a look says, in full, to compare it with another one. A place counts only where there are no words. */
 const told = ({ app, front, keyboard, scrolls, items }) => JSON.stringify([app, front, Boolean(keyboard), scrolls.length, items.map(({ label, box, area, ...it }) => [calm(label) || middle({ box }), it])]);
+const upright = (a, b) => a.w === b.w && a.h === b.h; // not turned meanwhile
 /** Whether both looks show the same, but for clocks and such; `places`: with everything where it was. One that never rests has only its app. */
 const same = (a, b, places) => (a.items && b.items
-  ? told(a) === told(b) && (!places || a.items.every(({ box }, i) => ['x', 'y', 'w', 'h'].every((k) => box[k] === b.items[i].box[k])))
-  : !a.items && !b.items && a.app === b.app);
+  ? told(a) === told(b) && (!places || (upright(a, b) && a.items.every(({ box }, i) => ['x', 'y', 'w', 'h'].every((k) => box[k] === b.items[i].box[k]))))
+  : !a.items && !b.items && a.app === b.app && upright(a, b));
+/** Whether `now`, the field that has the cursor in `items`, is the one that was `was` among `before`. The keyboard may have moved it. */
+function sameField(was, before, now, items) {
+  if (now.type !== was.type || now.id !== was.id) return false;
+  const alike = (list) => list.filter((x) => x.kind === 'input' && x.type === was.type && x.id === was.id);
+  const [a, b] = [alike(before), alike(items)];
+  return a.length === b.length && a.indexOf(was) === b.indexOf(now); // several without a name, or one in each row: the same one of them
+}
 /** A thing in words for you. Where others look like it, as a "Delete" in each row, also which one it is. */
 function nameOf(it, items) {
   const name = it.label ? short(it.label) : `[${it.n}] ${it.type}${it.id ? ` #${it.id}` : ''}`;
@@ -147,6 +155,7 @@ export function createDesk({ cfg, env = process.env, proc }) {
       use: (mode) => { turn.mode = mode; }, // what the account that now runs the turn may do (orchestrator.mjs)
       end: () => {
         clearInterval(ping);
+        turn.over = true; // a step of it that is still on its way does nothing any more
         turns.delete(token);
         for (const q of phones.values()) if (q.turn === turn) q.turn = null;
       },
@@ -179,14 +188,21 @@ export function createDesk({ cfg, env = process.env, proc }) {
    * `turn.kept`: you allowed its steps for the whole chat, as far as the last answer told.
    */
   async function step(phone, turn, tool, a, signal) {
+    /** Before each thing that is done to the phone: you may have pressed Stop, or the turn is over. */
+    const live = () => {
+      signal.throwIfAborted();
+      if (turn.over) throw new Error('This turn is over, so nothing was done.');
+    };
+    live();
     const look = async () => { turn.seen = { ...await phone.look({ signal }), at: Date.now() }; return turn.seen; };
     const seen = async () => turn.seen ?? look();
     /** The screen now. Trying to read one that never rests takes long, so of that only the app is asked for. */
-    const recent = async () => {
-      if (turn.seen && Date.now() - turn.seen.at < STALE_MS) return;
+    const anew = async () => {
       if (turn.seen && !turn.seen.items) turn.seen = { ...await phone.state({ signal }), items: null, scrolls: [], at: Date.now() };
       else await look();
     };
+    /** For the words of a card. What you allowed is never done by a look from before you did. */
+    const recent = async () => { if (!turn.seen || Date.now() - turn.seen.at >= STALE_MS) await anew(); };
     const picture = async () => {
       const { png, app } = await phone.picture(LONG, { upright: true, signal });
       return [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' }, words(`App: ${app ?? '?'}`)];
@@ -266,15 +282,25 @@ export function createDesk({ cfg, env = process.env, proc }) {
       },
       type: async ({ text, n, clear, enter }) => {
         const to = n == null ? null : await target({ n });
-        const field = to?.it ?? turn.seen?.items?.find((it) => it.kind === 'input' && it.focused);
+        const before = turn.seen?.items;
+        const field = to?.it ?? before?.find((it) => it.kind === 'input' && it.focused);
         return {
           say: `${clear ? 'clear, ' : ''}type ${JSON.stringify(text)}${field ? ` → ${nameOf(field, turn.seen.items)}` : ''}${enter ? ' + enter' : ''}`,
           app: to?.app ?? turn.seen?.app, to,
           async run() {
-            if (to && !to.it.focused) { await phone.tap(to, { signal }); await sleep(500); } // the cursor, the keyboard
-            if (clear) await phone.clear(field?.label.length || 100, { signal });
+            if (to && !to.it.focused) {
+              await phone.tap(to, { signal });
+              await sleep(500); // the cursor, the keyboard
+              live();
+              const now = await look();
+              const cursor = now.items?.filter((it) => it.kind === 'input' && it.focused) ?? [];
+              if (!now.items) throw new Error('The field was tapped, but this screen does not come to rest, so it is not sure that the cursor is in it: nothing was typed. Take a screenshot; type without n goes to where the cursor is.');
+              if (now.app !== to.app || cursor.length !== 1 || !sameField(to.it, before, cursor[0], now.items)) throw new Error(`The field was tapped, but the cursor is not in it, so nothing was typed. Choose again:\n${tell(now)}`);
+            }
+            live();
+            if (clear) { await phone.clear(field?.label.length || 100, { signal }); live(); }
             await phone.type(text, { signal });
-            if (enter) await phone.key('enter', { signal });
+            if (enter) { live(); await phone.key('enter', { signal }); }
           },
         };
       },
@@ -308,28 +334,32 @@ export function createDesk({ cfg, env = process.env, proc }) {
     const meant = await tools[tool.name](a);
     if (Array.isArray(meant)) return meant;
     const todo = await allowed(meant);
+    live();
     await todo.run();
     const now = await look();
     const still = todo.before?.items && now.items && describe(now) === describe(todo.before);
     return show(now, still ? 'Nothing moved: this is the end of it, or it does not scroll that way.\n' : '');
 
     /**
-     * Asks you, unless the chat's mode lets it act, and gives back what to do. Did you need time to decide, the
-     * screen must still be the same and what the card said still right, to the letter.
+     * Asks you, unless the chat's mode lets it act, and gives back what to do. However quick you were, the screen is
+     * read again after your answer: it must still be the same and what the card said still right, to the letter. What
+     * is left is the moment between that look and the tap, a call of adb: Android cannot be asked for both at once.
      */
     async function allowed(what) {
+      const looksOnly = () => { if (turn.mode === 'plan') throw new Error('This chat is in plan mode: you can look at the screen but not act on it. Say in the plan what you would do.'); };
       if (turn.mode === 'full') return what;
-      if (turn.mode === 'plan') throw new Error('This chat is in plan mode: you can look at the screen but not act on it. Say in the plan what you would do.');
+      looksOnly();
       const was = turn.seen;
       const d = await turn.ask({ tool: `mcp__${MOBILE_MCP_NAME}__${tool.name}`, input: a, detail: what.app ? `${what.say} · ${what.app}` : what.say, rule: `mcp:${MOBILE_MCP_NAME}` }, signal);
       turn.kept = Boolean(d?.allow && (d.auto || d.always));
       if (!d?.allow) throw new Error(d?.message || 'The user did not allow this step.');
-      if (!here || !was || d.auto) return what;
-      await recent();
-      if (turn.seen === was) return what;
-      const anew = await holds(was, !what.to?.it) ? await tools[tool.name](a).catch(() => null) : null; // things may have moved
-      if (anew?.say !== what.say) throw new Error(`The user allowed it, but the screen had changed by then, so nothing was done.\n${tell(turn.seen)}`);
-      return anew;
+      live();
+      looksOnly(); // the turn may have gone on with an account that may do less
+      if (!here || d.auto) return what;
+      await anew();
+      const again = was && await holds(was, !what.to?.it) ? await tools[tool.name](a).catch(() => null) : null; // things may have moved
+      if (again?.say !== what.say) throw new Error(`The user allowed it, but the screen had changed by then, so nothing was done.\n${tell(turn.seen)}`);
+      return again;
     }
   }
 

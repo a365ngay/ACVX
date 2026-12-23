@@ -18,9 +18,25 @@ test('how many tests ran is read from what the runners print', () => {
     dotnet: ['Passed!  - Failed:     0, Passed:     3, Skipped:     1, Total:     4\n', [3, 0, 1]],
     go: ['ok  \tx/a\t0.01s\n?   \tx/b\t[no test files]\nok  \tx/c\t0.01s [no tests to run]\n', [1, 0, 0]],
     'jest, nothing': ['No tests found, exiting with code 0\n', [0, 0, 0]],
+    'pytest, some left out': ['=== 2 passed, 3 deselected, 1 xfailed in 0.10s ===\n', [2, 0, 4]],
+    tape: ['# tests 8\n# pass  7\n# fail  1\n', [7, 1, 0]],
+    unittest: ['..s\n----\nRan 3 tests in 0.002s\n\nOK (skipped=1)\n', [2, 0, 1]],
+    'unittest, broken': ['Ran 5 tests in 0.002s\n\nFAILED (failures=1, errors=2, skipped=1)\n', [1, 3, 1]],
+    phpunit: ['OK (5 tests, 10 assertions)\n', [5, 0, 0]],
+    'phpunit, left out': ['OK, but incomplete, skipped, or risky tests!\nTests: 5, Assertions: 4, Skipped: 1, Incomplete: 1.\n', [3, 0, 2]],
+    rspec: ['Finished in 0.1 seconds\n5 examples, 0 failures, 1 pending\n', [4, 0, 1]],
+    ctest: [' 1/2 Test #1: a ....   Passed    0.01 sec\n 2/2 Test #2: b ....***Skipped   0.01 sec\n\n100% tests passed, 0 tests failed out of 2\n', [1, 0, 1]],
+    maven: ['[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 1, Time elapsed: 0.1 s - in a.B\n[INFO] Results:\n[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 1\n', [1, 0, 1]],
+    playwright: ['Running 4 tests using 2 workers\n\n  1 skipped\n  3 passed (2.1s)\n', [3, 0, 1]],
+    bun: [' 3 pass\n 1 skip\n 0 fail\nRan 4 tests across 1 file. [12.00ms]\n', [3, 0, 1]],
+    deno: ['ok | 3 passed | 0 failed | 1 ignored (12ms)\n', [3, 0, 1]],
+    flutter: ['00:01 +1: a\n00:02 +5 ~1: All tests passed!\n', [5, 0, 1]],
+    swift: ['Executed 2 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds\nExecuted 5 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.2 (0.2) seconds\n', [4, 0, 1]],
+    'pnpm -r': ['packages/a test: ℹ tests 2\npackages/a test: ℹ pass 2\npackages/a test: ℹ fail 0\n', [2, 0, 0]],
+    'two runners in one command': ['ℹ tests 2\nℹ pass 2\nℹ fail 0\nℹ skipped 0\n==== 3 passed, 2 skipped in 0.12s ====\n', [5, 0, 2]],
   };
   for (const [name, [out, [passed, failed, skipped]]] of Object.entries(cases)) assert.deepEqual(testCounts(out), { passed, failed, skipped }, name);
-  for (const out of ['', null, 'Build succeeded.', 'compiled 3 files in 2s']) assert.equal(testCounts(out), null);
+  for (const out of ['', null, 'Build succeeded.', 'compiled 3 files in 2s', 'All good!', '3 warnings', 'BUILD SUCCESSFUL in 3s\n5 actionable tasks: 5 executed']) assert.equal(testCounts(out), null);
 });
 
 test('a run in which no test ran is not a pass, one with tests left out is a part', () => {
@@ -30,7 +46,7 @@ test('a run in which no test ran is not a pass, one with tests left out is a par
     w.event('t', { type: 'tool-end', id: '1', status: 'ok', ...end });
     return w.state();
   };
-  assert.deepEqual(run({}), { tests: true });
+  assert.deepEqual(run({}), { tests: true, partial: ['tests'], unread: ['tests'] }, 'the command ended well: that is not yet a test that ran');
   assert.deepEqual(run({ counts: { passed: 3, failed: 0, skipped: 0 } }), { tests: true });
   assert.deepEqual(run({ counts: { passed: 3, failed: 0, skipped: 1 } }), { tests: true, partial: ['tests'] });
   assert.deepEqual(run({ counts: { passed: 0, failed: 0, skipped: 0 } }), {});

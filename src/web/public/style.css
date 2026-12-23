@@ -1209,7 +1209,7 @@ label.field .hint, .field-help { color: var(--mute); font-size: 11.5px; }
 .fs-body .card, .fs-body .team-group { border-radius: var(--radius-lg); }
 .fs-body label.field input, .fs-body label.field select, .fs-body label.field textarea { width: 100%; }
 dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
-.dialog-form { display: grid; gap: 14px; padding: 0 18px 18px; }
+.dialog-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 18px 18px; overflow-wrap: anywhere; }
 .dialog-form .dialog-head { margin: 0 -18px; padding: 14px 18px 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
@@ -1358,6 +1358,12 @@ dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
 .xfer-map td:first-child { width: 40%; word-break: break-all; }
 .xfer-map td:last-child { width: 90px; text-align: right; }
 .storage-days { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }
+.storage-look { display: grid; gap: 10px; margin: 10px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.storage-look p { margin: 0; }
+.storage-look ul { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.storage-look fieldset { display: grid; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.storage-look fieldset label { overflow-wrap: anywhere; }
+.storage-act { display: flex; flex-wrap: wrap; gap: 8px; }
 #xfer-progress progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .xfer-done { display: grid; gap: 6px; }
 .xfer-done p { margin: 0; }

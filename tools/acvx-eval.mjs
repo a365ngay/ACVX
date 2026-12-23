@@ -3,19 +3,26 @@
  * The same 50 tasks done by the plain CLI, ACVX, its token saver and an ACVX team, so a claim about
  * quality or tokens can be checked:
  *
- *   node tools/acvx-eval.mjs --dry-run                       what would run; uses nothing
- *   node tools/acvx-eval.mjs --out result.jsonl --max-runs 60 [--max-tokens 2000000]
- *        [--provider claude|codex] [--model id] [--effort level] [--modes cli,acvx,saver] [--tasks id,id]
- *        [--group files,refactor,chat,failover,hard] [--repeat 3] [--slots 4] [--seed 1] [--holdout]
+ *   node tools/acvx-eval.mjs [--out made-up.jsonl]           offline, with a made-up agent; uses no account
+ *        [--modes cli,acvx,saver] [--tasks id,id] [--group files,refactor,chat,failover,hard]
+ *        [--repeat 3] [--slots 4] [--seed 1] [--holdout] [--max-runs 60] [--max-tokens 2000000]
+ *   node tools/acvx-eval.mjs --real --out result.jsonl --max-runs 60 --max-tokens 2000000
+ *        [--provider claude|codex] [--model id] [--effort level] and the choices above
+ *   node tools/acvx-eval.mjs --dry-run [--real]              what would run; uses nothing
  *   node tools/acvx-eval.mjs --report result.jsonl
+ *
+ * Without --real nothing can reach an account: the run goes on in the closed-off environment of the tests
+ * (test-env.mjs) with eval-stand-in.mjs in the place of the CLI. It shows what ACVX adds to messages, which is
+ * counted from the text it really sends; how many tasks pass is made up, and the report says so. A
+ * result file holds one kind only.
  *
  * Modes: cli, acvx (no saver), balanced, saver (maximum), team, nohint (acvx without the next-message
  * suggestion: what that note costs), learn (acvx with the lesson a person would have taught it before).
  * In the failover group the agent's own session is dropped before a message: acvx against saver there
  * compares handing over everything with handing over a short brief. The plain CLI cannot do it and is left out.
  *
- * It uses the quota of the account you are signed in with, so a real run needs --max-runs. No run starts
- * beyond it, nor after --max-tokens is reached (those already running end, so that one can go over).
+ * A real run uses the quota of the account you are signed in with, so it needs both ceilings. No run starts
+ * beyond --max-runs, nor after --max-tokens is reached (those already running end, so that one can go over).
  * The tasks marked holdout only run with --holdout, and then only they do: once, after the settings
  * to compare are fixed. For times, use --slots 1.
  *
@@ -25,19 +32,26 @@
  * or message. One that exists is continued: runs already in it are not done again.
  */
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { estimateTokens } from '../src/notes.mjs';
 import { usageTotal } from '../src/usage.mjs';
 
+import { installStandIn } from './eval-stand-in.mjs';
 import { TASKS, VERSION } from './eval-tasks.mjs';
+import { isolatedEnv, refusals, startTrap } from './test-env.mjs';
 
 export const MODES = ['cli', 'acvx', 'balanced', 'saver', 'team', 'nohint', 'learn'];
 const NAMES = { cli: 'CLI gốc', acvx: 'ACVX', balanced: 'ACVX + Saver vừa', saver: 'ACVX + Saver', team: 'ACVX + Team', nohint: 'ACVX không gợi ý', learn: 'ACVX + bài học' };
 const TEAM_CALLS = 16; // a team run never starts more agents than this
 const RUN_MS = 15 * 60_000;
+// fewer than this and a difference is not called one, however clear it looks
+const ENOUGH = { tasks: 12, repeats: 3 };
+const FAKE = 'ACVX_TEST_EVAL'; // set for the closed-off run only: where the made-up CLI is
 const COMMANDS = ['Bash(node *)', 'Bash(npm test)', 'Bash(npm test *)', 'PowerShell(node *)', 'PowerShell(npm test)'];
 
 export function writeFiles(dir, files) {
@@ -174,14 +188,73 @@ export function compare(runs, a, b, { seed = 1, rounds = 2000 } = {}) {
   return { tasks: pairs.length, least: Math.min(...pairs.flatMap((p) => [p.a.n, p.b.n])), passed: range(pairs, passed), tokens: range(known, tokens), tokenTasks: known.length };
 }
 
-/** The comparisons as text: a difference is only called one when its whole range is on one side. */
+/** The tasks as they are given and checked: two runs with the same mark did the same thing. */
+export const snapshotOf = (tasks) => createHash('sha256').update(JSON.stringify([...tasks].sort((x, y) => (x.id < y.id ? -1 : 1)))).digest('hex').slice(0, 12);
+
+const ROUNDS = { plan: 'plan', work: 'work', choose: 'review', review: 'review', chat: 'work' };
+/**
+ * New tokens of each part of a run: { plan, work, redo, review }. redo: work after a review, and tries
+ * that failed. null where the CLI gave no number for one of its calls.
+ */
+export function partsOf(attempts) {
+  const out = {};
+  let reviewed = false;
+  for (const a of attempts) {
+    const kind = ROUNDS[a.what] ?? 'work';
+    if (a.what === 'review') reviewed = true;
+    const part = kind === 'work' && (reviewed || (a.outcome && a.outcome !== 'ok')) ? 'redo' : kind;
+    out[part] = a.tokens && out[part] !== null ? (out[part] ?? 0) + a.tokens.input + a.tokens.output : null;
+  }
+  return out;
+}
+
+const ADDED = ['notes', 'reminders', 'lessons', 'handoff'];
+/** What ACVX put into the messages of a run, about; null when it does not say (a team, the plain CLI). */
+const addedOf = (r, keys = ADDED) => (r.added ? keys.reduce((s, k) => s + (r.added[k] ?? 0), 0) : null);
+
+/** Per run of a mode: what ACVX added, the history handed over, what came out, and the parts of a team. */
+export function breakdown(runs) {
+  const out = {};
+  for (const mode of MODES) {
+    const mine = runs.filter((r) => r.mode === mode);
+    if (!mine.length) continue;
+    const mean = (f) => { const l = mine.map(f); return l.some((x) => x === null || x === undefined) ? null : Math.round(l.reduce((s, x) => s + x, 0) / l.length); };
+    const part = (k) => (mine.some((r) => r.parts && k in r.parts) ? mean((r) => (r.parts ? r.parts[k] ?? (k in r.parts ? null : 0) : null)) : 0);
+    out[mode] = { added: mean((r) => addedOf(r, ['notes', 'reminders', 'lessons'])), history: mean((r) => addedOf(r, ['handoff'])), output: mean((r) => r.tokens?.output), plan: part('plan'), redo: part('redo'), review: part('review'), sent: mean((r) => r.sent) };
+  }
+  return out;
+}
+
+export function partsTable(parts, fake) {
+  const n = (x) => (x === null ? 'không tách được' : Math.round(x).toLocaleString('vi-VN'));
+  return ['Trung bình mỗi lần chạy (token). "Ghi chú" và "lịch sử" là ước tính từ độ dài văn bản, các cột còn lại là số của CLI.', '',
+    `| Chế độ | Ghi chú ACVX thêm | Lịch sử bàn giao | Đầu ra | Lập kế hoạch | Làm lại | Review |${fake ? ' Mọi thứ gửi ngoài lời bạn |' : ''}`, `|---|---|---|---|---|---|---|${fake ? '---|' : ''}`,
+    ...Object.entries(parts).map(([m, p]) => `| ${NAMES[m]} | ${m === 'cli' ? '0 | 0' : `${n(p.added)} | ${n(p.history)}`} | ${n(p.output)} | ${n(p.plan)} | ${n(p.redo)} | ${n(p.review)} |${fake ? ` ${n(p.sent)} |` : ''}`)].join('\n');
+}
+
+/** What mode b adds to messages for each 1 that mode a does, over the tasks both did: { tasks, ratio } or null. */
+export function overhead(runs, a, b) {
+  const of = (mode) => Map.groupBy(runs.filter((r) => r.mode === mode && (r.sent ?? addedOf(r)) !== null), (r) => r.task);
+  const [x, y] = [of(a), of(b)];
+  const both = [...x.keys()].filter((t) => y.has(t));
+  const sum = (m) => both.reduce((s, t) => s + m.get(t).reduce((k, r) => k + (r.sent ?? addedOf(r)), 0) / m.get(t).length, 0);
+  return both.length && sum(x) ? { tasks: both.length, ratio: sum(y) / sum(x) } : null;
+}
+
+const PAIRS = [['cli', 'acvx'], ['acvx', 'balanced'], ['acvx', 'saver'], ['acvx', 'team'], ['nohint', 'acvx'], ['acvx', 'learn']];
+export const overheads = (runs) => PAIRS.flatMap(([a, b]) => {
+  const c = overhead(runs, a, b);
+  return c ? [`- ${NAMES[b]} so với ${NAMES[a]} (${c.tasks} task): phần ACVX thêm vào tin ×${c.ratio.toFixed(2)}`] : [];
+}).join('\n');
+
+/** The comparisons as text: a difference is only called one when its whole range is on one side, and there is enough to go by. */
 export function comparisons(runs, seed = 1) {
-  const pairs = [['cli', 'acvx'], ['acvx', 'balanced'], ['acvx', 'saver'], ['acvx', 'team'], ['nohint', 'acvx'], ['acvx', 'learn']];
   const pc = (x) => `${x > 0 ? '+' : ''}${Math.round(x * 100)}`;
-  return pairs.flatMap(([a, b]) => {
+  return PAIRS.flatMap(([a, b]) => {
     const c = compare(runs, a, b, { seed });
     if (!c) return [];
-    const says = (r, zero) => (r[1] > zero || r[2] < zero ? 'khác biệt rõ' : 'chưa thấy khác biệt');
+    const few = c.tasks < ENOUGH.tasks || c.least < ENOUGH.repeats;
+    const says = (r, zero) => (few ? 'mẫu nhỏ, chưa kết luận' : r[1] > zero || r[2] < zero ? 'khác biệt rõ' : 'chưa thấy khác biệt');
     return [`- ${NAMES[b]} so với ${NAMES[a]} (${c.tasks} task, ít nhất ${c.least} lần mỗi bên${c.least < 3 ? ', chỉ để thăm dò' : ''}): tỷ lệ đạt ${c.passed ? `${pc(c.passed[0])} điểm % [${pc(c.passed[1])}; ${pc(c.passed[2])}], ${says(c.passed, 0)}` : 'không tính được'}; token mới / task đạt ${c.tokens ? `×${c.tokens[0].toFixed(2)} [${c.tokens[1].toFixed(2)}; ${c.tokens[2].toFixed(2)}], ${says(c.tokens, 1)}` : 'không tính được'}${c.tokenTasks < c.tasks ? ` (${c.tasks - c.tokenTasks} task thiếu số token)` : ''}`];
   }).join('\n');
 }
@@ -198,7 +271,15 @@ export const errorKind = (text) => (!text ? '' : /quota|limit|hết|429/i.test(t
 export function table(summary) {
   const n = (x) => Math.round(x).toLocaleString('vi-VN');
   return ['| Chế độ | Đạt | Token mới / task đạt | Token ra / task đạt | Tổng kể cả cache / task đạt | USD quy đổi / task đạt | Giây / task | Thiếu số token |', '|---|---|---|---|---|---|---|---|',
-    ...Object.entries(summary).map(([m, s]) => `| ${NAMES[m]} | ${s.passed}/${s.runs} | ${s.perSuccess ? [n(s.perSuccess.fresh), n(s.perSuccess.output), n(s.perSuccess.all), s.perSuccess.cost.toFixed(4)].join(' | ') : '— | — | — | —'} | ${s.seconds} | ${s.unknown}/${s.runs} |`)].join('\n');
+    ...Object.entries(summary).map(([m, s]) => `| ${NAMES[m]} | ${s.passed}/${s.runs} | ${s.perSuccess ? [n(s.perSuccess.fresh), n(s.perSuccess.output), n(s.perSuccess.all), s.noCost === s.runs ? '—' : s.perSuccess.cost.toFixed(4)].join(' | ') : '— | — | — | —'} | ${s.seconds} | ${s.unknown}/${s.runs} |`)].join('\n');
+}
+
+/** The whole report. Made-up runs come with what they can and cannot show, and without a comparison of what passed. */
+export function report(head, runs) {
+  const parts = partsTable(breakdown(runs), head.fake);
+  if (!head.fake) return [table(summarize(runs)), parts, comparisons(runs, head.seed), overheads(runs)].filter(Boolean).join('\n\n');
+  return ['DỮ LIỆU GIẢ: một chương trình trả lời thay agent, không tài khoản nào được dùng. Phần ACVX gửi đi được đếm từ văn bản thật. Tỷ lệ đạt, đầu ra và số vòng làm lại do chương trình giả định sẵn, không nói gì về chất lượng.',
+    table(summarize(runs)), parts, overheads(runs)].filter(Boolean).join('\n\n');
 }
 
 export function options(argv) {
@@ -206,12 +287,13 @@ export function options(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const k = argv[i].replace(/^--/, '');
     if (!argv[i].startsWith('--')) throw new Error(`? ${argv[i]}`);
-    if (['dry-run', 'holdout'].includes(k)) { opt[k] = true; continue; }
+    if (['dry-run', 'holdout', 'real'].includes(k)) { opt[k] = true; continue; }
     if (argv[i + 1] === undefined) throw new Error(`? ${argv[i]}`);
     opt[k] = argv[i += 1];
   }
   for (const k of ['repeat', 'slots', 'seed', 'max-runs', 'max-tokens']) if (opt[k] !== undefined && !(Number.isInteger(Number(opt[k])) && Number(opt[k]) > 0)) throw new Error(`--${k} number`);
   if (!['claude', 'codex'].includes(opt.provider)) throw new Error('--provider claude | codex');
+  if (!opt.real && !opt['dry-run'] && (opt.provider !== 'claude' || opt.model || opt.effort)) throw new Error('--provider, --model, --effort: chỉ có nghĩa khi chạy thật (--real)');
   const modes = opt.modes.split(',');
   for (const m of modes) if (!MODES.includes(m)) throw new Error(`--modes ${MODES.join(',')}`);
   const ids = opt.tasks?.split(','); const groups = opt.group?.split(',');
@@ -220,10 +302,39 @@ export function options(argv) {
   return { ...opt, modes, tasks, repeat: Number(opt.repeat), slots: Number(opt.slots), seed: Number(opt.seed) };
 }
 
+/**
+ * The offline run: this same tool once more, in a home of its own where only the made-up CLI is found and
+ * nothing outside this computer can be reached. Its exit code; 1 when something tried to get out.
+ */
+async function offline(argv, seed) {
+  const dir = mkdtempSync(join(tmpdir(), 'acvxeval-offline-'));
+  const log = join(dir, 'guard.ndjson');
+  const trap = await startTrap(log);
+  try {
+    const env = isolatedEnv(dir, { log, proxy: trap.url });
+    const path = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+    env[FAKE] = installStandIn(join(dir, 'stand-in'), seed);
+    env[path] = `${env[FAKE]}${delimiter}${env[path]}`;
+    const claude = join(env.HOME, '.claude');
+    mkdirSync(claude, { recursive: true });
+    // looks signed in: the token is made up, and nothing it could be sent to can be reached
+    writeFileSync(join(claude, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'made-up', expiresAt: Date.now() + 24 * 3_600_000, subscriptionType: 'max' } }));
+    const kid = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv], { stdio: 'inherit', env, windowsHide: true });
+    for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {}); // the run ends itself, then its folder goes
+    const code = await new Promise((done, fail) => { kid.once('error', fail); kid.once('exit', (c) => done(c ?? 1)); });
+    const out = refusals(log);
+    if (out.length) console.error(`Đã chặn lần gọi ra ngoài máy:\n  ${out.join('\n  ')}`);
+    return code || (out.length ? 1 : 0);
+  } finally {
+    trap.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
 async function main(argv) {
   if (argv[0] === '--report') {
     const { head, runs } = readResult(argv[1]);
-    console.log(`${JSON.stringify(head)}\n\n${table(summarize(runs))}\n\n${comparisons(runs, head.seed)}`);
+    console.log(`${JSON.stringify(head)}\n\n${report(head, runs)}`);
     return;
   }
   const opt = options(argv);
@@ -239,11 +350,18 @@ async function main(argv) {
     console.log(`Hạn mỗi lần chạy: ${RUN_MS / 60_000} phút. Chưa dùng quota nào. Seed ${opt.seed}, thứ tự đầu: ${go.slice(0, 6).map((r) => `${r.task}/${r.mode}`).join(', ')}`);
     return;
   }
-  if (!opt.out) throw new Error('--out result.jsonl (hoặc --dry-run)');
-  if (!opt['max-runs']) throw new Error('--max-runs: chạy thật dùng quota của bạn, cần đặt trần (xem trước bằng --dry-run)');
+  if (opt.real) {
+    if (!opt.out) throw new Error('--out result.jsonl (hoặc --dry-run)');
+    if (!opt['max-runs'] || !opt['max-tokens']) throw new Error('--max-runs và --max-tokens: chạy thật dùng quota của bạn, cần đặt cả hai trần (xem trước bằng --dry-run)');
+  } else if (!process.env[FAKE]) {
+    process.exitCode = await offline(argv, opt.seed);
+    return;
+  }
+  const fake = !opt.real;
+  const standIn = process.env[FAKE];
 
   // what the program that started this set for itself must not reach the agents
-  for (const k of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC_|ACM_|ACVX_|CODEX_)/.test(k)) delete process.env[k];
+  for (const k of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC_|ACM_|ACVX_(?!TEST_)|CODEX_)/.test(k)) delete process.env[k];
   Object.assign(process.env, { CLAUDE_CODE_SAFE_MODE: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
   const root = mkdtempSync(join(tmpdir(), 'acvxeval'));
   process.env.ACM_HOME = join(root, 'home');
@@ -257,6 +375,11 @@ async function main(argv) {
   const { keptUsage } = await import('../src/usage.mjs');
   const { project, root: learningDir } = await import('../src/learning/client.mjs');
   const { claudeTurnCost, turnTokens } = await import('../src/runners.mjs');
+  // the last belt: whatever PATH and this computer look like, a made-up run starts the made-up CLI or none
+  if (fake) {
+    const { command, prefix } = resolveBin(opt.provider);
+    if (![command, ...prefix].some((p) => resolve(p).startsWith(resolve(standIn) + sep))) throw new Error('Chạy giả nhưng CLI tìm được không phải bản giả: dừng.');
+  }
 
   const cfg = initAcm({ adopt: false, log: () => {} });
   const cliHome = join(homedir(), opt.provider === 'codex' ? '.codex' : '.claude');
@@ -321,27 +444,31 @@ async function main(argv) {
       if (!r.ok) { error = signal.aborted ? 'timeout' : String(r.error?.message ?? 'stopped').slice(0, 200); if (mode !== 'team' || signal.aborted) break; }
     }
     const said = readChatTranscript(cfg, chat.id).filter((e) => e.role === 'assistant');
-    const attempts = [...said.flatMap((e) => e.attempts ?? [{ tokens: e.tokens ?? null, cost: e.cost ?? null }, ...(e.retries ?? [])]), ...keptUsage(cfg).filter((k) => k.chat === chat.id).flatMap((k) => k.attempts)];
-    return { attempts, turns, error, learned: said.filter((e) => e.lessons?.length).length, handed: said.filter((e) => e.handoff).length };
+    const attempts = [...said.flatMap((e) => e.attempts ?? [{ what: 'chat', tokens: e.tokens ?? null, cost: e.cost ?? null }, ...(e.retries ?? [])]), ...keptUsage(cfg).filter((k) => k.chat === chat.id).flatMap((k) => k.attempts)];
+    const put = said.map((e) => e.added).filter(Boolean);
+    const added = mode !== 'team' && put.length ? Object.fromEntries(ADDED.map((k) => [k, put.reduce((s, x) => s + (x[k] ?? 0), 0)]).filter(([, v]) => v)) : undefined;
+    return { attempts, turns, error, added, learned: said.filter((e) => e.lessons?.length).length, handed: said.filter((e) => e.handoff).length };
   }
 
   const version = () => { try { const { command, prefix } = resolveBin(opt.provider); return execFileSync(command, [...prefix, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 20_000 }).trim().slice(0, 60); } catch { return null; } };
   const head = {
-    version: VERSION, provider: opt.provider, model: opt.model ?? null, effort: opt.effort ?? null, seed: opt.seed, holdout: Boolean(opt.holdout),
+    version: VERSION, fake, tasks: snapshotOf(tasks), provider: opt.provider, model: opt.model ?? null, effort: opt.effort ?? null, seed: opt.seed, holdout: Boolean(opt.holdout),
     cli: version(), node: process.version, os: process.platform, slots: opt.slots, deadlineMs: RUN_MS, teamCalls: TEAM_CALLS, at: new Date().toISOString(),
     policy: opt.provider === 'claude' ? 'acceptEdits' : 'workspace-write', transport: opt.provider === 'claude' ? 'stream-json' : 'cli: exec, acvx: app-server',
   };
-  const old = existsSync(opt.out) ? readResult(opt.out) : null;
-  if (old) for (const k of ['version', 'provider', 'model', 'effort', 'seed', 'holdout', 'cli']) if (old.head[k] !== head[k]) {
+  const old = opt.out && existsSync(opt.out) ? readResult(opt.out) : null;
+  // the same tasks, limits and kind of run all through: files from before `fake` were real
+  if (old) old.head = { fake: false, ...old.head };
+  if (old) for (const k of ['version', 'fake', 'tasks', 'provider', 'model', 'effort', 'seed', 'holdout', 'cli', 'deadlineMs', 'teamCalls']) if (old.head[k] !== head[k] && !(k === 'tasks' && !old.head.tasks)) {
     rmSync(root, { recursive: true, force: true });
     throw new Error(`${opt.out}: ${k} khác (${old.head[k]}, ${head[k]}), dùng tệp khác`);
   }
-  if (!old) writeFileSync(opt.out, `${JSON.stringify(head)}\n`);
+  if (!old && opt.out) writeFileSync(opt.out, `${JSON.stringify(head)}\n`);
   const runs = old?.runs ?? [];
   const key = (r) => `${r.mode} ${r.task} ${r.n}`;
   const have = new Set(runs.map(key));
   const todo = all.filter((r) => !have.has(key(r)));
-  const limit = ceiling({ runs: Number(opt['max-runs']), tokens: Number(opt['max-tokens'] ?? Infinity) });
+  const limit = ceiling({ runs: Number(opt['max-runs'] ?? Infinity), tokens: Number(opt['max-tokens'] ?? Infinity) });
 
   let stopped = '';
   const slot = async (i) => {
@@ -362,14 +489,18 @@ async function main(argv) {
       const sum = usageTotal(r.attempts ?? []);
       const tokens = sum.runs > sum.noTokens ? sum.tokens : null;
       limit.used(tokens);
+      const parts = partsOf(r.attempts ?? []);
       const c = await checkTask(cwd, t);
       const kind = errorKind(r.error);
       // out of quota or signed out says nothing about the mode: stop, the next start goes on from here
       if (!c.ok && ['quota', 'auth'].includes(kind)) { stopped = kind; break; }
       // turns[0] starts a process and a cache; the later ones find both
-      const run = { ...job, ok: c.ok, ...(c.why ? { why: c.why.replaceAll(root, '').replaceAll(homedir(), '') } : {}), ...(c.scope.length ? { scope: c.scope.length } : {}), ...(kind ? { error: kind } : {}), tokens, noTokens: sum.noTokens, cost: sum.runs > sum.noCost ? sum.cost : null, noCost: sum.noCost, calls: sum.runs, ms, turns: r.turns ?? [], ...(r.handed ? { handed: r.handed } : {}), ...(r.learned ? { learned: r.learned } : {}) };
+      const run = { ...job, ok: c.ok, ...(c.why ? { why: c.why.replaceAll(cwd, '').replaceAll(root, '').replaceAll(homedir(), '') } : {}), ...(c.scope.length ? { scope: c.scope.length } : {}), ...(kind ? { error: kind } : {}), tokens, noTokens: sum.noTokens, cost: sum.runs > sum.noCost ? sum.cost : null, noCost: sum.noCost, calls: sum.runs, ms, turns: r.turns ?? [], ...(r.handed ? { handed: r.handed } : {}), ...(r.learned ? { learned: r.learned } : {}),
+        ...(r.added ? { added: r.added } : {}), ...(job.mode === 'team' || 'redo' in parts ? { parts } : {}),
+        // the made-up CLI counts exactly the text it was sent: what is over your own words is ACVX's
+        ...(fake && tokens ? { sent: Math.max(0, tokens.input - estimateTokens(texts.join('')) ) } : {}) };
       runs.push(run);
-      appendFileSync(opt.out, `${JSON.stringify(run)}\n`);
+      if (opt.out) appendFileSync(opt.out, `${JSON.stringify(run)}\n`);
       console.log(`${c.ok ? '✓' : '✗'} ${job.mode.padEnd(8)} ${t.id.padEnd(18)} ${Math.round(ms / 1000)}s ${JSON.stringify(tokens)} ${c.why}${kind ? ` [${kind}]` : ''}`);
     }
   };
@@ -381,7 +512,7 @@ async function main(argv) {
     if (opt.provider === 'claude' && existsSync(sessions)) for (const d of readdirSync(sessions)) if (d.includes(basename(root))) rmSync(join(sessions, d), { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
-  console.log(`\n${table(summarize(runs))}\n\n${comparisons(runs, opt.seed)}${stopped ? `\n\nDừng sớm: ${stopped}` : ''}`);
+  console.log(`\n${report(head, runs)}${stopped ? `\n\nDừng sớm: ${stopped}` : ''}`);
   process.exit(stopped ? 1 : 0); // warm processes may still be open
 }
 

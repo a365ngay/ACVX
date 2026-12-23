@@ -113,12 +113,23 @@ function parsePax(buf) {
 /** Thrown by an entry handler to stop reading early (e.g. after the manifest). */
 export class StopTar extends Error {}
 
+const MAX_META = 1 << 20; // a long name is kept in memory: no real one comes near this
+const MAX_AFTER = 1 << 26; // what may follow the end of the archive (tar pads it with zeros)
+const damaged = () => new Error('File nén bị hỏng');
+
+/** The sum of a header, which it holds itself: a block that is not one, or was changed on the way, is not taken for one. */
+function sumOk(h) {
+  let sum = 0;
+  for (let i = 0; i < BLOCK; i += 1) sum += i >= 148 && i < 156 ? 0x20 : h[i];
+  return Number.parseInt(str(h, 148, 8).trim(), 8) === sum;
+}
+
 /**
  * Read a tar.gz. onEntry({ name, size, mtimeMs }) returns null (skip) or a sink
  * { write(buf): Promise|void, end(): Promise|void }. Writes are awaited, so a slow disk throttles
- * the read instead of piling the archive up in memory.
+ * the read instead of piling the archive up in memory. onOther(name): a link, a folder, a device: never given to onEntry.
  */
-export async function readTarGz(file, onEntry, { onBytes = () => {} } = {}) {
+export async function readTarGz(file, onEntry, { onBytes = () => {}, onOther = () => {} } = {}) {
   let buf = Buffer.alloc(0);
   let mode = 'header';
   let left = 0;
@@ -128,10 +139,11 @@ export async function readTarGz(file, onEntry, { onBytes = () => {} } = {}) {
   let pax = {};
   let longName = null;
   let done = false;
+  let after = 0;
   let failure = null; // what stopped the read: Node 22's pipeline reports an AbortError instead
   async function consume(source) {
     for await (const chunk of source) {
-      if (done) continue;
+      if (done) { if ((after += chunk.length) > MAX_AFTER) throw damaged(); continue; } // to its end: the checksum of the whole is there
       buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
       let off = 0;
       while (!done) {
@@ -146,12 +158,14 @@ export async function readTarGz(file, onEntry, { onBytes = () => {} } = {}) {
           const h = buf.subarray(off, off + BLOCK);
           off += BLOCK;
           if (h.every((x) => x === 0)) { done = true; break; }
+          if (!sumOk(h)) throw damaged();
           const type = String.fromCharCode(h[156] || 0x30);
           const prefix = str(h, 345, 155);
           let name = str(h, 0, 100);
           if (prefix) name = `${prefix}/${name}`;
           let size = Number.parseInt(str(h, 124, 12).trim() || '0', 8);
           if (type === 'x' || type === 'L' || type === 'g') {
+            if (size > MAX_META) throw damaged();
             meta = { kind: type === 'g' ? 'skip' : type, parts: [] };
           } else {
             if (pax.path) name = pax.path;
@@ -159,8 +173,12 @@ export async function readTarGz(file, onEntry, { onBytes = () => {} } = {}) {
             if (pax.size) size = Number(pax.size);
             pax = {}; longName = null; meta = null;
             const mtimeMs = Number.parseInt(str(h, 136, 12).trim() || '0', 8) * 1000;
-            sink = type === '0' || type === '\0' || type === '7' ? await onEntry({ name, size, mtimeMs }) : null;
+            if (!Number.isSafeInteger(size) || size < 0) throw damaged();
+            const plain = type === '0' || type === '\0' || type === '7';
+            sink = plain ? await onEntry({ name, size, mtimeMs }) : null;
+            if (!plain && type !== '5') onOther(name);
           }
+          if (!Number.isSafeInteger(size) || size < 0) throw damaged();
           left = size;
           padLeft = (BLOCK - (size % BLOCK)) % BLOCK;
           mode = 'data';
@@ -195,7 +213,7 @@ export async function readTarGz(file, onEntry, { onBytes = () => {} } = {}) {
   } catch (e) {
     const error = failure ?? e;
     if (error instanceof StopTar) return;
-    if (!done) throw error;
+    throw error;
   }
   if (!done && mode !== 'header') throw new Error('File nén bị cụt (chưa tải/chép xong?)');
 }

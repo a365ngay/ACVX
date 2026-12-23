@@ -287,6 +287,11 @@ test('what is packed is of this project alone', async () => {
   createChat(a.cfg, { cwd: dir, title: 'chat' });
   assert.deepEqual(planProject(a.cfg, dir).entries.filter((e) => e.name.startsWith('native/')), []);
 
+  // both have sessions in it: only this one's are given away, and not the notes, which may be the other's
+  a.claude(dir, uuid(25), 'của dự án này');
+  const native = (cwd) => planProject(a.cfg, cwd).entries.map((e) => e.name).filter((n) => n.startsWith('native/claude')).map((n) => n.split('/').at(-1));
+  assert.deepEqual([native(dir), native(a.folder('Code', 'app-x'))], [[`${uuid(25)}.jsonl`], [`${uuid(20)}.jsonl`]]);
+
   // moved away, and the old folder is a new project: each has its own
   const [old, now] = [a.folder('Code', 'cũ'), a.folder('Code', 'mới')];
   a.claude(old, uuid(21), 'trước');

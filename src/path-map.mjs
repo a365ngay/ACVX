@@ -106,6 +106,14 @@ export function foldersBefore(moves, root) {
 /** The project folders you gave a new place, oldest first (relocate.mjs writes them). */
 export const movesOf = (hub) => { const m = readJsonOr(join(hub, 'projects.json'), {})?.moved; return Array.isArray(m) ? m.filter((x) => x?.from && x.to && x.at) : []; };
 
+/** There while a project is getting another folder: what is still to be done, also after a cut-off (relocate.mjs). */
+export const movingFile = (hub) => join(hub, 'moving.json');
+/** The folders of a change that is not over: { from, to }; null when there is none. */
+export function movingNow(hub) {
+  if (!existsSync(movingFile(hub))) return null;
+  try { const { from, to } = readJsonOr(movingFile(hub), {}); return { from, to }; } catch { return { from: null, to: null }; }
+}
+
 /** The same for a path somebody follows now: one that is there is right as it is. */
 export function pathNow(moves, p) {
   if (!moves?.length || typeof p !== 'string' || !moves.some((m) => within(p, m.from)) || existsSync(p)) return p;

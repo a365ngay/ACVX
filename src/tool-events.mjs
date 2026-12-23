@@ -2,7 +2,8 @@
  * One contract for the steps of every agent, whatever its CLI calls them:
  *
  *   { type: 'tool', id, name, detail, sub?,       the step starts; `look`: its command only reads,
- *     look?, check? }                             `check`: it is a test or a build (from the whole command)
+ *     look?, check?, rerun? }                     `check`: it is a test or a build (from the whole command),
+ *                                                 `rerun`: and nothing else, so one that failed did nothing by half
  *   { type: 'tool-output', id, text }              it printed this (only what a page can follow)
  *   { type: 'tool-stop', id, stop }               it can be stopped on its own (task-stop.mjs)
  *   { type: 'tool-end', id, status, ms?, exit?,    the same step is over
@@ -15,7 +16,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { isReadStep } from './step-ledger.mjs';
-import { checkScope } from './team-evidence.mjs';
+import { checkScope, onlyChecks } from './team-evidence.mjs';
 import { testCounts } from './test-counts.mjs';
 import { commandText, keepChanges, keepOutput, plainText } from './tool-output.mjs';
 
@@ -42,7 +43,7 @@ export function toolTracker(onEvent) {
     // judged on the command as it was written: `detail` is one line, and cut short
     const check = command == null ? null : checkScope(command);
     open.set(k, { id, name, at: Date.now(), check });
-    onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}), ...(command != null && isReadStep(name, command) ? { look: true } : {}), ...(command == null ? {} : { check }) });
+    onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}), ...(command != null && isReadStep(name, command) ? { look: true } : {}), ...(command == null ? {} : { check }), ...(check && onlyChecks(command) ? { rerun: true } : {}) });
   }
 
   /** A running step printed something: passed on a few times a second, up to a limit. */

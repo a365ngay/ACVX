@@ -249,12 +249,17 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
     const place = to => typeof to!=='string' || !to || to.length>2048 ? fail() : to==='*'?'*':project(to);
     const roomFor = scope => { if (one(`SELECT count(*) n FROM lessons l JOIN ai_details d ON d.lesson=l.id WHERE d.kind='own' AND l.scope=?`,scope).n>=ownLimit) fail(); };
     // A project's folder is another one now: what was learned there, and what you wrote down, goes along.
+    // `before`: when it moved. What is newer belongs to a project that uses the old folder since; asked twice, nothing more moves.
     if (op === 'move') {
+      const before=body.before??Number.MAX_SAFE_INTEGER;
+      if (!Number.isSafeInteger(before)) fail();
       for (const pair of Array.isArray(body.pairs)?body.pairs:fail()) {
         const [from,to]=[place(pair?.from),place(pair?.to)];
         if (from==='*' || to==='*' || from===to) fail();
-        run('UPDATE events SET scope=? WHERE scope=?',to,from);
-        run('UPDATE OR IGNORE lessons SET scope=? WHERE scope=?',to,from);
+        run('UPDATE events SET scope=? WHERE scope=? AND at<?',to,from,before);
+        run('UPDATE OR IGNORE lessons SET scope=? WHERE scope=? AND changed<?',to,from,before);
+        // the new folder has the same one: this one is not told to whoever uses the old folder next
+        for (const {id} of db.prepare("SELECT id FROM lessons WHERE scope=? AND changed<? AND state='active'").all(from,before)) change(id,'suspended');
         settings.muted=[...new Set(settings.muted.map(p=>p===from?to:p))];
       }
     }

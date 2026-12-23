@@ -325,3 +325,247 @@ Chủ dự án yêu cầu ba phần này ngày 2026-12-22, vào thẳng bản 2.
 | Kiểm chứng | `npm test` 851 bài. Windows: 842 đạt, 0 lỗi, 9 bỏ qua. Linux (Docker, Node 24): 840 đạt, 0 lỗi, 11 bỏ qua. Giao diện xem trên trình duyệt với dữ liệu giả: cửa sổ 1024×768 và cỡ nhỏ nhất 780×540, tiếng Việt và tiếng Anh |
 | Giới hạn | Mốc hoàn tác không đi sang máy khác. Hai dự án trùng tên thư mục lịch sử ở Claude Code thì phiên gốc Claude của dự án nhận sau bị bỏ qua, chat vẫn nhận đủ. `~/.claude` và `~/.codex` không thuộc ACVX nên không được dọn. Phần nhận lịch sử trên macOS và Linux mới qua test, chưa thử với dữ liệu thật |
 | Quay lui | Bản cũ mở được dữ liệu. Nó không biết lần đổi thư mục, nên phiên Codex và Gemini cũ có thể hiện lại ở đường dẫn cũ. Tệp đã dọn khỏi kho hoàn tác không lấy lại được |
+
+# Đợt 2.x (kế hoạch 2.0 → 2.3)
+
+Kế hoạch gốc: `ACVX-Implementation-Plan-2.x.vi.md` (thư mục gốc checkout). Bắt đầu 2026-12-22. SHA review `6ee369c`, HEAD lúc bắt đầu `5be3460` (chỉ khác tài liệu, `tools/test-run.mjs`, `tools/stop-bench.mjs`, `desktop/release.py`; không khác gì trong `src/`). Cây làm việc sạch, trừ hai tệp kế hoạch và prompt chưa commit của chủ dự án. Windows 11 Pro 10.0.26300, Node v24.19.0, npm 11.17.0. Repo không có `AGENTS.md`. Không dùng tài khoản AI, CLI thật hay dữ liệu `~/.acm` thật trong đợt này. Chưa commit, chưa push.
+
+## A07 (đầu đợt) — Cách ly kiểm thử — Đạt trên Windows, chờ CI cho macOS và Linux
+
+| Mục | Nội dung |
+|---|---|
+| Phát hiện | Lần review trước, `npm test` có kết nối tới Anthropic. Nguồn: `test/web.test.mjs` gọi `POST /api/reset` → `recheckQuota` (`src/web/server.mjs`) → `refreshQuotas` → `fetchClaudeQuota` (`src/quota.mjs`) → `api.anthropic.com:443`. Credential là token bịa của sandbox (`tok-a`), không phải của người dùng; không có chi phí. Đây là lần gọi ngoài duy nhất trong 863 test |
+| Nguyên nhân | `createAcmServer` không có chỗ để test đưa `fetch` giả vào, nên phần hỏi lại quota dùng `fetch` thật |
+| Thay đổi | `tools/test-guard.cjs` (nạp vào mọi tiến trình Node của bộ test qua `NODE_OPTIONS`, kể cả tiến trình con, cháu và worker): từ chối kết nối, tra tên và datagram ra ngoài máy, từ chối cổng của chương trình thật đang chạy trên máy (ACVX 4317, Ollama 11434, adb 5037) và CLI agent thật. `tools/test-env.mjs`: HOME, APPDATA, git, npm, thư mục tạm riêng; bỏ mọi biến có thể chứa credential; proxy bẫy cho chương trình không phải Node. `tools/test-run.mjs` dùng cả hai và báo hỏng nếu có lần gọi ngoài, dù mọi test đều đạt. `test/helpers.mjs` áp dụng cùng thứ đó khi chạy `node --test` trực tiếp. `createAcmServer` nhận `fetchImpl`. CI `test.yml` và `remote` chạy qua `test-run.mjs` |
+| Kiểm chứng | `test/isolation.test.mjs` (4 bài). Địa chỉ dùng để thử thuộc RFC 5737 và `.invalid`, bị chặn trước khi gửi. Bộ quan sát độc lập (bảng kết nối TCP của Windows, 118 mẫu trong lúc chạy cả bộ): không có kết nối nào ra ngoài loopback |
+| Giới hạn | Chương trình không phải Node chỉ bị chặn qua biến proxy và cấu hình git/npm, không phải ở mức hệ điều hành. Trên macOS, CI cần thư mục Keychains của máy CI nên được nối vào HOME tạm; chưa chạy trên Mac |
+| Quay lui | Bỏ thay đổi trong `test.yml` là CI chạy như cũ |
+
+## A01 — Ngăn tự chạy lại thao tác chưa rõ — Đạt trên Windows, chưa chạy trên macOS và Linux
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | SHA gốc `6ee369c`, HEAD `5be3460`, diff chưa commit. Windows 11, Node v24.19.0. Mọi CLI là giả |
+| Phát hiện 1 (P0) | `readOnlyCommand` (`src/step-ledger.mjs`) coi 36 trên 48 lệnh có thể ghi là lệnh chỉ đọc, gồm lệnh của reviewer `sed -ne '1p' -e 'w copy.txt' input.txt`. Khi ACVX tắt giữa lệnh đó, lượt được tự chạy tiếp |
+| Phát hiện 2 (P0, ngoài nhận định của reviewer) | Nhấn Stop trước khi CLI được mở thì Stop bị mất: Claude, Codex, Codex có duyệt, Gemini, agy và ZCode vẫn được gọi và làm đến hết việc, trong khi giao diện báo đã dừng. Lỗi có trong bản 2.0.0 |
+| Phát hiện 3 | Bước kết thúc bằng lỗi sau khi đã ghi một phần được coi là đã xong, nên lượt có thể tự chạy tiếp hoặc chuyển tài khoản |
+| Phát hiện 4 | Agent vẫn được gọi khi ACVX không ghi được ý định của lượt xuống đĩa |
+| Phát hiện 5 | Biểu thức nhận dạng script `sed` chạy theo cấp số nhân: 26 chữ số mất khoảng 1 giây, dài hơn thì treo ACVX |
+| Thay đổi | `src/step-ledger.mjs`: danh sách hẹp các lệnh chỉ đọc; lệnh có tuỳ chọn ghi (`find`, `sed`, `awk`, `sort`, `tree`, `rg`, `file`, `date`, `jq`, `git`) được xét từng từ, có biến, ký tự đại diện hay tuỳ chọn viết tắt thì không nhận. Bước ghi hỏng vẫn là bước chưa rõ cho tới khi agent làm bước tiếp theo, trừ test và build. `src/runners.mjs`: `onStop`, `stoppedFirst`. `src/orchestrator.mjs`: lượt dừng trước lần gọi đầu giữ tin nhắn, lượt sau agent vẫn được nghe. `src/web/server.mjs`, `src/web/recover.mjs`, `src/web/api-chat.mjs`: không ghi được trạng thái thì không gọi agent, báo lỗi 507 và giữ tin nhắn |
+| Tác động người dùng | Sau khi ACVX tắt đột ngột sẽ có thêm lần hỏi "chạy tiếp?" với lệnh ACVX không chắc là chỉ đọc. Lượt bị Stop trước khi gọi không còn tốn lượt gọi nào |
+| Giới hạn | ACVX chỉ biết những bước CLI báo ra. Biến kiểu `%VAR%` của cmd không được xét riêng; lệnh có nó vẫn phải thuộc danh sách hẹp. Không hứa "đúng một lần" với dịch vụ bên ngoài |
+| Quay lui | Dữ liệu không đổi dạng. Bản 2.0.0 đọc được tệp `.run` mới và bỏ qua phần thêm. Quay về là lỗi 1 và 2 trở lại |
+| Còn lại | Chạy trên macOS, Linux và Node 22.16. Đề nghị hotfix cho phát hiện 1 và 2 vì ảnh hưởng bản đã phát hành |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| A01-01 | `test/step-ledger.test.mjs` | 36/48 lệnh ghi được nhận là đọc | 0/48; lệnh đọc thường vẫn được nhận | 1 | 70 lệnh chạy thật trong Git Bash: 19 lệnh ghi tệp, không lệnh nào bị coi là chỉ đọc | Đạt (Windows) |
+| A01-02 | `test/safe-resume.test.mjs` (A01-02, R02–R04) | Tự chạy lại, bộ đếm 2 | Bộ đếm 1, hỏi người dùng, giữ bản sao của nhóm | 1 mỗi ca | Kill giữa bước, hết quota, mất đăng nhập | Đạt |
+| A01-03 | `test/safe-resume.test.mjs`, `test/stop-first.test.mjs` | Lỗi sau khi ghi vẫn tự chạy; không ghi được ý định vẫn gọi | Dừng và hỏi; không gọi, giữ tin nhắn | 1 mỗi ca | Lệnh đọc đơn giản vẫn tự tiếp tục | Đạt |
+| A01-04 | `test/stop-first.test.mjs`, `test/safe-resume.test.mjs` (R05/R08) | Stop trước khi mở CLI bị bỏ qua ở 6 đường gọi | Không CLI nào được mở | 20 | Tối đa một lần gọi mỗi vòng, quyền không đổi | Đạt |
+
+R01–R12: R01 đến R08, R10, R11 và R12 ở `test/safe-resume.test.mjs`; R09 ở `test/team-spending.test.mjs`. Cả bộ sau A01: 874 bài, 868 đạt, 0 lỗi, 6 bỏ qua.
+
+## A02 — Kho hoàn tác và khoá liên tiến trình — Đạt trên Windows, chưa chạy trên macOS và Linux
+
+| Mục | Nội dung |
+|---|---|
+| Phát hiện 1 (P0) | `storageSettings` coi "không ghi gì" là đồng ý: ACVX 2.0.0 tự dọn mỗi ngày. `tidyStore` xoá nguyên kho của dự án không dùng quá 30 ngày, không hỏi và không xét ngưỡng dung lượng |
+| Phát hiện 2 | Chỉ có hàng đợi trong một tiến trình. Hai ACVX trên cùng dữ liệu có thể vừa chụp vừa dọn một kho |
+| Phát hiện 3 | ACVX hoặc máy tắt giữa lúc chụp để lại `index.lock` hoặc `refs/acm/latest.lock`: mọi lần chụp sau đều hỏng, không tự hết |
+| Phát hiện 4 | Tệp đang bị chương trình khác khoá lúc chụp thì mốc giữ nội dung cũ hơn; hoàn tác lượt sẽ đặt lại bản cũ đó đè lên phần bạn vừa sửa |
+| Phát hiện 5 | Hoàn tác bị cắt giữa chừng, làm lại thì các tệp đã trả về bị báo là xung đột |
+| Phát hiện 6 | Bị cắt đúng giữa lúc đổi ref và đổi index thì lần chụp sau báo một tệp lớn không ai sửa là đã đổi |
+| Thay đổi | `src/store-lock.mjs` (mới): khoá do hệ điều hành giữ cho tiến trình (SQLite trên một tệp rỗng ở `checkpoints/locks/`, ngoài kho), tự nhả khi tiến trình chết. Không bao giờ giành khoá theo thời gian. Người giữ trước chết thì chờ git của nó dừng hẳn rồi mới dùng kho; không biết chắc thì không dọn. `src/checkpoint.mjs`: chụp, hoàn tác, dọn, đổi thư mục đều qua khoá này; dọn dấu khoá git bỏ lại; tệp không đọc được chỉ ghi chú. `src/checkpoint-tidy.mjs`: `previewStore`, giữ nguyên 3 thay đổi mới nhất, so mốc viết lại với mốc cũ trước khi đổi ref, kiểm đủ dữ liệu và chỗ trống trước khi xoá bản cũ. `src/storage.mjs`, `src/web/api-storage.mjs`, `src/web/public/storage.js`: xem trước rồi mới đồng ý; xoá nguyên kho phải đánh dấu từng kho và xác nhận riêng |
+| Cấu hình cũ | 2.0.0 chỉ ghi `storage.auto` khi người dùng bấm. Có `true` thì vẫn tự dọn (nhưng không xoá nguyên kho). Không có thì là chưa hỏi: ACVX ghi `auto: false` một lần, để 2.0.0 mở cùng dữ liệu cũng không tự dọn |
+| Tác động người dùng | Máy đang nhờ 2.0.0 tự dọn sẽ thôi tự dọn cho tới khi bật lại. Thay đổi mới nhất có tệp lớn thì kho có thể vượt 1 GB; phần vượt được báo |
+| Giới hạn | ACVX 2.0.0 chạy song song không biết khoá này. Tệp trên 4 GB trên Windows git không đọc lại được nên không giữ được. Mất điện khi chưa ghi xuống đĩa chỉ được mô phỏng bằng khoá sót lại |
+| Quay lui | 2.0.0 mở, hoàn tác và chụp tiếp được trên kho đã dọn (đã thử). 1.8.0 trở về trước không biết tên mốc mới nên không hoàn tác được mốc đã dọn, giống giới hạn của 2.0.0. Trước khi về 2.0.0, kiểm `storage.auto` là `false`; nếu `true`, 2.0.0 sẽ lại xoá nguyên kho lâu không dùng |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| A02-01 | `test/storage.test.mjs`, `test/checkpoint-tidy.test.mjs` | Tự xoá kho 5 MB bỏ 60 ngày | Không đổi một byte khi cài mới, cấu hình mơ hồ, xem trước, huỷ | 7 dạng cấu hình | So mã băm từng tệp của kho | Đạt |
+| A02-02 | `ACVX_ROUNDS=100 node tools/test-run.mjs test/store-lock.test.mjs` | Không có khoá | Không mất mốc nào, không hai bên cùng lúc | 100 mỗi cặp, thêm 300 lần giành khoá | Chụp/dọn 46 giây, dọn/dọn 27 giây | Đạt |
+| A02-03 | Như trên | Khoá sót làm hỏng mọi lần chụp | `git fsck` sạch, hoàn tác khớp mã băm, không khoá nào sót | 51 điểm kill, 16 điểm đầy đĩa, 40 lần chụp bị kill, 30 lần hoàn tác bị kill | Kill trước, trong, sau từng lệnh git của việc dọn | Đạt. Đầy đĩa là lỗi giả ở từng bước, chưa thử trên ổ đầy thật |
+| A02-04 | `test/checkpoint-tidy.test.mjs` và kịch bản mở bằng mã `v2.0.0`, `v1.8.0` | 3 thay đổi mới nhất có thể mất tệp lớn | Hoàn tác đủ 3 thay đổi; 2.0.0 đọc được | 1 | 1.8.0 báo thiếu mốc | Đạt với 2.0.0 |
+
+## A03 — Nhập lịch sử và gói dự án — Đạt trên Windows, chưa chạy trên macOS và Linux
+
+| Mục | Nội dung |
+|---|---|
+| Phát hiện 1 (P0) | 2.0.0 giải nén thẳng vào thư mục dữ liệu. Chat trong gói có `updatedAt` mới hơn thì chat trên máy bị thay, kể cả khi nội dung chỉ có ở máy này. Gói đứt giữa chừng để lại chat trống trong ứng dụng (đã dựng lại bằng mã `v2.0.0`) |
+| Phát hiện 2 (P0) | Bản sao lưu mang theo quyền `full`, danh sách lệnh được phép và lượt đang dở. Phần quyền đã dựng lại được; phần "tự chạy tiếp sau khi nhập" chỉ đọc thấy trong mã, kịch bản thử không tái hiện |
+| Phát hiện 3 | Thư mục đính kèm bị bỏ qua không báo. `.links.json` giữ đường dẫn máy cũ và có thể bị cài sẵn để trỏ ra ngoài dự án |
+| Phát hiện 4 | Lỗi checksum gzip sau mục cuối bị bỏ qua. `MEMORY.md` bị thay bằng bản dài hơn |
+| Phát hiện 5 | Chat có ngày ở tương lai (đồng hồ máy cũ chạy nhanh) luôn nằm đầu danh sách |
+| Thay đổi | `src/take-in.mjs` (mới): đọc cả gói vào thư mục tạm, kiểm đủ, lập kế hoạch, ghi nhật ký rồi mới đổi dữ liệu; bị cắt thì làm tiếp khi mở lại. Chat cùng nội dung thì nối tiếp, khác nội dung thì giữ cả hai. `src/tar.mjs`: kiểm checksum và phần dư. `src/transfer.mjs`, `src/project-pack.mjs`, `src/attachments.mjs`, `src/store-lock.mjs` (`aloneIn`), `src/fsx.mjs` (`renameOver`), `src/web/api-projects.mjs`, `src/web/server.mjs`, `bin/acm.mjs`, giao diện nhập |
+| Tác động người dùng | Nhập bản sao lưu của chính mình xong phải chọn lại quyền và bật lại lịch. Lúc nhập cần chỗ trống tạm bằng kích thước gói sau giải nén |
+| Giới hạn | CLI agent chạy ngoài ACVX vẫn có thể ghi lịch sử của nó trong lúc nhập. README còn đoạn cũ về cách nhập (khoảng dòng 551 đến 563), chưa sửa vì kế hoạch không cho sửa README |
+| Quay lui | 2.0.0 đọc được dữ liệu sau khi nhập, kể cả khi nhập dừng ở 12 điểm khác nhau; không chat nào mất. Về 2.0.0 là các phát hiện trên trở lại |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| A03-01 | `test/take-in.test.mjs`, `test/transfer.test.mjs` | Chat mới hơn đè chat trên máy | 100 chat, nhập hai lần: không thêm bản trùng, không mất dòng nào | 1 | Lần đầu 1,2 giây, lần hai 0,58 giây | Đạt |
+| A03-02 | `ACVX_ROUNDS=100 node tools/test-run.mjs test/take-in-cut.test.mjs` | Chat trống khi bị cắt | Cắt ở mọi bước rồi mở lại cho kết quả giống lần nhập trọn vẹn | Mọi bước của hai loại gói | Kill và đầy đĩa ở từng bước; mọi gói hỏng bị từ chối. Mặc định chạy một phần ba số bước | Đạt. Đầy đĩa là lỗi giả |
+| A03-03 | `test/take-in.test.mjs` | Gói đặt được đường dẫn ngoài dự án | Tên cài sẵn, liên kết, junction bị từ chối; gói dự án không mang quyền, lịch hay lượt dở | 1 mỗi ca | CLI giả không được gọi sau khi nhập | Đạt |
+
+## A04 — Android và quyền của quy trình — Đạt trên Windows với máy ảo giả, chưa chạy trên thiết bị thật
+
+| Mục | Nội dung |
+|---|---|
+| Phát hiện 1 (P0) | Bạn duyệt thao tác Android trong vòng 4 giây sau lần đọc màn hình thì ACVX không đọc lại: màn hình đã đổi vẫn bị chạm |
+| Phát hiện 2 | Gõ chữ không kiểm con trỏ nằm ở ô nào. Stop không được xét giữa các phần của một thao tác |
+| Phát hiện 3 (P0) | Bước của quy trình đã kết thúc vẫn chạy tiếp được. Quyền lấy từ dữ liệu lượt mang theo, không đối chiếu quy trình trên đĩa |
+| Phát hiện 4 (P0, ngoài nhận định của reviewer) | Trong một bước chỉ được lập kế hoạch: đổi agent hoặc bấm gửi ngay, và bấm Thử lại, đều chạy với quyền rộng hơn của chat. Lệnh bạn cho phép sẵn trong chat cũng được áp dụng vào bước đó |
+| Phát hiện 5 | Hết quota rồi ACVX tắt thì mất dấu bước; ACVX tắt ngay sau khi bước hỏi bạn thì câu trả lời không còn thuộc bước đó |
+| Thay đổi | `src/mobile/desk.mjs`: đọc lại màn hình sau mỗi lần duyệt tay, chạm rồi mới gõ khi đúng ô đang có con trỏ, xét Stop trước từng phần. `src/workflow.mjs` (`isSound`), `src/web/flows.mjs` (`runOf`, `check`, `leftAsking`), `src/web/server.mjs`, `src/web/api-chat.mjs`, `src/web/recover.mjs`, `src/orchestrator.mjs`, `src/team.mjs`, `src/config.mjs` (`narrower`): quyền luôn lấy từ quy trình trên đĩa; không khớp thì không chạy và nói lý do |
+| Giới hạn | Giữa lần nhìn cuối và cú chạm còn một lệnh adb, chưa đo trên máy thật. Màn hình không bao giờ đứng yên (video) chỉ so ứng dụng và kích thước, và ACVX không gõ chữ ở đó. Quyền toàn bộ và "luôn cho phép" không đọc lại màn hình. Tin nhắn từ bản cũ không có dấu bước nên Thử lại giữ cách cũ |
+| Quay lui | 2.0.0 mở quy trình dở do bản mới để lại: không tự chạy bước nào, bấm tiếp thì chạy đúng quyền của bước (`plan`, `ask`), không theo quyền `full` của chat |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| A04-01 | `test/workflow.test.mjs` (4 bài) | Quyền của chat lọt vào bước | Quyền của bước ở đổi agent, gửi ngay, Thử lại, trả lời sau khi mở lại, hết quota | 1 mỗi ca | Cả 6 bài A04-01 và A04-02 hỏng khi trả lại mã cũ | Đạt |
+| A04-02 | `test/workflow.test.mjs` (2 bài) | Bước của quy trình đã kết thúc vẫn chạy | Từ chối với 4 lý do riêng, không gọi agent | 1 mỗi ca | Như trên | Đạt |
+| A04-03 | `test/mobile.test.mjs` | Chạm vào màn hình khác nếu duyệt trong 4 giây | Không chạm; báo agent đọc lại | 7 độ trễ (0 đến 5000 ms) với 6 kiểu thay đổi | Hỏng khi trả lại `desk.mjs` cũ | Đạt với máy giả |
+| A04-04 | `test/mobile.test.mjs`, `test/mobile-chat.test.mjs`, `test/workflow.test.mjs` | Gõ vào ô khác, Stop không dừng phần còn lại | Không gõ, không chạm sau Stop; bấm Cho phép ba lần chỉ chạm một lần | 1 mỗi ca | Mã trả về 200, 404, 404 | Đạt với máy giả |
+
+Cả bộ sau A04: 912 bài, 906 đạt, 0 lỗi, 6 bỏ qua, 0 lần gọi ra ngoài.
+
+## A05 — Đổi thư mục dự án — Đạt trên Windows, chưa chạy trên macOS và Linux
+
+| Mục | Nội dung |
+|---|---|
+| Phát hiện 1 (P0) | Kho hoàn tác đang bị chương trình khác giữ thì 2.0.0 vẫn báo `undo: true`, trong khi kho ở lại chỗ cũ. Tái hiện được trên mã của tag v2.0.0 |
+| Phát hiện 2 (P0, ngoài nhận định của reviewer) | Hai thư mục có tên gần giống ("my app" và "my-app") dùng chung một thư mục lịch sử của Claude Code: chuyển dự án này kéo theo cả phiên của dự án kia. Đóng gói dự án cũng mang theo phiên của dự án kia |
+| Phát hiện 3 | ACVX tắt giữa lúc chuyển thì dữ liệu nằm nửa cũ nửa mới, lần mở sau không ai làm tiếp. Lỗi của kho bài học trả về dạng `{error}` không được kiểm |
+| Phát hiện 4 | Chat nằm trong thùng rác và tệp đính kèm theo liên kết không theo dự án sang chỗ mới |
+| Thay đổi | `src/relocate.mjs` viết lại quanh nhật ký `moving.json`: phần đổi tên thư mục hoặc xong hết hoặc trả lại hết, các phần còn lại ghi lại được nhiều lần cho tới khi đủ. `recoverMove` chạy lúc mở ACVX. Khóa kho hoàn tác ở cả hai đầu. `src/path-map.mjs`, `src/transfer.mjs` (`claudeShare`), `src/project-pack.mjs`, `src/learning/store.mjs`, `src/team-experience.mjs`, `src/chats.mjs`, `src/attachments.mjs`, `src/take-in.mjs`, `src/web/server.mjs`, `src/web/public/project-list.js` |
+| Tác động | Báo cáo nói rõ từng phần đã theo, còn ở lại hay sẽ làm tiếp. Chat của dự án đang chuyển dở trả 409 và ACVX tự làm tiếp, không chạy lượt mới trong thư mục nửa vời |
+| Giới hạn | Thư mục đích đã có kho hoàn tác riêng thì mỗi thư mục giữ kho của mình. Phần không thiết yếu (bài học, bộ nhớ Team) bị bỏ sau 5 lần không được và có báo. ACVX 2.0.0 chạy cùng lúc trên cùng dữ liệu không biết khóa này |
+| Quay lui | 2.0.0 đọc đủ 6/6 chat và hoàn tác được sau khi bản mới chuyển xong. Chuyển dở (3 cũ, 3 mới) thì 2.0.0 mở được cả hai phần, bấm chuyển lại thì đủ; trở lại bản mới thì nhật ký tự đóng |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| A05-01 | `test/relocate-cut.test.mjs` (tắt ở từng bước, đầy đĩa ở từng bước, 100 chat, HTTP) | Nửa cũ nửa mới, không ai làm tiếp | Hoặc chưa chuyển, hoặc làm tiếp tới đủ | Mặc định một phần tư số bước; `ACVX_ROUNDS=100` chạy mọi bước, 2 bài đạt | `test/fixtures/move-worker.mjs` bị tắt cứng | Đạt trên Windows |
+| A05-02 | Như trên (A sang B sang C, có dự án mới ở A và ở B) | Phiên và bài học của dự án khác bị kéo theo | Mỗi dự án có chat, phiên, mốc hoàn tác, bài học riêng | 1 | Thêm `test/project-pack.test.mjs`, `test/relocate.test.mjs` | Đạt trên Windows |
+| A05-03 | Như trên (kho bị chương trình khác hoặc ACVX khác giữ, hai lệnh cùng lúc) | Báo hoàn tác đã theo, thật ra không | Từ chối, chưa có gì thay đổi; hoặc nói rõ kho nào ở lại | 1 mỗi ca | Hoàn tác thật sau khi chuyển, so từng byte | Đạt trên Windows |
+
+Cả bộ sau A05: 922 bài, 916 đạt, 0 lỗi, 6 bỏ qua, 0 lần gọi ra ngoài. Chuyển dự án 100 chat: 372 ms (2.0.0: 507 ms, đo một lần).
+
+## A06 — Cập nhật CLI — Đạt trên Windows với npm giả, chưa chạy trên macOS và Linux
+
+| Mục | Nội dung |
+|---|---|
+| Phát hiện 1 (P0) | Không có khóa theo thư mục npm: hai ACVX dùng hai thư mục dữ liệu khác nhau cùng chạy npm trong một thư mục cài. Tái hiện được trên mã cũ |
+| Phát hiện 2 | So phiên bản bằng chuỗi con: chương trình tự báo `2.1.1010` được nhận là `2.1.101` |
+| Phát hiện 3 | Lượt bắt đầu đúng lúc cập nhật sắp chạy không được xét lại. Ghi chú `cli-update.json` của ACVX khác có thể bị ghi đè hoặc xóa |
+| Phát hiện 4 (ngoài nhận định của reviewer) | Trên Windows npm chết theo ACVX, nhưng script cài đặt mà npm đã gọi qua `cmd` vẫn chạy tiếp và không truy được bằng số tiến trình. Lần mở sau cài đè lên nó |
+| Thay đổi | `src/cli-install.mjs` (`npmLock`: khóa của hệ điều hành theo đường dẫn thật của prefix, đặt ở `~/.acm/npm`, dùng cả khi cài lần đầu). `src/cli-update.mjs`: ghi chú có mã của người viết, xét lại lượt sau khi có khóa, phiên bản phải khớp nguyên vẹn, npm treo bị dừng và nếu không dừng được thì không cài đè, chờ thư mục đứng yên trước khi sửa. `src/store-lock.mjs` (`isHeld`), `src/proc-tree.mjs` (`startOf`), `src/web/server.mjs` |
+| Tác động | Tin nhắn chờ khi ACVX khác đang cập nhật, như khi chính nó cập nhật. Tự cập nhật vẫn tắt mặc định |
+| Giới hạn | Khóa theo người dùng: hai tài khoản hệ điều hành dùng chung một prefix không thấy nhau. Lượt đang chạy ở ACVX khác chỉ được nhận ra qua tệp `.exe` đang mở trên Windows. ACVX 2.0.0 chạy cùng lúc không lấy khóa, bản mới chỉ nhường theo ghi chú của nó |
+| Quay lui | Ghi chú giữ nguyên tên tệp và các trường mà 2.0.0 đọc. Cập nhật tay bằng npm luôn dùng được |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| A06-01 | `test/cli-update-lock.test.mjs`, hai tiến trình, hai thư mục dữ liệu, một prefix | Hai npm cùng lúc | Mỗi phiên bản cài đúng một lần, không chồng nhau, không sót ghi chú | 50 (`ACVX_ROUNDS=50`), mặc định 12 | 3/3 bài hỏng với mã cũ | Đạt trên Windows |
+| A06-02 | Như trên: tắt cứng ACVX giữa chừng, npm treo, npm không dừng được, mất mạng giả | Cài đè khi script cũ còn chạy | Chờ, rồi dừng, rồi trả bản cũ; không dừng được thì để nguyên và báo | 1 mỗi ca | 3/4 bài hỏng với mã cũ | Đạt trên Windows |
+| A06-03 | Như trên: sai phiên bản, bản mới hỏng, bản cũ cũng hỏng, CLI không từ npm | Nhận nhầm phiên bản | Trả bản cũ, nói rõ khi không trả được; CLI không từ npm không bị đụng | 1 mỗi ca | Bài phiên bản hỏng với mã cũ | Đạt trên Windows |
+
+Không có gói thật nào được tải: npm trong bài thử là tệp giả, bài có npm thật dùng kho gói giả trên máy này.
+
+Cả bộ sau A06: 933 bài, 927 đạt, 0 lỗi, 6 bỏ qua, 0 lần gọi ra ngoài.
+
+## B01 — Bản sao transcript tăng dần — Đạt trên Windows, chưa chạy trên macOS và Linux
+
+| Mục | Nội dung |
+|---|---|
+| Phát hiện | Nội dung chat chỉ có một bản. Dòng bị cắt được bỏ qua khi đọc, nhưng tệp mất, rỗng hoặc toàn byte 0 thì mất hẳn |
+| Thay đổi | `src/chat-copies.mjs` (mới): chép phần mới sau mỗi lượt vào các đoạn bất biến nén gzip, có phạm vi byte và SHA-256, sổ `manifest.json` thay nguyên tử. Chat bị viết lại hoặc ngắn đi thì mở thế hệ mới, giữ bản cũ. `src/web/server.mjs`, `src/web/api-storage.mjs`, `src/storage.mjs`, `src/web/public/storage.js` (khối "Bản sao nội dung chat"), `tools/chat-copies-bench.mjs` |
+| Tác động | `.jsonl` giữ nguyên định dạng và chỉ được đọc. Khôi phục luôn tạo chat mới, chat cũ giữ nguyên. Bật mặc định, tắt được; tắt rồi vẫn kiểm tra và khôi phục được |
+| Hạn mức | Mặc định 1 GB (chọn 250 MB, 1 GB, 5 GB), chừa lại 1 GB trống trên ổ đĩa. Hết chỗ thì bản trước vẫn tốt, trang cài đặt nói rõ số tin chưa có bản sao |
+| Giới hạn | Cùng ổ đĩa: không cứu được khi hỏng hoặc mất cả ổ. Tin mới được chép sau khi lượt kết thúc, nên tin của lượt đang chạy chưa có bản sao. Chat khôi phục không mang theo tệp đính kèm của chat cũ, như khi rẽ nhánh. Chat bị xóa hẳn bằng tay khi đang dùng 2.0.0 sẽ hiện là "Tệp của chat này không còn", không tự sống lại; bạn tự xóa bản sao |
+| Quay lui | 2.0.0 đọc 50/50 tin, ghi thêm được, gói xuất của nó không có bản sao. Thư mục `chat-copies` xóa lúc nào cũng được |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| B01-01 | `test/chat-copies.test.mjs`: 100 chat, 100.000 tin, tệp rỗng, byte 0, dòng cuối cắt | Không có bản sao | SHA-256 trùng từng chat; đếm đúng 20 tin chưa chép | 1 | So hash của cả tệp | Đạt trên Windows |
+| B01-02 | Như trên: tắt cứng ở từng bước, đoạn bị hỏng, đầy đĩa, hết hạn mức | Không có | Luôn là bản trước hoặc bản mới, nguyên vẹn; đoạn hỏng không được tính, chép lại từ chat nếu chat còn | Mọi bước với `ACVX_ROUNDS=100` | `test/fixtures/copies-worker.mjs` | Đạt trên Windows |
+| B01-03 | Như trên và `2.0.0` mở dữ liệu có bản sao | Không có | Chat đã xóa không tự sống lại; gói xuất và gói dự án không mang bản sao; nhánh có bản sao riêng | 1 mỗi ca | Danh sách tệp của `planExport`, `planProject` | Đạt trên Windows |
+| B01-04 | `node tools/chat-copies-bench.mjs` (100 chat × 1000 tin, 66,3 MB) | p95 ghi thêm 1,38 ms | p95 1,32 ms, tức không chậm đi | 3 mỗi cấu hình, đảo thứ tự | Bảng dưới | Đạt trên Windows |
+
+| Đo | Không bản sao | Có bản sao |
+|---|---:|---:|
+| p50 / p95 / p99 khi ghi thêm (trung vị 3 lần) | 1,06 / 1,38 / 1,72 ms | 1,02 / 1,32 / 1,53 ms |
+| RSS cuối bài | 122 MB | 158 MB |
+| Lần chép đầu của 66,3 MB | không có | 1,9 giây, còn 17,2 MB |
+| Ghi thêm cho 400 lượt (chat tăng 526 KB) | không có | 11,6 MB, khoảng 29 KB mỗi lượt |
+| Đọc lại và kiểm cả 100 chat | không có | 0,5 giây |
+
+## B02 — Bằng chứng kiểm tra và chất lượng của nhóm — Đạt trên Windows, chưa chạy trên macOS và Linux
+
+| Mục | Nội dung |
+|---|---|
+| Phát hiện 1 | Lệnh kiểm tra thoát mã 0 mà không đọc được số test nào vẫn được coi là đạt đầy đủ, ở giao diện, máy chủ, nhóm agent và phần tự học |
+| Phát hiện 2 | Quy trình đi tiếp sau kết quả chỉ đạt một phần, không hỏi và không để lại dấu vết |
+| Phát hiện 3 | Kết quả đạt vẫn còn giá trị khi tệp ngoài Git (ví dụ `.env.local`) đổi, hoặc khi tệp dự án đổi trong lúc quy trình đang chờ |
+| Phát hiện 4 | Bản sao của nhóm không gộp được thì không nói tệp nào, của task nào. 2.0.0 không ghi đè âm thầm: phần thiếu là lời báo |
+| Thay đổi | `src/web/public/verdict.js` (`judgeRun`), `src/test-counts.mjs` (đọc thêm nhiều trình chạy test), `src/check-inputs.mjs` (mới: dấu HMAC của tệp ngoài Git, không giữ nội dung), `src/web/checks.mjs`, `src/workflow.mjs` (`accept`, `checkOutcome`, `letThrough`, `backToCheck`), `src/web/flows.mjs` (`lookAgain`), `src/team-evidence.mjs`, `src/team.mjs`, `src/worktree.mjs`, `src/team-copies.mjs`, `src/team-files.mjs`, `src/projects.mjs` và giao diện |
+| Tác động người dùng | Quy trình cũ gặp kết quả một phần nay dừng để hỏi, có nút "Kiểm tra lại", "Xem thay đổi", "Vẫn đi tiếp", "Kết thúc". Chọn "Vẫn đi tiếp" thì bước đó ghi rõ là bạn cho qua. Bảng việc ghi luôn lý do chờ |
+| Sửa khi xem giao diện | Hộp "Lệnh kiểm tra của dự án" tràn ngang khi đường dẫn dài; phần bản sao chat in chữ "null"; trang nhập dữ liệu còn mô tả quy tắc cũ của A03 |
+| Giới hạn | Trình chạy không in số test khi thành công (ví dụ Gradle) chỉ đạt một phần. `go test` không có `-v` thì không thấy test bị bỏ qua. Biến môi trường và phiên bản công cụ không được theo dõi. Tệp bị Git bỏ qua mà agent tạo trong bản sao vẫn không vào dự án. Trong thư mục dùng chung, thay đổi do lệnh gây ra chưa gắn được với task. Bộ test có bài bỏ qua (như của ACVX) làm quy trình dừng, trừ khi chọn "Cả khi chỉ đạt một phần" |
+| Quay lui | 2.0.0 đọc được quy trình có trường mới và lượt đang chờ, không tự chạy bước nào. Lưu lại lệnh kiểm tra ở 2.0.0 thì danh sách tệp ngoài Git bị bỏ. Về 2.0.0 là các phát hiện trên trở lại |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| B02-01 | `test/check-evidence.test.mjs`, `test/test-counts.test.mjs`, `test/verify.test.mjs` | Mã thoát 0 là đạt | Đạt đầy đủ, đạt một phần và không đạt tách riêng, cùng một quy tắc ở mọi nơi | 1 mỗi ca | Dùng `verdict.js` cũ thì 3 trong 6 bài B02-01 và B02-02 lỗi | Đạt |
+| B02-02 | `test/check-evidence.test.mjs`, `test/workflow.test.mjs` | Đi tiếp với kết quả cũ hoặc một phần | Dừng, hoặc quay lại bước kiểm tra khi tệp đã đổi; lần cho qua được ghi lại | 1 mỗi ca | 5 bài; đã bấm thử trên giao diện với dữ liệu giả | Đạt |
+| B02-03 | `test/check-evidence.test.mjs`, `test/team-files.test.mjs`, `test/team-copies.test.mjs` | Xung đột không nêu tệp | Nêu tệp và task, giữ bản sao và bản vá | 1 mỗi ca | 3 bài; dùng `worktree.mjs` cũ thì lỗi ở phần thiếu lý do | Đạt |
+
+Cả bộ test sau B01: 945 bài, 939 đạt, 0 lỗi, 6 bỏ qua. Cả bộ sau B02: 954 bài, 948 đạt, 0 lỗi, 6 bỏ qua. Tất cả trên Windows, CLI giả, thư mục riêng.
+
+## C01 — Đo chi phí và thu gọn giao diện — Phần offline đạt trên Windows, đánh giá với AI thật đang chờ duyệt ngân sách
+
+| Mục | Nội dung |
+|---|---|
+| Phát hiện 1 | `tools/acvx-eval.mjs` dùng ngay CLI và quota thật khi có `--max-runs`. Kết quả chưa tách phần ACVX thêm, lịch sử, làm lại và review, và gọi là "khác biệt rõ" cả khi mẫu nhỏ |
+| Phát hiện 2 | Chọn quy trình và nhóm agent luôn bày trong khung "Chat này", kể cả với người chỉ dùng một agent |
+| Phát hiện 3 (ngoài kế hoạch, có trong 2.0.0) | Bật hoặc tắt truy cập từ điện thoại, và cả lúc ACVX tự bật lại sau khi khởi động, đều kết thúc hai số tiến trình đã ghi từ trước mà không kiểm lại. Sau khi khởi động lại máy, số đó có thể là chương trình khác của người dùng. Đã dựng lại: mã 2.0.0 kết thúc cả hai chương trình không liên quan |
+| Thay đổi | `tools/acvx-eval.mjs`: mặc định chạy với CLI giả trong môi trường cách ly của bộ test; chạy thật cần `--real`, `--max-runs` và `--max-tokens`. `tools/eval-stand-in.mjs` (mới): CLI giả cho kết quả lặp lại được. `src/web/public/app.js`: mục "Nâng cao" trong khung chat. `remote/tunnel.mjs`, `src/proc-tree.mjs` (`startsOf`): chỉ kết thúc tiến trình bắt đầu đúng lúc bản ghi được viết |
+| Tác động người dùng | Quy trình và nhóm agent nằm trong mục "Nâng cao" của khung chat. Mục tự mở khi chat đang dùng một trong hai. Bạn mở hoặc đóng thì ACVX nhớ cho mọi chat, nên mở một lần là về bố cục cũ. `/flow`, `/team`, `/solo` và trang cài đặt giữ nguyên |
+| Giữ nguyên | Một agent là mặc định. Nhóm, tự học, truy cập từ điện thoại, cập nhật CLI và tự dọn mốc hoàn tác đều tắt khi cài mới. Android chỉ hiện khi máy có máy ảo và phải chọn cho từng chat. Không sửa cách chọn agent |
+| Giới hạn | Dữ liệu giả chỉ đo được độ dài văn bản ACVX gửi, không nói gì về chất lượng. Khi chạy thật, phần ACVX thêm vẫn là ước tính, và với nhóm agent thì không tách được. Chia sẻ skill/MCP giữa các tài khoản vẫn bật sẵn như 2.0.0 |
+| Quay lui | Không đổi định dạng dữ liệu. Tệp kết quả cũ vẫn đọc được bằng `--report` |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| C01-01 | `test/eval-run.test.mjs`, `test/eval-tasks.test.mjs`; `node tools/acvx-eval.mjs` | Mặc định gọi CLI thật | Hai lần chạy cho cùng kết quả (trừ thời gian); CLI trên PATH không bị gọi; tệp giả và thật không trộn được | 2 | 10 bài đạt | Đạt |
+| C01-02 | `test/fresh-defaults.test.mjs`, `remote/remote.test.mjs`, `test/i18n.test.mjs` | Xem phát hiện 2 và 3 | Cài mới, cấu hình cũ và bật rồi tắt nhóm, tự học, điện thoại đều đúng | 1 mỗi ca | 5 bài mới và 1 bài trong `remote`; đã thử bàn phím, 5 ngôn ngữ và bề ngang 400 px trên dữ liệu giả | Đạt. Android và cập nhật CLI dựa vào bài test của A04 và A06 |
+| C01-03 | `node tools/acvx-eval.mjs --real --modes acvx,balanced …` | — | Chưa chạy. Đợt AI03: 24 phiên, 64 lượt gửi | 0 | Số offline: chế độ Cân bằng (mặc định) gửi kèm ít hơn chế độ Thường 43% trên 39 nhiệm vụ, 49% trên 12 nhiệm vụ của AI03. Đây là so hai chế độ của cùng bản mã, không phải so với bản cũ | Chờ duyệt ngân sách |
+| C01-04 | `node tools/acvx-eval.mjs --real --modes acvx,team …` | — | Chưa chạy. Đợt AI04: 18 phiên, nhiều nhất 153 lượt gọi agent | 0 | Số offline: nhóm agent gửi kèm gấp khoảng 5 lần một agent trên 9 nhiệm vụ. Chưa biết có đáng hay không, nên giữ mặc định | Chờ duyệt ngân sách |
+
+## A07 (cuối đợt) — Tự review, chạy lại và nghiệm thu — Đạt một phần: Windows đạt, macOS, Linux và bộ cài đang chờ
+
+| Mục | Nội dung |
+|---|---|
+| Môi trường | HEAD `5be3460`, thay đổi chưa commit. `origin/main` và tag `v2.0.0` là `ce81c85`, hơn một commit (sửa lỗi không khởi động được); phần sửa đó trong `src/web/server.mjs` đã có ở đây. Windows 11, Node v24.19.0. Mọi agent là giả |
+| Tự review | Hai agent Claude riêng, chỉ đọc, nêu 8 điểm, xác minh từng điểm: 7 lỗi thật đã sửa, 1 điểm giữ nguyên ("gửi ngay" giữa một bước thì quy trình chờ bạn, không tự sang bước sau) |
+| Sửa trong A02 | `src/store-lock.mjs`: bấm Stop trong lúc chờ git của ACVX đã chết không còn làm mất ghi chú "đang hoàn tác dở"; khoá git không có ghi chú (ACVX 2.0.0 chạy song song) thì chờ, không kết thúc git đó. `src/checkpoint.mjs` (`halfDone`, `onlyBegun`): hoàn tác bị cắt đúng lúc git vừa tạo tệp mà chưa ghi để lại tệp rỗng, lần sau báo xung đột và để nguyên. Gặp 1 lần trong 90 lần cắt, nay lần sau ghi tiếp được |
+| Sửa trong A01, B02 | `src/team-evidence.mjs` (`checkKind`, `justCheck`, `onlyChecks`): `npm test & node deploy.js`, `make test deploy`, `npm run build:deploy` không còn được coi là "chỉ chạy test" |
+| Sửa trong A03 | `src/take-in.mjs` (`kindOf`): tên như `.LINKS.JSON` không vượt được bước lọc liên kết của gói dự án |
+| Sửa trong A04 | `src/config.mjs` (`narrower`, `widestMode`), `src/web/api-chat.mjs`: "Thử lại" một bước `edits` không chạy với quyền `full` của tài khoản |
+| Sửa trong A06 | `src/cli-update.mjs` (`npmGone`, `leftOver`), `src/cli-install.mjs`: không đọc được danh sách tiến trình thì không kết thúc npm của ghi chú cũ; thêm tài khoản cũng chờ npm mà lần cập nhật bị cắt để lại |
+| Sửa trong công cụ và test | `tools/acvx-eval.mjs`: lý do hỏng không còn mang tên thư mục tạm, hai lần chạy cho cùng kết quả. `test/isolation.test.mjs`: một phép thử phụ thuộc thứ tự chạy, nay xét môi trường vừa tạo. `tools/server-soak.mjs`: thêm CPU, p95, dung lượng đĩa; agent giả đọc nhầm số lượt khi được kể lại lịch sử |
+| Quay lui | Chỉ thêm một tệp `acvx-undo` trong kho hoàn tác khi đang hoàn tác; 2.0.0 bỏ qua nó |
+
+| ID | Lệnh hoặc fixture | Trước | Sau | Số vòng | Bằng chứng | Trạng thái |
+|---|---|---|---|---:|---|---|
+| A07-01, A07-02 | `test/isolation.test.mjs`, `tools/test-run.mjs` | Xem đầu đợt | 0 lần gọi ra ngoài trong cả bộ | 1 | 4 bài | Đạt trên Windows |
+| A07-03 | `node tools/test-run.mjs "test/*.test.mjs"`; `tools/server-soak.mjs`, `tools/kill-soak.mjs`, `tools/stream-soak.mjs` | — | 966 bài: 960 đạt, 0 lỗi, 6 bỏ qua (chỉ có nghĩa trên macOS và Linux). `remote` 19/19. `test/start.test.mjs` của `origin/main` đạt với mã này. `tools/ui-check.mjs` 22/22 | 1; tắt 458 lần; 1.390 lượt | Không mất hoặc lặp tin. 9 phút dồn lượt: heap +0,4 MB, RSS 226 → 251 MB, CPU khoảng 70% một nhân, p95 khoảng 1,6 giây. Bài 8 giờ bật lúc 02:08 ngày 23/12, chưa có kết quả | Đạt một phần: chờ bài 8 giờ |
+| A07-04 | `node tools/upgrade-check.mjs v2.0.0 v1.8.0 v1.7.2` | — | Dữ liệu ba bản cũ mở được ở đây, rồi mở lại được ở bản cũ | 1 mỗi bản | 9/9 bước | Đạt ở mức dữ liệu trên Windows. Chưa có bộ cài của mã này; macOS và Linux chưa chạy |
+| A07-05 | — | — | — | 0 | Chưa có ứng viên phát hành | Chờ |
+
+Các bài nhiều vòng với `ACVX_ROUNDS=100`: 52/52. Lần chạy cả bộ trước lần cuối có 2 bài đỏ (`isolation`, `eval-run`), nguyên nhân và cách sửa ở dòng "Sửa trong công cụ và test".
+
+Tái hiện thêm trên mã 2.0.0: hoàn tác bị cắt để lại tệp rỗng và lần sau không sửa; khoá git sót lại làm mọi lần chụp sau hỏng; tệp bị khoá lúc chụp thì hoàn tác đặt lại nội dung cũ hơn. Mã này không còn cả ba.
+
+Bảy lỗi trên đều có bài test đỏ khi chạy với mã trước khi sửa (`store-lock`, `step-ledger`, `team-evidence`, `take-in`, `workflow`, `cli-update-lock`). Bài thứ tám là "a file the undo had only begun to write" trong `store-lock`.

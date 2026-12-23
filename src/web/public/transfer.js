@@ -3,7 +3,7 @@
 import { S, $, app, h, api, toast, guard, fmtTime } from './ui.js';
 import { tr, tf, locale } from './i18n.js';
 import { icon } from './icons.js';
-import { settingsStorage } from './storage.js';
+import { settingsCopies, settingsStorage } from './storage.js';
 
 const fmtMB = (n) => `${(Number(n || 0) / 1024 / 1024).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`;
 
@@ -54,8 +54,14 @@ function transferResult(job) {
       h('p', { class: 'hint' }, tf`${k.chats} chat, ${k.attachments} tệp đính kèm, ${k.trash} chat đã xoá${r.manifest.native ? tf`, ${k.claude.toLocaleString(locale())} phiên Claude, ${k.codex.toLocaleString(locale())} phiên Codex, ${Number(k.gemini ?? 0).toLocaleString(locale())} phiên Gemini` : ''}. Chép file này sang máy mới rồi mở mục Chuyển máy ở đó.`));
   }
   const login = r.profiles.created.filter((n) => !r.profiles.needsKey?.includes(n));
+  const twins = (r.twins ?? []).map((t) => `"${t.title ? `${t.title} (2)` : tr('Chat chưa đặt tên')}"`);
+  if (twins.length > 6) twins.splice(5, Infinity, '…');
   const lines = [
-    tf`Chat: ${r.chats.added} mới, ${r.chats.updated} cập nhật, ${r.chats.same} đã có, ${r.chats.keptAside} để riêng`,
+    tf`Chat: ${r.chats.added} mới, ${r.chats.updated} được nối thêm, ${r.chats.same} đã có, ${r.chats.both} giữ cả hai bản`,
+    twins.length ? tf`Khác nội dung với chat đang có nên thành chat riêng: ${twins.join(', ')}` : null,
+    r.chats.incomplete ? tf`${r.chats.incomplete} chat trong gói bị thiếu nội dung nên không nhận. Hãy xuất lại từ máy cũ.` : null,
+    r.chats.tamed ? tf`${r.chats.tamed} chat có quyền riêng hoặc lịch hẹn ở máy cũ. Hãy chọn lại quyền và bật lại lịch trên máy này nếu cần.` : null,
+    r.skipped ? tf`${r.skipped} tệp trong gói không được nhận` : null,
     tf`Nhóm dự án: ${r.projects.added} mới, ${r.projects.merged} gộp · Đính kèm: ${r.attachments.added} mới`,
     r.native.imported ? tf`Lịch sử gốc: ${r.native.added.toLocaleString(locale())} mới, ${r.native.updated} cập nhật, ${r.native.same.toLocaleString(locale())} đã có, ${r.native.keptAside} để riêng` : null,
     login.length ? tf`Tài khoản mới, cần đăng nhập ở mục Tài khoản: ${login.join(', ')}` : null,
@@ -63,9 +69,9 @@ function transferResult(job) {
     ...Object.entries(r.profiles.mapped).map(([a, b]) => tf`Tài khoản ${a} của máy cũ dùng ${b} trên máy này`),
   ].filter(Boolean);
   return h('div', { class: 'xfer-done' },
-    h('p', {}, icon('check', { size: 14 }), tr(' Đã nhập xong. Chỉ mục tìm kiếm đang được cập nhật.')),
+    h('p', {}, icon('check', { size: 14 }), job.resumed ? tr(' Lần nhập bị ngắt trước đó đã được làm tiếp và đã xong.') : tr(' Đã nhập xong. Chỉ mục tìm kiếm đang được cập nhật.')),
     h('ul', { class: 'hint' }, lines.map((l) => h('li', {}, l))),
-    r.conflictsDir ? h('p', { class: 'hint' }, tr('Các bản trùng khác nội dung được cất ở '), h('code', { class: 'mono' }, r.conflictsDir), tr(', không mất gì.')) : null);
+    r.conflictsDir ? h('p', { class: 'hint' }, tr('Tệp trùng tên nhưng khác nội dung được cất ở '), h('code', { class: 'mono' }, r.conflictsDir), tr(', không mất gì.')) : null);
 }
 
 export function settingsTransfer(body) {
@@ -82,6 +88,7 @@ export function settingsTransfer(body) {
   }
   app.settingsHistory(body);
   settingsStorage(body);
+  settingsCopies(body);
   const busy = Boolean(x.job?.running);
   const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
 
@@ -129,7 +136,7 @@ export function settingsTransfer(body) {
   const profileNote = (p) => (p.action === 'same' ? tr('đã có trên máy này') : p.action === 'map' ? tf`dùng ${p.to} của máy này` : tr('tạo mới, cần đăng nhập'));
   body.append(h('section', { 'aria-labelledby': 'xfer-in-h' },
     h('h3', { id: 'xfer-in-h' }, tr('Nhập từ máy khác')),
-    h('p', { class: 'hint' }, tr('Gộp vào dữ liệu đang có, không ghi đè: bản nào mới hơn (hoặc dài hơn) được dùng, bản còn lại được cất riêng.')),
+    h('p', { class: 'hint' }, tr('Gộp vào dữ liệu đang có, không ghi đè. Chat dài thêm ở máy kia thì nối phần mới; chat mà mỗi máy đi một hướng thì giữ cả hai. Quyền và lịch chạy không đi theo.')),
     h('div', { class: 'field xfer-field' }, h('label', { for: 'xfer-in' }, 'File'), h('span', { class: 'field-row' }, inInput,
       h('button', { type: 'button', class: 'btn', onclick: pickIn, disabled: busy }, tr('Chọn…')),
       h('button', { type: 'button', class: 'btn', onclick: inspect, disabled: busy }, tr('Đọc file')))),

@@ -11,7 +11,8 @@ import {
 import { within } from '../path-map.mjs';
 import { packFile, packIn, packProject, planProject, takePack } from '../project-pack.mjs';
 import { relocateProject } from '../relocate.mjs';
-import { exportPack, importPack, inspectPack, suggestMap } from '../transfer.mjs';
+import { importPack, importsLeft, recoverImports } from '../take-in.mjs';
+import { exportPack, inspectPack, suggestMap } from '../transfer.mjs';
 import { suggestChecks } from '../verify.mjs';
 import { HttpError, readBody, sendJson, str } from './http.mjs';
 import { pickFolder, pickPackFile } from './pickers.mjs';
@@ -19,10 +20,11 @@ import { pickFolder, pickPackFile } from './pickers.mjs';
 /** `route(req, res, at)`: false when the request is not one of these. */
 export function apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex, running }) {
   // Export / import to another machine: one job at a time, followed by the page through polling.
-  const transfer = { kind: null, running: false, file: null, progress: null, result: null, error: null, startedAt: null, finishedAt: null };
-  function startTransfer(kind, file, job) {
+  const transfer = { kind: null, running: false, file: null, progress: null, result: null, error: null, resumed: false, startedAt: null, finishedAt: null };
+  const busy = (id) => running.has(id) || Boolean(externalOf(id));
+  function startTransfer(kind, file, job, resumed = false) {
     if (transfer.running) throw new HttpError(409, transfer.kind === 'export' ? 'Đang xuất dữ liệu, chờ xong đã' : 'Đang nhập dữ liệu, chờ xong đã');
-    Object.assign(transfer, { kind, running: true, file, progress: null, result: null, error: null, startedAt: Date.now(), finishedAt: null });
+    Object.assign(transfer, { kind, running: true, file, progress: null, result: null, error: null, resumed, startedAt: Date.now(), finishedAt: null });
     const onProgress = (p) => { transfer.progress = { ...p }; };
     job(onProgress).then((r) => { transfer.result = r; }, (e) => { transfer.error = e.message; }).finally(() => {
       transfer.running = false;
@@ -30,7 +32,13 @@ export function apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex,
       if (kind === 'import' && !transfer.error) runIndex(); // new history: index it now, not in 5 minutes
     });
   }
-  return async function route(req, res, { a, b, c2, method, url }) {
+  /** An import that ACVX was stopped in goes on, as if you had pressed it again. */
+  function goOnImport() {
+    const c = cfg();
+    if (importsLeft(c)) startTransfer('import', null, () => recoverImports(c, { env, busy }), true);
+  }
+  return Object.assign(route, { goOnImport });
+  async function route(req, res, { a, b, c2, method, url }) {
     if (a === 'projects' && !b && method === 'GET') {
       return sendJson(res, 200, listProjects(cfg(), { includeTemp: url.searchParams.get('temp') === '1', includeHidden: url.searchParams.get('hidden') === '1' }));
     }
@@ -120,7 +128,7 @@ export function apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex,
       if (!c2 && method === 'POST') { startTransfer('export', packFile(cwd), (onProgress) => packProject(c, cwd, { onProgress })); return sendJson(res, 202, transfer); }
       if (c2 === 'take' && method === 'POST') {
         if ([cwd, ...listChats(c).map((x) => x.cwd).filter((x) => within(x, cwd))].some((f) => folderBusy(normCwd(f)))) throw new HttpError(409, 'Có lượt đang chạy trong thư mục này. Chờ xong rồi nhận.');
-        startTransfer('import', packFile(cwd), (onProgress) => takePack(c, cwd, { env, onProgress }));
+        startTransfer('import', packFile(cwd), (onProgress) => takePack(c, cwd, { env, busy, onProgress }));
         return sendJson(res, 202, transfer);
       }
     }
@@ -158,7 +166,7 @@ export function apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex,
         if (!path || !isAbsolute(path)) throw new HttpError(400, 'Cần đường dẫn đầy đủ của file');
         const map = (Array.isArray(body.map) ? body.map : []).slice(0, 200).map((m) => ({ from: str(m?.from, 1000) ?? '', to: str(m?.to, 1000) ?? '' }));
         const c = cfg();
-        startTransfer('import', path, (onProgress) => importPack(c, path, { map, native: body.native !== false, env, onProgress }));
+        startTransfer('import', path, (onProgress) => importPack(c, path, { map, native: body.native !== false, env, busy, onProgress }));
         return sendJson(res, 202, transfer);
       }
     }
@@ -175,5 +183,5 @@ export function apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex,
       return sendJson(res, 200, r);
     }
     return false;
-  };
+  }
 }

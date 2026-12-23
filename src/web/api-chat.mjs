@@ -10,7 +10,7 @@ import { copyAttachments, linkAttachments, saveAttachmentStream, saveFolderFileS
 import { branchChat, chatPaths, deleteChat, loadChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
 import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, undo as cpUndo } from '../checkpoint.mjs';
 import { allBrowsers } from '../chrome.mjs';
-import { PERMISSION_MODES, loadState } from '../config.mjs';
+import { PERMISSION_MODES, loadState, narrower, widestMode } from '../config.mjs';
 import { isSending, isUnknown } from '../delivery.mjs';
 import { allLimits } from '../handoff.mjs';
 import { scanLibrary } from '../library.mjs';
@@ -134,6 +134,9 @@ export function apiChat({
         let upto = at;
         if (body.keep === 'reply') for (upto = at + 1; upto < entries.length && entries[upto].role !== 'user'; upto += 1) { /* through the reply */ }
         const branch = branchChat(c, chat, upto);
+        // Thử lại / Sửa tin of a workflow's step: the new chat may do what that step might, not more
+        const may = body.keep === 'reply' ? null : narrower(branch.overrides?.permission, e.step?.permission, widestMode(c, branch.overrides));
+        if (may && may !== branch.overrides?.permission) { branch.overrides = { ...branch.overrides, permission: may }; saveChat(c, branch); }
         const ids = entries.slice(0, Math.max(upto, at + 1)).flatMap((x) => (Array.isArray(x.attachments) ? x.attachments.map((a) => a?.id) : []));
         copyAttachments(c, chat.id, branch.id, ids);
         return sendJson(res, 200, { chat: chatView(c, branch), message: { text: e.text, attachments: e.attachments ?? [] } });
@@ -342,7 +345,9 @@ export function apiChat({
       if (c2 === 'resume' && method === 'POST') {
         if (running.has(chat.id)) throw new HttpError(409, 'Chat này đang chạy một lượt khác');
         if (!chat.interrupted?.text) throw new HttpError(404, 'Không có lượt bị ngắt để tiếp tục');
-        resumeInterrupted(chat.id, String(req.headers.host), req.socket.localPort);
+        try { flows.check(chat.id, chat.interrupted.flow); } catch (e) { throw new HttpError(e.status ?? 409, e.message); }
+        // false: its start could not be written to disk; the turn is still there to go on with
+        if (!resumeInterrupted(chat.id, String(req.headers.host), req.socket.localPort)) throw new HttpError(507, 'Chưa tiếp tục được: không ghi được vào thư mục dữ liệu của ACVX. Kiểm tra dung lượng ổ đĩa rồi bấm lại.');
         return sendJson(res, 200, { ok: true });
       }
       if (c2 === 'flow' && (method === 'GET' || method === 'POST')) {

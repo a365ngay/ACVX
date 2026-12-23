@@ -35,7 +35,10 @@ const runTurn = async (opts) => {
 
 const logins = [];
 const spawnLogin = (name, env, onExit) => { logins.push({ name, onExit }); };
-const { server, token, status, stopAll } = createAcmServer({ runTurn, token: 'test-token', spawnLogin, ensure: async (_, bin) => bin });
+// the providers' quota pages, by a stand-in: this file once asked the real one (with the sandbox's made-up sign-in)
+const quotaAsked = [];
+const fetchImpl = async (url) => { quotaAsked.push(new URL(url).host); return { ok: true, status: 200, text: async () => JSON.stringify({ five_hour: { utilization: 12, resets_at: null } }) }; };
+const { server, token, status, stopAll } = createAcmServer({ runTurn, token: 'test-token', spawnLogin, fetchImpl, ensure: async (_, bin) => bin });
 let port;
 
 before(async () => {
@@ -130,6 +133,8 @@ test('send streams events and fails over to the next account on quota', async ()
   assert.equal(after.chat.current, 'codex-main');
   const ov = (await call('POST', '/api/reset', { body: { names: ['claude-main'] } })).json();
   assert.equal(ov.profiles.find((p) => p.name === 'claude-main').unavailable, null);
+  assert.deepEqual(quotaAsked, ['api.anthropic.com'], 'only that account is asked about, and only the stand-in hears it');
+  assert.equal(ov.profiles.find((p) => p.name === 'claude-main').quota.windows[0].usedPercent, 12);
 });
 
 test('reconnect receives one preview and only final text is saved', async () => {
@@ -199,7 +204,9 @@ async function settled(chatId) {
 }
 async function startGated(chatId, text) {
   let release;
-  script.push({ text: 'xong', gate: new Promise((ok) => { release = ok; }) });
+  // running means that the agent has been called: one stopped before that is never called (stop-first.test.mjs)
+  const called = Promise.withResolvers();
+  script.push({ text: 'xong', onRun: () => called.resolve(), gate: new Promise((ok) => { release = ok; }) });
   await new Promise((ok) => {
     const req = request({ host: '127.0.0.1', port, method: 'POST', path: `/api/chats/${chatId}/send`, headers: { 'x-acm-token': token, 'content-type': 'application/json' } }, (res) => {
       res.once('data', () => { req.destroy(); ok(); });
@@ -207,7 +214,7 @@ async function startGated(chatId, text) {
     req.on('error', () => {});
     req.end(JSON.stringify({ text }));
   });
-  await sleep(30);
+  await called.promise;
   return () => release();
 }
 

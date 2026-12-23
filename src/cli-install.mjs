@@ -1,12 +1,15 @@
 // Install a platform's CLI with npm when it is missing, so adding an account can sign in at once.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { canAutoInstallProvider, provider } from './providers.mjs';
 import { resolveBin } from './spawnx.mjs';
+import { aloneIn } from './store-lock.mjs';
 
 const isWin = process.platform === 'win32';
+const WAIT_MS = 5 * 60_000; // for another ACVX that has npm at work in the same folder
 
 function pathDirs(env) {
   return String(env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
@@ -99,6 +102,15 @@ export function writable(dir) {
   }
 }
 
+/** Where the locks of npm's folders lie: one place for the whole user, whatever data an ACVX runs on. */
+export const npmLocks = () => join(homedir(), '.acm', 'npm');
+/** The lock of one npm folder (its prefix), by whatever path it is reached: one ACVX at a time has npm at work there. */
+export function npmLock(prefix) {
+  let real = resolve(prefix);
+  try { real = realpathSync.native(prefix); } catch { /* not there yet: by its name */ }
+  return join(npmLocks(), `${createHash('sha1').update(process.platform === 'linux' ? real : real.toLowerCase()).digest('hex').slice(0, 16)}.lock`);
+}
+
 /** npm's global prefix, or a per-user one when that needs admin rights (e.g. C:\Program Files\nodejs). */
 function installPrefix(npm, env) {
   const r = spawnSync(npm.command, [...npm.prefix, 'prefix', '-g'], { env, encoding: 'utf8', windowsHide: true });
@@ -125,7 +137,13 @@ export async function installCli(providerId, { env = process.env, log = console.
   const { prefix, custom } = installPrefix(npm, env);
   const args = ['install', '-g', desc.npmPackage, ...(custom ? ['--prefix', prefix] : [])];
   log(`Đang cài ${desc.label}: npm ${args.join(' ')}`);
-  const code = await runVisible(npm, args, env);
+  const text = `Một ACVX khác đang cài hoặc cập nhật trong ${prefix}. Chờ xong rồi thử lại.`;
+  const { leftOver } = await import('./cli-update.mjs'); // it needs this file itself
+  const code = await aloneIn(npmLock(prefix), async () => {
+    // an ACVX that ended in the middle of an update lets go of the lock, and its npm may work on
+    if (!await leftOver(prefix, env)) throw new Error(text);
+    return runVisible(npm, args, env);
+  }, { wait: WAIT_MS, text });
   if (code !== 0) throw new Error(`Cài ${desc.label} không thành công (npm mã ${code})`);
   try {
     resolveBin(desc.bin, env);

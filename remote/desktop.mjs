@@ -148,7 +148,7 @@ export function desktopRemote({ env, describe, act, media, create, activity, ttl
     if (closed) throw Error('ACVX đã đóng');
     state();
     if (action === 'tunnel-start') tunnel.start();
-    else if (action === 'tunnel-stop') tunnel.stop();
+    else if (action === 'tunnel-stop') await tunnel.stop();
     else if (action === 'tunnel-domain') tunnel.setDomain(body);
     else if (action === 'pair') {
       if (devices.size >= 8) throw Error('Tối đa 8 thiết bị. Hãy thu hồi thiết bị cũ.');

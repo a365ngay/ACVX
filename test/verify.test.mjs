@@ -28,7 +28,8 @@ const ok = { by: 'acvx', kind: 'tests', wide: true, exit: 0, counts: { passed: 3
 test('passed, partly passed, unverified and failed are told apart', () => {
   const is = (more, state, why) => assert.deepEqual(judgeRun({ ...ok, ...more }), why ? { state, why } : { state }, JSON.stringify(more));
   is({}, 'passed');
-  is({ counts: undefined }, 'passed');
+  is({ counts: undefined }, 'partial', 'unread');
+  is({ kind: null, counts: undefined }, 'partial', 'unread');
   is({ counts: { passed: 3, failed: 0, skipped: 1 } }, 'partial', 'skipped');
   is({ wide: false }, 'partial', 'narrow');
   is({ kind: 'build', counts: undefined }, 'partial', 'build');
@@ -58,7 +59,7 @@ test('a pass stands only while the files are the same; a failure stays one', () 
   for (const [now, why] of [[{ stale: true }, 'stale'], [{ newest: false }, 'stale'], [{ busy: true }, 'busy'], [{ known: false }, 'looking']]) assert.deepEqual(standing([ok], now), { state: 'unverified', why });
   assert.equal(standing([{ ...ok, exit: 1 }], { stale: true }).state, 'failed');
   for (const s of ['passed', 'partial', 'unverified', 'failed']) assert.ok(STATES[s]);
-  for (const w of ['timeout', 'stopped', 'start', 'empty', 'changed', 'stale', 'skipped', 'narrow', 'build', 'none', 'busy', 'looking']) assert.ok(WHYS[w], w);
+  for (const w of ['timeout', 'stopped', 'start', 'empty', 'changed', 'stale', 'skipped', 'narrow', 'build', 'unread', 'none', 'busy', 'looking']) assert.ok(WHYS[w], w);
 });
 
 /* ---------------- the command ---------------- */
@@ -165,12 +166,15 @@ test('the tests an agent ran are kept with its change, and an edit after them ta
   const none = await turn(chat, () => writeFileSync(join(cwd, 'a.txt'), '1'));
   assert.deepEqual(verdict(none.checks), { state: 'unverified', why: 'none' }, 'the agent said it is done; nothing was run');
 
-  let cp = await turn(chat, async (o) => { writeFileSync(join(cwd, 'a.txt'), '2'); step(o, 't1', 'npm test'); await new Promise((r) => setTimeout(r, 300)); });
+  let cp = await turn(chat, async (o) => { writeFileSync(join(cwd, 'a.txt'), '2'); step(o, 't1', 'npm test', { counts: { passed: 2, failed: 0, skipped: 0 } }); await new Promise((r) => setTimeout(r, 300)); });
   assert.equal(cp.checks.length, 1);
   assert.deepEqual([cp.checks[0].by, cp.checks[0].command, cp.checks[0].exit], ['agent', 'npm test', 0]);
   assert.equal(now(await ended(chat, cp)).state, 'passed');
   writeFileSync(join(cwd, 'a.txt'), 'edited by you');
   assert.deepEqual(now(await ended(chat, cp)), { state: 'unverified', why: 'stale' });
+
+  cp = await turn(chat, async (o) => { writeFileSync(join(cwd, 'a.txt'), '2b'); step(o, 't1', 'npm test'); await new Promise((r) => setTimeout(r, 300)); });
+  assert.deepEqual(now(await ended(chat, cp)), { state: 'partial', why: 'unread' }, 'it ended well, and said nothing of a test');
 
   // changed by a command after the test, which no edit step tells of
   cp = await turn(chat, async (o) => { writeFileSync(join(cwd, 'a.txt'), '3'); step(o, 't1', 'npm test'); await new Promise((r) => setTimeout(r, 500)); writeFileSync(join(cwd, 'b.txt'), 'after'); });

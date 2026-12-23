@@ -111,6 +111,20 @@ test('limits: retries on another account and fix rounds come out of the same cei
   assert.equal(fixing.r.outcome, 'failed');
 });
 
+test('R09: the ceiling is reached while the work moves to another account: no call beyond it, what was used stays, the missing part is told', async () => {
+  // two accounts could do it; the first runs out of quota, and the call the second would need is the one kept for the review
+  const { r, calls, reply } = await team({ parallel: 1, limits: { calls: 3 } }, { plan: tasks(2), work: () => err('quota', { tokens: T(50), cost: 0.05 }) });
+  assert.deepEqual(calls, ['plan', 'work', 'review']);
+  assert.deepEqual([r.ok, reply.attempts.map((a) => [a.what, a.outcome])], [false, [['plan', 'ok'], ['work', 'quota'], ['review', 'ok']]]);
+  assert.deepEqual([reply.tokens.input, Number(reply.cost.toFixed(2))], [150, 0.15], 'the failed try is still paid for');
+  assert.match(reply.text, /3\/3 lượt gọi\. Dừng giao việc vì đã dùng 2\/3/);
+  // tokens gone with the first account: no second one, and no review either, and that is said
+  const spent = await team({ parallel: 1, limits: { tokens: 1000 } }, { plan: tasks(1), work: () => err('auth', { tokens: T(5000) }) });
+  assert.deepEqual(spent.calls, ['plan', 'work']);
+  assert.notEqual(spent.r.outcome, 'passed');
+  assert.match(spent.reply.text, /5120\/1000 token \(vượt 4120\)/);
+});
+
 test('limits: tokens and time are only known afterwards: what is running ends, nothing new starts, what went over is told', async () => {
   const { calls, reply, r } = await team({ parallel: 1, limits: { tokens: 1000 } }, { plan: tasks(3), work: () => ok('xong', { tokens: T(5000) }) });
   assert.deepEqual(calls, ['plan', 'work'], 'nothing left for the review either');

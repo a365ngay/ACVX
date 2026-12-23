@@ -93,10 +93,13 @@ test('a lesson you turn on again after it was muted stays on', () => {
 
 /* ---------------- evidence ---------------- */
 
+/** What a test runner that says how it went leaves with the step (tool-events.mjs). */
+const SAID = { counts: { passed: 3, failed: 0, skipped: 0 } };
+
 test('only commands whose exit code tells how a check went count as one', () => {
   for (const c of ['npm test', 'cd app && npm test 2>&1', "bash -lc 'npm test'", 'npm run test:unit', 'node --test test/a.mjs', 'CI=1 npx jest a', 'python -m pytest -q', 'cargo test', './gradlew test']) assert.equal(checkKind(c), 'tests', c);
   for (const c of ['npm run build', 'npx tsc --noEmit', 'npm run lint', 'go vet ./...', 'dotnet build']) assert.equal(checkKind(c), 'build', c);
-  for (const c of ['npm test | tail -5', 'npm test; echo done', 'npm test || true', 'npm test &', 'cat src/test.js', 'ls test', 'grep -rn "npm test" .', 'git commit -m "npm test"', 'npm install test-lib', '', 'npm test\necho done', 'npm test -- a very long li…', 'cat > x <<EOF\nnpm test\nEOF', 'node -e "x\nnpm test"']) assert.equal(checkKind(c), null, c);
+  for (const c of ['npm test | tail -5', 'npm test; echo done', 'npm test || true', 'npm test &', 'npm test & node deploy.js', 'node a.js & npm test', 'cat src/test.js', 'ls test', 'grep -rn "npm test" .', 'git commit -m "npm test"', 'npm install test-lib', '', 'npm test\necho done', 'npm test -- a very long li…', 'cat > x <<EOF\nnpm test\nEOF', 'node -e "x\nnpm test"']) assert.equal(checkKind(c), null, c);
   assert.equal(checkKind('cd app; ls | head\nnpm test'), 'tests', 'the last line gives the exit code');
 });
 
@@ -106,11 +109,13 @@ test('the last result counts, the reviewer sees everything together, a dropped v
   const run = (lane, cmd, end) => { const id = `s${n += 1}`; w.event(lane, { type: 'tool', id, name: 'Bash', detail: cmd }); w.event(lane, { type: 'tool-end', id, ...end }); };
   assert.deepEqual(w.state(), {});
   run('t1', 'npm test', { status: 'error', exit: 1 });
-  run('t1', 'npm test', { status: 'ok' });
+  run('t1', 'npm test', { status: 'ok', ...SAID });
   run('t2', 'npm test', { status: 'error', exit: 1 });
   run('t1', 'npm run build', { status: 'refused' });
   assert.deepEqual(w.state(), { tests: false });
   run('review', 'npm test', { status: 'ok' });
+  assert.deepEqual(w.state(), { tests: true, partial: ['tests'], unread: ['tests'] }, 'it ended well; nothing says that a test ran');
+  run('review', 'npm test', { status: 'ok', ...SAID });
   assert.deepEqual(w.state(), { tests: true });
   run('t3A', 'npm run build', { status: 'ok' });
   run('t3B', 'npm run build', { status: 'error' });
@@ -128,10 +133,12 @@ test('the last result counts, the reviewer sees everything together, a dropped v
 /** Runs steps through a watcher: [lane, command, ok | null], [lane, 'edit'], or ['alone' | 'merged', lane]. */
 function play(...steps) {
   const w = checkWatcher();
+  // a build says no number of tests
+  const said = (what, ok) => (ok && /test|jest/.test(what) ? SAID : {});
   steps.forEach(([lane, what, ok], i) => {
     if (lane === 'alone' || lane === 'merged') { w[lane](what); return; }
     w.event(lane, { type: 'tool', id: i, name: what === 'edit' ? 'Edit' : 'Bash', detail: what });
-    w.event(lane, { type: 'tool-end', id: i, status: what === 'edit' || ok ? 'ok' : ok === null ? 'unknown' : 'error', ...(ok === false ? { exit: 1 } : {}) });
+    w.event(lane, { type: 'tool-end', id: i, status: what === 'edit' || ok ? 'ok' : ok === null ? 'unknown' : 'error', ...(ok === false ? { exit: 1 } : said(what, ok)) });
   });
   return w.state();
 }
@@ -176,7 +183,7 @@ test('a run whose tests fail is not a pass because the reviewer says so; undoing
     if (prompt.includes('agent REVIEW')) return json({ ok: true, summary: 'Ổn' });
     const id = `x${n += 1}`;
     onEvent({ type: 'tool', id, name: 'Bash', detail: 'npm test' });
-    onEvent({ type: 'tool-end', id, status: exit ? 'error' : 'ok', ...(exit ? { exit } : {}) });
+    onEvent({ type: 'tool-end', id, status: exit ? 'error' : 'ok', ...(exit ? { exit } : SAID) });
     return { ok: true, vendorSessionId: 'w', text: 'xong' };
   } });
   await go(1);

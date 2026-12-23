@@ -13,17 +13,20 @@
  * A file too large to copy (a disk image, a model) is not: its place in the snapshot holds a note with its
  * size and time. So a turn that changed it still shows it, but its content is neither shown nor undone.
  *
- * checkpoint-tidy.mjs makes a store smaller once a day. The snapshots it keeps get new names; `named` finds them.
+ * checkpoint-tidy.mjs makes a store smaller when you allow it. The snapshots it keeps get new names; `named` finds them.
+ *
+ * One at a time in a store: in this process by a queue (`alone`), between processes by a lock (store-lock.mjs).
  */
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { constants, homedir, setPriority } from 'node:os';
 import { join, parse, resolve, sep } from 'node:path';
 
-import { ensureDir } from './fsx.mjs';
+import { ensureDir, readJsonOr, writeJsonAtomic } from './fsx.mjs';
 import { killTree } from './spawnx.mjs';
+import { inStore } from './store-lock.mjs';
 
 const EXCLUDES = [
   '.git/', 'node_modules/', 'bower_components/', '.venv/', 'venv/', '__pycache__/', '*.pyc',
@@ -32,6 +35,7 @@ const EXCLUDES = [
   '.ua/', '.understand-anything/', '.DS_Store', 'Thumbs.db',
 ];
 const TIMEOUT = 120_000;
+const WAIT = 60_000; // for another ACVX at work in the same store
 const MAX_DIFF = 400_000;
 export const LIMITS = { file: 50 * 1024 * 1024, total: 512 * 1024 * 1024 }; // copied by one snapshot: of one file, of all that is new
 
@@ -47,7 +51,7 @@ export function git(args, { gitDir, cwd, input = null, timeout = TIMEOUT, env = 
     const end = (why) => {
       late ??= new Error(why);
       killTree(child); // on Windows `git` is only a launcher: ended alone, the real one goes on
-      setTimeout(() => fail(late), 10_000).unref();
+      setTimeout(() => fail(Object.assign(late, { running: true })), 10_000).unref();
     };
     const timer = setTimeout(end, timeout, 'git chạy quá lâu');
     const stop = () => end('đã dừng');
@@ -87,8 +91,10 @@ export function folderOf(gitDir) {
 }
 
 async function ensureRepo(gitDir, cwd, env) {
-  if (existsSync(join(gitDir, 'HEAD'))) {
-    if (folderOf(gitDir) !== resolve(cwd)) try { writeFileSync(join(gitDir, 'acvx-folder'), resolve(cwd)); } catch { /* next time */ }
+  const known = folderOf(gitDir);
+  // neither its folder nor a snapshot in it: ACVX ended while it was made, so it is made anew (nothing is in it)
+  if (existsSync(join(gitDir, 'HEAD')) && (known || existsSync(join(gitDir, 'refs', 'acm', 'latest')) || existsSync(join(gitDir, 'packed-refs')))) {
+    if (known !== resolve(cwd)) try { writeFileSync(join(gitDir, 'acvx-folder'), resolve(cwd)); } catch { /* next time */ }
     return;
   }
   ensureDir(gitDir);
@@ -102,37 +108,61 @@ async function ensureRepo(gitDir, cwd, env) {
 const snapshots = new Map();
 const tidying = new Map(); // store -> how to stop the tidying of it
 
-async function alone(gitDir, job) {
-  const next = (snapshots.get(gitDir) ?? Promise.resolve()).then(job)
-    .catch((e) => { if (e.ended) dropHalfDone(gitDir); throw e; });
+async function alone(gitDir, what, job, more) {
+  const next = (snapshots.get(gitDir) ?? Promise.resolve()).then(() => inStore(gitDir, what, async ({ left }) => {
+    if (left) dropHalfDone(gitDir);
+    try { return await job(); } catch (e) { if (e.ended) dropHalfDone(gitDir); throw e; }
+  }, { wait: WAIT, doubt: () => Math.max(0, ...locksIn(gitDir).map((f) => statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0)), ...more }));
   const tail = next.catch(() => {});
   snapshots.set(gitDir, tail);
   try { return await next; }
   finally { if (snapshots.get(gitDir) === tail) snapshots.delete(gitDir); }
 }
 
-export async function snapshot(cfg, cwd, label = 'acm', { env = process.env, limits = LIMITS, timeout = TIMEOUT } = {}) {
-  const gitDir = repoFor(cfg, cwd);
-  tidying.get(gitDir)?.abort(); // a turn does not wait for it
-  return alone(gitDir, () => capture(gitDir, cwd, label, { env, limits, timeout }));
+/** In a store while its snapshots get new names and its index not yet (checkpoint-tidy.mjs): found later, that was cut off in between. */
+export const REINDEX = 'acvx-reindex';
+/** Makes the index say what the latest snapshot says, else files nobody touched would show as changed. */
+export async function settleIndex(run, gitDir, cwd) {
+  const mark = join(gitDir, REINDEX);
+  if (!existsSync(mark)) return;
+  await run(['read-tree', 'refs/acm/latest']);
+  if (!cwd) return; // compared with the files once their folder is there
+  await run(['update-index', '-q', '--refresh']).catch((e) => { if (e.ended || e.running) throw e; /* else: some files did change */ });
+  rmSync(mark, { force: true });
 }
 
-/** Runs `job(signal)` while no snapshot is taken in that store. A snapshot that is asked for stops it. */
-export async function whileUnused(gitDir, job, signal = null) {
+/** `signal`: ends the wait for another ACVX in that store, not the snapshot. */
+export async function snapshot(cfg, cwd, label = 'acm', { env = process.env, limits = LIMITS, timeout = TIMEOUT, signal = null } = {}) {
+  const gitDir = repoFor(cfg, cwd);
+  tidying.get(gitDir)?.abort(); // a turn does not wait for it
+  return alone(gitDir, 'snapshot', () => capture(gitDir, cwd, label, { env, limits, timeout }), { signal, unlocked: true });
+}
+
+/**
+ * Runs `job(signal)` while nobody else is in that store. A snapshot that is asked for, here or by another ACVX, stops it.
+ * `what`: 'tidy' (it may clear things away), 'look', 'move'. It waits `wait` ms for another ACVX, then it rejects with isBusy().
+ */
+export async function whileUnused(gitDir, job, signal = null, what = 'tidy', wait = 0) {
   const ctl = new AbortController();
   const stop = () => ctl.abort();
   if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
-  return alone(gitDir, async () => {
+  return alone(gitDir, what, async () => {
     tidying.set(gitDir, ctl);
     try { return await job(ctl.signal); }
     finally { tidying.delete(gitDir); signal?.removeEventListener('abort', stop); }
-  });
+  }, { wait, clears: what !== 'look', yields: stop });
 }
 
-/** What a git stopped halfway leaves: its lock, which would refuse every later snapshot, and what it had copied. */
+/** The locks git has in a store now: its own while it runs, else what one that was killed left. */
+function locksIn(gitDir) {
+  const under = (...dirs) => { try { return readdirSync(join(gitDir, ...dirs)).filter((n) => n.endsWith('.lock')).map((n) => join(gitDir, ...dirs, n)); } catch { return []; } };
+  return [...under(), ...under('refs', 'acm'), ...under('objects', 'pack'), ...under('objects', 'info')];
+}
+
+/** What a git stopped halfway leaves: its locks, which would refuse every later snapshot, and what it had copied. */
 function dropHalfDone(gitDir) {
   const drop = (path) => { try { rmSync(path, { force: true }); } catch { /* still held: the next one says so */ } };
-  drop(join(gitDir, 'index.lock'));
+  for (const file of [...locksIn(gitDir), join(gitDir, 'acvx-marks')]) drop(file);
   const pack = join(gitDir, 'objects', 'pack');
   try { for (const name of readdirSync(pack)) if (/^(tmp_(pack|idx|rev|bitmap)_|\.tmp-\d+-pack-)/.test(name)) drop(join(pack, name)); } catch { /* none yet */ }
 }
@@ -171,6 +201,17 @@ async function tooLarge(run, cwd, first, limits) {
   return large;
 }
 
+/** The files that are still not as the index has them after they were added: [{ path, note }]. */
+async function unread(run, cwd, noted) {
+  const lists = await Promise.all([run(['ls-files', '-o', '--exclude-standard', '-z']), run(['diff-files', '-z', '--name-only', '--ignore-submodules'])]);
+  const out = [];
+  for (const path of new Set(lists.flatMap((b) => b.toString('utf8').split('\0')).filter((p) => p && !noted.has(p)))) {
+    const st = await lstat(join(cwd, path)).catch(() => null);
+    if (st?.isFile()) out.push({ path, kept: false, note: `acvx: could not be read\nsize ${st.size}\nmodified ${new Date(st.mtimeMs).toISOString()}\n` });
+  }
+  return out;
+}
+
 /** Put the notes in the places of the files too large to copy. */
 async function writeNotes(run, gitDir, large) {
   const news = large.filter((f) => !f.kept);
@@ -192,6 +233,7 @@ async function notedIn(gitDir, cwd, env, ids) {
 async function capture(gitDir, cwd, label, { env, limits, timeout }) {
   await ensureRepo(gitDir, cwd, env);
   const run = (args, more) => git(args, { gitDir, cwd, env, timeout, ...more });
+  await settleIndex(run, gitDir, cwd);
   const latest = git(['log', '-1', '--format=%H %T', 'refs/acm/latest', '--'], { gitDir, cwd, env })
     .then((b) => b.toString().trim().split(' '), () => []);
   // the first time every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
@@ -200,10 +242,14 @@ async function capture(gitDir, cwd, label, { env, limits, timeout }) {
   const large = await tooLarge(run, cwd, first, limits);
   const add = [...(first ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
   const but = large.map((f) => `:(top,exclude,literal)${f.path}\0`).join('');
+  let missed = false;
   await (but ? run([...add, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: `.\0${but}` }) : run([...add, '.'])).catch((e) => {
     // a file locked by another program: record the rest
-    if (!/unable to index|failed to insert|Permission denied/i.test(e.message)) throw e;
+    if (!/unable to index|failed to insert|Permission denied|adding files failed|updating files failed/i.test(e.message)) throw e;
+    missed = true;
   });
+  // What could not be read is noted as such: with its older content in its place, undoing the turn would bring that back.
+  if (missed) large.push(...await unread(run, cwd, new Set(large.map((f) => f.path))));
   await writeNotes(run, gitDir, large);
   const tree = (await git(['write-tree'], { gitDir, cwd, env })).toString().trim();
   const [parent, previousTree] = await latest;
@@ -220,6 +266,16 @@ export const MOVED = 'refs/acm/moved';
 export async function movedIn(gitDir, cwd, env) {
   if (!existsSync(join(gitDir, ...MOVED.split('/')))) return {};
   return JSON.parse((await git(['cat-file', 'blob', MOVED], { gitDir, cwd, env })).toString('utf8'));
+}
+
+/** Reads by the names these snapshots have now; once more when another ACVX gave them new ones meanwhile. */
+async function reading(gitDir, cwd, env, ids, job) {
+  const now = await named(gitDir, cwd, env, ids);
+  try { return await job(...now); } catch (e) {
+    const next = await named(gitDir, cwd, env, ids);
+    if (next.every((id, i) => id === now[i])) throw e;
+    return job(...next);
+  }
 }
 
 /** These snapshots by the names they have now. Throws when one was cleared away. */
@@ -243,7 +299,11 @@ export async function changes(cfg, cwd, pre, post, { env = process.env } = {}) {
   checkSha(pre, post);
   if (pre === post) return [];
   const gitDir = repoFor(cfg, cwd);
-  [pre, post] = await named(gitDir, cwd, env, [pre, post]);
+  return reading(gitDir, cwd, env, [pre, post], (a, b) => between(gitDir, cwd, env, a, b));
+}
+
+async function between(gitDir, cwd, env, pre, post) {
+  if (pre === post) return [];
   const list = async (format) => (await git(['diff', format, '--no-renames', '-z', pre, post], { gitDir, cwd, env })).toString('utf8').split('\0');
   const [names, stats, noted] = await Promise.all([list('--name-status'), list('--numstat'), notedIn(gitDir, cwd, env, [pre, post])]);
   const num = new Map();
@@ -276,8 +336,7 @@ export async function turnChanges(cfg, cwd, pre, post, more) {
 export async function fileDiff(cfg, cwd, pre, post, path, { env = process.env } = {}) {
   checkSha(pre, post);
   const gitDir = repoFor(cfg, cwd);
-  [pre, post] = await named(gitDir, cwd, env, [pre, post]);
-  const buf = await git(['--literal-pathspecs', 'diff', '--no-renames', '--no-color', '-U3', pre, post, '--', String(path)], { gitDir, cwd, env });
+  const buf = await reading(gitDir, cwd, env, [pre, post], (a, b) => git(['--literal-pathspecs', 'diff', '--no-renames', '--no-color', '-U3', a, b, '--', String(path)], { gitDir, cwd, env }));
   const text = buf.toString('utf8');
   return text.length > MAX_DIFF ? { text: `${text.slice(0, MAX_DIFF)}\n… (diff quá dài, đã cắt)`, cut: true } : { text, cut: false };
 }
@@ -293,18 +352,51 @@ function inside(cwd, rel) {
 /**
  * Put back what one turn changed. Only files still as the turn left them are restored; the rest
  * come back as conflicts. Files too large to record stay as they are (`large`): there is nothing to put back,
- * and a new one could not be brought back once removed.
+ * and a new one could not be brought back once removed. A file that already is as it was before the turn counts as
+ * put back: so an undo that was cut off halfway can be asked for again, and goes on.
  * Returns { restored, removed, conflicts, large, safety } (safety: snapshot before undo).
  */
 export async function undo(cfg, cwd, pre, post, { env = process.env, onlyPath = null, skip = [] } = {}) {
   checkSha(pre, post);
   const gitDir = repoFor(cfg, cwd);
-  [pre, post] = await named(gitDir, cwd, env, [pre, post]);
-  const excluded = new Set(skip);
-  const list = (await changes(cfg, cwd, pre, post, { env }))
+  tidying.get(gitDir)?.abort();
+  // from the first look to the last file nobody clears that store
+  return alone(gitDir, 'undo', async () => putBack(gitDir, cwd, env, await named(gitDir, cwd, env, [pre, post]), onlyPath, new Set(skip), halfDone(gitDir, pre)), { unlocked: true });
+}
+
+/**
+ * The files an undo to `pre` is writing: { paths, begin(paths), end(paths) }. Git makes a file and then fills it. Ended in
+ * between, with ACVX or because it took too long, it leaves an empty file, which looks like one you have changed since.
+ */
+function halfDone(gitDir, pre) {
+  const file = join(gitDir, 'acvx-undo');
+  const all = () => { let x = null; try { x = readJsonOr(file); } catch { /* cannot be read now: then nothing is known of them */ } return x && typeof x === 'object' && !Array.isArray(x) ? x : {}; };
+  const mine = () => { const x = all()[pre]; return Array.isArray(x) ? x : []; };
+  const keep = (paths) => {
+    const { [pre]: _, ...rest } = all();
+    if (paths.length) writeJsonAtomic(file, { ...rest, [pre]: paths });
+    else if (Object.keys(rest).length) writeJsonAtomic(file, rest); else rmSync(file, { force: true });
+  };
+  return { paths: new Set(mine()), begin: (paths) => keep([...new Set([...mine(), ...paths])]), end: (paths) => { const over = new Set(paths); try { keep(mine().filter((p) => !over.has(p))); } catch { /* the files are back: a note too many only says which were being written */ } } };
+}
+
+/** Is there nothing in this file but a beginning of what `pre` says (nothing at all counts)? Then no work of yours is in it. */
+async function onlyBegun(gitDir, cwd, env, pre, path) {
+  const abs = inside(cwd, path);
+  const st = lstatSync(abs, { throwIfNoEntry: false });
+  if (!st) return true;
+  if (!st.isFile()) return false;
+  if (!st.size) return true;
+  const whole = await git(['cat-file', 'blob', `${pre}:${path}`], { gitDir, cwd, env }).catch(() => null);
+  return whole !== null && st.size < whole.length && whole.subarray(0, st.size).equals(readFileSync(abs));
+}
+
+async function putBack(gitDir, cwd, env, [pre, post], onlyPath, excluded, half) {
+  const list = (await between(gitDir, cwd, env, pre, post))
     .filter(f => !excluded.has(f.path) && (onlyPath === null || f.path === onlyPath));
-  const safety = await snapshot(cfg, cwd, 'acm: trước khi hoàn tác', { env });
-  const now = new Set((await changes(cfg, cwd, post, safety, { env })).map((f) => f.path));
+  const safety = await capture(gitDir, cwd, 'acm: trước khi hoàn tác', { env, limits: LIMITS, timeout: TIMEOUT });
+  const paths = async (from) => new Set((await between(gitDir, cwd, env, from, safety)).map((f) => f.path));
+  const [now, still] = await Promise.all([paths(post), paths(pre)]);
   const restored = [];
   const removed = [];
   const conflicts = [];
@@ -312,7 +404,11 @@ export async function undo(cfg, cwd, pre, post, { env = process.env, onlyPath = 
   const toCheckout = [];
   for (const f of list) {
     if (f.large) { large.push(f.path); continue; }
-    if (now.has(f.path)) { conflicts.push(f.path); continue; }
+    if (!still.has(f.path)) { (f.status === 'A' ? removed : restored).push(f.path); continue; }
+    if (now.has(f.path)) {
+      if (f.status !== 'A' && half.paths.has(f.path) && await onlyBegun(gitDir, cwd, env, pre, f.path)) toCheckout.push(f.path); else conflicts.push(f.path);
+      continue;
+    }
     if (f.status === 'A') {
       const abs = inside(cwd, f.path);
       try { rmSync(abs, { force: true }); removed.push(f.path); } catch { conflicts.push(f.path); }
@@ -321,10 +417,12 @@ export async function undo(cfg, cwd, pre, post, { env = process.env, onlyPath = 
       toCheckout.push(f.path);
     }
   }
+  if (toCheckout.length) half.begin(toCheckout);
   for (let i = 0; i < toCheckout.length; i += 100) {
     const part = toCheckout.slice(i, i + 100);
     await git(['--literal-pathspecs', 'checkout', pre, '--', ...part], { gitDir, cwd, env });
     restored.push(...part);
   }
+  if (toCheckout.length || half.paths.size) half.end(list.map((f) => f.path)); // whatever was left of them is dealt with
   return { restored, removed, conflicts, large, safety };
 }

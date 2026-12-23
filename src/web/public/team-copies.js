@@ -72,6 +72,7 @@ function row(box, c) {
     h('div', { class: 'team-copy' },
       h('div', { class: 'team-copy-text' }, h('b', {}, name),
         h('span', { class: 'hint' }, [c.project ? baseName(c.project) : tr('không rõ dự án'), fmtTime(c.at), c.busy ? tr('đang chạy') : null, c.restored ? tr('đã đưa vào dự án') : why].filter(Boolean).join(' · ')),
+        c.clash?.length && !c.restored ? h('span', { class: 'hint' }, tf`Dự án đã có thay đổi khác ở ${c.clash.slice(0, 5).concat(c.clash.length > 5 ? '…' : []).join(', ')}`) : null,
         h('span', { class: 'hint mono' }, c.patchOnly ? `${c.path}.patch` : c.path)),
       h('div', { class: 'row' }, view, put, del)),
     slot);

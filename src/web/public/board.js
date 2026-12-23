@@ -76,11 +76,13 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     return a.el;
   }
 
+  // why a workflow waits, where its check is what you decide on
+  const HELD = { check: STATES.failed, partial: STATES.partial, policy: STATES.partial, stale: WHYS.stale };
   const WAITS = {
     ask: (x) => [tr('Agent hỏi bạn'), x.text],
     cut: (x) => [x.ask ? tr('Lượt bị ngắt, có bước chưa rõ đã chạy hay chưa') : tr('Lượt bị ngắt, chưa tiếp tục'), x.text],
     delivery: (x) => [tf`${x.n} tin chưa rõ agent đã nhận chưa`, ''],
-    flow: (x) => [tf`Quy trình chờ bạn ở bước ${x.flow.at}/${x.flow.of}`, `${x.flow.name} · ${x.flow.title}`],
+    flow: (x) => [tf`Quy trình chờ bạn ở bước ${x.flow.at}/${x.flow.of}`, [`${x.flow.name} · ${x.flow.title}`, HELD[x.why] ? tr(HELD[x.why]) : ''].filter(Boolean).join(': ')],
     failed: (x) => [tr('Kiểm tra thất bại'), x.files ? tf`${x.files} tệp đã đổi` : ''],
   };
   function waitingRow(x, names) {

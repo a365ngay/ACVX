@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -57,6 +58,34 @@ test('built-in phone access reports, stops and remembers its switch without expo
   assert.deepEqual(state.tunnel, { running: false, starting: false, phase: '', error: null, warning: null, domain: null, origin: undefined, enabled: false });
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'relay.json'), 'utf8')), { enabled: false });
   assert.ok(!JSON.stringify(state).includes(readFileSync(join(dir, 'relay-token.txt'), 'utf8')));
+});
+
+test('C01-02: switching phone access off ends its two programs, and never a program that got their number later', { timeout: 60_000 }, async t => {
+  const { root, env } = makeSandbox();
+  const dir = join(root, 'ACVX', 'relay');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'relay-token.txt'), randomBytes(32).toString('base64url'));
+  const kids = Array.from({ length: 4 }, () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true }));
+  t.after(() => kids.forEach(k => k.kill()));
+  const ended = kids.map(k => new Promise(ok => k.once('exit', () => ok('ended'))));
+  const record = (relay, tunnel, startedAt) => writeFileSync(join(dir, 'relay.json'), JSON.stringify({ enabled: true, url: 'https://demo.trycloudflare.com', port: 8787, relayPid: relay.pid, tunnelPid: tunnel.pid, startedAt }));
+  const here = { ...env, LOCALAPPDATA: root };
+  const [a, b, other, another] = kids;
+
+  // whose they are cannot be told: nothing is ended, and it is shown as still on
+  record(a, b, new Date().toISOString());
+  const unsure = localTunnel({ env: here, starts: async () => { throw Error('no list'); } });
+  const said = await unsure.stop();
+  assert.match(said.error, /Chưa tắt được/);
+  assert.deepEqual([said.running, said.enabled, a.exitCode, b.exitCode], [true, true, null, null]);
+
+  // started by an ACVX that has been closed since: ended
+  assert.deepEqual([(await localTunnel({ env: here }).stop()).enabled, ...await Promise.all(ended.slice(0, 2))], [false, 'ended', 'ended']);
+
+  // on record from yesterday, before the computer restarted: these two are somebody else's
+  record(other, another, new Date(Date.now() - 24 * 3600_000).toISOString());
+  assert.equal((await localTunnel({ env: here }).stop()).enabled, false);
+  assert.deepEqual([other, another].map(k => [k.exitCode, k.signalCode]), [[null, null], [null, null]]);
 });
 
 test('own domain is optional, validated, keeps its token private and becomes the local relay origin', async t => {

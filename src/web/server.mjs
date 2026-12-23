@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { anyUnsaved, chatsDir, createChat, isUnsaved, keepChat, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
+import { anyUnsaved, chatsDir, createChat, isUnsaved, keepChat, keepChatTranscript, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_MCP_NAME, setExtBrowsers, allBrowsers, browserMcp, browserPoint, profileContext, routeViaExtension, startBrowser, debugEndpoint } from '../chrome.mjs';
 import { copyConfig, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees } from '../config.mjs';
 import { followPage, holdsBack } from './follower.mjs';
@@ -17,14 +17,18 @@ import { RESUME_SHOWN, followRun, recordCutChanges, recoverInterrupted, requestO
 import { isReadStep, stepNote } from '../step-ledger.mjs';
 
 const LEDGER_DENIED = 'ACVX không ghi được trạng thái lượt xuống đĩa nên không cho chạy bước này (nếu ACVX tắt giữa chừng sẽ không biết bước đã chạy hay chưa). Kiểm tra dung lượng và quyền ghi thư mục dữ liệu của ACVX rồi thử lại.';
+const LEDGER_UNSTARTED = 'Chưa chạy: ACVX không ghi được trạng thái lượt xuống đĩa nên chưa gọi agent (nếu ACVX tắt giữa chừng sẽ không biết agent đã làm gì). Kiểm tra dung lượng và quyền ghi thư mục dữ liệu của ACVX rồi gửi lại.';
 import { isSending, isUnknown, markItem, readyItems, settleSending, turnMessage } from '../delivery.mjs';
 import { createRemote } from './remote-view.mjs';
 import { createChecks, followChecks } from './checks.mjs';
+import { movingNow, within } from '../path-map.mjs';
+import { recoverMove } from '../relocate.mjs';
 import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
 import { normalizeTeam, runTeam, turnTeamMode, globalTeamMode } from '../team.mjs';
 import { createCliUpdates } from '../cli-update.mjs';
 import { createUpkeep } from '../storage.mjs';
+import { createCopies } from '../chat-copies.mjs';
 import { closeWarmCodex } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
 import { diagnostics } from '../diagnostics.mjs';
@@ -41,7 +45,7 @@ import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
 import { chatForSession, dropDuplicateChats, originalOf, normCwd, projectAccounts, projectCheck, projectPermission } from '../projects.mjs';
 import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
-import { earliestRecovery, pickProfile, poolProfiles, refreshQuotas, sendMessage, unavailableReason } from '../orchestrator.mjs';
+import { earliestRecovery, pickProfile, poolProfiles, refreshQuotas, sendMessage, titleFrom, unavailableReason } from '../orchestrator.mjs';
 import { accountIdentity, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, sealsKeys, securePrivateFiles, usesApiKey } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { attachmentNote, attachmentPath, resolveAttachments } from '../attachments.mjs';
@@ -91,7 +95,7 @@ const APP_MANIFEST = {
 };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000, mobileProc } = {}) {
+export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000, mobileProc, fetchImpl } = {}) {
   const updateAbort = new Error("ACVX update");
   const running = new Map(); // chat id -> AbortController
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
@@ -250,14 +254,16 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (signal.aborted) return Promise.resolve({ allow: false, message: 'Lượt đã kết thúc.' });
     // ACVX runs this step only once it can write that the turn is at it: else, after a crash, it
     // could not tell that the step may have run, and might do it again by itself
-    if (turn.run && !isReadStep(tool, typeof input.command === 'string' ? input.command : typeof input.CommandLine === 'string' ? input.CommandLine : null) && !turn.run.writable()) {
+    const readStep = isReadStep(tool, typeof input.command === 'string' ? input.command : typeof input.CommandLine === 'string' ? input.CommandLine : null);
+    if (turn.run && !readStep && !turn.run.writable()) {
       turn.approval?.record?.({ type: 'approval', tool, detail, allow: false, note: LEDGER_DENIED });
       if (body.tool_use_id) turn.approval?.denied?.add(String(body.tool_use_id));
       turn.emit({ type: 'warn', text: LEDGER_DENIED });
       return Promise.resolve({ allow: false, message: LEDGER_DENIED });
     }
     const record = (d) => turn.approval?.record?.({ type: 'approval', tool, detail, ...(more.outside ? { outside: true } : {}), ...d }); // into the turn's saved steps
-    if (rule && chat?.allowRules?.includes(rule)) { record({ allow: true, auto: true }); return Promise.resolve({ allow: true, auto: true }); }
+    // a workflow's step that only plans: what you allowed for the whole chat does not let it change anything
+    if (rule && chat?.allowRules?.includes(rule) && (!turn.approval?.looksOnly || readStep)) { record({ allow: true, auto: true }); return Promise.resolve({ allow: true, auto: true }); }
     // you allow what you see: the change itself, not only the name of the file
     const files = (own ? own.files : askedChange(tool, input, chat?.cwd ?? '.'))?.map((f) => (f.diff ? { ...f, diff: visible(f.diff) } : f));
     const id = randomBytes(6).toString('hex');
@@ -291,7 +297,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   });
   // The daily clearing of undo points, and giving a project another folder: never where a turn or a check is at work.
   const folderBusy = (key) => [...turns.values()].some((t) => t.cwd === key) || checks.at(key);
-  const upkeep = createUpkeep({ cfg: () => cfg(), env, busy: (key) => (key ? folderBusy(key) : running.size > 0) });
+  const upkeep = createUpkeep({ cfg: () => cfg(), env, keep: (c) => saveConfig(c, env), busy: (key) => (key ? folderBusy(key) : running.size > 0) });
+  const copies = createCopies({ cfg: () => cfg() }); // a second copy of what was said, made beside the turns
   // version: bumped whenever the index gained or changed a session, so the page knows to refresh.
   const indexing = { running: false, lastAt: null, last: null, error: null, version: 0 };
   let queued = null; // files (Map) or 'all' waiting for the running pass to finish
@@ -632,6 +639,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     try { chat = loadChat(c, chatId); } catch { return false; }
     const it = chat.interrupted;
     if (!it?.text || running.has(chatId)) return false;
+    try { flows.check(chatId, it.flow); } catch { return false; } // a workflow's step, and the workflow is elsewhere now
     const when = new Date(it.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
     const asked = requestOf(it);
     const why = it.why === 'quota' ? 'tài khoản hết quota' : it.why === 'auth' ? 'tài khoản mất đăng nhập' : 'acm đã tắt';
@@ -641,7 +649,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const files = keptFiles(c, chatId, [...(it.attachments ?? []), ...(it.added ?? []).flatMap((m) => m.attachments ?? [])]).map((f) => f.id).slice(0, 20);
     const req = { acmBody: { text, attachments: files }, ...(it.flow ? { flow: it.flow } : {}), acmResume: { text: asked, auto: it.auto ?? 0, shown: RESUME_SHOWN }, headers: { host }, socket: { localPort } };
     streamTurn(req, null, c, chat).catch(() => {});
-    return true;
+    return running.has(chatId); // it takes the chat before it first waits; not when nothing could be written
   }
 
   /** Desktop and paired phones go through the same queue and active-turn injection path. */
@@ -724,9 +732,13 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     t.emit?.({ type: 'queue', queued });
   }
 
-  /** Send everything waiting in a chat's queue as one turn (your messages, in order). */
-  function flushQueue(chatId, host, localPort) {
+  /**
+   * Send everything waiting in a chat's queue as one turn (your messages, in order). `flow`: they were for a
+   * step of a workflow, which was stopped to send them: that step may do what it may, not what the chat may.
+   */
+  function flushQueue(chatId, host, localPort, flow = null) {
     if (running.has(chatId)) return false;
+    try { flows.check(chatId, flow); } catch { return false; } // they wait for you
     const c = cfg();
     let chat;
     let items;
@@ -740,7 +752,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const ids = items.flatMap((x) => x.attachments ?? []);
     const kept = keptFiles(c, chatId, ids).map((f) => f.id);
     const text = items.map((x) => x.text).join('\n\n');
-    const req = { localLearning: items.every(x => !x.remoteInput), acmBody: { text, attachments: kept }, queueIds: items.map((x) => x.id), lostFiles: ids.length - kept.length, headers: { host }, socket: { localPort } };
+    const req = { ...(flow ? { flow } : {}), localLearning: items.every(x => !x.remoteInput), acmBody: { text, attachments: kept }, queueIds: items.map((x) => x.id), lostFiles: ids.length - kept.length, headers: { host }, socket: { localPort } };
     streamTurn(req, null, c, chat).catch(() => {}); // not started: they are still in the queue
     return true;
   }
@@ -754,11 +766,18 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!text) text = 'Xem các tệp đính kèm.';
     if (text.length > 200_000) throw new HttpError(413, 'Tin nhắn quá dài');
     if (running.has(chat.id)) throw new HttpError(409, 'Chat này đang chạy một lượt khác');
+    // its project is on its way to another folder, and this chat has not got there yet
+    const moving = movingNow(c.hub);
+    if (moving && (!moving.from || within(chat.cwd, moving.from))) {
+      recoverMove(c, { env }).catch(() => {});
+      throw new HttpError(409, 'Dự án của chat này đang được chuyển sang thư mục khác và chưa xong. ACVX đang làm tiếp, chờ vài giây rồi gửi lại.');
+    }
     const shownFiles = attachments.map(({ id, name, mime, size, image, folder, files }) => ({ id, name, mime, size, image, ...(folder ? { folder, files } : {}) }));
 
     // the step of a workflow it belongs to, with what that step may do
     // a turn that cannot be recorded does not start: your message stays where it is
-    try { saveChat(c, chat); } catch (e) { throw new HttpError(507, `Chưa gửi được: không ghi được vào thư mục dữ liệu của ACVX (${e.code ?? e.message}). Kiểm tra dung lượng ổ đĩa rồi gửi lại.`); }
+    const notWritten = (e) => `Chưa gửi được: không ghi được vào thư mục dữ liệu của ACVX (${e.code ?? e.message}). Kiểm tra dung lượng ổ đĩa rồi gửi lại.`;
+    try { saveChat(c, chat); } catch (e) { throw new HttpError(507, notWritten(e)); }
     const flow = flows.turn(chat.id, req.flow ?? null, Boolean(res || req.queueIds));
     browserLog.flush(chat.id); // your browser steps so far go before this message
     const controller = new AbortController();
@@ -798,10 +817,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       ...(req.queueIds ? { queueIds: req.queueIds } : {}), ...(flow ? { flow } : {}),
       turn: turn.id, ...(turn.concurrent ? { concurrent: true } : {}),
     };
+    const before = chat.interrupted; // comes back when this turn cannot start
     delete chat.interrupted;
-    // what the turn is doing could not be written: the chat's file says so, for the next start
-    const run = followRun(c, chat.id, turn.id, { onBroken: () => keepPending((p) => { p.ledgerBroken = true; }, keepChat) });
-    try { saveChat(c, chat); } catch { /* recovery only */ }
     /** Change what is kept for recovery, on disk and in the copy the turn saves. */
     const keepPending = (change, write = saveChat) => {
       const fresh = loadChat(c, chat.id);
@@ -810,6 +827,16 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       write(c, fresh);
       if (chat.pendingTurn) change(chat.pendingTurn);
     };
+    // what the turn is doing could not be written: the chat's file says so, for the next start
+    const run = followRun(c, chat.id, turn.id, { onBroken: () => keepPending((p) => { p.ledgerBroken = true; }, keepChat) });
+    if (run.broken) chat.pendingTurn.ledgerBroken = true;
+    // not on disk that it began: after a crash nobody would know, so it does not begin
+    try { saveChat(c, chat); } catch (e) {
+      run.over();
+      running.delete(chat.id);
+      turns.delete(chat.id);
+      throw new HttpError(507, notWritten(e));
+    }
     turn.keepPending = keepPending;
     // you pressed Stop: should ACVX end before the turn does, it must not go on by itself
     controller.signal.addEventListener('abort', () => {
@@ -862,7 +889,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     };
     let approveToken = approveTokens.get(chat.id);
     if (!approveToken) { approveToken = randomBytes(24).toString('hex'); approveTokens.set(chat.id, approveToken); }
-    const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null, denied: new Set() };
+    const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null, denied: new Set(), looksOnly: flow?.permission === 'plan' };
     turnsByToken.set(approveToken, { chatId: chat.id, emit, approval, signal: controller.signal, run });
     approval.ask = (what, signal) => requestApproval({ chatId: chat.id, emit, approval, signal: controller.signal, run }, { tool_name: what.tool, input: what.input }, what, signal);
     let relayToken = null;
@@ -906,7 +933,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         chat.checkpoints = loadChat(c, chat.id).checkpoints; // how it ended was written meanwhile
       }
       if (c.checkpoints?.enabled !== false && (flow?.permission ?? chat.overrides?.permission) !== 'plan' && snapshotAllowed(chat.cwd)) {
-        pre = await cpSnapshot(c, chat.cwd, `acm: trước lượt ở chat ${chat.id}`).catch((e) => {
+        pre = await cpSnapshot(c, chat.cwd, `acm: trước lượt ở chat ${chat.id}`, { signal: controller.signal }).catch((e) => {
           emit({ type: 'note', text: `Không chụp được trạng thái thư mục (sẽ không hoàn tác được lượt này): ${e.message}` });
           return null;
         });
@@ -1008,7 +1035,22 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const opts = { learning: Boolean(res || req.localLearning), ui, signal: controller.signal, env, approval, browser, browserIssue, ...android, answers, attachments, inject, ...(flow ? { permission: flow.permission } : {}), ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
       if (how.mode !== 'solo') keepPending((p) => { p.team = true; });
       teamAlone = how.mode !== 'solo' && Boolean(chat.mobile);
-      run.started();
+      // the agent is not called before it is on disk that it has been: else the record still says
+      // "nothing yet", and after a crash the turn would go on by itself, whatever it had done
+      // you ended the workflow while its step was getting ready: it is stopped before an agent has it
+      try { flows.check(chat.id, flow); } catch (e) { if (!controller.signal.aborted) { ui.warn(e.message); controller.abort(); } }
+      if (!run.started() && !controller.signal.aborted) {
+        const fresh = loadChat(c, chat.id);
+        if (before) fresh.interrupted = before; // still there to go on with
+        else {
+          const ts = new Date().toISOString();
+          const files = attachments.map(({ id, name, mime, size, image, path, folder, files: count }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files: count } : {}) }));
+          keepChatTranscript(c, chat.id, [{ ts, role: 'user', text, ...(flow ? { step: flow } : {}), ...(files.length ? { attachments: files } : {}) }, { ts, role: 'assistant', text: '', cut: 'failed', error: LEDGER_UNSTARTED }]);
+        }
+        fresh.title ??= titleFrom(text);
+        keepChat(c, fresh);
+        throw new Error(LEDGER_UNSTARTED);
+      }
       ui.preview = (text) => {
         // longer than that, the rest shows when it is done
         if (turn.draft.text.length < TURN_BYTES_MAX / 16) turn.draft.text += text;
@@ -1077,12 +1119,14 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       turns.delete(chat.id);
       turnEndedAt.set(chat.id, Date.now());
       // messages you sent meanwhile go out now (not after Stop: they wait for you to send or drop them)
-      if (sendAfterStop.delete(chat.id) || !controller.signal.aborted) flushQueue(chat.id, String(req.headers?.host), req.socket?.localPort);
+      const sendNow = sendAfterStop.delete(chat.id);
+      if (sendNow || !controller.signal.aborted) flushQueue(chat.id, String(req.headers?.host), req.socket?.localPort, sendNow ? flow : null);
       // the next step, unless a message of yours went first; closing for an update, it waits (flows.recover)
       if (controller.signal.reason !== updateAbort) flows.turnOver(chat.id, flow, { ...ended, stopped: controller.signal.aborted, asked: Boolean(asks), seen: Boolean(pre) });
       if (changedBy?.ok && !controller.signal.aborted && !running.has(chat.id)) checks.auto(chat.id, changedBy.id);
       turn.over = true;
       clis.tick(); // an update you asked for was waiting for this
+      copies.touched(chat.id);
       for (const page of turn.pages) page.end(); // a slow one still gets the rest
       if (!turn.pages.size) turn.log.close();
     }
@@ -1129,15 +1173,16 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return got.length === tokenBuf.length && timingSafeEqual(got, tokenBuf);
   };
 
+  const projectsApi = apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex, running });
   // the requests of each part of the page; what belongs to turns, the queue and starting up stays here
   const routes = [
     apiAccounts({ cfg, clis, ensure, env, logins, missingBins, overview, recheckQuota, running, startLogin, syncQuota }),
     apiBrowsers({ browserLog, cfg, env, EXT_WAIT_MS, hub }),
     apiMobiles({ mobiles }),
     apiClis({ cfg, clis, env }),
-    apiStorage({ cfg, upkeep, env }),
+    apiStorage({ cfg, copies, upkeep, env }),
     apiTeams({ cfg, env, flows, overview, turns }),
-    apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex, running }),
+    projectsApi,
     apiChat({
       approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, queueChanged,
       mobiles, recount: () => { scheduleCount = null; }, relay, resendItem, resumeInterrupted, running, sendAfterStop, streamTurn, turns, unpainted,
@@ -1267,7 +1312,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   async function stopAll(waitMs = 10_000, { forUpdate = false } = {}) {
     clis.close(); // the turns that end now must not start one
     checks.close();
-    const tidied = upkeep.close();
+    const tidied = Promise.all([upkeep.close(), copies.close()]);
     closeWarmCodex();
     closeWarmClaude();
     for (const ctl of running.values()) ctl.abort(forUpdate ? updateAbort : new Error('ACVX quits')); // not a Stop by you: nothing is kept
@@ -1275,7 +1320,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
     await Promise.race([tidied, new Promise((r) => setTimeout(r, 5000).unref())]);
     await treesStopped(); // a few seconds at most
-    await Promise.race([clis.working()?.done, new Promise((r) => setTimeout(r, 60_000).unref())]); // not half a program
+    const updating = clis.working();
+    if (updating && !updating.theirs) await Promise.race([updating.done, new Promise((r) => setTimeout(r, 60_000).unref())]); // not half a program
     if (!forUpdate) await mobiles.quit(); // after an update the new ACVX goes on with them
   }
   /** Ask the providers for quota (rate-limit aware, see refreshQuotas) and save it. One at a time. */
@@ -1283,7 +1329,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   /** Ask the provider for these accounts' quota now and merge it into the saved state (quiet). */
   async function recheckQuota(c, names) {
     try {
-      const fresh = await refreshQuotas(c, loadState(env), { names, force: true });
+      const fresh = await refreshQuotas(c, loadState(env), { names, fetchImpl, force: true });
       const now = loadState(env); // merge: a turn may have saved state meanwhile
       for (const name of names) {
         const ps = fresh.profiles?.[name];
@@ -1298,7 +1344,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   function syncQuota({ force = false } = {}) {
     quotaRun ??= (async () => {
       try {
-        const fresh = await refreshQuotas(cfg(), loadState(env), { force });
+        const fresh = await refreshQuotas(cfg(), loadState(env), { fetchImpl, force });
         const st = loadState(env); // merge: a turn may have saved state meanwhile
         for (const [name, ps] of Object.entries(fresh.profiles)) {
           st.profiles[name] = { ...(st.profiles[name] ?? {}), quota: ps.quota, quotaPause: ps.quotaPause };
@@ -1338,7 +1384,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     try { if (cfg().ui?.cliAutoUpdate === true) clis.check().catch(() => {}); } catch { /* the settings cannot be read right now */ }
     clis.tick();
   }
-  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, recoverClis: clis.recover, tickClis, tickSchedules, tickUpkeep: upkeep.tick, remoteAutostart: () => remote.autostart() };
+  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, recoverClis: clis.recover, tickClis, tickSchedules, tickUpkeep: () => { upkeep.tick(); }, tickCopies: copies.tick, goOnImport: projectsApi.goOnImport, remoteAutostart: () => remote.autostart() };
 }
 
 /** What a resumed turn shows as your message: the request itself is already in the history. */
@@ -1347,7 +1393,7 @@ export { recordCutChanges, recoverInterrupted };
 
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
-  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, recoverClis, tickClis, tickSchedules, tickUpkeep, remoteAutostart } = createAcmServer({ env });
+  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, recoverClis, tickClis, tickSchedules, tickUpkeep, tickCopies, goOnImport, remoteAutostart } = createAcmServer({ env });
   try { const c = loadConfig(env); if (c) { securePrivateFiles(c, env); placeKeys(() => loadConfig(env)).catch(() => {}); } } catch { /* best effort */ }
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
@@ -1359,6 +1405,7 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
     if (c) {
       try { copyConfig(env); } catch { /* with the next change of a setting */ }
       toResume = await recoverInterrupted(c);
+      try { await recoverMove(c, { env }); } catch { /* tried again when you send there, or change a folder */ }
       cutShown = recordCutChanges(c).catch(() => {}); // a big folder takes a while: the window does not wait for it
     }
   } catch { /* nothing to clear */ }
@@ -1390,13 +1437,18 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
     server.listen(port, '127.0.0.1', ok);
   });
   const actual = server.address().port;
+  try { if (loadConfig(env)) goOnImport(); } catch { /* the next import does it */ }
   // The agents' own programs: put one back that was cut off, then look for new versions now and then. Only the ACVX that has the port
   recoverClis();
   setInterval(tickClis, 15_000).unref();
   // scheduled messages: check every 30 s (a run missed while acm was closed goes now, once)
   setTimeout(() => tickSchedules(), 5000).unref();
   setInterval(() => tickSchedules(), 30_000).unref();
-  setInterval(() => { try { tickUpkeep(); } catch { /* the settings cannot be read right now */ } }, 5 * 60_000).unref();
+  const upkeepTick = () => { try { tickUpkeep(); } catch { /* the settings cannot be read right now */ } };
+  upkeepTick(); // no round this early: it settles what the setting is
+  setInterval(upkeepTick, 5 * 60_000).unref();
+  setTimeout(tickCopies, 60_000).unref(); // the first time every chat is read: not while the window opens
+  setInterval(tickCopies, 5 * 60_000).unref();
   // phone access left on before a reboot: bring the relay and its tunnel back (the address changes)
   if (env.ACM_LEARNING_PILOT !== '1') setTimeout(() => { try { remoteAutostart(); } catch { /* shown in Settings */ } }, 3000).unref();
   // only once what the cut-off turn changed is told apart from what comes next

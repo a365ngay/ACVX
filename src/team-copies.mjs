@@ -50,6 +50,7 @@ function read(cfg, name) {
     base: typeof note.base === 'string' ? note.base : null,
     at: Number.isFinite(note.at) ? note.at : info?.birthtimeMs || info?.mtimeMs || 0,
     why: ['undecided', 'conflict', 'uncertain', 'unfinished'].includes(note.why) ? note.why : null,
+    ...(Array.isArray(note.clash) ? { clash: note.clash.filter((x) => typeof x === 'string').slice(0, 20) } : {}),
     ...(info ? {} : existsSync(`${path}.patch`) ? { patchOnly: true } : { gone: true }),
     ...(Number.isFinite(note.restored) ? { restored: note.restored } : {}),
     patch: existsSync(`${path}.patch`), busy: running(note.pid),

@@ -67,18 +67,26 @@ const writeStore = (cfg, cwd, entries) => {
   saveStore(file, { ...readStore(file), project: project(cwd), entries });
 };
 
-/** The project's folder is another one now: its lessons go along, to those the new folder may have. */
-export function moveExperience(cfg, from, to) {
+/**
+ * The project's folder is another one now: its lessons go along, to those the new folder may have. What is newer than
+ * `before` belongs to a project that uses the old folder since. Cut off in between, it can be done again: nothing is twice.
+ */
+export function moveExperience(cfg, from, to, before = Infinity) {
   const [a, b] = [experienceFile(cfg, from), experienceFile(cfg, to)];
   if (a === b || !existsSync(a)) return;
   const [was, has] = [readStore(a), readStore(b)];
+  const goes = (x) => !(x.at >= before);
+  const entries = was.entries.filter(goes);
+  const outcomes = was.outcomes.filter(goes);
+  if (!entries.length && !outcomes.length) return;
   const known = new Set(has.entries.map((e) => e.id));
+  const told = new Set(has.outcomes.map((o) => JSON.stringify(o)));
   saveStore(b, {
     project: project(to),
-    entries: [...was.entries.filter((e) => !known.has(e.id)), ...has.entries].slice(-MAX_ENTRIES),
-    outcomes: [...was.outcomes, ...has.outcomes].slice(-MAX_OUTCOMES),
+    entries: [...entries.filter((e) => !known.has(e.id)), ...has.entries].slice(-MAX_ENTRIES),
+    outcomes: [...outcomes.filter((o) => !told.has(JSON.stringify(o))), ...has.outcomes].slice(-MAX_OUTCOMES),
   });
-  saveStore(a, { project: null, entries: [], outcomes: [] });
+  saveStore(a, { project: was.project, entries: was.entries.filter((x) => !goes(x)), outcomes: was.outcomes.filter((x) => !goes(x)) });
 }
 
 /*

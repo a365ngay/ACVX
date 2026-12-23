@@ -56,6 +56,15 @@ export function limitReply(text, rateLimit = null) {
   return t.length > 0 && t.length < 400 && LIMIT_REPLY.test(t);
 }
 
+/** Call `abort` when the turn is stopped. A signal that has fired already tells nobody again: then at once. */
+function onStop(signal, abort) {
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+}
+
+/** You pressed Stop before the CLI was started: it is not started. */
+const stoppedFirst = ({ vendorSessionId = null }) => finish({ ok: false, text: '', vendorSessionId, aborted: true });
+
 function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, costEstimated, tokens, aborted, context }) {
   // a run that failed or was stopped was paid for too
   const used = { ...(Number.isFinite(cost) ? { cost, ...(costEstimated ? { costEstimated } : {}) } : {}), ...(tokens ? { tokens } : {}) };
@@ -613,7 +622,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
     };
   }
   const abort = () => { stopping = true; close(); killTree(child); };
-  signal?.addEventListener('abort', abort, { once: true });
+  onStop(signal, abort);
   return Promise.race([proc.done, parked]).then(({ code, stderr, parked: kept }) => {
     close();
     stops.end();
@@ -770,7 +779,7 @@ export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, 
     },
   });
   const abort = () => killTree(child);
-  signal?.addEventListener('abort', abort, { once: true });
+  onStop(signal, abort);
   return done.then(({ code, stderr }) => {
     signal?.removeEventListener('abort', abort);
     clearTimeout(cleanupTimer);
@@ -994,7 +1003,7 @@ function runGeminiProcess({ cfg, profile, settings, vendorSessionId, prompt, cwd
     },
   });
   const abort = () => killTree(child);
-  signal?.addEventListener('abort', abort, { once: true });
+  onStop(signal, abort);
   return done.then(({ code, stderr }) => {
     signal?.removeEventListener('abort', abort);
     flush();
@@ -1095,7 +1104,7 @@ export function runAgyTurn({ cfg, profile, settings, vendorSessionId, prompt, cw
     },
   });
   const abort = () => killTree(child);
-  signal?.addEventListener('abort', abort, { once: true });
+  onStop(signal, abort);
   return done.then(({ code, stderr }) => {
     signal?.removeEventListener('abort', abort);
     flush();
@@ -1208,7 +1217,7 @@ export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, c
     },
   });
   const abort = () => killTree(child);
-  signal?.addEventListener('abort', abort, { once: true });
+  onStop(signal, abort);
   return done.then(({ code, stderr }) => {
     signal?.removeEventListener('abort', abort);
     if (promptFile) try { rmSync(promptFile, { force: true }); } catch { /* temp file */ }
@@ -1307,10 +1316,11 @@ async function runCodexChat(opts) {
     if (mustAsk(opts)) {
       const why = nobody ? 'không có nơi để hỏi bạn' : opts.browser ? 'chat có trình duyệt' : opts.mobile ? 'chat có Android' : opts.settings.extraArgs?.length ? 'tài khoản có tham số dòng lệnh riêng' : 'phiên bản hoặc cấu hình Codex này không hỗ trợ';
       const ok = await sandboxInstead(opts, why);
-      if (opts.signal?.aborted) return finish({ ok: false, text: '', vendorSessionId: opts.vendorSessionId ?? null, aborted: true });
+      if (opts.signal?.aborted) return stoppedFirst(opts);
       if (ok !== true) return { ok: false, text: '', vendorSessionId: opts.vendorSessionId ?? null, error: { kind: 'permission', message: ok } };
       opts.onEvent?.({ type: 'warn', text: `Lượt này Codex không hỏi trước được (${why}): nó tự làm trong sandbox của thư mục dự án.` });
     }
+    if (opts.signal?.aborted) return stoppedFirst(opts); // meanwhile
     return runCodexTurn(opts);
   }
   const { usage, tokens, ...result } = response;
@@ -1322,6 +1332,7 @@ async function runCodexChat(opts) {
 }
 
 export function runTurn(given) {
+  if (given.signal?.aborted) return Promise.resolve(stoppedFirst(given));
   const p = given.profile.provider;
   const timing = turnTiming();
   timing.call(p);

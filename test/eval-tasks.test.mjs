@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { aiRelevant, sensitive, unsafe } from '../src/learning/ai.mjs';
-import { ceiling, checkTask, compare, comparisons, errorKind, fits, options, outOfScope, planRuns, summarize, table, writeFiles } from '../tools/acvx-eval.mjs';
+import { breakdown, ceiling, checkTask, compare, comparisons, errorKind, fits, options, outOfScope, overhead, partsOf, partsTable, planRuns, snapshotOf, summarize, table, writeFiles } from '../tools/acvx-eval.mjs';
 import { TASKS } from '../tools/eval-tasks.mjs';
 
 test('50 tasks, each with a check that can tell right from not done', async () => {
@@ -85,6 +85,24 @@ test('holdout tasks only when asked for; a real run needs a ceiling, and it hold
   assert.match(t.take(), /110\/100/);
 });
 
+test('C01-01: work after a review and tries that failed are counted apart; an unknown number stays unknown', () => {
+  const t = (n) => ({ input: n, cached: 0, output: 0 });
+  assert.deepEqual(partsOf([
+    { what: 'plan', outcome: 'ok', tokens: t(1) }, { what: 'work', outcome: 'ok', tokens: t(10) }, { what: 'work', outcome: 'quota', tokens: t(100) },
+    { what: 'choose', outcome: 'ok', tokens: t(1000) }, { what: 'review', outcome: 'ok', tokens: t(2000) }, { what: 'work', outcome: 'ok', tokens: t(20_000) }, { what: 'review', outcome: 'ok', tokens: t(3000) },
+  ]), { plan: 1, work: 10, redo: 20_100, review: 6000 });
+  assert.deepEqual(partsOf([{ what: 'work', outcome: 'ok', tokens: null }, { what: 'work', outcome: 'ok', tokens: t(5) }]), { work: null });
+  const solo = (mode, notes, more = {}) => ({ mode, task: 'a', ok: true, tokens: t(9), added: { notes, handoff: 50 }, ...more });
+  const runs = [solo('acvx', 100), solo('balanced', 25), { mode: 'team', task: 'a', ok: true, tokens: t(9), parts: { plan: 1, work: null, review: 3 } }];
+  const p = breakdown(runs);
+  assert.deepEqual([p.acvx.added, p.acvx.history, p.team.added, p.team.redo, p.team.review], [100, 50, null, 0, 3]);
+  assert.match(partsTable(p, false), /ACVX \+ Team \| không tách được \| không tách được/);
+  assert.deepEqual(overhead(runs, 'acvx', 'balanced'), { tasks: 1, ratio: 0.5 });
+  assert.equal(overhead(runs, 'acvx', 'team'), null);
+  assert.equal(snapshotOf(TASKS), snapshotOf(TASKS.toReversed()));
+  assert.notEqual(snapshotOf(TASKS), snapshotOf(TASKS.map((x, i) => (i ? x : { ...x, prompt: `${x.prompt} ` }))));
+});
+
 test('comparison: paired by task, repeatable, and honest about what it cannot say', () => {
   const runs = [];
   for (let i = 0; i < 20; i += 1) for (let n = 1; n <= 3; n += 1) {
@@ -103,7 +121,8 @@ test('comparison: paired by task, repeatable, and honest about what it cannot sa
   const text = comparisons(runs);
   assert.match(text, /ACVX \+ Saver so với ACVX .*khác biệt rõ/);
   assert.match(text, /ACVX \+ Team so với ACVX .*chưa thấy khác biệt;.*1 task thiếu số token/);
-  assert.match(comparisons(runs.filter((r) => r.n === 1)), /chỉ để thăm dò/);
+  assert.match(comparisons(runs.filter((r) => r.n === 1)), /ACVX \+ Saver so với ACVX .*chỉ để thăm dò.*mẫu nhỏ, chưa kết luận/);
+  assert.doesNotMatch(comparisons(runs.filter((r) => r.n === 1 || r.task === 't0')), /khác biệt rõ/, 'a small sample is never enough to conclude');
   assert.equal(compare(runs, 'cli', 'acvx'), null);
   assert.equal(summarize(runs).team.unknown, 3);
   assert.match(table(summarize(runs)), /3\/60 \|$/m);

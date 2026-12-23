@@ -47,7 +47,8 @@ export function followRun(c, chatId, turnId, { write = writeJsonAtomic, onBroken
      */
     writable: () => save(true),
     get broken() { return broken; },
-    started() { if (phase === 'prepare') { phase = 'run'; save(); } },
+    /** The agent is about to be called. false: that could not be written, so it must not be. */
+    started() { phase = 'run'; return save(); },
     /** `cut`: the turn is being stopped, so a step that ends now may have been cut off halfway. */
     event(ev, cut = false) {
       if (!['tool', 'tool-end', 'background'].includes(ev?.type)) return;
@@ -175,8 +176,8 @@ async function keepCutTurn(c, chat, p) {
   const who = { profile: p.session?.profile ?? null, provider: got.provider ?? null };
   const entries = [];
   // a resumed turn's request is in the history already, from the turn it continues
-  if (!p.auto) entries.push({ ts, role: 'user', text: String(p.text ?? ''), ...who, ...(files.length ? { attachments: files } : {}) });
-  else entries.push({ ts, role: 'user', text: RESUME_SHOWN, ...who, resumed: true });
+  if (!p.auto) entries.push({ ts, role: 'user', text: String(p.text ?? ''), ...(p.flow ? { step: p.flow } : {}), ...who, ...(files.length ? { attachments: files } : {}) });
+  else entries.push({ ts, role: 'user', text: RESUME_SHOWN, ...(p.flow ? { step: p.flow } : {}), ...who, resumed: true });
   // your messages added meanwhile, where they came in
   const added = [...(p.added ?? [])].sort((a, b) => a.at - b.at);
   const said = [[], ...added.map(() => [])];

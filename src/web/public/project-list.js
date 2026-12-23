@@ -117,6 +117,10 @@ function editProject(p, { at = 'name' } = {}) {
         const moved = await moveProjectPath(p, to);
         close();
         toast(tf`Đã đổi thư mục của dự án, ${moved.chats} chat đi theo`);
+        if (moved.left?.length) {
+          const parts = moved.left.map((l) => serverText(l.name)).join(', ');
+          toast(moved.goesOn ? tf`Dự án đã ở thư mục mới, nhưng còn phần chưa chuyển xong: ${parts}. ACVX sẽ làm tiếp khi mở lại.` : tf`Không chuyển theo được: ${parts}. Phần này vẫn được giữ ở chỗ cũ trong dữ liệu của ACVX.`, true);
+        }
         if (moved.undo === false) toast(tr('Mốc hoàn tác cũ không theo được, vì thư mục mới đã có mốc riêng.'));
         await alsoMoved(moved.others);
       } else close();

@@ -3,6 +3,7 @@ import { existsSync, statSync } from 'node:fs';
 import { join, parse } from 'node:path';
 
 import { deleteChat, listChats, readChatTranscript } from './chats.mjs';
+import { checkedInputs } from './check-inputs.mjs';
 import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
 import { PERMISSION_MODES } from './config.mjs';
 import { readJsonOr, writeJsonAtomic } from './fsx.mjs';
@@ -201,7 +202,9 @@ export function setProjectAccounts(cfg, cwd, { use = [], only = false } = {}) {
 export function projectCheck(cfg, cwd) {
   const key = normCwd(cwd);
   const x = key ? readMeta(cfg).groups[key]?.check : null;
-  return x && typeof x.command === 'string' && x.command ? { command: x.command, auto: Boolean(x.auto), minutes: Number(x.minutes) || CHECK_MINUTES } : null;
+  if (!x || typeof x.command !== 'string' || !x.command) return null;
+  const inputs = Array.isArray(x.inputs) ? x.inputs.filter((s) => typeof s === 'string' && s) : [];
+  return { command: x.command, auto: Boolean(x.auto), minutes: Number(x.minutes) || CHECK_MINUTES, ...(inputs.length ? { inputs } : {}) };
 }
 
 export function setProjectCheck(cfg, cwd, check) {
@@ -212,7 +215,9 @@ export function setProjectCheck(cfg, cwd, check) {
     const problem = commandProblem(check.command);
     if (problem) throw new Error(problem);
     const minutes = Math.min(Math.max(Math.round(Number(check.minutes) || CHECK_MINUTES), 1), CHECK_MINUTES_MAX);
-    meta.groups[key] = { ...(meta.groups[key] ?? {}), check: { command: check.command.trim(), auto: Boolean(check.auto), minutes } };
+    // files Git does not follow that the result depends on (check-inputs.mjs); not told: they stay as they are
+    const inputs = check.inputs === undefined ? meta.groups[key]?.check?.inputs ?? [] : checkedInputs(cwd, check.inputs);
+    meta.groups[key] = { ...(meta.groups[key] ?? {}), check: { command: check.command.trim(), auto: Boolean(check.auto), minutes, ...(inputs.length ? { inputs } : {}) } };
   } else if (meta.groups[key]) delete meta.groups[key].check;
   if (meta.groups[key] && !Object.keys(meta.groups[key]).length) delete meta.groups[key];
   writeJsonAtomic(namesFile(cfg), meta, { copy: true });
