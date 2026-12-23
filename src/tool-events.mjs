@@ -2,8 +2,8 @@
  * One contract for the steps of every agent, whatever its CLI calls them:
  *
  *   { type: 'tool', id, name, detail, sub?,       the step starts; `look`: its command only reads,
- *     look?, check?, rerun? }                     `check`: it is a test or a build (from the whole command),
- *                                                 `rerun`: and nothing else, so one that failed did nothing by half
+ *     look?, check?, mark? }                      `check`: it is a test or a build (from the whole command),
+ *                                                 `mark`: tells the same command again (step-ledger.mjs)
  *   { type: 'tool-output', id, text }              it printed this (only what a page can follow)
  *   { type: 'tool-stop', id, stop }               it can be stopped on its own (task-stop.mjs)
  *   { type: 'tool-end', id, status, ms?, exit?,    the same step is over
@@ -15,10 +15,10 @@
  */
 import { randomUUID } from 'node:crypto';
 
-import { isReadStep } from './step-ledger.mjs';
-import { checkScope, onlyChecks } from './team-evidence.mjs';
+import { commandMark, isReadStep } from './step-ledger.mjs';
+import { checkScope } from './team-evidence.mjs';
 import { testCounts } from './test-counts.mjs';
-import { commandText, keepChanges, keepOutput, plainText } from './tool-output.mjs';
+import { commandShell, commandText, keepChanges, keepOutput, plainText } from './tool-output.mjs';
 
 const KEEP_MAX = 128_000; // characters of output and changes kept for one turn
 const LIVE_MAX = 256_000; // shown while steps run, for one turn
@@ -35,7 +35,7 @@ export function toolTracker(onEvent) {
   let liveLeft = LIVE_MAX;
 
   /** `key`: the CLI's id for the step. The same one again is the same step. */
-  function start(key, { name, detail = '', sub = false, command = null }) {
+  function start(key, { name, detail = '', sub = false, command = null, shell = undefined }) {
     const k = key ?? Symbol(name);
     if (seen.has(k)) return;
     seen.add(k);
@@ -43,7 +43,7 @@ export function toolTracker(onEvent) {
     // judged on the command as it was written: `detail` is one line, and cut short
     const check = command == null ? null : checkScope(command);
     open.set(k, { id, name, at: Date.now(), check });
-    onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}), ...(command != null && isReadStep(name, command) ? { look: true } : {}), ...(command == null ? {} : { check }), ...(check && onlyChecks(command) ? { rerun: true } : {}) });
+    onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}), ...(command != null && isReadStep(name, command, shell) ? { look: true } : {}), ...(command == null ? {} : { check, mark: commandMark(command) }) });
   }
 
   /** A running step printed something: passed on a few times a second, up to a limit. */
@@ -133,7 +133,7 @@ const CODEX_STATUS = { completed: 'ok', failed: 'error', declined: 'refused' };
 /** A step of Codex, from its app server (camelCase) or `codex exec --json` (snake_case). */
 export function codexStep(tools, item, over) {
   const command = /^command_?execution$/i.test(item.type) ? commandText(item.command) : null;
-  const step = command !== null ? { name: 'shell', detail: command.replace(/\s+/g, ' ').trim().slice(0, 200), command }
+  const step = command !== null ? { name: 'shell', detail: command.replace(/\s+/g, ' ').trim().slice(0, 200), command, shell: commandShell(item.command) ?? undefined }
     : /^mcp_?tool_?call$/i.test(item.type) ? { name: `${item.server}.${item.tool}`, detail: '' }
       : /^file_?change$/i.test(item.type) ? { name: 'edit', detail: (item.changes ?? []).map((c) => c.path).join(', ').slice(0, 300) } : null;
   if (!step) return;

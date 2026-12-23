@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import path, { join, sep } from 'node:path';
 import { test as run } from 'node:test';
 
+import * as inputs from '../src/check-inputs.mjs';
 import { checkedInputs, inputsMoved, markInputs } from '../src/check-inputs.mjs';
 import { chatPaths, createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
@@ -87,7 +88,8 @@ test('B02-02: files outside Git: what can be named, what is kept of them, and wh
   writeFileSync(join(cwd, 'cấu hình', 'a.json'), '{}');
   mkdirSync(join(cwd, 'deps'));
   for (let i = 0; i < 301; i += 1) writeFileSync(join(cwd, 'deps', `${i}`), '');
-  assert.deepEqual(checkedInputs(cwd, ['.env.local', ' ./.env.local ', 'cấu hình\\', '', null, 'chưa-có.json']), ['.env.local', 'cấu hình', 'chưa-có.json']);
+  // a folder named with the separator of this system at its end is the folder (with "\\" that is Windows only: see F15-01)
+  assert.deepEqual(checkedInputs(cwd, ['.env.local', ' ./.env.local ', `cấu hình${sep}`, 'cấu hình/', '', null, 'chưa-có.json']), ['.env.local', 'cấu hình', 'chưa-có.json']);
   for (const [bad, why] of [['.', /không chọn cả dự án/], ['..', /không chọn cả dự án/], ['../..', /không chọn cả dự án/], ['*.env', /ký tự thay thế/], ['deps', /quá lớn/]]) assert.throws(() => checkedInputs(cwd, [bad]), why, bad);
   assert.throws(() => checkedInputs(cwd, Array.from({ length: 21 }, (_, i) => `f${i}`)), /tối đa 20/);
 
@@ -110,6 +112,39 @@ test('B02-02: files outside Git: what can be named, what is kept of them, and wh
   assert.deepEqual(setProjectCheck(cfg, cwd, { command: 'npm run test' }).inputs, ['.env.local'], 'a page that knows nothing of them leaves them');
   assert.equal(setProjectCheck(cfg, cwd, { command: 'npm test', inputs: [] }).inputs, undefined);
   assert.equal(planExport(cfg, { native: true }).entries.some((e) => /check-inputs/.test(e.name)), false, 'the key stays on this computer');
+});
+
+/*
+ * F15-01, 02. CI on Linux had 'cấu hình/' for the input 'cấu hình\': "\" was made a "/" in the name on every system, while
+ * the file looked at was found by the system's own rules. On Linux and macOS "\" is a letter of a file's name, so the name
+ * kept ('a/b') was another file than the one checked ('a\b'). The rules of both systems are run here on any of them; the
+ * part on real files needs a system that allows such a name, and is left out on Windows for that reason alone.
+ */
+test('F15-01, 02: one name for one file, by the rules of the system: what is checked, marked and compared is the file you named', () => {
+  const name = (p, cwd, s) => inputs.inputName?.(cwd, s, p);
+  assert.deepEqual(['cấu hình\\', 'cấu hình/', 'cấu hình\\a.json', '.\\x\\..\\y', '..\\ngoài'].map((s) => name(path.win32, 'C:\\dự án', s)), ['cấu hình', 'cấu hình', 'cấu hình/a.json', 'y', '../ngoài'], 'Windows: "\\" separates');
+  assert.deepEqual(['cấu hình\\', 'cấu hình/', 'cấu hình/a.json', 'ghi\\chú.txt', './x/../y', '../ngoài'].map((s) => name(path.posix, '/dự án', s)), ['cấu hình\\', 'cấu hình', 'cấu hình/a.json', 'ghi\\chú.txt', 'y', '../ngoài'], 'elsewhere: "\\" is part of the name');
+  assert.equal(name(path.win32, 'C:\\dự án', 'D:\\khác\\a.txt'), 'D:/khác/a.txt');
+  assert.equal(name(path.posix, '/dự án', '/khác/a.txt'), '../khác/a.txt');
+  const cwd = folder();
+  mkdirSync(join(cwd, 'ghi'));
+  writeFileSync(join(cwd, 'ghi', 'chú.txt'), 'trong thư mục');
+  if (sep === '/') {
+    writeFileSync(join(cwd, 'ghi\\chú.txt'), 'tên có dấu gạch chéo ngược');
+    const [kept] = checkedInputs(cwd, ['ghi\\chú.txt']);
+    assert.equal(kept, 'ghi\\chú.txt');
+    const before = markInputs(cfg, cwd, [kept]);
+    writeFileSync(join(cwd, 'ghi', 'chú.txt'), 'tệp kia đổi');
+    assert.deepEqual(inputsMoved(before, markInputs(cfg, cwd, [kept])), [], 'the other file is not this input');
+    writeFileSync(join(cwd, 'ghi\\chú.txt'), 'đổi');
+    assert.deepEqual(inputsMoved(before, markInputs(cfg, cwd, [kept])), [kept]);
+  } else {
+    const [kept] = checkedInputs(cwd, ['ghi\\chú.txt']);
+    assert.equal(kept, 'ghi/chú.txt');
+    const before = markInputs(cfg, cwd, [kept]);
+    writeFileSync(join(cwd, 'ghi', 'chú.txt'), 'đổi');
+    assert.deepEqual(inputsMoved(before, markInputs(cfg, cwd, [kept])), [kept], 'the name kept leads to the file you named');
+  }
 });
 
 /** A server whose agent does `work(o)`; `go(chat, body)` is what the page sends for a workflow. */

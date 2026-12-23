@@ -8,8 +8,10 @@
  * start time, so a number the system has given to another process since is never touched.
  */
 import { execFile, spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { sameFile } from './fsx.mjs';
 
 const GRACE_MS = 3000; // a CLI saves its session in this time
 const POLL_MS = 200;
@@ -94,6 +96,76 @@ export async function startsOf(pids) {
 
 /** When this process started (ms since 1970); null when there is none with that number. */
 export const startOf = async (pid) => (await startsOf([pid])).get(pid) ?? null;
+
+/**
+ * What these processes are, to tell one that is to be ended from another that has its number now:
+ * pid -> { start, at, id, exe, args, line }. One that is not there is left out.
+ * id: the moment it began as the system keeps it (on Linux with the start of the computer it counts from): it stays the
+ * same as long as the process lives, and no other process with that number has it. exe: the file of the program, null
+ * when it may not be read. args: its arguments one by one (Linux); line: its command line as one text (Windows, macOS),
+ * where they cannot be taken apart for sure. Throws when the processes cannot be listed: that is not 'there is none'.
+ */
+export async function identify(pids) {
+  const want = [...new Set(pids)].filter((p) => Number.isSafeInteger(p) && p > 0);
+  const out = new Map();
+  if (!want.length) return out;
+  if (process.platform === 'win32') {
+    const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    // texts go as base64: a path may hold any letter, and a command line a line break
+    const script = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$s)) }; `
+      + `Get-CimInstance Win32_Process -Filter "${want.map((p) => `ProcessId=${p}`).join(' OR ')}" -Property ProcessId,CreationDate,ExecutablePath,CommandLine -ErrorAction Stop | Where-Object CreationDate | `
+      + "ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(), (& $b $_.ExecutablePath), (& $b $_.CommandLine) }; 'end'";
+    const text = await new Promise((ok, fail) => {
+      execFile(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: LIST_MS, maxBuffer: 8e6 }, (error, stdout) => (error ? fail(error) : ok(stdout)));
+    });
+    if (!/(^|\n)end\s*$/.test(text)) throw new Error('No process list');
+    const said = (b) => Buffer.from(b, 'base64').toString('utf8') || null;
+    for (const m of text.matchAll(/^(\d+) (\d+) (\S*) (\S*)\r?$/gm)) out.set(Number(m[1]), { start: m[2], at: Number(m[2]), id: m[2], exe: said(m[3]), args: null, line: said(m[4]) });
+    return out;
+  }
+  const table = await timedTable();
+  if (!table.size) throw new Error('No process list');
+  if (process.platform === 'linux') {
+    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    for (const pid of want) {
+      const p = table.get(pid);
+      if (!p) continue;
+      let [args, exe] = [null, null];
+      try { args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0'); if (args.at(-1) === '') args.pop(); } catch { /* not ours to read */ }
+      try { exe = readlinkSync(`/proc/${pid}/exe`); } catch { /* not ours to read */ }
+      // it may have ended meanwhile, and what was read be of another that got its number
+      let still = null;
+      try { const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); still = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]; } catch { /* gone */ }
+      if (still === p.start) out.set(pid, { start: p.start, at: p.at, id: `${boot}:${p.start}`, exe, args, line: null });
+    }
+    return out;
+  }
+  const ps = (field) => {
+    const { stdout } = spawnSync('/bin/ps', ['-ww', '-p', want.join(','), '-o', 'pid=', '-o', `${field}=`], { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 5000 });
+    return new Map([...(stdout ?? '').matchAll(/^\s*(\d+) (.*)$/gm)].map((m) => [Number(m[1]), m[2].trim()]));
+  };
+  const [exes, lines, still] = [ps('comm'), ps('command'), ps('lstart')];
+  for (const pid of want) {
+    const p = table.get(pid);
+    if (p && still.get(pid) === p.start) out.set(pid, { start: p.start, at: p.at, id: p.start, exe: exes.get(pid) || null, args: null, line: lines.get(pid) || null });
+  }
+  return out;
+}
+
+/** Is this text one of the process's arguments, whole, never a part of a longer one? null: its arguments cannot be read. */
+export function hasArg(p, text) {
+  if (p.args) return p.args.includes(text);
+  if (!p.line) return null;
+  const edge = (c) => c === undefined || /[\s"]/.test(c);
+  for (let i = p.line.indexOf(text); i >= 0; i = p.line.indexOf(text, i + 1)) if (edge(p.line[i - 1]) && edge(p.line[i + text.length])) return true;
+  return false;
+}
+
+/** Is this file the program the process runs? null: that cannot be read. */
+export function runsFile(p, file) {
+  if (!p.exe) return null;
+  return p.exe === file || sameFile(p.exe, file);
+}
 
 /** The same from a list already read. */
 export function belowIn(table, root, known = new Map(), self = process.pid) {

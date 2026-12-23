@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { changes, fileDiff, folderOf, repoFor, snapshot, undo } from '../src/checkpoint.mjs';
+import { changes, fileDiff, folderOf, git as storeGit, repoFor, snapshot, undo } from '../src/checkpoint.mjs';
 import { previewStore, tidyStore, tooMuch } from '../src/checkpoint-tidy.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
@@ -130,12 +130,60 @@ test('A02-01/A02-04: the last three changes can be undone however old and large 
   assert.deepEqual(readFileSync(join(dir, 'yên.bin')), noise(7000));
 });
 
+/** The room the loose objects of a store take on the disk, as git counts it. */
+const looseBytes = (dir) => Number(/^size: (\d+)/m.exec(git(dir, 'count-objects', '-v'))[1]) * 1024;
+
+/*
+ * F16-01. CI on Linux and macOS had 'packed' where the test below meant "too little to be worth it". Whether loose
+ * objects are worth packing goes by the room they take on the disk (git count-objects), and on ext4 and APFS every
+ * small file takes a whole block of 4 KiB, on NTFS little more than its size: 40 objects of a few bytes are 160 KiB
+ * there. Whether old points go is by what they hold, the same everywhere. Packing drops nothing, so both answers
+ * were safe; the test had one number for both. Here the disk that counts in blocks is made up, so that this runs on
+ * every system, and each threshold is set from what the store itself reports.
+ */
+test('F16-01: packing loose objects drops no undo point; whether it is worth it goes by the room they take on this disk', async () => {
+  const aged = async () => {
+    const dir = project();
+    const ids = [];
+    for (const days of [50, 40, 31, 20, 10, 6, 4, 2]) { writeFileSync(join(dir, 'a.txt'), noise(1000 + days)); writeFileSync(join(dir, `f${days}`), `${days}\n`); ids.push(await snap(dir, days)); }
+    return { dir, ids, store: repoFor(cfg, dir) };
+  };
+  let reported = 0;
+  const blocks = async (args, opts) => {
+    const out = await storeGit(args, opts);
+    if (!args.includes('count-objects')) return out;
+    const count = Number(/^count: (\d+)/m.exec(out.toString('latin1'))[1]);
+    reported = count * 4096;
+    return Buffer.from(out.toString('latin1').replace(/^size: \d+/m, `size: ${count * 4}`), 'latin1');
+  };
+  const one = await aged();
+  assert.equal(await tidyStore(one.store, { cwd: one.dir, worth: 100_000, call: blocks }), 'packed', 'what CI saw: 4 KiB for each of them is more than 100 000 bytes');
+  assert.ok(reported > 100_000, `${reported}`);
+  whole(one.dir);
+  assert.equal(git(one.dir, 'rev-list', '--count', 'refs/acm/latest').trim(), '8', 'every point is still there');
+  for (let i = 1; i < one.ids.length; i += 1) assert.ok((await changes(cfg, one.dir, one.ids[i - 1], one.ids[i])).length > 0, `turn ${i} can still be looked at`);
+  assert.equal(looseBytes(one.dir), 0, 'and the loose objects are in one pack');
+
+  const two = await aged();
+  const before = print(two.store);
+  assert.equal(await tidyStore(two.store, { cwd: two.dir, worth: reported + 1, call: blocks }), null, 'a byte less than is worth it: nothing is done');
+  assert.deepEqual(print(two.store), before, 'nothing at all changed');
+  assert.equal(await tidyStore(two.store, { cwd: two.dir, worth: reported, call: blocks }), 'packed');
+  assert.equal(git(two.dir, 'rev-list', '--count', 'refs/acm/latest').trim(), '8');
+  // points go only by what they hold: that is far less here, and with a threshold below it they do
+  assert.equal(await tidyStore(two.store, { cwd: two.dir, worth: 1, expire: 'now', call: blocks }), 'less');
+  assert.equal(git(two.dir, 'rev-list', '--count', 'refs/acm/latest').trim(), '6');
+  whole(two.dir);
+});
+
 test('tidy: points older than the days asked for go, the ones within them all stay', async () => {
   const dir = project();
   const ids = [];
   for (const days of [50, 40, 31, 20, 10, 6, 4, 2]) { writeFileSync(join(dir, 'a.txt'), noise(1000 + days)); writeFileSync(join(dir, `f${days}`), `${days}\n`); ids.push(await snap(dir, days)); }
   const store = repoFor(cfg, dir);
-  assert.equal(await tidyStore(store, { cwd: dir, worth: 100_000 }), null, 'too little to be worth it');
+  // above both what the old points hold (a few KB) and the room the loose objects take on this disk, which is not the same
+  // on every system (F16-01 below): then it is too little on each of them
+  assert.equal(await tidyStore(store, { cwd: dir, worth: Math.max(100_000, looseBytes(dir) + 1) }), null, 'too little to be worth it');
   assert.equal(await tidyStore(store, { cwd: dir, worth: 1, expire: 'now' }), 'less');
   whole(dir);
   assert.equal(git(dir, 'rev-list', '--count', 'refs/acm/latest').trim(), '6');

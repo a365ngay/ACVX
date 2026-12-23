@@ -23,6 +23,7 @@ export function diffEl(text, split = false) {
   return pre;
 }
 
+const stillHeld = (n) => tf`${n} tệp đang được chương trình khác mở nên chưa đưa về. Đóng chương trình đó rồi hoàn tác lần nữa.`;
 const keptLarge = (n) => (n ? tf`, giữ ${n} tệp quá lớn` : '');
 const CUT = 'ACVX bị tắt giữa lượt này. Thẻ gồm cả những gì bạn tự sửa trước khi ACVX mở lại.';
 
@@ -69,6 +70,7 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
               if (!await askYes(tr('Hoàn tác') + ' ' + f.path + '?\n' + undoBtn.title)) return;
               const r = await api(base + '/undo-file', { method: 'POST', body: { path: f.path } });
               if (r.conflicts.length) return toast(tr('Giữ nguyên tệp đã sửa tiếp'), true);
+              if (r.held.length) return toast(stillHeld(r.held.length), true);
               if (S.chat?.id === chatId) app.refreshChanges(r.chat);
             }) }, tr('Hoàn tác') + ' · ' + baseName(f.path)));
           slot.append(tools, content);
@@ -105,6 +107,7 @@ async function undoCheckpoint(cp, chatId, card) {
   if (!ok) return;
   const r = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/undo`, { method: 'POST' });
   if (S.chat?.id === chatId) app.refreshChanges(r.chat);
+  if (r.held.length) return toast(stillHeld(r.held.length), true);
   const n = r.restored.length + r.removed.length;
   card.mark(tf`đã hoàn tác${r.conflicts.length ? tf`, giữ ${r.conflicts.length} tệp đã sửa tiếp` : ''}` + keptLarge(r.large.length));
   const text = r.conflicts.length ? tf`Đã hoàn tác ${n} tệp; giữ nguyên ${r.conflicts.length} tệp đã bị sửa tiếp: ${r.conflicts.slice(0, 3).join(', ')}${r.conflicts.length > 3 ? '…' : ''}` : tf`Đã hoàn tác ${n} tệp`;

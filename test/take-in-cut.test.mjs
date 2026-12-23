@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
+import { appendChatTranscript, loadChat, saveChat } from '../src/chats.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { claudeDirName } from '../src/path-map.mjs';
 import { initAcm } from '../src/profiles.mjs';
@@ -174,6 +175,7 @@ for (const project of [false, true]) {
       if (project && dieAt < steps.length - 1) assert.notEqual(readMeta(box.cfg).groups[box.app.toLowerCase()]?.pack, steps[dieAt - 1] === 'taken >' ? null : at, `${why}: not marked as taken in`);
       if (dieAt % 4 === 0) { assert.ok((await run(box, { recover: true, dieAt: 3 })).killed || true); kept(box, `${why}, and once more`); } // cut off again while it goes on
       const r = await run(box, { recover: true });
+      assert.ok(r.out, `${why}: going on ended with an error: ${r.err}`);
       const got = state(box);
       if (steps[dieAt - 1] === 'journal <') { // nothing had begun: the pack is taken in anew
         assert.equal(r.out.report, null);
@@ -188,6 +190,98 @@ for (const project of [false, true]) {
     });
   });
 }
+
+/** What a chat says, one text a line; null when it has no history. */
+const texts = (box, id) => { const f = join(box.cfg.hub, 'chats', `${id}.jsonl`); return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).text) : null; };
+const chatIds = (box) => readdirSync(join(box.cfg.hub, 'chats')).filter((n) => /^[0-9a-f]{8}\.json$/.test(n)).map((n) => n.slice(0, 8));
+const PACKED = { aaaa0001: ['một', 'hai', 'ba', 'bốn'], aaaa0002: ['một', 'ở kia khác', 'và tiếp'], aaaa0003: ['một', 'hai'], aaaa0004: ['mới', 'vâng'], aaaa0005: ['một', 'nhánh'] };
+/** F11-07: no chat is told to be there with a history that is not its own: yours is yours, and one from the pack says what the pack says, whole. */
+function sound(box, why, more = {}) {
+  for (const id of chatIds(box)) {
+    const data = JSON.parse(readFileSync(join(box.cfg.hub, 'chats', `${id}.json`), 'utf8'));
+    const said = texts(box, id);
+    assert.ok(said, `${why}: ${id} has its history`);
+    const from = data.twin?.of ?? id;
+    const local = box.mine[id] ? box.mine[id].split('\n').filter(Boolean).map((l) => JSON.parse(l).text) : null;
+    if (local) assert.deepEqual(said.slice(0, local.length), local, `${why}: ${id} begins with what was said here`);
+    else assert.deepEqual(said.slice(0, PACKED[from].length), PACKED[from], `${why}: ${id} says what the pack says of ${from}`);
+    const extra = said.slice((local && !(id === 'aaaa0001' && said[2] === 'ba') ? local : PACKED[from]).length);
+    assert.deepEqual(extra, more[id] ?? [], `${why}: ${id} and nothing else`);
+  }
+}
+
+test('F11-01, 02, 03, 07: another program writes a chat\'s history right when the import puts its own there: nothing of either is lost, and it is decided anew', async (t) => {
+  const cases = {
+    'F11-01 added': { chat: 'aaaa0004', write: (box, file) => writeFileSync(file('aaaa0004'), say('của chương trình khác')), theirs: ['aaaa0004', ['của chương trình khác']] },
+    'F11-02 both': { chat: 'aaaa0002', write: (box, file, to) => writeFileSync(file(to), say('của chương trình khác')), theirs: [null, ['của chương trình khác']] },
+    'F11-03 updated': { chat: 'aaaa0001', write: (box, file) => appendFileSync(file('aaaa0001'), say('tin vừa gửi')), theirs: ['aaaa0001', ['một', 'hai', 'tin vừa gửi']] },
+  };
+  for (const [name, x] of Object.entries(cases)) await t.test(name, async () => {
+    const box = computer();
+    const pack = await makePack(join(box.root, 'goi.acm.tar.gz'), false);
+    const file = (id) => join(box.cfg.hub, 'chats', `${id}.jsonl`);
+    let wrote = null; // the id it wrote to, once
+    const at2 = (label) => {
+      if (label !== `chat ${x.chat} said <` || wrote) return;
+      const stage = join(box.cfg.hub, '_import', readdirSync(join(box.cfg.hub, '_import'))[0]);
+      wrote = readdirSync(stage).find((n) => n.endsWith('.new')).slice(0, 8); // where the import is about to put it
+      x.write(box, file, wrote);
+    };
+    const report = await importPack(box.cfg, pack, { map: [{ from: OLD, to: box.app }], env: box.env, at: at2 });
+    assert.ok(wrote, name);
+    const theirs = x.theirs[0] ?? wrote;
+    assert.deepEqual(texts(box, theirs), x.theirs[1], `${name}: what the other program wrote is there, whole`);
+    kept(box, name);
+    // the pack's chat is a chat of its own beside it, with all the pack says, and its files
+    const twin = report.twins.find((t) => t.of === x.chat);
+    assert.ok(twin && twin.id !== theirs, `${name}: ${JSON.stringify(report.twins)}`);
+    assert.deepEqual(texts(box, twin.id), PACKED[x.chat], name);
+    if (x.chat !== 'aaaa0001') assert.equal(readFileSync(join(box.cfg.hub, 'attachments', twin.id, FILE), 'utf8'), `ảnh của ${x.chat}`, `${name}: its file is with it`);
+    if (x.chat === 'aaaa0004') assert.ok(!existsSync(join(box.cfg.hub, 'chats', 'aaaa0004.json')) && !existsSync(join(box.cfg.hub, 'attachments', 'aaaa0004')), `${name}: nothing says that the other program's history is the pack's chat`);
+    if (x.chat === 'aaaa0002') assert.ok(!existsSync(join(box.cfg.hub, 'chats', `${wrote}.json`)), name);
+    if (x.chat === 'aaaa0001') assert.deepEqual([report.chats.updated, JSON.parse(readFileSync(join(box.cfg.hub, 'chats', `${twin.id}.json`), 'utf8')).branchOf], [0, { id: 'aaaa0001', upto: 2 }], name);
+    sound(box, name, { aaaa0001: x.chat === 'aaaa0001' ? ['tin vừa gửi'] : [] });
+    // and that was all: going on, or taking it in again, changes nothing
+    const was = state(box);
+    assert.equal(await recoverImports(box.cfg, { env: box.env }), null, name);
+    await importPack(box.cfg, pack, { map: [{ from: OLD, to: box.app }], env: box.env });
+    same(state(box), was, `${name}: a second time changes nothing`);
+  });
+});
+
+test('F11-05, 06, 07: you write in your chats after an import was cut off and before it goes on: what you wrote stays, and going on twice gives the same', async () => {
+  const first = computer();
+  const pack = await makePack(join(first.root, 'goi.acm.tar.gz'), false);
+  const o = (box) => ({ pack, map: [{ from: OLD, to: box.app }] });
+  const { steps } = (await run(first, o(first))).out;
+  const from = steps.indexOf('journal >') + 1;
+  await each(some(steps.map((_, i) => i + 1).filter((n) => n > from), 2), async (dieAt) => {
+    const box = computer();
+    const why = `ended at ${dieAt}: ${steps[dieAt - 1]}`;
+    assert.ok((await run(box, { ...o(box), dieAt })).killed, why);
+    // every chat that is in your list by now is written in, as a turn does it
+    const cfg = loadConfig(box.env);
+    const mine = {};
+    for (const id of chatIds(box)) {
+      appendChatTranscript(cfg, id, [{ ts: new Date().toISOString(), role: 'user', text: `tin mới trong ${id}` }]);
+      saveChat(cfg, { ...loadChat(cfg, id), updatedAt: new Date().toISOString() });
+      mine[id] = texts(box, id);
+    }
+    await run(box, { recover: true });
+    kept(box, why);
+    for (const [id, said] of Object.entries(mine)) assert.deepEqual(texts(box, id), said, `${why}: ${id} is as you left it, with your message last`);
+    const was = state(box);
+    assert.equal((await run(box, { recover: true })).out.report, null, `${why}: nothing was left to do`);
+    same(state(box), was, `${why}, twice`);
+    assert.deepEqual(leftOf(box), [], why);
+    // each chat of the pack is here once: in the chat you wrote in, or beside it
+    for (const id of Object.keys(PACKED)) {
+      const holds = chatIds(box).filter((c) => { const t = texts(box, c); return PACKED[id].every((line, i) => t[i] === line); });
+      assert.ok(holds.length >= 1, `${why}: what the pack says of ${id} is here`);
+    }
+    for (const id of chatIds(box)) assert.ok(texts(box, id), `${why}: ${id} has its history`);
+  });
+});
 
 test('A03-02: the disk is full at any step: an error, nothing lost, and the next import does the rest', async () => {
   const first = computer();

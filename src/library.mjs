@@ -129,11 +129,12 @@ export function scanSkills(cfg, env = process.env) {
   const found = { claude: listSkillDir(dirs.claude, 'claude'), codex: listSkillDir(dirs.codex, 'codex'), agents: listSkillDir(dirs.agents, 'agents') };
   const manifest = readManifest(env);
   if (listProfiles(cfg).some(p => p.provider === 'gemini')) found.gemini = listSkillDir(dirs.gemini, 'gemini');
-  const ours = new Set(manifest.links.map((l) => resolve(l.path).toLowerCase()));
+  const key = (path) => (process.platform === 'linux' ? path : path.toLowerCase());
+  const ours = new Set(manifest.links.map((l) => key(resolve(l.path))));
   const byName = new Map();
   for (const [source, list] of Object.entries(found)) {
     for (const s of list) {
-      if (ours.has(resolve(s.path).toLowerCase())) continue; // a link acm made: not an origin
+      if (ours.has(key(resolve(s.path)))) continue; // a link acm made: not an origin
       if (!byName.has(s.name)) byName.set(s.name, { name: s.name, copies: [] });
       byName.get(s.name).copies.push(s);
     }
@@ -151,7 +152,7 @@ export function scanSkills(cfg, env = process.env) {
       problems: [...new Set(copies.flatMap((c) => c.problems.map((p) => JSON.stringify(p))))].map((p) => JSON.parse(p)),
       sharedByAcm: manifest.links.some((l) => basename(l.path) === name),
     };
-    const reals = [...new Set(copies.filter((c) => c.real).map((c) => c.real.toLowerCase()))];
+    const reals = [...new Set(copies.filter((c) => c.real).map((c) => key(c.real)))];
     if (reals.length > 1 && !copies.filter((c) => c.real).every((c) => sameContent(c.real, origin.real))) {
       item.problems.push({ level: 'info', text: `Có ${reals.length} bản khác nội dung cùng tên (${copies.map((c) => c.source).join(', ')}); mỗi nền tảng giữ bản của mình.` });
     }

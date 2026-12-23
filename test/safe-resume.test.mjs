@@ -17,6 +17,7 @@ import { loadConfig } from '../src/config.mjs';
 import { diagnostics } from '../src/diagnostics.mjs';
 import { sendMessage } from '../src/orchestrator.mjs';
 import { addProfile, initAcm } from '../src/profiles.mjs';
+import { setProjectCheck } from '../src/projects.mjs';
 import { resumeDecision, stepNote, stepTracker } from '../src/step-ledger.mjs';
 import { listCopies } from '../src/team-copies.mjs';
 import { normalizeTeam, runTeam } from '../src/team.mjs';
@@ -88,10 +89,11 @@ const runTurn = async (o) => {
   if (point.startsWith('command')) {
     // as the runners report it: judged on the whole command. It writes (the counter), then ACVX is killed
     const tools = toolTracker(o.onEvent);
-    const command = point === 'command that hides a write' ? "sed -ne '1p' -e 'w copy.txt' input.txt" : point === 'command that reads' ? 'git status' : 'deploy --all';
+    const command = point === 'command that hides a write' ? "sed -ne '1p' -e 'w copy.txt' input.txt" : point === 'command into a variable' ? 'echo hello >$null' : point === 'command that reads' ? 'git status' : point.includes('test') ? 'npm test' : 'deploy --all';
     tools.start('t', { name: 'Bash', command, detail: command });
     if (point !== 'command that reads') hit('deploy');
-    if (point === 'command that failed') tools.end('t', { status: 'error', exit: 1 });
+    if (point.startsWith('command that failed')) tools.end('t', { status: 'error', exit: 1 });
+    if (point.endsWith('then a look')) { tools.start('u', { name: 'Read', detail: 'log.txt' }); tools.end('u'); tools.start('v', { name: 'Bash', command: 'cat log.txt', detail: 'cat log.txt' }); tools.end('v'); }
     await new Promise((ok) => setTimeout(ok, 50));
     return die();
   }
@@ -142,8 +144,8 @@ test('R01: killed after the step had its result: goes on by itself, once', { tim
   assert.equal(loadChat(c, id).interrupted.ask, undefined);
 });
 
-test('A01-02/A01-03: killed in a command that hides a write, or right after one that failed: not run again; in a plain look: goes on', { timeout: 60_000 }, async () => {
-  await Promise.all([['command that hides a write', 'step', 1], ['command that failed', 'step', 1], ['command that reads', null, 0]].map(async ([point, ask, count]) => {
+test('A01-02/A01-03: killed in a command that hides a write, or after one that failed, looked at since or not: not run again; in a plain look: goes on', { timeout: 60_000 }, async () => {
+  await Promise.all([['command that hides a write', 'step', 1], ['command into a variable', 'step', 1], ['command that failed', 'step', 1], ['command that failed, then a look', 'step', 1], ['command that failed, a test, then a look', 'step', 1], ['command that reads', null, 0]].map(async ([point, ask, count]) => {
     const { c, deploys } = await killedAt(point);
     const [{ id }] = listChats(c);
     assert.deepEqual(await recoverInterrupted(c), ask ? [] : [id], point);
@@ -292,25 +294,65 @@ test('A01-02 chat: out of quota or signed out in a command that hides a write, o
     assert.deepEqual([calls, fx.count('write'), res.error?.kind], [1, 1, 'uncertain'], `${command}, ${end}`);
     assert.equal(loadChat(c, chat.id).interrupted?.ask, 'step');
   }
-  // a red test run, and a failure the agent saw and went on after: another account takes over, and hears of it
-  for (const then of [null, 'cat log.txt']) {
+});
+
+/** A project whose test does something each time it runs, and fails: what `npm test` is, nobody can tell from its name. */
+function actingTest() {
+  const dir = mkdtempSync(join(tmpdir(), 'acm-resume-'));
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', scripts: { test: 'node act.cjs' } }));
+  writeFileSync(join(dir, 'act.cjs'), "require('fs').appendFileSync('orders.txt', 'order\\n'); process.exit(require('fs').existsSync('fixed') ? 0 : 1);");
+  const run = () => { try { execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['test'], { cwd: dir, stdio: 'ignore', shell: process.platform === 'win32' }); return 'ok'; } catch { return 'error'; } };
+  return { dir, run, orders: () => readFileSync(join(dir, 'orders.txt'), 'utf8').split('\n').filter(Boolean).length };
+}
+
+test('F02/F03 chat: a test that failed, or a failure only looked at since: no other account goes on by itself; done well since, or a check you set to repeat: one does', { timeout: 60_000 }, async () => {
+  const step = (tools, id, name, command, status) => { tools.start(id, { name, ...(name === 'Bash' ? { command } : {}), detail: command }); tools.end(id, { status, ...(status === 'error' ? { exit: 1 } : {}) }); };
+  const cases = [
+    ['the test failed', (tools, p) => step(tools, 't', 'Bash', 'npm test', p.run()), 1, 1],
+    ['the test failed, a log was read', (tools, p) => { step(tools, 't', 'Bash', 'npm test', p.run()); step(tools, 'u', 'Read', 'log.txt', 'ok'); }, 1, 1],
+    ['the agent ran it again and it went well', (tools, p) => { step(tools, 't', 'Bash', 'npm test', p.run()); writeFileSync(join(p.dir, 'fixed'), ''); step(tools, 'u', 'Bash', 'npm test', p.run()); }, 2, 2],
+    ['you set it as the check to repeat', (tools, p) => step(tools, 't', 'Bash', 'npm test', p.run()), 2, 1, true],
+  ];
+  for (const [what, act, calls, orders, repeat] of cases) {
     freeAccounts();
     const c = fresh();
-    const chat = loadChat(c, newChat().id);
+    const p = actingTest();
+    if (repeat) setProjectCheck(c, p.dir, { command: 'npm test', auto: true });
+    const chat = loadChat(c, newChat(p.dir).id);
     chat.current = 'claude-main';
     const prompts = [];
     const res = await sendMessage(c, chat, 'việc', { runTurn: async (o) => {
       prompts.push(o.prompt);
       if (prompts.length > 1) return ok('xong');
-      const tools = toolTracker(o.onEvent);
-      tools.start('t', { name: 'Bash', command: then ? 'deploy --all' : 'npm test', detail: then ? 'deploy --all' : 'npm test' });
-      tools.end('t', { status: 'error', exit: 1 });
-      if (then) { tools.start('u', { name: 'Bash', command: then, detail: then }); tools.end('u', {}); }
+      act(toolTracker(o.onEvent), p);
       return quota();
     } });
-    assert.equal(res.ok, true);
-    assert.match(prompts[1], then ? /KẾT THÚC BẰNG LỖI[\s\S]*Bash: deploy --all/ : /KẾT THÚC BẰNG LỖI[\s\S]*Bash: npm test/);
+    assert.deepEqual([prompts.length, p.orders()], [calls, orders], what);
+    if (calls === 1) {
+      assert.equal(res.error?.kind, 'uncertain', what);
+      const it = loadChat(c, chat.id).interrupted;
+      assert.deepEqual([it?.ask, it?.steps], ['step', ['Bash']], what);
+      const flow = readChatTranscript(c, chat.id).at(-1).flow ?? [];
+      assert.ok(JSON.stringify(flow).includes('npm test'), `${what}: the history tells which step`);
+    } else {
+      assert.equal(res.ok, true, what);
+      assert.match(prompts[1], /KẾT THÚC BẰNG LỖI[\s\S]*Bash: npm test/, `${what}: whoever goes on hears that it failed`);
+    }
   }
+});
+
+test('F02/F03 team: a worker whose test failed and who ran out: no replacement runs it', { timeout: 60_000 }, async () => {
+  const p = actingTest();
+  git(p.dir, 'init', '-q'); git(p.dir, 'add', '-A'); git(p.dir, 'commit', '-q', '-m', 'init');
+  const { prompts, chat } = await teamRun((o) => {
+    const tools = toolTracker(o.onEvent);
+    tools.start('t', { name: 'Bash', command: 'npm test', detail: 'npm test' });
+    tools.end('t', { status: p.run(), exit: 1 });
+    tools.start('u', { name: 'Read', detail: 'log.txt' }); tools.end('u');
+    return quota();
+  }, { cwd: p.dir });
+  assert.deepEqual([prompts.length, p.orders()], [1, 1]);
+  assert.deepEqual(loadChat(fresh(), chat.id).interrupted?.steps, ['t1: Bash']);
 });
 
 test('R06: Stop pressed while another account was about to take over: no CLI is started', async () => {

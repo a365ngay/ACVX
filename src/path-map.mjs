@@ -99,8 +99,9 @@ export function claudePlace(moves, name, cwd) {
 /** The folders `root` (and what is in it) had before: [{ from, to }]. A folder used again after a move is judged from that move on. */
 export function foldersBefore(moves, root) {
   const seen = new Set();
+  const key = (p) => (winLike(p) ? p.toLowerCase() : p);
   return (moves ?? []).map((m, i) => ({ from: m.from, to: movedPath(moves.slice(i), m.from) })).reverse()
-    .filter((m) => within(m.to, root) && m.from !== m.to && !seen.has(m.from.toLowerCase()) && seen.add(m.from.toLowerCase())).slice(0, 100);
+    .filter((m) => within(m.to, root) && m.from !== m.to && !seen.has(key(m.from)) && seen.add(key(m.from))).slice(0, 100);
 }
 
 /** The project folders you gave a new place, oldest first (relocate.mjs writes them). */

@@ -19,14 +19,14 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants as FS, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { constants, homedir, setPriority } from 'node:os';
-import { join, parse, resolve, sep } from 'node:path';
+import { dirname, join, parse, resolve, sep } from 'node:path';
 
-import { ensureDir, readJsonOr, writeJsonAtomic } from './fsx.mjs';
+import { ensureDir, readJsonOr, renameOver, sameFile, writeJsonAtomic } from './fsx.mjs';
 import { killTree } from './spawnx.mjs';
-import { inStore } from './store-lock.mjs';
+import { aloneIn, inStore, isBusy } from './store-lock.mjs';
 
 const EXCLUDES = [
   '.git/', 'node_modules/', 'bower_components/', '.venv/', 'venv/', '__pycache__/', '*.pyc',
@@ -80,9 +80,29 @@ export function snapshotAllowed(cwd) {
   return p !== parse(resolve(cwd)).root.toLowerCase().replace(/[\\/]+$/, '') && p !== resolve(homedir()).toLowerCase();
 }
 
+const storeAt = (cfg, name) => join(ensureDir(join(cfg.hub, 'checkpoints')), `${createHash('sha1').update(name).digest('hex').slice(0, 16)}.git`);
+
+/** Two folders whose names differ only in case? The disk is asked: on most of Windows and macOS it is one folder. */
+function otherCase(a, b) {
+  if (!a || a === b || a.toLowerCase() !== b.toLowerCase()) return false;
+  return existsSync(a) && existsSync(b) ? !sameFile(a, b) : process.platform !== 'win32'; // gone: it cannot be asked any more
+}
+/** The path with the capitals the disk has, so that one folder is always written in one way. */
+function asOnDisk(cwd) {
+  const path = resolve(cwd);
+  try { const real = realpathSync.native(path); return real.toLowerCase() === path.toLowerCase() ? real : path; } catch { return path; }
+}
+
+/**
+ * The store of a folder. Its name comes from the folder's path in lower case, as it always did. Where `Case` and `case`
+ * are two folders, that name is for the one it was made for; the other gets one of its own.
+ */
 export function repoFor(cfg, cwd) {
-  const key = createHash('sha1').update(resolve(cwd).toLowerCase()).digest('hex').slice(0, 16);
-  return join(ensureDir(join(cfg.hub, 'checkpoints')), `${key}.git`);
+  const path = asOnDisk(cwd);
+  const own = storeAt(cfg, `\n${path}`);
+  if (existsSync(own)) return own;
+  const usual = storeAt(cfg, path.toLowerCase());
+  return otherCase(folderOf(usual), path) ? own : usual;
 }
 
 /** The folder a store was made for; null when it is not known (made before 2.0.0 and not used since). */
@@ -90,8 +110,22 @@ export function folderOf(gitDir) {
   try { return readFileSync(join(gitDir, 'acvx-folder'), 'utf8').trim() || null; } catch { return null; }
 }
 
+/**
+ * Where these snapshots of a folder are: { gitDir, of }. `of`: not in its own store but in the one it shared, before each
+ * had its own, with that folder. They can be looked at there; nothing is written there for this one.
+ */
+async function storeOf(cfg, cwd, env, ids) {
+  const gitDir = repoFor(cfg, cwd);
+  const usual = storeAt(cfg, resolve(cwd).toLowerCase());
+  if (gitDir === usual || !existsSync(usual)) return { gitDir };
+  if (await named(gitDir, cwd, env, ids).catch(() => null)) return { gitDir };
+  return await named(usual, cwd, env, ids).catch(() => null) ? { gitDir: usual, of: folderOf(usual) } : { gitDir };
+}
+
 async function ensureRepo(gitDir, cwd, env) {
   const known = folderOf(gitDir);
+  // another folder, whose name differs only in case, was here first
+  if (otherCase(known, resolve(cwd))) throw Object.assign(new Error('Kho hoàn tác này thuộc một thư mục khác'), { code: 'OTHER_FOLDER' });
   // neither its folder nor a snapshot in it: ACVX ended while it was made, so it is made anew (nothing is in it)
   if (existsSync(join(gitDir, 'HEAD')) && (known || existsSync(join(gitDir, 'refs', 'acm', 'latest')) || existsSync(join(gitDir, 'packed-refs')))) {
     if (known !== resolve(cwd)) try { writeFileSync(join(gitDir, 'acvx-folder'), resolve(cwd)); } catch { /* next time */ }
@@ -109,9 +143,10 @@ const snapshots = new Map();
 const tidying = new Map(); // store -> how to stop the tidying of it
 
 async function alone(gitDir, what, job, more) {
-  const next = (snapshots.get(gitDir) ?? Promise.resolve()).then(() => inStore(gitDir, what, async ({ left }) => {
+  const next = (snapshots.get(gitDir) ?? Promise.resolve()).then(() => inStore(gitDir, what, async ({ left, alone: only }) => {
     if (left) dropHalfDone(gitDir);
-    try { return await job(); } catch (e) { if (e.ended) dropHalfDone(gitDir); throw e; }
+    // without the lock, what is half done there may be another ACVX's
+    try { return await job(only); } catch (e) { if (e.ended && only) dropHalfDone(gitDir); throw e; }
   }, { wait: WAIT, doubt: () => Math.max(0, ...locksIn(gitDir).map((f) => statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0)), ...more }));
   const tail = next.catch(() => {});
   snapshots.set(gitDir, tail);
@@ -131,11 +166,14 @@ export async function settleIndex(run, gitDir, cwd) {
   rmSync(mark, { force: true });
 }
 
-/** `signal`: ends the wait for another ACVX in that store, not the snapshot. */
+/** `signal`: ends the wait for another ACVX in that store, not the snapshot. Where locks do not work it goes on without: it only adds, and git has a lock of its own on its index. */
 export async function snapshot(cfg, cwd, label = 'acm', { env = process.env, limits = LIMITS, timeout = TIMEOUT, signal = null } = {}) {
-  const gitDir = repoFor(cfg, cwd);
-  tidying.get(gitDir)?.abort(); // a turn does not wait for it
-  return alone(gitDir, 'snapshot', () => capture(gitDir, cwd, label, { env, limits, timeout }), { signal, unlocked: true });
+  const take = () => {
+    const gitDir = repoFor(cfg, cwd);
+    tidying.get(gitDir)?.abort(); // a turn does not wait for it
+    return alone(gitDir, 'snapshot', (only) => capture(gitDir, cwd, label, { env, limits, timeout, only }), { signal, unlocked: true });
+  };
+  return take().catch((e) => { if (e.code !== 'OTHER_FOLDER') throw e; return take(); }); // the other folder made it just now: this one gets its own
 }
 
 /**
@@ -216,7 +254,7 @@ async function unread(run, cwd, noted) {
 async function writeNotes(run, gitDir, large) {
   const news = large.filter((f) => !f.kept);
   if (!news.length) return;
-  const dir = ensureDir(join(gitDir, 'acvx-notes'));
+  const dir = ensureDir(join(gitDir, `acvx-notes-${randomBytes(4).toString('hex')}`)); // of its own: without a lock another may be at it
   try {
     const files = news.map((f, i) => { const p = join(dir, String(i)); writeFileSync(p, f.note); return p; });
     const ids = (await run(['hash-object', '-w', '--no-filters', '--stdin-paths'], { input: `${files.join('\n')}\n` })).toString().trim().split(/\r?\n/);
@@ -230,8 +268,10 @@ async function notedIn(gitDir, cwd, env, ids) {
   return new Set([...text.matchAll(/^large (".*")$/gm)].map((m) => JSON.parse(m[1])));
 }
 
-async function capture(gitDir, cwd, label, { env, limits, timeout }) {
+/** `only`: the lock of the store is held. */
+async function capture(gitDir, cwd, label, { env, limits, timeout, only }) {
   await ensureRepo(gitDir, cwd, env);
+  if (only) clearUndo(gitDir, cwd);
   const run = (args, more) => git(args, { gitDir, cwd, env, timeout, ...more });
   await settleIndex(run, gitDir, cwd);
   const latest = git(['log', '-1', '--format=%H %T', 'refs/acm/latest', '--'], { gitDir, cwd, env })
@@ -298,7 +338,7 @@ function checkSha(...ids) {
 export async function changes(cfg, cwd, pre, post, { env = process.env } = {}) {
   checkSha(pre, post);
   if (pre === post) return [];
-  const gitDir = repoFor(cfg, cwd);
+  const { gitDir } = await storeOf(cfg, cwd, env, [pre, post]);
   return reading(gitDir, cwd, env, [pre, post], (a, b) => between(gitDir, cwd, env, a, b));
 }
 
@@ -335,7 +375,7 @@ export async function turnChanges(cfg, cwd, pre, post, more) {
 /** Unified diff of one file between two snapshots (cut at a size a page can show). */
 export async function fileDiff(cfg, cwd, pre, post, path, { env = process.env } = {}) {
   checkSha(pre, post);
-  const gitDir = repoFor(cfg, cwd);
+  const { gitDir } = await storeOf(cfg, cwd, env, [pre, post]);
   const buf = await reading(gitDir, cwd, env, [pre, post], (a, b) => git(['--literal-pathspecs', 'diff', '--no-renames', '--no-color', '-U3', a, b, '--', String(path)], { gitDir, cwd, env }));
   const text = buf.toString('utf8');
   return text.length > MAX_DIFF ? { text: `${text.slice(0, MAX_DIFF)}\n… (diff quá dài, đã cắt)`, cut: true } : { text, cut: false };
@@ -350,79 +390,133 @@ function inside(cwd, rel) {
 }
 
 /**
- * Put back what one turn changed. Only files still as the turn left them are restored; the rest
- * come back as conflicts. Files too large to record stay as they are (`large`): there is nothing to put back,
- * and a new one could not be brought back once removed. A file that already is as it was before the turn counts as
- * put back: so an undo that was cut off halfway can be asked for again, and goes on.
- * Returns { restored, removed, conflicts, large, safety } (safety: snapshot before undo).
+ * Put back what one turn changed. Only files still as the turn left them are restored; the rest come back as conflicts,
+ * whatever they look like: an empty file, or one that ends early, may be how you want it. Files too large to record stay as
+ * they are (`large`): there is nothing to put back, and a new one could not be brought back once removed. A file that already
+ * is as it was before the turn counts as put back: so an undo that was cut off can be asked for again, and goes on.
+ * Each file is written beside its place and then takes it in one step, so it is never there half written.
+ * Returns { restored, removed, conflicts, large, held, safety }: `held`, not put back because another program has it open;
+ * `safety`, the snapshot before the undo.
+ * Never without the lock of the store and of the folder: it writes and removes files of yours.
  */
-export async function undo(cfg, cwd, pre, post, { env = process.env, onlyPath = null, skip = [] } = {}) {
+export async function undo(cfg, cwd, pre, post, { env = process.env, onlyPath = null, skip = [], wait = WAIT } = {}) {
   checkSha(pre, post);
-  const gitDir = repoFor(cfg, cwd);
+  const { gitDir, of } = await storeOf(cfg, cwd, env, [pre, post]);
+  if (of) throw new Error(`Mốc này nằm trong kho dùng chung với thư mục ${of} (tên chỉ khác chữ hoa, chữ thường). ACVX không hoàn tác để tránh lẫn hai dự án; bạn vẫn xem được thay đổi.`);
   tidying.get(gitDir)?.abort();
+  // a folder reached by a link has a store of its own: only one undo at a time writes in the folder itself
+  const folder = createHash('sha1').update(realpathSync.native(cwd)).digest('hex').slice(0, 16);
   // from the first look to the last file nobody clears that store
-  return alone(gitDir, 'undo', async () => putBack(gitDir, cwd, env, await named(gitDir, cwd, env, [pre, post]), onlyPath, new Set(skip), halfDone(gitDir, pre)), { unlocked: true });
+  try {
+    return await aloneIn(join(cfg.hub, 'locks', `folder-${folder}.lock`), () => alone(gitDir, 'undo', async () => putBack(gitDir, cwd, env, await named(gitDir, cwd, env, [pre, post]), onlyPath, new Set(skip)), { clears: true, wait }),
+      { wait, text: 'Thư mục này đang được hoàn tác ở một nơi khác' });
+  } catch (e) {
+    if (!isBusy(e) && e.code !== 'STORE_LOCK') throw e;
+    throw Object.assign(new Error(`Chưa hoàn tác được, chưa có tệp nào thay đổi: ${e.message}`, { cause: e }), { code: e.code });
+  }
 }
 
-/**
- * The files an undo to `pre` is writing: { paths, begin(paths), end(paths) }. Git makes a file and then fills it. Ended in
- * between, with ACVX or because it took too long, it leaves an empty file, which looks like one you have changed since.
- */
-function halfDone(gitDir, pre) {
-  const file = join(gitDir, 'acvx-undo');
-  const all = () => { let x = null; try { x = readJsonOr(file); } catch { /* cannot be read now: then nothing is known of them */ } return x && typeof x === 'object' && !Array.isArray(x) ? x : {}; };
-  const mine = () => { const x = all()[pre]; return Array.isArray(x) ? x : []; };
-  const keep = (paths) => {
-    const { [pre]: _, ...rest } = all();
-    if (paths.length) writeJsonAtomic(file, { ...rest, [pre]: paths });
-    else if (Object.keys(rest).length) writeJsonAtomic(file, rest); else rmSync(file, { force: true });
-  };
-  return { paths: new Set(mine()), begin: (paths) => keep([...new Set([...mine(), ...paths])]), end: (paths) => { const over = new Set(paths); try { keep(mine().filter((p) => !over.has(p))); } catch { /* the files are back: a note too many only says which were being written */ } } };
+/** What an undo is about to write, noted in the store first: { tag, paths }. Path number i is written as `.acvx-<tag>-<i>` beside its place. */
+const UNDOING = 'acvx-undoing';
+const beside = (abs, tag, i) => join(dirname(abs), `.acvx-${tag}-${i}`);
+const staged = (gitDir) => join(gitDir, 'acvx-undo-files');
+
+/** Take away what an undo that was cut off had written beside the files, and only that. The files themselves are whole. */
+function clearUndo(gitDir, cwd) {
+  const note = join(gitDir, UNDOING);
+  if (!existsSync(note)) return;
+  let x = null;
+  try { x = readJsonOr(note); } catch { return; /* cannot be read now: next time */ }
+  if (/^[0-9a-f]{16}$/.test(x?.tag) && Array.isArray(x.paths)) {
+    for (const [i, path] of x.paths.entries()) {
+      try { const file = beside(inside(cwd, String(path)), x.tag, i); if (!lstatSync(file, { throwIfNoEntry: false })?.isDirectory()) rmSync(file, { force: true }); } catch { return; /* held: next time */ }
+    }
+  }
+  rmSync(staged(gitDir), { recursive: true, force: true });
+  rmSync(`${staged(gitDir)}.index`, { force: true });
+  rmSync(note, { force: true });
 }
 
-/** Is there nothing in this file but a beginning of what `pre` says (nothing at all counts)? Then no work of yours is in it. */
-async function onlyBegun(gitDir, cwd, env, pre, path) {
-  const abs = inside(cwd, path);
-  const st = lstatSync(abs, { throwIfNoEntry: false });
-  if (!st) return true;
-  if (!st.isFile()) return false;
-  if (!st.size) return true;
-  const whole = await git(['cat-file', 'blob', `${pre}:${path}`], { gitDir, cwd, env }).catch(() => null);
-  return whole !== null && st.size < whole.length && whole.subarray(0, st.size).equals(readFileSync(abs));
+/** What a file is now, to see whether it was touched since. */
+function stampOf(cwd, path) {
+  const st = lstatSync(inside(cwd, path), { throwIfNoEntry: false, bigint: true });
+  return st ? [st.ino, st.size, st.mtimeNs, st.ctimeNs, st.mode].join() : 'none';
 }
 
-async function putBack(gitDir, cwd, env, [pre, post], onlyPath, excluded, half) {
+/** Only real folders on the way to it, so that nothing is written outside the project through a link. */
+function wayIsClear(cwd, path) {
+  let at = resolve(cwd);
+  for (const part of path.split('/').slice(0, -1)) {
+    at = join(at, part);
+    const st = lstatSync(at, { throwIfNoEntry: false });
+    if (!st) return true; // made anew
+    if (!st.isDirectory()) return false;
+  }
+  return true;
+}
+
+/** Write `from` in the place of `abs`, in one step. `still()`: the last look before it. False: it is not as it was any more. */
+function replaceFile(from, abs, tmp, still) {
+  mkdirSync(dirname(abs), { recursive: true });
+  try {
+    if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), tmp);
+    else {
+      copyFileSync(from, tmp, FS.COPYFILE_EXCL);
+      const fd = openSync(tmp, 'r+');
+      try { fsyncSync(fd); } finally { closeSync(fd); }
+    }
+    if (!still()) return false;
+    const st = lstatSync(abs, { throwIfNoEntry: false });
+    if (st?.isDirectory()) rmdirSync(abs); // only an empty one goes
+    const locked = process.platform === 'win32' && st?.isFile() && !(st.mode & 0o200); // read-only: Windows lets nothing take its place
+    if (locked) chmodSync(abs, 0o666);
+    try { renameOver(tmp, abs); } catch (e) { if (locked) try { chmodSync(abs, 0o444); } catch { /* it is held */ } throw e; }
+    return true;
+  } finally { rmSync(tmp, { force: true }); }
+}
+
+const isHeldNow = (e) => ['EPERM', 'EBUSY', 'EACCES', 'ETXTBSY', 'ENOTEMPTY', 'EEXIST'].includes(e.code);
+
+async function putBack(gitDir, cwd, env, [pre, post], onlyPath, excluded) {
   const list = (await between(gitDir, cwd, env, pre, post))
     .filter(f => !excluded.has(f.path) && (onlyPath === null || f.path === onlyPath));
-  const safety = await capture(gitDir, cwd, 'acm: trước khi hoàn tác', { env, limits: LIMITS, timeout: TIMEOUT });
+  // taken before they are read: whatever is touched from here on is yours
+  const before = new Map(list.map((f) => [f.path, stampOf(cwd, f.path)]));
+  const still = (path) => stampOf(cwd, path) === before.get(path);
+  const safety = await capture(gitDir, cwd, 'acm: trước khi hoàn tác', { env, limits: LIMITS, timeout: TIMEOUT, only: true });
   const paths = async (from) => new Set((await between(gitDir, cwd, env, from, safety)).map((f) => f.path));
-  const [now, still] = await Promise.all([paths(post), paths(pre)]);
-  const restored = [];
-  const removed = [];
-  const conflicts = [];
-  const large = [];
-  const toCheckout = [];
+  const [now, unlike] = await Promise.all([paths(post), paths(pre)]);
+  const out = { restored: [], removed: [], conflicts: [], large: [], held: [], safety };
+  const writes = [];
+  const removes = [];
   for (const f of list) {
-    if (f.large) { large.push(f.path); continue; }
-    if (!still.has(f.path)) { (f.status === 'A' ? removed : restored).push(f.path); continue; }
-    if (now.has(f.path)) {
-      if (f.status !== 'A' && half.paths.has(f.path) && await onlyBegun(gitDir, cwd, env, pre, f.path)) toCheckout.push(f.path); else conflicts.push(f.path);
-      continue;
-    }
-    if (f.status === 'A') {
-      const abs = inside(cwd, f.path);
-      try { rmSync(abs, { force: true }); removed.push(f.path); } catch { conflicts.push(f.path); }
-    } else {
-      inside(cwd, f.path);
-      toCheckout.push(f.path);
-    }
+    if (f.large) out.large.push(f.path);
+    else if (!unlike.has(f.path)) (f.status === 'A' ? out.removed : out.restored).push(f.path);
+    else if (now.has(f.path)) out.conflicts.push(f.path);
+    else (f.status === 'A' ? removes : writes).push(f.path);
   }
-  if (toCheckout.length) half.begin(toCheckout);
-  for (let i = 0; i < toCheckout.length; i += 100) {
-    const part = toCheckout.slice(i, i + 100);
-    await git(['--literal-pathspecs', 'checkout', pre, '--', ...part], { gitDir, cwd, env });
-    restored.push(...part);
+  const tag = randomBytes(8).toString('hex');
+  if (writes.length) {
+    writeJsonAtomic(join(gitDir, UNDOING), { tag, paths: writes });
+    // as git writes them (line ends, large file stores, links, the right to run), in a place of ACVX's
+    const at = { gitDir, cwd: ensureDir(staged(gitDir)), env: { ...env, GIT_INDEX_FILE: `${staged(gitDir)}.index` } };
+    await git(['read-tree', pre], at);
+    await git(['checkout-index', '-q', '-z', '--stdin'], { ...at, input: writes.map((p) => `${p}\0`).join('') });
   }
-  if (toCheckout.length || half.paths.size) half.end(list.map((f) => f.path)); // whatever was left of them is dealt with
-  return { restored, removed, conflicts, large, safety };
+  try {
+    for (const path of removes) {
+      if (!still(path) || !wayIsClear(cwd, path)) { out.conflicts.push(path); continue; }
+      try { rmSync(inside(cwd, path), { force: true }); out.removed.push(path); } catch { out.held.push(path); }
+    }
+    for (const [i, path] of writes.entries()) {
+      const abs = inside(cwd, path);
+      try {
+        (wayIsClear(cwd, path) && replaceFile(join(staged(gitDir), path), abs, beside(abs, tag, i), () => still(path)) ? out.restored : out.conflicts).push(path);
+      } catch (e) {
+        if (isHeldNow(e)) { out.held.push(path); continue; }
+        throw new Error(`Hoàn tác dừng giữa chừng: ${out.restored.length + out.removed.length} tệp đã như trước lượt, các tệp còn lại giữ nguyên (${e.code ?? e.message}). Bấm Hoàn tác lần nữa để làm tiếp.`, { cause: e });
+      }
+    }
+  } finally { try { clearUndo(gitDir, cwd); } catch { /* the next snapshot does */ } }
+  return out;
 }

@@ -4,7 +4,7 @@
  * Below it: the second copy of what was said in the chats, and getting a chat back from it.
  */
 
-import { S, $, h, api, app, askYes, fmtTime, guard, toast } from './ui.js';
+import { S, $, h, api, app, askYes, fmtTime, guard, keepFocus, toast } from './ui.js';
 import { tr, tf, locale } from './i18n.js';
 
 const fmtSize = (n) => {
@@ -19,7 +19,7 @@ function found(v, send) {
   const ticked = new Set();
   const name = (s) => s.folder ?? tr('Không rõ thư mục');
   const some = l.projects > 0;
-  const go = h('button', { type: 'button', class: 'btn', disabled: !some, onclick: async () => {
+  const go = h('button', { type: 'button', class: 'btn', 'data-focus-key': 'storage-go', disabled: !some, onclick: async () => {
     if (ticked.size && !await askYes(tf`Xoá hẳn kho hoàn tác của ${ticked.size} dự án? Không lấy lại được.`)) return;
     send('storage/tidy', { method: 'POST', body: { look: l.id, whole: [...ticked] } });
   } }, tr('Dọn những mục này'));
@@ -37,7 +37,7 @@ function found(v, send) {
         h('input', { type: 'checkbox', onchange: (e) => { if (e.target.checked) ticked.add(s.key); else ticked.delete(s.key); go.disabled = !some && !ticked.size; } }),
         h('span', {}, tf`${name(s)}: ${s.points} mốc, ${fmtSize(s.bytes)}, dùng lần cuối ${new Date(s.used).toLocaleDateString(locale())}`)))) : null,
     l.left ? h('p', { class: 'hint' }, tf`${l.left} dự án đang bận hoặc chưa xem được`) : null,
-    h('p', { class: 'storage-act' }, some || l.unused.length ? go : null, h('button', { type: 'button', class: 'btn', onclick: () => send('storage/look', { method: 'DELETE' }) }, some || l.unused.length ? tr('Huỷ') : tr('Đóng'))));
+    h('p', { class: 'storage-act' }, some || l.unused.length ? go : null, h('button', { type: 'button', class: 'btn', 'data-focus-key': 'storage-act', onclick: () => send('storage/look', { method: 'DELETE' }) }, some || l.unused.length ? tr('Huỷ') : tr('Đóng'))));
 }
 
 export function settingsStorage(body) {
@@ -50,12 +50,13 @@ export function settingsStorage(body) {
   const paint = (v) => {
     const total = use && use.undo + use.chats + use.copies + use.attachments + use.index;
     const send = (path, how) => guard(async () => { paint(await api(path, how)); });
-    const auto = h('input', { type: 'checkbox', checked: v.auto, onchange: (e) => send('storage', { method: 'PATCH', body: { auto: e.target.checked } }) });
-    const days = h('select', { id: 'storage-days', onchange: (e) => send('storage', { method: 'PATCH', body: { days: Number(e.target.value) } }) },
+    const auto = h('input', { type: 'checkbox', checked: v.auto, 'data-focus-key': 'storage-auto', onchange: (e) => send('storage', { method: 'PATCH', body: { auto: e.target.checked } }) });
+    const days = h('select', { id: 'storage-days', 'data-focus-key': 'storage-days', onchange: (e) => send('storage', { method: 'PATCH', body: { days: Number(e.target.value) } }) },
       [7, 30, 90].map((n) => h('option', { value: String(n), selected: n === v.days }, tf`${n} ngày`)));
     const w = v.working;
     const last = v.last ? tf`Lần dọn gần nhất: ${fmtTime(v.last.at)}, giảm ${fmtSize(v.last.freed)}` : null;
-    box.replaceChildren(
+    // drawn anew after every change and while it works: the control you were at with the keyboard is yours again
+    keepFocus(box, () => box.replaceChildren(
       h('h3', { id: 'storage-h' }, tr('Dung lượng')),
       h('p', {}, use ? tf`ACVX đang dùng ${fmtSize(total)}: mốc hoàn tác ${fmtSize(use.undo)} · chat ${fmtSize(use.chats)} · bản sao chat ${fmtSize(use.copies)} · tệp đính kèm ${fmtSize(use.attachments)} · chỉ mục tìm kiếm ${fmtSize(use.index)}` : tr('Đang tính…')),
       h('p', { class: 'hint' }, tr('Mốc hoàn tác là bản chép tệp của dự án trước và sau mỗi lượt. Khi dọn, ACVX bỏ bản chép của tệp trên 50 MB, và của các tệp lớn nhất khi một dự án vượt 1 GB. Mã và tài liệu vẫn hoàn tác được; chat và tệp gốc trong dự án không bị đụng tới.')),
@@ -63,13 +64,13 @@ export function settingsStorage(body) {
       h('label', { class: 'check' }, auto, tr('Tự dọn mỗi ngày')),
       h('div', { class: 'storage-days' }, h('label', { for: 'storage-days' }, tr('Giữ mốc hoàn tác ít nhất')), days),
       w
-        ? h('p', {}, h('button', { type: 'button', class: 'btn', onclick: () => send(w.kind === 'look' ? 'storage/look' : 'storage/tidy', { method: 'DELETE' }) }, tr('Dừng')))
-        : found(v, send) ?? h('p', {}, h('button', { type: 'button', class: 'btn', onclick: () => send('storage/look', { method: 'POST' }) }, tr('Xem trước khi dọn'))),
+        ? h('p', {}, h('button', { type: 'button', class: 'btn', 'data-focus-key': 'storage-act', onclick: () => send(w.kind === 'look' ? 'storage/look' : 'storage/tidy', { method: 'DELETE' }) }, tr('Dừng')))
+        : found(v, send) ?? h('p', {}, h('button', { type: 'button', class: 'btn', 'data-focus-key': 'storage-act', onclick: () => send('storage/look', { method: 'POST' }) }, tr('Xem trước khi dọn'))),
       h('p', { class: 'hint', 'aria-live': 'polite' }, w?.kind === 'look' ? tf`Đang xem ${w.done}/${w.all} dự án` : w ? tf`Đang dọn ${w.done}/${w.all} dự án, đã giảm ${fmtSize(w.freed)}` : [
         last,
         v.last?.left ? tf`${v.last.left} dự án đang bận hoặc chưa dọn được, sẽ thử lại sau` : null,
         v.last?.changed ? tf`${v.last.changed} dự án đã thay đổi sau khi xem trước nên được giữ nguyên` : null,
-        v.last?.over && !v.look ? tf`Vẫn giữ ${fmtSize(v.last.over)} vượt mức, vì thuộc các thay đổi mới nhất.` : null].filter(Boolean).join(' · ')));
+        v.last?.over && !v.look ? tf`Vẫn giữ ${fmtSize(v.last.over)} vượt mức, vì thuộc các thay đổi mới nhất.` : null].filter(Boolean).join(' · '))));
     clearTimeout(timer);
     if (w) timer = setTimeout(look, 1000);
     else if (paint.was) count();
@@ -105,31 +106,34 @@ export function settingsCopies(body) {
   const drop = async (c, n = null) => {
     if (await askYes(tf`Xoá bản sao của "${name(c)}"? Không lấy lại được.`)) change(`storage/copies/${c.id}${n === null ? '' : `?n=${n}`}`, { method: 'DELETE' });
   };
-  const button = (text, onclick) => h('button', { type: 'button', class: 'btn small', onclick }, text);
+  const button = (text, onclick, key) => h('button', { type: 'button', class: 'btn small', 'data-focus-key': key, onclick }, text);
   /** One copy: what it holds, and what is the matter. */
   const row = (c) => h('li', {},
     h('b', {}, name(c)), ' ', h('span', { class: 'hint' }, tf`${c.messages} tin, chép lúc ${fmtTime(c.at)}`),
     c.gone ? h('p', {}, tr('Tệp của chat này không còn')) : c.less ? h('p', {}, tf`Chat đang thiếu ${c.less} tin so với bản sao`) : null,
-    h('p', { class: 'storage-act' }, button(tr('Khôi phục thành chat mới'), () => restore(c)), button(tr('Kiểm tra bản sao'), () => check(c)), c.gone ? button(tr('Xoá bản sao'), () => drop(c)) : null),
-    c.older.map((g) => h('div', {}, h('p', {}, tf`Bản chép lúc ${fmtTime(g.at)} có nhiều hơn ${g.more} tin`),
-      h('p', { class: 'storage-act' }, button(tr('Khôi phục thành chat mới'), () => restore(c, g.n)), button(tr('Xoá bản sao'), () => drop(c, g.n))))));
+    h('p', { class: 'storage-act' }, button(tr('Khôi phục thành chat mới'), () => restore(c), `copy:${c.id}:restore`), button(tr('Kiểm tra bản sao'), () => check(c), `copy:${c.id}:check`), c.gone ? button(tr('Xoá bản sao'), () => drop(c), `copy:${c.id}:drop`) : null),
+    c.older.map((g) => h('div', {}, h('p', {}, g.more ? tf`Bản chép lúc ${fmtTime(g.at)} có nhiều hơn ${g.more} tin` : tf`Bản chép lúc ${fmtTime(g.at)} khác với chat hiện nay: tệp của chat đã bị sửa ngoài ACVX`),
+      h('p', { class: 'storage-act' }, button(tr('Khôi phục thành chat mới'), () => restore(c, g.n), `copy:${c.id}:${g.n}:restore`), button(tr('Xoá bản sao'), () => drop(c, g.n), `copy:${c.id}:${g.n}:drop`)))));
 
   const paint = (v) => {
-    const max = h('select', { id: 'copies-max', onchange: (e) => change('storage/copies', { method: 'PATCH', body: { max: Number(e.target.value) } }) },
+    const max = h('select', { id: 'copies-max', 'data-focus-key': 'copies-max', onchange: (e) => change('storage/copies', { method: 'PATCH', body: { max: Number(e.target.value) } }) },
       [250e6, 1e9, 5e9].map((n) => h('option', { value: String(n), selected: n === v.max }, fmtSize(n))));
     const list = h('ul', {});
     const every = h('details', { ontoggle: (e) => { if (e.target.open && !list.children.length) guard(async () => { list.replaceChildren(...(await api('storage/copies?all=1')).chats.slice(0, 100).map(row)); }); } },
       h('summary', {}, tr('Bản sao của từng chat')), list);
-    box.replaceChildren(...[
+    // the control you changed with the keyboard is yours again; one that is gone (a copy you deleted) gives way to the switch
+    keepFocus(box, () => box.replaceChildren(...[
       h('h3', { id: 'copies-h' }, tr('Bản sao nội dung chat')),
       h('p', { class: 'hint' }, tr('Sau mỗi lượt, ACVX chép thêm phần mới của chat để lấy lại được khi tệp của chat bị hỏng hoặc mất. Bản sao nằm trên cùng ổ đĩa, không thay được bản sao lưu ở nơi khác.')),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: v.on, onchange: (e) => change('storage/copies', { method: 'PATCH', body: { on: e.target.checked } }) }), tr('Chép nội dung chat sau mỗi lượt')),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: v.on, 'data-focus-key': 'copies-on', onchange: (e) => change('storage/copies', { method: 'PATCH', body: { on: e.target.checked } }) }), tr('Chép nội dung chat sau mỗi lượt')),
       h('div', { class: 'storage-days' }, h('label', { for: 'copies-max' }, tr('Bản sao dùng nhiều nhất')), max),
-      h('p', {}, v.at ? tf`Đã chép ${v.count} chat, ${v.messages} tin (${fmtSize(v.bytes)}), lần cuối ${fmtTime(v.at)}` : tr('Chưa có bản sao nào.'), v.waiting ? ` · ${tf`${v.waiting} tin chưa có bản sao`}` : ''),
+      h('p', {}, v.at ? tf`Đã chép ${v.count} chat, ${v.messages} tin (${fmtSize(v.bytes)}), lần cuối ${fmtTime(v.at)}` : tr('Chưa có bản sao nào.'),
+        v.waiting ? ` · ${tf`${v.waiting} tin chưa có bản sao`}` : '', v.unsure ? ` · ${tf`${v.unsure} chat vừa thay đổi, chưa đối chiếu lại với bản sao`}` : '', !v.on && v.none ? ` · ${tf`${v.none} chat chưa có bản sao`}` : ''),
+      v.on ? null : h('p', { class: 'hint' }, tr('Đang tắt. ACVX không chép thêm; bản sao đã có vẫn xem, kiểm tra và khôi phục được.')),
       v.short ? h('p', { class: 'hint warn', role: 'status' }, v.short === 'quota' ? tr('Bản sao đã dùng hết mức cho phép, phần mới chưa được chép.') : tr('Ổ đĩa gần đầy, phần mới chưa được chép.')) : null,
       v.error ? h('p', { class: 'hint warn', role: 'status' }, tf`Không chép được: ${v.error}`) : null,
       v.chats.length ? h('div', { class: 'storage-look' }, h('p', {}, h('b', {}, tr('Cần bạn xem'))), h('ul', {}, v.chats.map(row))) : null,
-      v.count ? every : null].filter(Boolean));
+      v.count ? every : null].filter(Boolean)), () => box.querySelector('[data-focus-key="copies-on"]'));
   };
   const load = () => api('storage/copies').then((v) => { if (box.isConnected) paint(v); }, () => {});
   load();

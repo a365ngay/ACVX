@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -265,6 +265,104 @@ test('turned off: nothing new is copied, what there is can be checked and restor
   cfg.chatCopies = room;
 });
 
+const swap = (id, at, text) => { // in the file itself: the same size, the same file
+  const fd = openSync(file(id), 'r+');
+  try { writeSync(fd, Buffer.from(text), 0, Buffer.byteLength(text), at); } finally { closeSync(fd); }
+};
+
+test('F07-01, 02, 03: something else wrote in the chat\'s file, at its beginning, middle or end, and left its size: it is seen, also when ACVX adds to it right after', { timeout: 60_000 }, async () => {
+  for (const [name, part] of Object.entries({ beginning: 0, middle: 0.5, end: 0.999 })) for (const then of ['nothing more', 'a turn']) {
+    const id = chat(9000, 500);
+    const c = copies();
+    await c.touched(id);
+    const [was, size, ino] = [sha(bytes(id)), statSync(file(id)).size, statSync(file(id)).ino];
+    assert.ok(pieces(id).length > 5);
+    const at = bytes(id).indexOf('"tin ', Math.floor(size * part) - 200) + 1;
+    swap(id, at, 'BBB');
+    assert.deepEqual([statSync(file(id)).size, statSync(file(id)).ino], [size, ino]);
+    const said_ = `${name}, then ${then}`;
+    let v = await c.view({ all: true });
+    assert.equal(v.chats.find((x) => x.id === id).unsure, true, `${said_}: not said to be protected before it was looked at`);
+    if (then === 'a turn') appendChatTranscript(cfg, id, said(9000, 2));
+    await c.touched(id);
+    const got = await readCopy(cfg, id);
+    assert.deepEqual([sha(got.data), got.missing], [sha(bytes(id)), 0], said_);
+    v = await c.view();
+    const mine = v.chats.find((x) => x.id === id);
+    assert.deepEqual([mine.unsure, mine.waiting, mine.older.map((g) => g.changed)], [false, 0, [true]], `${said_}: the one before it is offered`);
+    assert.equal(sha((await readCopy(cfg, id, 0)).data), was, said_);
+    // only what is different was written again
+    const [a, b] = readManifest(cfg, id).gens.map((g) => new Set(g.pieces.map((p) => p.sha)));
+    assert.ok([...b].filter((x) => !a.has(x)).length <= 2, said_);
+  }
+});
+
+test('F07: what only ACVX added is not read again; a stranger\'s line, or a day, makes it compare the whole chat', async () => {
+  const id = chat(9000, 500);
+  let time = Date.now();
+  let read = 0;
+  const go = () => copyChat(cfg, id, { now: () => time, at: (s) => { if (s === 'compare') read += 1; } });
+  await go();
+  assert.equal(read, 1);
+  for (let i = 0; i < 5; i += 1) { appendChatTranscript(cfg, id, said(9000 + i, 1)); await go(); }
+  await go();
+  assert.equal(read, 1, 'five turns, and nothing new');
+  appendFileSync(file(id), `${JSON.stringify(said(1, 1)[0])}\n`);
+  await go();
+  assert.equal(read, 2, 'another program added to it');
+  time += 25 * 3_600_000;
+  appendChatTranscript(cfg, id, said(9100, 1));
+  await go();
+  assert.equal(read, 3, 'once a day');
+  assert.equal(sha((await readCopy(cfg, id)).data), sha(bytes(id)));
+});
+
+test('F07: somebody writes in the file while it is compared: nothing is kept of that, and the next round has it right', async () => {
+  const id = chat(9000, 500);
+  await copyChat(cfg, id);
+  const was = JSON.stringify(readManifest(cfg, id));
+  swap(id, bytes(id).indexOf('"tin 8') + 1, 'BBB');
+  await copyChat(cfg, id, { at: (s) => { if (s === 'piece <') swap(id, bytes(id).indexOf('"tin 1') + 1, 'CCC'); } });
+  assert.equal(JSON.stringify(readManifest(cfg, id)), was);
+  await copyChat(cfg, id);
+  assert.equal(sha((await readCopy(cfg, id)).data), sha(bytes(id)));
+  // ACVX itself adding to it meanwhile is no such thing
+  let once = true;
+  appendChatTranscript(cfg, id, said(1, 1));
+  await copyChat(cfg, id, { at: (s) => { if (s === 'piece <' && once) { once = false; appendChatTranscript(cfg, id, said(2, 1)); } } });
+  assert.equal(readManifest(cfg, id).gens.at(-1).pieces.at(-1).to < statSync(file(id)).size, true);
+  await copyChat(cfg, id);
+  assert.equal(sha((await readCopy(cfg, id)).data), sha(bytes(id)));
+});
+
+test('F07-06: deleted for good while it is being copied, turned on or off: it comes back nowhere', async () => {
+  for (const on of [true, false]) {
+    const id = chat(3000, 300);
+    const c = copies();
+    const gone = () => { deleteChat(cfg, id); for (const f of readdirSync(join(cfg.hub, 'trash', 'chats'))) if (f.includes(id)) rmSync(join(cfg.hub, 'trash', 'chats', f)); };
+    let once = true;
+    await copyChat(cfg, id, { at: (s) => { if (s === 'manifest <' && once) { once = false; gone(); } } });
+    assert.equal(once, false);
+    assert.equal((await c.view({ all: true })).chats.find((x) => x.id === id), undefined, 'and is not offered as a lost one');
+    cfg.chatCopies = { ...room, on };
+    try { await c.tick(); } finally { cfg.chatCopies = room; }
+    assert.deepEqual([existsSync(join(copiesDir(cfg), id)), existsSync(join(copiesDir(cfg), `${id}.trashed`)), listChats(cfg).some((x) => x.id === id)], [false, false, false], `on: ${on}`);
+  }
+});
+
+test('F07-07: two ACVX copy the same chats at the same time, while both add to them: no list and no piece is lost', { timeout: 60_000 }, async () => {
+  const ids = Array.from({ length: 6 }, () => chat(400, 300));
+  const run = () => new Promise((ok) => { execFile(process.execPath, ['--no-warnings', WORKER, 'both', ids.join()], { env: process.env }, (e, out, err) => ok({ code: e?.code ?? 0, out, err })); });
+  for (const r of await Promise.all([run(), run()])) assert.equal(r.code, 0, r.err);
+  await copies().tick();
+  for (const id of ids) {
+    const got = await readCopy(cfg, id);
+    assert.deepEqual([sha(got.data), got.missing, readChatTranscript(cfg, id).length], [sha(bytes(id)), 0, 400 + 2 * 15]);
+    const used = new Set(readManifest(cfg, id).gens.flatMap((g) => g.pieces.map((p) => `${p.from}-${p.sha.slice(0, 16)}.gz`)));
+    assert.deepEqual(pieces(id).sort(), [...used].sort());
+  }
+});
+
 test('over HTTP: a turn is copied after it ended, the page sees it, restores it beside the chat, and sets the limit', async () => {
   const { server, token, stopAll } = createAcmServer({ env: box.env, ensure: async (_, b) => b, runTurn: async () => ({ ok: true, text: 'câu trả lời', vendorSessionId: 's' }) });
   await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
@@ -273,6 +371,10 @@ test('over HTTP: a turn is copied after it ended, the page sees it, restores it 
     return [r.status, await r.json().catch(async () => null)];
   };
   try {
+    // F14-01: nobody gets it without asking, also not who comes from an older version
+    const off = (await api('storage/copies'))[1];
+    assert.deepEqual([off.on, off.waiting, off.none > 0], [false, 0, true]);
+    assert.equal((await api('storage/copies', 'PATCH', { on: true }))[1].on, true);
     const id = chat();
     const r = await fetch(`http://127.0.0.1:${server.address().port}/api/chats/${id}/send`, { method: 'POST', headers: { 'x-acm-token': token, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'câu hỏi' }) });
     await r.text();

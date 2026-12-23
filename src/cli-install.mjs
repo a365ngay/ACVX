@@ -50,10 +50,12 @@ export function canAutoInstall(providerId, env = process.env) {
  * Run an installer in this terminal (its output shows); resolves with the exit code.
  * It gets our stdin only when that is a terminal: in the desktop app it is a pipe we are reading, and on
  * Windows a child given such a pipe stops for ever before it runs its first line.
+ * started(pid, running): it has begun; running() says whether it still is.
  */
-export function runVisible({ command, prefix = [] }, args, env) {
+export function runVisible({ command, prefix = [] }, args, env, started = () => {}) {
   return new Promise((ok, fail) => {
     const child = spawn(command, [...prefix, ...args], { env, stdio: [process.stdin.isTTY ? 'inherit' : 'ignore', 'inherit', 'inherit'], windowsHide: false });
+    if (child.pid) started(child.pid, () => child.exitCode === null && child.signalCode === null);
     child.on('error', fail);
     child.on('exit', (c) => ok(c ?? 1));
   });
@@ -125,24 +127,25 @@ function installPrefix(npm, env) {
  * Install the platform's CLI in this terminal (npm's output shows), then return the command to run
  * it: its name when PATH finds it, else the full path of the installed shim. Throws on failure.
  */
-export async function installCli(providerId, { env = process.env, log = console.log } = {}) {
+export async function installCli(providerId, { env = process.env, log = console.log, npm = findNpm(env) } = {}) {
   const desc = provider(providerId);
   if (!desc.npmPackage) {
     if (!canAutoInstallProvider(providerId)) throw new Error(`${desc.label} không cài tự động được`);
     return installNative(desc, env, log);
   }
-  const npm = findNpm(env);
   if (!npm && isWin && desc.wingetId) return installNative(desc, env, log);
   if (!npm) throw new Error(`Không tìm thấy npm để cài ${desc.label}. Cài Node.js (https://nodejs.org) rồi thử lại.`);
   const { prefix, custom } = installPrefix(npm, env);
   const args = ['install', '-g', desc.npmPackage, ...(custom ? ['--prefix', prefix] : [])];
   log(`Đang cài ${desc.label}: npm ${args.join(' ')}`);
   const text = `Một ACVX khác đang cài hoặc cập nhật trong ${prefix}. Chờ xong rồi thử lại.`;
-  const { leftOver } = await import('./cli-update.mjs'); // it needs this file itself
+  const { installing, leftOver } = await import('./cli-update.mjs'); // it needs this file itself
   const code = await aloneIn(npmLock(prefix), async () => {
-    // an ACVX that ended in the middle of an update lets go of the lock, and its npm may work on
+    // an ACVX that ended in the middle of an update or an install lets go of the lock, and its npm may work on
     if (!await leftOver(prefix, env)) throw new Error(text);
-    return runVisible(npm, args, env);
+    // the same note as an update writes: if this ACVX ends now, the next one waits for this npm
+    const note = installing(providerId, prefix);
+    try { return await runVisible(npm, args, env, note.started); } finally { note.over(); }
   }, { wait: WAIT_MS, text });
   if (code !== 0) throw new Error(`Cài ${desc.label} không thành công (npm mã ${code})`);
   try {

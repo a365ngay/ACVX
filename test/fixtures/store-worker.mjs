@@ -1,5 +1,6 @@
 /* One of several processes at work in the same store of undo points (store-lock.test.mjs). `node store-worker.mjs <job> <json>` */
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 
 import { git, repoFor, snapshot, undo } from '../../src/checkpoint.mjs';
@@ -65,6 +66,20 @@ const jobs = {
   },
   async snapDie() { setTimeout(die, o.ms); await snapshot(cfg, o.dir); say('done'); },
   async undoDie() { setTimeout(die, o.ms); await undo(cfg, o.dir, o.pre, o.post); say('done'); },
+  async undo() { const r = await undo(cfg, o.dir, o.pre, o.post); say({ conflicts: r.conflicts.length, restored: r.restored.length }); },
+  /** Dies when it has written `at` things into the project: each file is written beside its place, then takes it. */
+  async undoStep() {
+    let n = 0;
+    const step = (f) => (...a) => {
+      const r = f(...a);
+      if (a.some((p) => /\.acvx-[0-9a-f]{16}-\d+$/.test(String(p))) && (n += 1) === o.at) process.kill(process.pid, 'SIGKILL');
+      return r;
+    };
+    for (const name of ['copyFileSync', 'renameSync']) fs[name] = step(fs[name]);
+    syncBuiltinESMExports();
+    await undo(cfg, o.dir, o.pre, o.post);
+    say('done');
+  },
 };
 if (o.dir && !o.store) o.store = repoFor(cfg, o.dir);
 await jobs[job]();

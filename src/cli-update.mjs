@@ -13,6 +13,12 @@
  * version, by whom, with which npm. An ACVX that ends in the middle can leave its npm at work, or on Windows, where
  * npm ends with it, the install script npm had begun: whoever finds the note with the lock free waits for them first,
  * and then puts the program right. Only who wrote a note, or who has put right what it was about, takes it away.
+ *
+ * A program that is put there for the first time (cli-install.mjs) is at work in the same folder: it takes the same
+ * lock and writes a note of the same kind, without a version to go back to. What is left of it is only waited for.
+ *
+ * Nothing is ended for its number alone: Windows gives the number of a program that ended to the next one within
+ * seconds. The npm of a note is told by the moment it began, as the system said it while it was this ACVX's own child.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -22,7 +28,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { findNpm, npmLock, npmLocks, writable } from './cli-install.mjs';
 import { readJson, writeJsonAtomic } from './fsx.mjs';
 import { acmHome, defaultProviderHome } from './paths.mjs';
-import { processesBelow, startOf, stopTree } from './proc-tree.mjs';
+import { hasArg, identify, processesBelow, stopTree } from './proc-tree.mjs';
 import { PROVIDERS, provider } from './providers.mjs';
 import { forgetBins, resolveBin } from './spawnx.mjs';
 import { aloneIn, isBusy, isHeld } from './store-lock.mjs';
@@ -82,30 +88,56 @@ function inUse(dir) {
   return false;
 }
 
-/** Ends a program with what it started. False: some of it is still there after a while. */
-async function stop(pid, wait) {
+/**
+ * Ends a program with what it started: the very ones that were there at the first look, each told by its number and the
+ * moment it began. `ours`: it is this ACVX's own child and has not ended, so its number is its own even when the
+ * processes cannot be listed. False: some of it is still there after a while, or whose that number is cannot be told.
+ */
+async function stop(pid, wait, { ours = () => false, who = identify } = {}) {
+  const look = async (pids) => { try { return await who(pids); } catch { return null; } };
+  const began = new Map();
+  const first = await look([pid]);
+  if (!first && !ours()) return false;
+  if (first && !first.has(pid)) return true;
+  if (first) began.set(pid, first.get(pid).start);
   let below = new Map();
   if (!isWin) await stopTree(pid).catch(() => {});
   else {
     below = await processesBelow(pid).catch(() => below); // taskkill finds only those whose parent is still there
+    for (const [p, v] of below) began.set(p, v.start);
     await new Promise((ok) => { spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', ok).on('close', ok); });
   }
   for (const until = Date.now() + GONE_MS; ; await wait(200)) {
     const left = [pid, ...below.keys()].filter(alive);
     if (!left.length) return true;
-    for (const p of left) try { process.kill(p, 'SIGKILL'); } catch { /* gone */ }
+    const now = await look(left);
+    // a number that is another program's by now is left alone
+    const same = new Set(now ? left.filter((p) => began.has(p) && now.get(p)?.start === began.get(p)) : []);
+    if (ours()) same.add(pid);
+    if (now && !same.size) return true;
+    for (const p of same) try { process.kill(p, 'SIGKILL'); } catch { /* gone */ }
     if (Date.now() > until) return false;
   }
 }
 const sleep = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 
+/** The moment a child of this ACVX began, as the system has it; null when that is not to be had. Read while it runs: then the number is surely its own. */
+async function beganAt(pid, running, who) {
+  try {
+    const p = (await who([pid])).get(pid);
+    return p && running() ? p.id : null;
+  } catch { return null; }
+}
+
 /**
  * Run a program to its end: { code, out, said }. Never rejects; code null when it did not start or took too long.
  * said: what it wrote to its output, without its warnings. running: it took too long and could not be ended.
+ * started(pid, running): it has begun; running() says whether it still is.
  */
 export function run(command, args, { env, timeout, started = () => {} }) {
   return new Promise((done) => {
     const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: !isWin });
+    const running = () => child.exitCode === null && child.signalCode === null;
     let [out, said] = ['', ''];
     const keep = (d) => { out = (out + d).slice(-8000); };
     child.stdout.on('data', (d) => { keep(d); said = (said + d).slice(0, 8000); });
@@ -117,10 +149,10 @@ export function run(command, args, { env, timeout, started = () => {} }) {
         for (const pipe of [child.stdout, child.stderr]) pipe.destroy();
         return done({ code: child.exitCode, out, said });
       }
-      const gone = await stop(child.pid, sleep).catch(() => false);
+      const gone = await stop(child.pid, sleep, { ours: running }).catch(() => false);
       return done({ code: null, out: 'quá thời gian', said: '', ...(gone ? {} : { running: true }) });
     }, timeout);
-    if (child.pid) started(child.pid);
+    if (child.pid) started(child.pid, running);
     child.on('error', (e) => { clearTimeout(timer); if (!late) done({ code: null, out: e.message, said: '' }); });
     child.on('close', (code) => { clearTimeout(timer); if (!late) done({ code, out, said }); });
   });
@@ -141,28 +173,51 @@ export function npmRunner(env = process.env) {
 
 const markerOf = (env) => join(acmHome(env), 'cli-update.json'); // the note as versions up to 2.0.0 know it: one for all, on this data
 const noteOf = (prefix) => npmLock(prefix).replace(/lock$/, 'json');
+/** A program that is put there for the first time has a note of its own: it is not about the one that is being replaced there. */
+const installNoteOf = (prefix, id) => npmLock(prefix).replace(/lock$/, `install-${id}.json`);
+const fileOf = (note) => (note.install ? installNoteOf(note.prefix, note.id) : noteOf(note.prefix));
 const same = (a, b) => npmLock(a) === npmLock(b);
-const valid = (m) => m && PROVIDERS[m.id]?.npmPackage && VERSION.test(m.from ?? '') && typeof m.prefix === 'string';
-/** What is being replaced, or was when an ACVX ended: the notes beside the locks, and the one an older version left. */
+const valid = (m) => m && PROVIDERS[m.id]?.npmPackage && (m.install === true || VERSION.test(m.from ?? '')) && typeof m.prefix === 'string';
+const about = (m) => (m.install === true ? m.id : '');
+/** What is being replaced or installed, or was when an ACVX ended: the notes beside the locks, and the one an older version left. */
 function notesOf(env) {
   let names = [];
   try { names = readdirSync(npmLocks()).filter((n) => n.endsWith('.json')); } catch { /* none yet */ }
   const all = [...names.map((n) => read(join(npmLocks(), n))), read(markerOf(env))].filter(valid);
-  return all.filter((m, i) => all.findIndex((x) => same(x.prefix, m.prefix)) === i);
+  return all.filter((m, i) => all.findIndex((x) => same(x.prefix, m.prefix) && about(x) === about(m)) === i);
+}
+/** That is over: the note goes, unless it is another's by now. */
+function drop(note) {
+  const file = fileOf(note);
+  const there = read(file);
+  if (there && there.token === note.token && same(there.prefix, note.prefix)) rmSync(file, { force: true });
 }
 /** Versions up to 2.0.0 take no lock: their note counts while the one who wrote it is there. */
 const oldOwner = (m) => m.v !== 2 && m.owner && m.owner !== process.pid && Date.now() - (m.at ?? 0) < 2 * INSTALL_MS + 5 * 60_000 && alive(m.owner);
 
-/** The npm of an ACVX that ended: is it gone? It is waited for as long as an install may take, then ended. */
-async function npmGone(note, ms, wait, started = startOf) {
+/** Is that process an npm that installs into the note's folder, by its command line? null: that cannot be read. */
+function npmOf(p, note) {
+  const [a, b] = [hasArg(p, 'install'), hasArg(p, note.prefix)];
+  return a === null || b === null ? null : a && b;
+}
+
+/**
+ * The npm of an ACVX that ended: is it gone? It is waited for as long as an install may take, then ended, and that only
+ * when it is proven to be that npm: by the moment it began (note.npmStart), or, where that could not be read then, by its
+ * command line together with the time. A time that is near enough proves nothing, and with no list of processes that
+ * number may be anybody's: then it is left alone, and false says that nothing may be installed there yet.
+ */
+async function npmGone(note, ms, wait, who = identify) {
   const until = (note.at ?? 0) + ms;
   for (;;) {
     if (!note.npm || !alive(note.npm)) return true;
-    if (note.npmAt) { // the system may have given its number to another program since
-      const at = await started(note.npm).catch(() => undefined);
-      if (at === null || (at !== undefined && Math.abs(at - note.npmAt) > 10_000)) return true;
-      // ended only when it is known to be that npm: with no list of processes it may be anybody's
-      if (Date.now() > until) return at === undefined ? false : stop(note.npm, wait);
+    if (note.npmStart || note.npmAt) {
+      let p; // undefined: nobody can say which programs run
+      try { p = (await who([note.npm])).get(note.npm) ?? null; } catch { /* not known */ }
+      if (p === null) return true;
+      // the system has given its number to another program since
+      if (p && (note.npmStart ? p.id !== note.npmStart : Math.abs(p.at - note.npmAt) > 10_000)) return true;
+      if (Date.now() > until) return p && (note.npmStart || npmOf(p, note) === true) ? stop(note.npm, wait, { who }) : false;
     } else if (Date.now() > until + ms) return true; // an older version's note, too old to be about this process
     await wait(1000);
   }
@@ -190,17 +245,40 @@ async function quiet(note, ms, wait) {
  * For whoever installs into that folder in another way (cli-install.mjs), with its lock: is what an ACVX left at work
  * there over? The note stays: the next update looks whether the program is whole.
  */
-export async function leftOver(prefix, env = process.env, { ms = INSTALL_MS, wait = sleep, started } = {}) {
-  const note = notesOf(env).find((m) => same(m.prefix, prefix));
-  if (!note) return true;
-  return !oldOwner(note) && await npmGone(note, ms, wait, started) && (!note.npm || quiet(note, ms, wait));
+export async function leftOver(prefix, env = process.env, { ms = INSTALL_MS, wait = sleep, who = identify } = {}) {
+  for (const note of notesOf(env).filter((m) => same(m.prefix, prefix))) {
+    if (oldOwner(note) || !await npmGone(note, ms, wait, who) || (note.npm && !await quiet(note, ms, wait))) return false;
+    if (note.install) drop(note); // nothing was there before it, so there is nothing to put back
+  }
+  return true;
+}
+
+/**
+ * For cli-install.mjs, with the lock of that folder, right before its npm: the note of an install. An ACVX that ends in
+ * the middle leaves it, and whoever comes next waits for that npm instead of starting one beside it.
+ * started(pid, running): npm has begun. over(): npm has ended, however: nothing of it is at work any more.
+ */
+export function installing(id, prefix, { who = identify } = {}) {
+  const note = { v: 2, install: true, token: randomUUID(), id, prefix, from: null, at: Date.now(), owner: process.pid, npm: null, npmAt: null, npmStart: null };
+  const file = fileOf(note);
+  let over = false;
+  writeJsonAtomic(file, note);
+  const save = () => { try { if (!over) writeJsonAtomic(file, note); } catch { /* the first one is there */ } };
+  return {
+    started(pid, running = () => false) {
+      Object.assign(note, { npm: pid, npmAt: Date.now() });
+      save();
+      beganAt(pid, running, who).then((at) => { if (at) { note.npmStart = at; save(); } });
+    },
+    over() { over = true; drop(note); },
+  };
 }
 
 /**
  * The updates of one ACVX. `busy()`: a turn or a sign-in is on. `release()`: end the idle agents kept for the
  * next message, which hold their program. `auto()`: update without being asked.
  */
-export function createCliUpdates({ cfg, env = process.env, busy, release = () => {}, auto = () => false, npm = npmRunner(env), wait = sleep, installMs = INSTALL_MS }) {
+export function createCliUpdates({ cfg, env = process.env, busy, release = () => {}, auto = () => false, npm = npmRunner(env), wait = sleep, installMs = INSTALL_MS, who = identify }) {
   const ids = Object.keys(PROVIDERS).filter((id) => PROVIDERS[id].npmPackage);
   const seen = new Map(ids.map((id) => [id, { latest: null, at: 0, wanted: false, failed: null, last: null, notBefore: 0 }]));
   const marker = markerOf(env);
@@ -232,26 +310,30 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
     return has === null ? version === null && said.length > 0 : said.includes(has) && (version === null || has === version);
   };
 
-  const noteFor = (prefix) => notes().find((m) => same(m.prefix, prefix)) ?? null;
+  const notesFor = (prefix) => notes().filter((m) => same(m.prefix, prefix));
   const write = (note) => {
-    writeJsonAtomic(noteOf(note.prefix), note);
+    writeJsonAtomic(fileOf(note), note);
+    if (note.install) return; // versions up to 2.0.0 know nothing of it
     const old = read(marker);
     if (!valid(old) || same(old.prefix, note.prefix)) writeJsonAtomic(marker, note); // else it is about another folder
   };
   /** That is over: its note goes, and no other. */
   const settled = (note) => {
-    for (const file of [noteOf(note.prefix), marker]) {
-      const there = read(file);
-      if (there && there.token === note.token && same(there.prefix, note.prefix)) rmSync(file, { force: true });
-    }
+    drop(note);
+    const there = read(marker);
+    if (!note.install && there && there.token === note.token && same(there.prefix, note.prefix)) rmSync(marker, { force: true });
     owed = 0;
   };
 
   /** Install that version. The note says who is at it, for an ACVX that starts meanwhile. Only with the lock of that folder. */
-  const mark = (note, more) => { Object.assign(note, { v: 2, at: Date.now(), owner: process.pid, npm: null, npmAt: null }, more); write(note); };
+  const mark = (note, more) => { Object.assign(note, { v: 2, at: Date.now(), owner: process.pid, npm: null, npmAt: null, npmStart: null }, more); write(note); };
   const put = (note, version) => {
     mark(note);
-    return npm(['install', '-g', '--prefix', note.prefix, '--no-audit', '--no-fund', `${PROVIDERS[note.id].npmPackage}@${version}`], installMs, (pid) => { try { mark(note, { npm: pid, npmAt: Date.now() }); } catch { /* the first one is there */ } });
+    return npm(['install', '-g', '--prefix', note.prefix, '--no-audit', '--no-fund', `${PROVIDERS[note.id].npmPackage}@${version}`], installMs, (pid, running = () => false) => {
+      try { mark(note, { npm: pid, npmAt: Date.now() }); } catch { /* the first one is there */ }
+      // while it runs it is this ACVX's child: nothing is settled before it has ended
+      beganAt(pid, running, who).then((at) => { if (at && note.npm === pid) { note.npmStart = at; try { write(note); } catch { /* the time is there */ } } });
+    });
   };
 
   const later = (ms) => { owed = Date.now() + ms; };
@@ -259,7 +341,12 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
   async function repair(note) {
     const s = seen.get(note.id);
     const fail = (error, ms) => { s.last = { from: note.from, to: note.from, at: Date.now(), error }; later(ms); return false; };
-    if (!await npmGone(note, installMs, wait)) return fail('npm của lần cập nhật trước chưa dừng, ACVX sẽ thử lại sau', 10 * 60_000);
+    if (!await npmGone(note, installMs, wait, who)) return fail('npm của lần cập nhật trước chưa dừng, ACVX sẽ thử lại sau', 10 * 60_000);
+    if (note.install) { // nothing was there before it: its npm is waited for, and that is all
+      if (note.npm && !await quiet(note, installMs, wait)) return fail('npm của lần cập nhật trước chưa dừng, ACVX sẽ thử lại sau', 10 * 60_000);
+      settled(note);
+      return true;
+    }
     note.token ??= randomUUID();
     let fine = await whole(note.id);
     if (!fine && note.npm) {
@@ -302,9 +389,9 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
     const s = seen.get(id);
     // looked at again now that nobody else is at it
     let copy = copyOf(id);
-    const left = noteFor(copy.prefix);
-    if (left && (oldOwner(left) || !await repair(left))) { s.notBefore = Date.now() + 10 * 60_000; return; }
-    if (left) copy = copyOf(id);
+    const left = notesFor(copy.prefix);
+    for (const note of left) if (oldOwner(note) || !await repair(note)) { s.notBefore = Date.now() + 10 * 60_000; return; }
+    if (left.length) copy = copyOf(id);
     const over = (error) => { s.wanted = false; if (error) s.failed = to; s.last = { from: copy.version, to, at: Date.now(), ...(error ? { error } : {}) }; };
     if (!newer(to, copy.version)) return over(null); // another ACVX has done it
     // the note first, then a look at the turns: one that begins now, in whichever ACVX, sees it and waits
@@ -379,8 +466,8 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
     return start(at.id, async () => {
       try {
         await alone(at.prefix, async () => {
-          const note = noteFor(at.prefix); // another may have done it while this one waited
-          if (note && await repair(note) && notes().length) later(1000);
+          for (const note of notesFor(at.prefix)) if (!await repair(note)) return; // another may have done it while this one waited
+          if (notes().length) later(1000);
         });
       } catch (e) { if (!isBusy(e)) throw e; later(60_000); }
     });
@@ -389,7 +476,7 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
   let theirs = null;
   function elsewhere() {
     if (theirs) return theirs;
-    const at = notes().find((m) => m.v === 2 && isHeld(npmLock(m.prefix)));
+    const at = notes().find((m) => m.v === 2 && !m.install && isHeld(npmLock(m.prefix))); // a program that is put there for the first time is in nobody's way
     if (!at) return null;
     const over = async () => { for (const until = Date.now() + 2 * installMs; isHeld(npmLock(at.prefix)) && Date.now() < until;) await wait(500); };
     theirs = { theirs: true, id: at.id, label: PROVIDERS[at.id].label, done: over().finally(() => { theirs = null; forgetBins(); }) };

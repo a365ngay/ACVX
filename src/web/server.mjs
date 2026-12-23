@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { anyUnsaved, chatsDir, createChat, isUnsaved, keepChat, keepChatTranscript, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_MCP_NAME, setExtBrowsers, allBrowsers, browserMcp, browserPoint, profileContext, routeViaExtension, startBrowser, debugEndpoint } from '../chrome.mjs';
-import { copyConfig, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees } from '../config.mjs';
+import { copyConfig, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees, ceilingOf, heldBack } from '../config.mjs';
 import { followPage, holdsBack } from './follower.mjs';
 import { ensureDir } from '../fsx.mjs';
 import { TURN_BYTES_MAX, createTurnLog } from './turn-log.mjs';
@@ -43,7 +43,7 @@ import { askedChange } from '../ask-change.mjs';
 import { sessionIdFromFile } from '../history/parse.mjs';
 import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
-import { chatForSession, dropDuplicateChats, originalOf, normCwd, projectAccounts, projectCheck, projectPermission } from '../projects.mjs';
+import { chatForSession, dropDuplicateChats, originalOf, normCwd, projectAccounts, projectCheck, projectPermission, repeatedCheck, sameFolder } from '../projects.mjs';
 import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
 import { earliestRecovery, pickProfile, poolProfiles, refreshQuotas, sendMessage, titleFrom, unavailableReason } from '../orchestrator.mjs';
 import { accountIdentity, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, sealsKeys, securePrivateFiles, usesApiKey } from '../profiles.mjs';
@@ -112,7 +112,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     browser: chat.browser ?? null,
     mobile: chat.mobile ?? null,
   });
-  const checks = createChecks({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => t.cwd === key) });
+  const checks = createChecks({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)) });
   const EXT_WAIT_MS = 35_000; // an idle extension reconnects within its 30 s alarm
   const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
   /** A linked Claude/Codex session is being written outside acm right now (app, terminal). */
@@ -296,7 +296,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     auto: () => cfg().ui?.cliAutoUpdate === true && Date.now() - Math.max(0, ...turnEndedAt.values()) > 5 * 60_000,
   });
   // The daily clearing of undo points, and giving a project another folder: never where a turn or a check is at work.
-  const folderBusy = (key) => [...turns.values()].some((t) => t.cwd === key) || checks.at(key);
+  const folderBusy = (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)) || checks.at(key);
   const upkeep = createUpkeep({ cfg: () => cfg(), env, keep: (c) => saveConfig(c, env), busy: (key) => (key ? folderBusy(key) : running.size > 0) });
   const copies = createCopies({ cfg: () => cfg() }); // a second copy of what was said, made beside the turns
   // version: bumped whenever the index gained or changed a session, so the page knows to refresh.
@@ -395,7 +395,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       flow: flows.view(chat.id),
       external: externalOf(chat.id),
       next: next ? { name: next.name, provider: next.provider, model: settings.model, effort: settings.effort } : null,
-      permission: chat.overrides?.permission ?? null,
+      // what the next turn has: the ceiling of a chat that does a step of a workflow again, when that holds the account back
+      permission: (next && heldBack(c, next, chat.overrides)) ?? chat.overrides?.permission ?? null,
       attachBase: `/fa/${fileKey(chat.id)}/`,
       projectAccounts: projectAccounts(c, chat.cwd),
       projectCheck: projectCheck(c, chat.cwd),
@@ -787,7 +788,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const turn = { id: turnId, inject, runKey: runKey(chat), log: createTurnLog([{ type: 'user', text: req.acmResume?.shown ?? text, ts: new Date().toISOString(), ...(shownFiles.length ? { attachments: shownFiles } : {}) }], undefined, { file: join(turnFiles(c), `${turnId}.ndjson`) }), draft: { no: 0, text: '' }, pages: new Set(), startedAt: Date.now() };
     turn.cwd = normCwd(chat.cwd);
     for (const other of turns.values()) {
-      if (other.cwd !== turn.cwd) continue;
+      if (!sameFolder(other.cwd, turn.cwd)) continue;
       other.concurrent = turn.concurrent = true;
       try { other.keepPending?.((p) => { p.concurrent = true; }); } catch { /* chat gone */ }
     }
@@ -828,7 +829,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (chat.pendingTurn) change(chat.pendingTurn);
     };
     // what the turn is doing could not be written: the chat's file says so, for the next start
-    const run = followRun(c, chat.id, turn.id, { onBroken: () => keepPending((p) => { p.ledgerBroken = true; }, keepChat) });
+    const run = followRun(c, chat.id, turn.id, { onBroken: () => keepPending((p) => { p.ledgerBroken = true; }, keepChat), again: repeatedCheck(c, chat.cwd) });
     if (run.broken) chat.pendingTurn.ledgerBroken = true;
     // not on disk that it began: after a crash nobody would know, so it does not begin
     try { saveChat(c, chat); } catch (e) {
@@ -889,7 +890,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     };
     let approveToken = approveTokens.get(chat.id);
     if (!approveToken) { approveToken = randomBytes(24).toString('hex'); approveTokens.set(chat.id, approveToken); }
-    const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null, denied: new Set(), looksOnly: flow?.permission === 'plan' };
+    const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null, denied: new Set(), looksOnly: (flow ? flow.permission : ceilingOf(chat.overrides)) === 'plan' }; // or a chat that does such a step again
     turnsByToken.set(approveToken, { chatId: chat.id, emit, approval, signal: controller.signal, run });
     approval.ask = (what, signal) => requestApproval({ chatId: chat.id, emit, approval, signal: controller.signal, run }, { tool_name: what.tool, input: what.input }, what, signal);
     let relayToken = null;
@@ -1301,8 +1302,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const status = () => {
     // Paired devices and future schedules keep the server alive, but can survive a restart.
     // Scheduled and remote turns use the same running map as local turns.
-    const updateBlocked = logins.size > 0 || Boolean(clis.working()) || anyUnsaved(); // what could not be written yet would go with this one
-    return { lastSeen, turns: running.size, logins: logins.size, updateBlocked,
+    // each reason by its name, so that a wait can be explained: a sign-in under way, a CLI being replaced (here, or by
+    // another ACVX on this computer), a chat that could not be written yet and would go with this process
+    const cli = clis.working();
+    const updateBlockedBy = [logins.size > 0 && 'login', cli && (cli.theirs ? 'cli-elsewhere' : 'cli'), anyUnsaved() && 'unsaved'].filter(Boolean);
+    const updateBlocked = updateBlockedBy.length > 0;
+    return { lastSeen, turns: running.size, logins: logins.size, updateBlocked, updateBlockedBy,
       busy: running.size > 0 || updateBlocked || remote.active() || (scheduleCount ?? 0) > 0 };
   };
   /** Stop every running turn (quitting from the tray): resolves once they ended, or after waitMs. */

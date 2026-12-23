@@ -232,6 +232,7 @@ test('web: schedules are added, run when due (once), and keep the app from closi
   assert.ok(s.nextAt > Date.now());
   assert.deepEqual(app.tickSchedules(), []);
   assert.equal(app.status().busy, true, 'an enabled schedule keeps acm running');
+  assert.deepEqual(app.status().updateBlockedBy ?? [], [], 'nothing holds an update back, and if something does it is named (F16-01)');
   assert.equal(app.status().updateBlocked, false);
   // pretend acm was closed past two slots: one run now, next slot after now
   const c = loadChat(loadConfig(), chat.id);

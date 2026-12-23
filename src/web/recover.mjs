@@ -20,9 +20,9 @@ export const RESUME_SHOWN = '↻ Tiếp tục lượt bị ngắt';
  * not over. Written before the agent goes on, only when that changes. When it cannot be written, the
  * file is taken away: an old record must not say "nothing open" while a step is (step-ledger.mjs).
  */
-export function followRun(c, chatId, turnId, { write = writeJsonAtomic, onBroken = null } = {}) {
+export function followRun(c, chatId, turnId, { write = writeJsonAtomic, onBroken = null, again = null } = {}) {
   const { run } = chatPaths(c, chatId);
-  const steps = stepTracker();
+  const steps = stepTracker({ again });
   let phase = 'prepare';
   let last = null;
   let broken = false; // the last write failed: what is on disk may not be what the turn is doing

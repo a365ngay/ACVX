@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { winLike } from './path-map.mjs';
 import { acmHome, claudeGlobalConfigFile } from './paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -28,8 +29,10 @@ const folderKey = (cwd) => resolve(cwd).replace(/\\/g, '/');
 export function configuredServers(profile, cwd, env = process.env) {
   let j;
   try { j = JSON.parse(readFileSync(claudeGlobalConfigFile(profile, env), 'utf8')); } catch { return {}; }
-  const key = folderKey(cwd).toLowerCase();
-  const proj = Object.entries(j.projects ?? {}).find(([k]) => k.replace(/\\/g, '/').toLowerCase() === key)?.[1] ?? {};
+  const key = folderKey(cwd);
+  const its = Object.entries(j.projects ?? {}).map(([k, v]) => [k.replace(/\\/g, '/'), v]);
+  // elsewhere than on Windows a name in other capitals may be another project
+  const proj = (its.find(([k]) => k === key) ?? (winLike(key) ? its.find(([k]) => k.toLowerCase() === key.toLowerCase()) : null))?.[1] ?? {};
   const all = { ...(j.mcpServers ?? {}), ...(proj.mcpServers ?? {}) };
   const off = new Set(proj.disabledMcpServers ?? []);
   const out = {};

@@ -5,11 +5,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acmHome } from '../src/paths.mjs';
 import { findNpm } from '../src/cli-install.mjs';
-import { startsOf } from '../src/proc-tree.mjs';
+import { hasArg, identify, runsFile } from '../src/proc-tree.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const isWin = process.platform === 'win32';
@@ -95,9 +95,29 @@ const reachable = url => fetch(url + '/', { signal: AbortSignal.timeout(8000) })
 
 /** The two programs start this long before their record is written, at most: waiting for an address, then for the relay. */
 const STARTING_MS = 5 * 60_000;
+const RELAY = join(HERE, 'relay.mjs');
+const UNSURE = 'Không thể xác nhận tiến trình truy cập từ xa thuộc ACVX. Tiến trình được giữ nguyên để tránh đóng nhầm chương trình.';
 
-export function localTunnel({ env = process.env, download = fetch, timeoutMs = 90_000, probe = reachable, starts = startsOf } = {}) {
+/**
+ * Is the process that has this number now the relay, or the tunnel, on record? true: proven; false: it is another
+ * program, or none; null: that cannot be told. `p`: what the system says of it (identify), `rec`: what was written
+ * down when it was started, `at`: when the record was written.
+ * Proven means: the very process that was started (its number and the moment it began, as read then), and it runs
+ * ACVX's program. A record of ACVX up to 2.0 has no such moment: then the program it runs counts, and only together
+ * with having begun in the minutes before the record. Neither a number nor a time is enough by itself.
+ */
+export function onRecord(kind, p, rec, at, tunnelExe) {
+  if (!p) return false;
+  let runs = kind === 'tunnel' ? runsFile(p, tunnelExe) : hasArg(p, basename(rec?.script ?? '') === 'relay.mjs' ? rec.script : RELAY);
+  // a relay.mjs somewhere else may be ACVX's from before it was moved: not known
+  if (kind === 'relay' && runs === false && !rec?.id && (p.args ?? [p.line]).some((a) => /(^|[\\/])relay\.mjs(?=["\s]|$)/.test(a))) runs = null;
+  if (rec?.id) return rec.id === p.id ? runs : false;
+  return p.at >= at - STARTING_MS && p.at <= at + 1000 ? runs : false;
+}
+
+export function localTunnel({ env = process.env, download = fetch, timeoutMs = 90_000, probe = reachable, who = identify } = {}) {
   const dir = relayDir(env);
+  const cloudflared = join(dir, isWin ? 'cloudflared.exe' : 'cloudflared');
   const mine = new Set(); // started by this ACVX and still running: no need to ask whose they are
   let pending = null, error = null, phase = '', warning = null, checking = null;
 
@@ -137,7 +157,7 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
   }
 
   async function ensureCloudflared() {
-    const exe = join(dir, isWin ? 'cloudflared.exe' : 'cloudflared');
+    const exe = cloudflared;
     if (existsSync(exe)) return exe;
     const name = asset();
     if (!name) throw Error('Máy này chưa hỗ trợ tự tải cloudflared.');
@@ -238,7 +258,12 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
       try { detail = readFileSync(join(dir, 'relay.err.log'), 'utf8').trim().split('\n').slice(-1)[0]; } catch { /* none */ }
       throw Error('Relay không khởi động được.' + (detail ? ' ' + detail : ''));
     }
-    write({ enabled: true, url, port, relayPid: relay.pid, tunnelPid: tunnel.pid, startedAt: new Date().toISOString() });
+    // the moment each began, as the system has it: read while they are this ACVX's own, so that the numbers are surely theirs
+    let seen = new Map();
+    try { seen = await who([relay.pid, tunnel.pid]); } catch { /* then they are told as those of 2.0 are */ }
+    const began = (child) => (mine.has(child.pid) ? seen.get(child.pid)?.id ?? null : null);
+    write({ enabled: true, url, port, relayPid: relay.pid, tunnelPid: tunnel.pid, startedAt: new Date().toISOString(),
+      relay: { id: began(relay), script: RELAY }, tunnel: { id: began(tunnel) } });
     void verify(url, domain);
   }
 
@@ -256,20 +281,24 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
 
   /**
    * Ends the relay and the tunnel on record. They may be from before the computer restarted, and their
-   * numbers given to other programs since: one this ACVX did not start itself is only ended when it began
-   * in the minutes before the record was written. Throws when that cannot be told, and ends nothing.
+   * numbers given to other programs since: one this ACVX did not start itself is only ended when it is
+   * proven to be the one on record (onRecord). Throws when that cannot be told of one of them, and ends nothing.
    */
   async function stopProcesses() {
     const config = readConfig(dir);
-    const there = [config.relayPid, config.tunnelPid].filter(alive);
-    const asked = there.filter(pid => !mine.has(pid));
-    let began = new Map();
+    const there = [['relay', config.relayPid], ['tunnel', config.tunnelPid]].filter(([, pid]) => alive(pid));
+    const asked = there.filter(([, pid]) => !mine.has(pid));
+    const hint = pids => ` Nếu đó đúng là chương trình của ACVX, hãy tự kết thúc tiến trình số ${pids.join(', ')} rồi tắt lại.`;
+    let now = new Map();
     if (asked.length) {
-      try { began = await starts(asked); } catch { throw Error('Chưa tắt được: không kiểm tra được chương trình đang chạy là của ACVX hay không. Thử lại sau ít phút.'); }
+      try { now = await who(asked.map(([, pid]) => pid)); } catch { throw Error(UNSURE + hint(asked.map(([, pid]) => pid))); }
     }
     let at = Date.parse(config.startedAt);
     if (!Number.isFinite(at)) at = asked.length ? statSync(join(dir, 'relay.json')).mtimeMs : 0; // from the older start.ps1
-    for (const pid of there) if (mine.has(pid) || (began.get(pid) >= at - STARTING_MS && began.get(pid) <= at + 1000)) kill(pid);
+    const ours = new Map(asked.map(([kind, pid]) => [pid, onRecord(kind, now.get(pid), config[kind], at, cloudflared)]));
+    const unsure = [...ours].filter(([, is]) => is === null).map(([pid]) => pid);
+    if (unsure.length) throw Error(UNSURE + hint(unsure));
+    for (const [, pid] of there) if (mine.has(pid) || ours.get(pid) === true) kill(pid);
   }
 
   async function stop() {

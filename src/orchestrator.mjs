@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import { learningTurn, ownMemory } from './learning/client.mjs';
 import { chatPaths, keepChat, keepChatTranscript, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
-import { keepWithin, listProfiles, modeOf, openState, profileState, resolveRunSettings } from './config.mjs';
+import { CEILING_NOTE, asksLess, heldBack, keepWithin, listProfiles, modeOf, openState, profileState, resolveRunSettings } from './config.mjs';
 import { allLimits, handoffBrief } from './handoff.mjs';
 import { compactNotes, cutMiddle, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { attemptOf } from './usage.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { takesMobile } from './mobile/tools.mjs';
-import { dropDuplicateChats, projectAccounts } from './projects.mjs';
+import { dropDuplicateChats, projectAccounts, repeatedCheck } from './projects.mjs';
 import { kindLabel } from './providers.mjs';
 import { blockingWindow, fetchQuota, maxUsed } from './quota.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
@@ -473,13 +473,15 @@ function keepFailed(cfg, chat, { entries, message }, userText) {
 
 async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, mobile = null, mobileIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true, permission = null } = {}) {
   const { state, save } = openState(env);
-  // `permission`: of this turn alone (a workflow's step), whatever the chat is set to
-  const overrides = () => (permission ? { ...chat.overrides, permission } : chat.overrides);
+  // `permission`: of this turn alone (a workflow's step), whatever the chat is set to. A workflow you start is your own
+  // choice of what each step may do: the ceiling a chat has from doing an earlier step again is for its other turns.
+  const overrides = () => (permission ? { ...chat.overrides, permission, ceiling: undefined } : chat.overrides);
   const tried = new Set();
   let interrupted = false; // or, once a try was cut off after steps ran, what the next one is told (step-ledger.mjs)
   const ranSteps = []; // steps that may change something and ended, over every try of this turn
   let resumeRetried = false;
   let first = null; // what the turn began with: another account may not be allowed more
+  const told = new Set(); // what was explained once in this turn
   let failed = null; // the last try that did not work: { entries, message }
   const retries = []; // what the tries that did not work used
   let profile = pickProfile(cfg, state, chat, { exclude: tried });
@@ -488,10 +490,18 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     const vendor = chat.vendors[profile.provider];
     const { entries: transcript, total } = readChatTail(cfg, chat.id, vendor ? vendor.synced ?? Infinity : 0);
     let settings = resolveRunSettings(cfg, profile, overrides());
-    first ??= { provider: profile.provider, settings };
+    first ??= { provider: profile.provider, settings, mode: heldBack(cfg, profile, overrides()) ?? overrides()?.permission ?? modeOf(profile.provider, settings) };
     const within = keepWithin(first, { provider: profile.provider, settings }, overrides()?.permission);
     settings = within.settings;
     if (within.kept) ui.warn?.(`${profile.name} được đặt quyền rộng hơn tài khoản đầu của lượt này: lượt này vẫn giữ mức quyền cũ.`);
+    // said, not silent: why this turn does less than the account is set to, and what another platform cannot keep
+    if (heldBack(cfg, profile, overrides()) && !told.has('ceiling')) { told.add('ceiling'); ui.warn?.(CEILING_NOTE); }
+    const loose = profile.provider !== first.provider && first.mode === 'ask' && !asksLess(cfg, first.provider) ? asksLess(cfg, profile.provider) : null;
+    if (loose && !told.has(profile.provider)) {
+      told.add(profile.provider);
+      ui.warn?.(loose === 'sandbox' ? `${profile.name} không hỏi trước từng thao tác như tài khoản đầu của lượt này được: nó tự sửa tệp trong thư mục dự án, và sandbox của Codex chặn ghi ra ngoài thư mục đó.`
+        : `${profile.name} không hỏi trước từng thao tác như tài khoản đầu của lượt này được: nó tự sửa tệp, còn lệnh thì bị từ chối.`);
+    }
     // the chat's Android, for the platforms that can be given it; it may do what this account may
     const phone = mobile && takesMobile(profile.provider) ? mobile : null;
     phone?.use(modeOf(profile.provider, settings));
@@ -523,7 +533,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     // Parts of the turn: a message you sent mid-turn (event 'inject') starts a new part, so the
     // history keeps it where the agent took it in: you, agent, you, agent.
     const segs = [{ flow: recordFlow(), text: '', at: Date.now() }];
-    const steps = stepTracker();
+    const steps = stepTracker({ again: repeatedCheck(cfg, chat.cwd) });
     const onEvent = (ev) => {
       if (ev?.type === 'compacted') { compacted = true; return; }
       steps.event(ev, signal?.aborted);
@@ -653,9 +663,8 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       const why = kind === 'auth' ? 'mất đăng nhập' : `hết quota${resetAt ? ` (reset ${fmtTime(resetAt)})` : ''}`;
       const open = steps.open();
       if (open.length) {
-        // a step that may change something has no result, or has just failed (it may have done a part):
-        // another account would do it again
-        // without knowing. The turn stops here; you check, then go on with "Tiếp tục lượt bị ngắt".
+        // a step that may change something has no result, or failed and nothing tells what it did:
+        // another account would do it again without knowing. The turn stops here; you check, then go on with "Tiếp tục lượt bị ngắt".
         const names = stepNames(open);
         const message = `${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'} khi bước ${names.join(', ')} chưa rõ kết quả. ACVX dừng, không chuyển sang tài khoản khác để tránh chạy lại bước này. Kiểm tra tác động của nó rồi bấm "Tiếp tục lượt bị ngắt".`;
         ui.warn?.(message);

@@ -7,7 +7,7 @@
  */
 import { createHmac, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import path, { join, resolve } from 'node:path';
 
 import { ensureDir } from './fsx.mjs';
 
@@ -69,10 +69,17 @@ function markOf(key, path) {
   return sum.digest('base64url').slice(0, 22);
 }
 
-const nameOf = (cwd, s) => {
-  const abs = resolve(cwd, s);
-  const rel = relative(resolve(cwd), abs);
-  return (isAbsolute(rel) ? abs : rel).replaceAll('\\', '/');
+/**
+ * The one name of an input: its path below the project, with "/" (its whole path when it lies elsewhere). What is
+ * checked, marked and compared is `resolve(cwd, name)`: the same file as the one you named. "\" separates folders on
+ * Windows only. Elsewhere it is a letter of a name like any other and stays: made a "/", the name would be another file's.
+ * `p`: the path rules (tests give those of the other system).
+ */
+export const inputName = (cwd, s, p = path) => {
+  const abs = p.resolve(cwd, s);
+  const rel = p.relative(p.resolve(cwd), abs);
+  const name = p.isAbsolute(rel) ? abs : rel;
+  return p.sep === '\\' ? name.replaceAll('\\', '/') : name;
 };
 
 /** The names as they are kept, each once. Throws with a message for you when one cannot be followed. */
@@ -81,7 +88,7 @@ export function checkedInputs(cwd, list) {
   if (names.length > INPUTS_MAX) throw new Error(`Khai báo tối đa ${INPUTS_MAX} tệp ngoài Git`);
   return [...new Set(names.map((s) => {
     if (s.length > 500 || /[\0-\x1f*?"<>|]/.test(s)) throw new Error(`Không theo dõi được "${s.slice(0, 80)}": ghi đường dẫn của một tệp hoặc thư mục, không dùng ký tự thay thế`);
-    const name = nameOf(cwd, s);
+    const name = inputName(cwd, s);
     if (!name || name === '..' || /^(?:\.\.\/)+$/.test(`${name}/`)) throw new Error(`Không theo dõi được "${s}": chọn tệp hoặc thư mục cụ thể, không chọn cả dự án`);
     try { filesOf(resolve(cwd, s)); } catch (e) {
       throw new Error(e.code === 'EFBIG' ? `"${s}" quá lớn để so sánh mỗi lần. Chọn tệp cụ thể hoặc thư mục nhỏ hơn ${FILES_MAX} tệp và 20 MB.` : `Không đọc được "${s}"`);

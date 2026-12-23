@@ -52,24 +52,6 @@ export function checkScope(command) {
   return { kind, dir, family: verb ? `${family} ${verb}` : family, wide, text: step };
 }
 
-const ACTS = /deploy|publish|release|ship|upload|push|migrat|seed|send|notify/i;
-const GOAL = /^(?:-.*|[\w.]+=.*|:?(?:[\w.-]+:)*(?:clean|compile\w*|package|assemble\w*|all|\w*(?:test|check|build|verify|lint|vet|classes)\w*))$/i;
-/** A check and nothing that acts outside: `make test deploy`, `npm run build:deploy`, `npm test $(node send.js)` do more. */
-function justCheck(step) {
-  if (checkKind(step) === null || /\$\(|`|[<>]\(/.test(step)) return false;
-  const [name = '', ...rest] = step.replace(/^(?:[A-Z_]+=\S+\s+)+/, '').replace(/\s*\d?>>?&?\s*\S+/g, '').trim().split(/\s+/);
-  if (/^(?:make|(?:\.[\\/])?(?:mvnw?|gradlew?)(?:\.\w+)?)$/i.test(name)) return rest.every((x) => GOAL.test(x) && !ACTS.test(x)); // each word is one more thing to do
-  if (/^(?:npm|pnpm|yarn|bun)$/i.test(name)) return !ACTS.test(rest.find((x) => !/^(?:-.*|run)$/.test(x)) ?? ''); // the script's name; what follows is files and names of tests
-  return !(/^dotnet$/i.test(name) && rest.some((x) => /^[-/]/.test(x) && ACTS.test(x))); // -t:Publish
-}
-
-/** Every step of the command is a test, a build or a `cd`, and does nothing else: `deploy && npm test` is not. */
-export function onlyChecks(command) {
-  let s = String(command ?? '').trim();
-  s = SHELL_C.exec(s)?.[2] ?? s;
-  return s.split(/&&|\n/).map((x) => x.trim()).filter(Boolean).every((x) => /^cd\s+(?:(?!\$\()[^;|&`])+$/.test(x) || justCheck(x));
-}
-
 export const EDITS = /^(edit|write|multiedit|notebookedit|apply_patch|filechange|file_change|write_file|replace|replace_file_content|write_to_file|create_file)$/i;
 
 /**

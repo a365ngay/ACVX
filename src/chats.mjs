@@ -1,6 +1,6 @@
 import { blockSource, recordTurn } from './learning/client.mjs';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { copyOf, ensureDir, readJsonOr, writeJsonAtomic } from './fsx.mjs';
@@ -173,6 +173,7 @@ export function deleteChat(cfg, id) {
   }
   unsaved.delete(p.meta);
   unsaved.delete(p.transcript);
+  if (existsSync(join(cfg.hub, 'chat-copies'))) try { writeFileSync(trashedMark(cfg, chat.id), ''); } catch { /* the next look at the copies finds it in the trash */ }
   rmSync(copyOf(p.meta), { force: true });
   rmSync(p.run, { force: true });
   rmSync(p.queue, { force: true }); // unsent messages are not kept with a deleted chat
@@ -214,6 +215,7 @@ export function restoreChat(cfg, key) {
   if (existsSync(dst.meta)) throw new Error(`Đã có chat ${id}, không khôi phục đè lên được`);
   renameSync(src.meta, dst.meta);
   if (existsSync(src.transcript)) renameSync(src.transcript, dst.transcript);
+  rmSync(trashedMark(cfg, id), { force: true });
   const chat = loadChat(cfg, id);
   // its project got another folder while it lay in the trash
   const at = trashedAt(key.slice(0, -9));
@@ -230,6 +232,28 @@ export function restoreChat(cfg, key) {
 
 export function readChatTranscript(cfg, id) {
   return readChatTail(cfg, id).entries;
+}
+
+/** A chat that lies in the trash, for its second copy (chat-copies.mjs): gone from the trash too, the copy goes. */
+export const trashedMark = (cfg, id) => join(cfg.hub, 'chat-copies', `${id}.trashed`);
+
+/*
+ * What chat-copies.mjs has compared whole holds for as long as only ACVX adds to the file: which file, and how it was then.
+ * An append carries that along when the file was still so right before it; anybody else who writes there ends it.
+ */
+const compared = new Map();
+/** How this chat's file is now: { key, size, ino }; null when there is none. The key changes with every write. */
+export function chatVersion(cfg, id) {
+  const v = version(chatPaths(cfg, id).transcript);
+  return v ? { key: v.key, size: Number(v.size), ino: v.key.split(':')[0] } : null;
+}
+export function setCompared(cfg, id, key) {
+  const file = chatPaths(cfg, id).transcript;
+  if (key) compared.set(file, key); else compared.delete(file);
+}
+export function onlyAddedTo(cfg, id) {
+  const file = chatPaths(cfg, id).transcript;
+  return compared.has(file) && compared.get(file) === version(file)?.key;
 }
 
 // Keep only counts, never message content. External edits invalidate the cursor.
@@ -294,10 +318,12 @@ function appendLines(file, { cfg, entries, learning }) {
     throw error;
   }
   if (learning) recordTurn(cfg, learning, Number(before?.size ?? 0), Buffer.byteLength(data));
-  if (!before || prior?.stamp === before.key) {
+  const carried = before && compared.get(file) === before.key;
+  if (!before || carried || prior?.stamp === before.key) {
     const after = version(file);
     const expected = (before?.size ?? 0n) + BigInt(Buffer.byteLength(data));
-    if (after?.size === expected) remember(file, after, (before ? prior.total : 0) + entries.length);
+    if (carried && after?.size === expected) compared.set(file, after.key);
+    if ((!before || prior?.stamp === before.key) && after?.size === expected) remember(file, after, (before ? prior.total : 0) + entries.length);
   }
 }
 

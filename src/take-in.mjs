@@ -19,7 +19,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import {
-  appendFileSync, closeSync, copyFileSync, createWriteStream, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readSync,
+  appendFileSync, closeSync, copyFileSync, createWriteStream, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, readSync,
   realpathSync, rmSync, statfsSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -28,7 +28,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { ATTACHMENT_ID } from './attachments.mjs';
 import { isUnsaved, listChats } from './chats.mjs';
-import { listProfiles, saveConfig } from './config.mjs';
+import { ceilingOf, listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, readJsonOr, renameOver, writeJsonAtomic } from './fsx.mjs';
 import { readTranscript, sessionIdFromFile } from './history/parse.mjs';
 import { claudeDirName, claudePlace, foldersBefore, movedPath, movesOf, movingNow, normalizeMap, remapPath, textRemapper, within } from './path-map.mjs';
@@ -220,7 +220,8 @@ function plainChat(chat, id) {
     current: text(chat.current, 100) ?? null,
     vendors: vendorsOf(chat.vendors),
     overrides: { byProvider: Object.fromEntries(known(chat.overrides?.byProvider).map(([p, o]) => [p, {
-      ...(/^[a-z0-9][\w.:/[\]-]{1,99}$/i.test(o.model ?? '') ? { model: o.model } : {}), ...(/^[a-z]{2,12}$/.test(o.effort ?? '') ? { effort: o.effort } : {}) }])) },
+      ...(/^[a-z0-9][\w.:/[\]-]{1,99}$/i.test(o.model ?? '') ? { model: o.model } : {}), ...(/^[a-z]{2,12}$/.test(o.effort ?? '') ? { effort: o.effort } : {}) }])),
+      ...(ceilingOf(chat.overrides) ? { ceiling: ceilingOf(chat.overrides) } : {}) }, // it can only hold back: kept
     imported: session(im?.id) && /^[a-z]{2,12}$/.test(im.provider ?? '') ? { provider: im.provider, id: im.id, count: count(im.count) } : null,
     ownSessions: (Array.isArray(chat.ownSessions) ? chat.ownSessions : []).filter(session).slice(-100),
     native: nativeOf(chat.native),
@@ -714,9 +715,15 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
       if (some) writeSync(fd, some);
       fsyncSync(fd);
     } finally { closeSync(fd); }
-    if (version(dest) !== before) return false; // somebody wrote there meanwhile: looked at again
-    step(`chat ${c.id} said`, () => renameOver(tmp, dest));
-    return true;
+    // looked at in the very step that puts it there, as late as can be: whoever wrote there meanwhile is seen, and it is decided anew
+    return step(`chat ${c.id} said`, () => {
+      if (before === null) { // a file that is not there is made, never put over another: of two that make it only one can
+        try { linkSync(tmp, dest); rmSync(tmp, { force: true }); return true; } catch (error) { if (error.code === 'EEXIST') return false; /* a disk without links: as below */ }
+      }
+      if (version(dest) !== before) return false;
+      renameOver(tmp, dest);
+      return true;
+    });
   };
   const settleChat = (c) => {
     const k = `chat ${c.id}`;
@@ -729,12 +736,13 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
       const half = d.how === 'same' && prior?.how === 'updated' && prior.to === d.to && readJsonOr(chatFile(d.to, 'json'))?.updatedAt === prior.updatedAt;
       if (d.how !== 'same') note(k, d, true);
       const { to } = d;
-      if (d.how === 'updated' && !writeLines(c, to, d.from, true)) { if (tries < 5) continue; throw err(`Chat ${to} đang được một chương trình khác ghi`); }
+      // what was said goes first, in every case: nothing else of the chat is put there, and nothing is told as done, while that is not in
+      const wrote = d.how === 'updated' ? writeLines(c, to, d.from, true) : d.how === 'added' || d.how === 'both' ? writeLines(c, to, 0, false) : true;
+      if (!wrote) { if (tries < 5) continue; throw err(`Chat ${to} đang được một chương trình khác ghi`); }
       for (const f of c.files) tell('attachments', settle(`file ${f.n}`, f.n, ['attachments', to, ...f.rel], 1));
       if (Object.keys(c.links).length) addLinks(place(['attachments', to, '.links.json'], 1), c.links, (job) => step(`${k} links`, job));
       if (d.how === 'updated' || half) step(`${k} data`, () => writeJsonAtomic(chatFile(to, 'json'), wentOn(readJson(chatFile(to, 'json')), meta, fresh), { copy: true }));
       if (d.how === 'added' || d.how === 'both') {
-        writeLines(c, to, 0, false);
         const chat = d.how === 'added' ? meta : {
           ...meta, id: to, title: meta.title ? `${meta.title} (2)` : null, twin: { of: c.id }, // a session of its agent goes with yours: this one starts anew, and is told what was said
           vendors: {}, native: {}, ownSessions: [], imported: null, ...(d.common ? { branchOf: { id: c.id, upto: d.common } } : {}) };
