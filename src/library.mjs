@@ -4,7 +4,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 
 import { listProfiles, saveConfig } from './config.mjs';
 import { linkDir, lstatOrNull, readJson, readJsonOr, removeLink, writeJsonAtomic } from './fsx.mjs';
-import { stripCodexBlock, syncAll } from './mcp.mjs';
+import { isDesktopDef, stripCodexBlock, syncAll } from './mcp.mjs';
 import { acmHome, claudeGlobalConfigFile } from './paths.mjs';
 import { hubDir } from './profiles.mjs';
 import { resolveBin } from './spawnx.mjs';
@@ -219,6 +219,8 @@ function commandExists(cmd, env) {
 /** Problems that stop a server from working on the other platform. Never prints env values. */
 export function checkServer(name, s, env = process.env) {
   const problems = [];
+  // the screen, mouse and keyboard of this computer: never handed to another platform by the way (mcp.mjs addPreset asks)
+  if (isDesktopDef(s)) problems.push({ level: 'skip', text: 'Server nhìn hoặc điều khiển desktop: không tự chép sang nền tảng khác. Muốn dùng, thêm bằng preset desktop trong Cài đặt và xác nhận quyền.' });
   const where = [s.command, ...(s.args ?? [])].join(' ');
   if (APP_INTERNAL.test(where) || Object.keys(s.env ?? {}).some((k) => /^(BROWSER_USE_|SKY_CUA_|NODE_REPL_)/.test(k))) {
     problems.push({ level: 'skip', text: 'Server nội bộ của ứng dụng desktop (gắn với phiên bản app, cần biến môi trường app cấp). Chỉ dùng được trong app đó, không chép sang.' });

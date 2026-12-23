@@ -84,7 +84,8 @@ test('Settings can add desktop control where it runs; both presets are the one s
   assert.equal(ov.desktopPreset, process.platform === 'win32', 'the page offers the buttons on Windows only');
   if (process.platform !== 'win32') return;
   assert.equal(ov.mcp.some((s) => s.name === 'desktop'), false, 'not there until you ask for it');
-  const add = async (name) => (await call('POST', '/api/mcp/preset', { body: { name } })).json().mcp.filter((s) => s.name === 'desktop');
+  assert.equal((await call('POST', '/api/mcp/preset', { body: { name: 'desktop-view' } })).status, 409, 'not without the word of what was confirmed (test/desktop-grant.test.mjs)');
+  const add = async (name) => (await call('POST', '/api/mcp/preset', { body: { name, confirm: name } })).json().mcp.filter((s) => s.name === 'desktop');
   const view = await add('desktop-view');
   assert.equal(view.length, 1);
   assert.ok(view[0].args[0].endsWith('desktop-mcp.mjs'));

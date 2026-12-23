@@ -68,6 +68,25 @@ export function branchChat(cfg, chat, upto, { title = null } = {}) {
   return branch;
 }
 
+/**
+ * Takes away, in every chat, what was allowed "always" and matches `gone(rule)`: the thing it was allowed for is not
+ * there any more, or is another thing now. The chats keep their place in the list (no new time). Returns how many chats.
+ */
+export function dropAllowRules(cfg, gone) {
+  let n = 0;
+  for (const f of readdirSync(chatsDir(cfg)).filter((x) => /^[0-9a-f]{8}\.json$/.test(x))) {
+    const file = join(chatsDir(cfg), f);
+    if (unsaved.has(file)) continue; // what is on the disk is behind what the turn holds: it asks again anyway
+    let chat = null;
+    try { chat = readJsonOr(file); } catch { continue; }
+    if (!Array.isArray(chat?.allowRules) || !chat.allowRules.some(gone)) continue;
+    chat.allowRules = chat.allowRules.filter((r) => !gone(r));
+    writeJsonAtomic(file, chat, { copy: true });
+    n += 1;
+  }
+  return n;
+}
+
 export function saveChat(cfg, chat, { copy = false } = {}) {
   chat.updatedAt = new Date().toISOString();
   const { meta } = chatPaths(cfg, chat.id);

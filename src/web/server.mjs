@@ -44,7 +44,8 @@ import { sessionIdFromFile } from '../history/parse.mjs';
 import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
 import { chatForSession, dropDuplicateChats, originalOf, normCwd, projectAccounts, projectCheck, projectPermission, repeatedCheck, sameFolder } from '../projects.mjs';
-import { presetServer, addServer, removeServer, syncAll } from '../mcp.mjs';
+import { addPreset, DESKTOP, desktopMode, removeServer, syncAll } from '../mcp.mjs';
+import { isViewTool } from '../desktop-mcp.mjs';
 import { earliestRecovery, pickProfile, poolProfiles, refreshQuotas, sendMessage, titleFrom, unavailableReason } from '../orchestrator.mjs';
 import { accountIdentity, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, sealsKeys, securePrivateFiles, usesApiKey } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
@@ -222,7 +223,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const approvals = new Map(); // id -> { chatId, finish(decision) }
   const ruleKey = (tool, input) => {
     // MCP tools: one rule per server (all tools of the chat's browser, say)
-    const mcp = /^mcp__(.+?)__/.exec(tool);
+    const mcp = /^mcp__(.+?)__(.*)$/.exec(tool);
+    // the desktop: looking and control are allowed apart, so that "always" for a screenshot is no "always" for the mouse
+    if (mcp?.[1] === DESKTOP && desktopMode(cfg())) return `mcp:${DESKTOP}:${isViewTool(mcp[2]) ? 'view' : 'control'}`;
     if (mcp) return `mcp:${mcp[1]}`;
     if (/^(Bash|PowerShell)$/.test(tool)) {
       const first = String(input?.command ?? '').trim().split(/\s+/)[0]?.replace(/^["']|["']$/g, '').split(/[\\/]/).pop()?.replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
@@ -532,8 +535,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const c = cfg();
       if (b === 'preset' && method === 'POST') {
         const body = await readBody(req);
-        const s = presetServer(String(body.name ?? ''), c);
-        addServer(c, s, env);
+        // the desktop ones are added only with the word of what was confirmed (mcp.mjs addPreset): 409 without
+        addPreset(c, String(body.name ?? ''), { env, confirm: typeof body.confirm === 'string' ? body.confirm : null });
         syncAll(c);
         return sendJson(res, 200, overview());
       }

@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { dropAllowRules } from './chats.mjs';
 import { listProfiles, saveConfig } from './config.mjs';
 import { PRIVATE, readJson, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { claudeGlobalConfigFile } from './paths.mjs';
@@ -22,6 +23,53 @@ import { npxCommand } from './npx-local.mjs';
 const BLOCK_START = '# >>> acm managed mcp (acm mcp sync) >>>';
 const BLOCK_END = '# <<< acm managed mcp <<<';
 
+
+/*
+ * The desktop server hands an agent this computer's screen (view), or its screen, mouse and keyboard (control). It is
+ * never added by the way: whoever adds it (Settings, the command line, anything that calls the API) says which of the
+ * two it was asked and answered yes to, here, where it is written down. One screen that asks is not a rule.
+ *
+ *   desktop-view     looking, for Claude and Codex. Codex looks without asking each time.
+ *   desktop          control, for Claude: ACVX asks before each step (unless the chat is at full permission, or you
+ *                    chose "always" for it in that chat).
+ *   desktop+codex    control for Codex too, which acts without asking each step. Only by name, on the command line.
+ *
+ * What was allowed "always" in a chat is kept apart for looking and for control (web/server.mjs ruleKey), and is taken
+ * away whenever the server is added, changed or removed: a yes to the one of before is not a yes to this one.
+ * The server itself looks at what is written here before every step (desktop-mcp.mjs grantNow): removed, or made view
+ * only, an agent that is still running cannot go on with what it had.
+ */
+export const DESKTOP = 'desktop';
+export const isDesktopDef = (s) => [s?.command, ...(Array.isArray(s?.args) ? s.args : [])].some((a) => basename(String(a ?? '')) === 'desktop-mcp.mjs');
+const viewOnly = (s) => String(s?.env?.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view';
+/** What is granted now: 'view', 'control', or null. */
+export const desktopMode = (cfg) => { const s = cfg.mcp?.servers?.[DESKTOP]; return s && s.enabled !== false && isDesktopDef(s) ? (viewOnly(s) ? 'view' : 'control') : null; };
+export const isDesktopRule = (rule) => rule === `mcp:${DESKTOP}` || String(rule).startsWith(`mcp:${DESKTOP}:`);
+/** The word that says which desktop permission was confirmed. */
+export const desktopConfirm = (def) => (viewOnly(def) ? 'desktop-view' : (def.targets ?? []).includes('codex') ? 'desktop+codex' : 'desktop');
+const QUESTION = {
+  'desktop-view': 'Cho agent chụp màn hình và xem danh sách cửa sổ của máy này',
+  desktop: 'Cho Claude nhìn màn hình và điều khiển chuột, bàn phím của máy này',
+  'desktop+codex': 'Cho Claude và Codex nhìn màn hình và điều khiển chuột, bàn phím của máy này (Codex thao tác mà không hỏi từng bước)',
+};
+export const desktopQuestion = (confirm) => QUESTION[confirm];
+
+/**
+ * Adds a preset to the registry. For the desktop ones `confirm` must be the word of what is added (desktopConfirm):
+ * without it nothing is written, and the error says which word (code CONFIRM, status 409).
+ */
+export function addPreset(cfg, name, { env, confirm = null, targets = null } = {}) {
+  const s = presetServer(name, cfg);
+  const def = { ...s, ...(targets ? { targets } : {}) };
+  if (isDesktopDef(def)) {
+    if (def.targets.some((t) => !['claude', 'codex'].includes(t))) throw new Error('Preset desktop chỉ dùng cho Claude và Codex');
+    const want = desktopConfirm(def);
+    if (confirm !== want) throw Object.assign(new Error(`Cần xác nhận quyền desktop trước khi thêm (confirm="${want}")`), { code: 'CONFIRM', confirm: want, status: 409 });
+    dropAllowRules(cfg, isDesktopRule);
+  }
+  addServer(cfg, def, env, { desktop: true });
+  return s;
+}
 
 export function presetServer(name, cfg) {
   const port = cfg.chrome?.port ?? 9222;
@@ -44,23 +92,29 @@ export function presetServer(name, cfg) {
       // see and drive the Windows desktop (src/desktop-mcp.mjs); desktop-view: screenshots and window list only
       if (process.platform !== 'win32') throw new Error('Preset desktop chỉ chạy trên Windows');
       const server = join(dirname(fileURLToPath(import.meta.url)), 'desktop-mcp.mjs');
-      return { name: 'desktop', command: process.execPath, args: [server], ...(name === 'desktop-view' ? { env: { ACM_DESKTOP_MODE: 'view' } } : {}), targets: ['claude', 'codex'] };
+      // control goes to Claude alone, where every step is asked; Codex only by name (addPreset, desktop+codex)
+      return name === 'desktop-view'
+        ? { name: DESKTOP, command: process.execPath, args: [server], env: { ACM_DESKTOP_MODE: 'view' }, targets: ['claude', 'codex'] }
+        : { name: DESKTOP, command: process.execPath, args: [server], targets: ['claude'] };
     }
     default:
       throw new Error(`Không có preset "${name}". Có: chrome, playwright, codex-agent, claude-agent, desktop, desktop-view`);
   }
 }
 
-export function addServer(cfg, server, env) {
+export function addServer(cfg, server, env, { desktop = false } = {}) {
   const { name, ...rest } = server;
   if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error('Tên MCP chỉ gồm chữ, số, _ và -');
   if (!rest.command && !rest.url) throw new Error('Cần --command hoặc --url');
+  // under no other name, and by no other way than the one that asks
+  if (!desktop && isDesktopDef(rest)) throw Object.assign(new Error('MCP desktop chỉ thêm được bằng preset desktop hoặc desktop-view, sau khi bạn xác nhận quyền'), { status: 409 });
   cfg.mcp.servers[name] = { enabled: true, targets: ['claude', 'codex', 'gemini'], ...rest };
   saveConfig(cfg, env);
 }
 
 export function removeServer(cfg, name, env) {
   if (!cfg.mcp.servers[name]) throw new Error(`Không có MCP "${name}"`);
+  if (isDesktopDef(cfg.mcp.servers[name])) dropAllowRules(cfg, isDesktopRule);
   // Removing one the library shared: remember it, so the automatic sharing does not bring it back.
   if (cfg.mcp.servers[name].imported) {
     const ignore = new Set(cfg.library?.ignoreMcp ?? []);

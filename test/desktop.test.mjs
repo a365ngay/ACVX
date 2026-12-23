@@ -91,10 +91,10 @@ test('desktop calls: window screenshot draws that window itself, focus by title 
   assert.equal((await d.call('key', { keys: 'ctrl+s' })).isError, undefined);
 });
 
-test('desktop preset: one server for Claude and Codex, view variant sets the mode', { skip: process.platform !== 'win32' }, () => {
+test('desktop preset: one server; control for Claude, where each step is asked, looking for Claude and Codex; view variant sets the mode', { skip: process.platform !== 'win32' }, () => {
   const s = presetServer('desktop', {});
   assert.equal(s.name, 'desktop');
-  assert.deepEqual(s.targets, ['claude', 'codex']);
+  assert.deepEqual([s.targets, presetServer('desktop-view', {}).targets], [['claude'], ['claude', 'codex']]);
   assert.ok(s.args[0].endsWith('desktop-mcp.mjs'));
   assert.equal(presetServer('desktop-view', {}).env.ACM_DESKTOP_MODE, 'view');
 });

@@ -9,7 +9,7 @@ import { getProfile, listProfiles, loadState, requireConfig, saveConfig, saveSta
 import { indexAll, indexStats, recentSessions, searchMessages } from '../src/history/indexer.mjs';
 import { readTranscript } from '../src/history/parse.mjs';
 import { externalConfig } from '../src/history/sources.mjs';
-import { addServer, presetServer, removeServer, syncAll } from '../src/mcp.mjs';
+import { addPreset, addServer, desktopConfirm, desktopQuestion, isDesktopDef, presetServer, removeServer, syncAll } from '../src/mcp.mjs';
 import { fmtTime, poolProfiles, refreshQuotas, resetProfiles, unavailableReason } from '../src/orchestrator.mjs';
 import { configFile } from '../src/paths.mjs';
 import { accountIdentity, addProfileWithCli, doctor, initAcm, linkProfile, profileEnv, removeProfile, readApiKey, renameProfile, saveApiKey, useGeminiKeyAuth } from '../src/profiles.mjs';
@@ -412,8 +412,21 @@ async function cmdMcp(pos, flags) {
       break;
     }
     case 'preset': {
-      const s = presetServer(name, cfg);
-      addServer(cfg, { ...s, ...(targets ? { targets } : {}) });
+      const probe = { ...presetServer(name, cfg), ...(targets ? { targets } : {}) };
+      let confirm = null;
+      if (isDesktopDef(probe)) {
+        // asked here as in Settings; where nobody can answer, --yes says that it was asked
+        confirm = desktopConfirm(probe);
+        const question = `${desktopQuestion(confirm)}?`;
+        if (!flags.yes) {
+          if (!process.stdin.isTTY) throw new Error(`${question} Chạy lại với --yes để xác nhận.`);
+          const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout });
+          const said = (await rl.question(`${question} Áp cho mọi tài khoản ${probe.targets.join(', ')}. [y/N] `)).trim().toLowerCase();
+          rl.close();
+          if (!['y', 'yes', 'c', 'có', 'co'].includes(said)) { log('Không thêm.'); return 0; }
+        }
+      }
+      const s = addPreset(cfg, name, { confirm, targets });
       log(`Đã thêm ${s.name}.`);
       if (s.name.startsWith('chrome') || s.name.startsWith('playwright')) log(c.dim('Mở Chrome cho nó điều khiển: acm chrome'));
       break;
