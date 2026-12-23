@@ -71,10 +71,15 @@ export function writeFileAtomic(path, content, { mode, flush = true, copy = fals
 /**
  * Windows: rename over a file another process briefly holds open (a watcher, antivirus) fails
  * with EPERM/EBUSY/EACCES; retry a few times before giving up.
+ * `still()`: is what is at `to` what the caller decided on? Asked before every attempt, the first too:
+ * the attempts are up to 600 ms apart, and whoever writes there meanwhile is not written over. False:
+ * nothing is done, and false is returned; `from` is left for the caller. Between the last look and the
+ * rename itself no system gives a way to hold the file: that gap (a few system calls) stays.
  */
-export function renameOver(from, to) {
+export function renameOver(from, to, { still = null } = {}) {
   for (let attempt = 0; ; attempt += 1) {
-    try { return renameSync(from, to); } catch (error) {
+    if (still && !still()) return false;
+    try { renameSync(from, to); return true; } catch (error) {
       if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40 * (attempt + 1));
     }

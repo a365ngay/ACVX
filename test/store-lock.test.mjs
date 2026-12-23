@@ -494,3 +494,90 @@ test('F09-02, 03: a git that works on without its ACVX, or that cannot be told, 
   await over;
   rmSync(note, { force: true });
 });
+import fsReview, { utimesSync as utimesReview } from 'node:fs';
+import {syncBuiltinESMExports as resyncReview} from 'node:module';
+async function interfere(dest,change,go){
+const orig=fsReview.renameSync;let hit=false;
+fsReview.renameSync=function(a,b){if(b===dest&&!hit){hit=true;change();throw Object.assign(Error('busy'),{code:'EBUSY'})}return orig(a,b)};
+resyncReview();try{await go()}finally{fsReview.renameSync=orig;resyncReview()}assert.ok(hit)}
+test('reviewer undo',async()=>{
+const dir=mkdtempSync(join(root,'rr')),f=join(dir,'a.txt');writeFileSync(f,'pre');const pre=await snapshot(cfg,dir);writeFileSync(f,'post');const post=await snapshot(cfg,dir);
+await interfere(f,()=>writeFileSync(f,'user save'),()=>undo(cfg,dir,pre,post));assert.equal(readFileSync(f,'utf8'),'user save')})
+
+/** The first `n` attempts to put a file at `dest` fail with `code`, as when another program holds it; `change` runs in the last of them. */
+async function heldBack(dest, n, code, change, go) {
+  const orig = fsReview.renameSync;
+  let seen = 0;
+  fsReview.renameSync = function (a, b) {
+    if (b !== dest || seen >= n) return orig(a, b);
+    seen += 1;
+    if (seen === n) change();
+    throw Object.assign(new Error(code), { code });
+  };
+  resyncReview();
+  let out;
+  try { out = await go(); } finally { fsReview.renameSync = orig; resyncReview(); }
+  assert.equal(seen, n, 'the attempts were made');
+  return out;
+}
+
+/** A folder with one file the turn changed from "pre" to "post". */
+async function turned(name) {
+  const dir = mkdtempSync(join(root, name));
+  const f = join(dir, 'a.txt');
+  writeFileSync(f, 'pre');
+  const pre = await snapshot(cfg, dir);
+  writeFileSync(f, 'post');
+  const post = await snapshot(cfg, dir);
+  return { dir, f, pre, post };
+}
+
+test('N01: a file saved between two attempts of the undo to put its own there stays as saved, at every attempt and for every reason to try again', { timeout: 300_000 }, async (t) => {
+  for (const code of ['EBUSY', 'EPERM', 'EACCES']) for (const n of [1, 2, 3, 4, 5]) await t.test(`${code}, attempt ${n}`, async () => {
+    const { dir, f, pre, post } = await turned('n01 ');
+    const r = await heldBack(f, n, code, () => writeFileSync(f, 'user save'), () => undo(cfg, dir, pre, post));
+    assert.deepEqual([r.conflicts, r.restored, r.held], [['a.txt'], [], []]);
+    assert.equal(readFileSync(f, 'utf8'), 'user save');
+    assert.deepEqual(readdirSync(dir), ['a.txt'], 'nothing of the undo is left beside it');
+  });
+});
+
+test('N01: what was saved is seen whatever it looks like: the same size, the old time put back, another file in its place, the file gone', { timeout: 120_000 }, async (t) => {
+  const cases = {
+    'the same size': (f) => writeFileSync(f, 'pOst'),
+    'the same size and the time of before': (f) => { const { atime, mtime } = lstatSync(f); writeFileSync(f, 'pOst'); utimesReview(f, atime, mtime); },
+    'another file in its place': (f) => { rmSync(f); writeFileSync(f, 'pOst'); },
+    'a folder in its place': (f) => { rmSync(f); mkdirSync(f); },
+  };
+  for (const [name, change] of Object.entries(cases)) await t.test(name, async () => {
+    const { dir, f, pre, post } = await turned('n01 ');
+    const r = await heldBack(f, 2, 'EBUSY', () => change(f), () => undo(cfg, dir, pre, post));
+    assert.deepEqual([r.conflicts, r.restored], [['a.txt'], []]);
+    if (lstatSync(f).isDirectory()) assert.deepEqual(readdirSync(f), []); else assert.equal(readFileSync(f, 'utf8'), 'pOst');
+    assert.deepEqual(readdirSync(dir), ['a.txt']);
+  });
+  await t.test('the file gone: it is not made again', async () => {
+    const { dir, f, pre, post } = await turned('n01 ');
+    const r = await heldBack(f, 2, 'EBUSY', () => rmSync(f), () => undo(cfg, dir, pre, post));
+    assert.deepEqual([r.conflicts, readdirSync(dir)], [['a.txt'], []]);
+  });
+});
+
+test('N01: a file that is only held, and not changed, is still put back when it is let go, and told as held when it is not', { timeout: 120_000 }, async () => {
+  const a = await turned('n01 ');
+  const r = await heldBack(a.f, 5, 'EBUSY', () => {}, () => undo(cfg, a.dir, a.pre, a.post));
+  assert.deepEqual([r.restored, r.conflicts, readFileSync(a.f, 'utf8')], [['a.txt'], [], 'pre']);
+  const b = await turned('n01 ');
+  const s = await heldBack(b.f, 6, 'EBUSY', () => {}, () => undo(cfg, b.dir, b.pre, b.post));
+  assert.deepEqual([s.held, s.restored, s.conflicts, readFileSync(b.f, 'utf8'), readdirSync(b.dir)], [['a.txt'], [], [], 'post', ['a.txt']]);
+});
+
+test('N01: a read-only file the undo could not put back is read-only again, and one saved meanwhile is not written over', { skip: process.platform !== 'win32' && 'only Windows needs a read-only file made writable first', timeout: 120_000 }, async () => {
+  const a = await turned('n01 ');
+  chmodSync(a.f, 0o444);
+  const post = await snapshot(cfg, a.dir);
+  const s = await heldBack(a.f, 6, 'EPERM', () => {}, () => undo(cfg, a.dir, a.pre, post));
+  assert.deepEqual([s.held, readFileSync(a.f, 'utf8'), Boolean(lstatSync(a.f).mode & 0o200)], [['a.txt'], 'post', false]);
+  const r = await heldBack(a.f, 3, 'EPERM', () => writeFileSync(a.f, 'user save'), () => undo(cfg, a.dir, a.pre, post));
+  assert.deepEqual([r.conflicts, r.restored, readFileSync(a.f, 'utf8')], [['a.txt'], [], 'user save']);
+});

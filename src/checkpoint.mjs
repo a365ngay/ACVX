@@ -455,8 +455,12 @@ function wayIsClear(cwd, path) {
   return true;
 }
 
-/** Write `from` in the place of `abs`, in one step. `still()`: the last look before it. False: it is not as it was any more. */
-function replaceFile(from, abs, tmp, still) {
+/**
+ * Write `from` in the place of `abs`, in one step. `stamp()`: what is there now; `was`: what was there when the undo
+ * looked; `clear()`: the way to it is still real folders. Looked at before every attempt to put it there (a file held by
+ * another program is tried again for up to 600 ms). False: it is not as it was any more, and it is left as it is.
+ */
+function replaceFile(from, abs, tmp, stamp, was, clear) {
   mkdirSync(dirname(abs), { recursive: true });
   try {
     if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), tmp);
@@ -465,13 +469,24 @@ function replaceFile(from, abs, tmp, still) {
       const fd = openSync(tmp, 'r+');
       try { fsyncSync(fd); } finally { closeSync(fd); }
     }
-    if (!still()) return false;
+    let want = was;
+    const same = () => clear() && stamp() === want;
+    if (!same()) return false;
     const st = lstatSync(abs, { throwIfNoEntry: false });
-    if (st?.isDirectory()) rmdirSync(abs); // only an empty one goes
+    if (st?.isDirectory()) { rmdirSync(abs); want = 'none'; } // only an empty one goes
     const locked = process.platform === 'win32' && st?.isFile() && !(st.mode & 0o200); // read-only: Windows lets nothing take its place
-    if (locked) chmodSync(abs, 0o666);
-    try { renameOver(tmp, abs); } catch (e) { if (locked) try { chmodSync(abs, 0o444); } catch { /* it is held */ } throw e; }
-    return true;
+    // read-only again when it is left: the very file that was made writable, not one that took its place meanwhile
+    const relock = () => { try { if (stamp().split(',')[0] === was.split(',')[0]) chmodSync(abs, 0o444); } catch { /* it is held */ } };
+    if (locked) {
+      chmodSync(abs, 0o666);
+      const now = stamp(); // the same file, the same content, another mode: from here on this is what must still be there
+      if (now.split(',').slice(0, 3).join() !== was.split(',').slice(0, 3).join()) { relock(); return false; }
+      want = now;
+    }
+    let done;
+    try { done = renameOver(tmp, abs, { still: same }); } catch (e) { if (locked) relock(); throw e; }
+    if (!done && locked) relock();
+    return done;
   } finally { rmSync(tmp, { force: true }); }
 }
 
@@ -511,7 +526,7 @@ async function putBack(gitDir, cwd, env, [pre, post], onlyPath, excluded) {
     for (const [i, path] of writes.entries()) {
       const abs = inside(cwd, path);
       try {
-        (wayIsClear(cwd, path) && replaceFile(join(staged(gitDir), path), abs, beside(abs, tag, i), () => still(path)) ? out.restored : out.conflicts).push(path);
+        (wayIsClear(cwd, path) && replaceFile(join(staged(gitDir), path), abs, beside(abs, tag, i), () => stampOf(cwd, path), before.get(path), () => wayIsClear(cwd, path)) ? out.restored : out.conflicts).push(path);
       } catch (e) {
         if (isHeldNow(e)) { out.held.push(path); continue; }
         throw new Error(`Hoàn tác dừng giữa chừng: ${out.restored.length + out.removed.length} tệp đã như trước lượt, các tệp còn lại giữ nguyên (${e.code ?? e.message}). Bấm Hoàn tác lần nữa để làm tiếp.`, { cause: e });
