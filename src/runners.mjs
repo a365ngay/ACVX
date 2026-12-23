@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { ensureDir, PRIVATE, readJson, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { acmHome } from './paths.mjs';
-import { lazyServers } from './lazy-config.mjs';
+import { lazyServers, mcpStamp } from './lazy-config.mjs';
 import { hasApiKey, profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
 import { estimateTokens } from './notes.mjs';
@@ -396,6 +396,8 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   const sig = createHash('sha256').update(JSON.stringify({ bin, planOn, profile: profile.name,
     home: baseEnv.CLAUDE_CONFIG_DIR ?? null, cwd, args, servers,
     inputs: canWarm ? claudeInputs(baseEnv.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), cwd) : null,
+    // the servers claude starts by itself are not in `servers`: one added or removed since must not be missed
+    mcp: canWarm ? mcpStamp(profile, cwd) : null,
     backend: profile.backend, auth: Object.entries(baseEnv).filter(([k]) => k.startsWith('ANTHROPIC_')),
   })).digest('hex');
   const timing = turnTiming();

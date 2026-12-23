@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 
-import { LAZY_MCP, NATIVE_LAZY, configuredServers, lazyServers } from '../src/lazy-config.mjs';
+import { LAZY_MCP, NATIVE_LAZY, configuredServers, lazyServers, mcpStamp } from '../src/lazy-config.mjs';
 import { realCommand } from '../src/lazy-mcp.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'acm-lazy-'));
@@ -121,4 +121,26 @@ test('lazy-config: the account\'s stdio servers for a folder, minus disabled, ht
   assert.ok(!lazy.jira.args[1].includes('v'.repeat(3)));
   assert.deepEqual(lazyServers({ mcp: { lazy: false } }, profile, folder, env), {});
   assert.deepEqual(Object.keys(lazyServers({ mcp: { eager: ['jira'] } }, profile, folder, env)), ['local']);
+});
+
+test('lazy-config: the stamp follows the MCP settings of the folder and nothing else in .claude.json', () => {
+  const home = mkdtempSync(join(dir, 'acm-stamp-home-'));
+  const folder = join(home, 'proj');
+  const key = folder.replace(/\\/g, '/');
+  const profile = { name: 'p', provider: 'claude', home };
+  const write = (j) => writeFileSync(join(home, '.claude.json'), JSON.stringify(j));
+  assert.equal(mcpStamp(profile, folder), null, 'no file: nothing to compare with');
+  const base = { numStartups: 1, mcpServers: { jira: { command: 'uvx', args: ['x'] } }, projects: { [key]: { lastCost: 1 } } };
+  write(base);
+  const first = mcpStamp(profile, folder);
+  assert.match(first, /^[0-9a-f]{64}$/);
+  write({ ...base, numStartups: 2, projects: { [key]: { lastCost: 9 }, '/another': { mcpServers: { x: { command: 'x' } } } } });
+  assert.equal(mcpStamp(profile, folder), first, 'what claude writes at every run, and another folder, do not count');
+  // acm's own server gets no stand-in: the stamp alone tells a kept claude that it is there now
+  write({ ...base, mcpServers: { ...base.mcpServers, desktop: { command: process.execPath, args: [join(LAZY_MCP, '..', 'desktop-mcp.mjs')] } } });
+  assert.notEqual(mcpStamp(profile, folder), first);
+  write({ ...base, mcpServers: { ...base.mcpServers, web: { type: 'http', url: 'https://x' } } });
+  assert.notEqual(mcpStamp(profile, folder), first, 'a server that runs no process here counts too');
+  write({ ...base, projects: { [key]: { disabledMcpServers: ['jira'] } } });
+  assert.notEqual(mcpStamp(profile, folder), first, 'one turned off in this folder');
 });

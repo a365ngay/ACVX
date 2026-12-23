@@ -25,15 +25,37 @@ export const NATIVE_LAZY = join(HERE, '..', 'native', 'lazy-mcp', 'target', 'rel
 
 const folderKey = (cwd) => resolve(cwd).replace(/\\/g, '/');
 
-/** The stdio servers Claude would start for this account in this folder: { name: config }. */
-export function configuredServers(profile, cwd, env = process.env) {
+/** What the account's .claude.json says about MCP in this folder: { user, proj }; null when it cannot be read. */
+function folderMcp(profile, cwd, env) {
   let j;
-  try { j = JSON.parse(readFileSync(claudeGlobalConfigFile(profile, env), 'utf8')); } catch { return {}; }
+  try { j = JSON.parse(readFileSync(claudeGlobalConfigFile(profile, env), 'utf8')); } catch { return null; }
   const key = folderKey(cwd);
   const its = Object.entries(j.projects ?? {}).map(([k, v]) => [k.replace(/\\/g, '/'), v]);
   // elsewhere than on Windows a name in other capitals may be another project
   const proj = (its.find(([k]) => k === key) ?? (winLike(key) ? its.find(([k]) => k.toLowerCase() === key.toLowerCase()) : null))?.[1] ?? {};
-  const all = { ...(j.mcpServers ?? {}), ...(proj.mcpServers ?? {}) };
+  return { user: j.mcpServers ?? {}, proj };
+}
+
+/**
+ * A stamp of all Claude reads about MCP servers for this account in this folder. A server without a
+ * stand-in (acm's own such as desktop, an eager one, an http/sse one, every one with lazy off) reaches
+ * Claude through .claude.json alone, and a parked claude (runners.mjs) loaded those when it started: a
+ * new stamp says it has to start again, or a server just added in Settings is missing from the next
+ * message. Only these keys count: the rest of that file changes with every run. null: not readable.
+ */
+export function mcpStamp(profile, cwd, env = process.env) {
+  const found = folderMcp(profile, cwd, env);
+  if (!found) return null;
+  const { mcpServers = {}, disabledMcpServers = [], enabledMcpjsonServers = [], disabledMcpjsonServers = [] } = found.proj;
+  return createHash('sha256').update(JSON.stringify([found.user, mcpServers, disabledMcpServers, enabledMcpjsonServers, disabledMcpjsonServers])).digest('hex');
+}
+
+/** The stdio servers Claude would start for this account in this folder: { name: config }. */
+export function configuredServers(profile, cwd, env = process.env) {
+  const found = folderMcp(profile, cwd, env);
+  if (!found) return {};
+  const { user, proj } = found;
+  const all = { ...user, ...(proj.mcpServers ?? {}) };
   const off = new Set(proj.disabledMcpServers ?? []);
   const out = {};
   for (const [name, s] of Object.entries(all)) {
