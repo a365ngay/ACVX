@@ -105,7 +105,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - Tauri 2, Node.js đi kèm bộ cài, 10 ngôn ngữ, 7 theme, tùy chỉnh giao diện và cập nhật có xác minh chữ ký.
 - Backend local trên `127.0.0.1`, token riêng mỗi lần chạy; dữ liệu trong `~/.acm`. Nội dung cần xử lý vẫn được gửi đến provider đã chọn.
-- **An toàn dữ liệu:** ổ đĩa đầy hoặc thư mục dữ liệu bị khóa giữa lượt thì câu trả lời vẫn được giữ và ghi lại sau. Mất điện làm hỏng một tệp thì tài khoản, cấu hình, dự án và danh sách chat được lấy lại từ bản sao gần nhất, các chat khác vẫn mở được. Nội dung tin nhắn của một chat có bản sao thứ hai khi bạn bật **Chép nội dung chat sau mỗi lượt** trong Cài đặt → Dữ liệu & chuyển máy: chat có tệp bị hỏng hoặc mất được lấy lại từ đó thành một chat mới. Bản sao nằm trên cùng ổ đĩa nên không thay được bản sao lưu ở nơi khác, và tắt cho tới khi bạn bật.
+- **An toàn dữ liệu:** ổ đĩa đầy hoặc thư mục dữ liệu bị khóa giữa lượt thì câu trả lời vẫn được giữ và ghi lại sau. Mất điện làm hỏng một tệp thì tài khoản, cấu hình, dự án và danh sách chat được lấy lại từ bản sao gần nhất, các chat khác vẫn mở được. Nội dung tin nhắn của một chat có bản sao thứ hai khi bạn bật **Chép nội dung chat sau mỗi lượt** trong Cài đặt → Dữ liệu & chuyển máy: chat có tệp bị hỏng hoặc mất được lấy lại từ đó thành một chat mới. Bản sao nằm trên cùng ổ đĩa nên không thay được bản sao lưu ở nơi khác, và tắt cho tới khi bạn bật. Một bản sao chỉ được coi là đã đối chiếu khi đã ghi xong; **Kiểm tra bản sao** so từng phần với chat và báo khi bản sao khác nội dung. Bản sao do 2.1.0 ghi chưa được đối chiếu lại thì được chép lại ở lượt chép kế tiếp.
 - Kho bí mật hệ điều hành tùy chọn (DPAPI, Keychain, Linux keyring), mặc định tắt; không xuất API key khi chuyển máy.
 - Báo cáo chẩn đoán tại máy không chứa nội dung chat, key, đường dẫn hoặc tên tài khoản.
 - [Ma trận hỗ trợ](docs/acvx-support-matrix.vi.md) ghi rõ đã thử gì trên hệ điều hành và phiên bản CLI nào. Với tài khoản thật: Claude, Codex và Antigravity trên Windows. Trên macOS và Linux mới kiểm tham số và giao thức của CLI, còn lượt chạy dùng agent giả. Chưa thử: Gemini bằng API key, trình đọc màn hình, ngủ rồi thức. Xem [Releases](https://github.com/a365ngay/ACVX/releases) để biết lịch sử phiên bản.
@@ -353,7 +353,8 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
 - **Thay đổi của lượt**: trước và sau mỗi lượt acm chụp thư mục vào kho git riêng `~/.acm/shared/checkpoints/`
   (không đụng `.git` của dự án; bỏ `node_modules`, `dist`, `.venv`…; không chụp ở chế độ Plan, ổ gốc hay thư mục home).
   Dưới câu trả lời có thẻ "Đã đổi N tệp": bấm từng tệp để xem diff, **Hoàn tác** đưa tệp về như trước lượt. Tệp đã
-  bị sửa tiếp sau lượt đó được giữ nguyên và báo lại. Tệp trên 50 MB chỉ được ghi nhận là đã đổi, không chép nội dung,
+  bị sửa tiếp sau lượt đó được giữ nguyên và báo lại: ACVX xem lại tệp ngay trước mỗi lần thử thay nó. Giữa lần xem cuối và lúc thay vẫn còn một khoảng rất ngắn
+  mà hệ điều hành không cho khoá; một lần lưu rơi đúng vào đó có thể bị ghi đè. Tệp trên 50 MB chỉ được ghi nhận là đã đổi, không chép nội dung,
   nên không xem diff hay hoàn tác được; các tệp lớn nhất cũng vậy khi một lượt có hơn 512 MB nội dung mới. Tắt: `acm config set checkpoints.enabled false`.
 - **Dung lượng**: kho hoàn tác là phần chiếm chỗ nhiều nhất của ACVX. Không gì rời kho nếu bạn chưa đồng ý: trong
   **Cài đặt → Dữ liệu & chuyển máy** bấm **Xem trước khi dọn** để thấy những gì sẽ bị bỏ rồi mới đồng ý, hoặc bật **Tự dọn mỗi ngày**.
@@ -585,7 +586,7 @@ acm mcp list | sync | remove <tên>
 
 **Điều khiển desktop** (chỉ Windows, không cài gì thêm; **tắt cho tới khi bạn bật**, mỗi máy bật một lần: trong app vào
 Cài đặt → Nâng cao → Skill & MCP rồi bấm **+ Điều khiển desktop** hoặc **+ Chỉ xem desktop**, hoặc chạy
-`acm mcp preset desktop`. Chưa bật thì agent không có công cụ này và sẽ báo như vậy): server `src/desktop-mcp.mjs`
+`acm mcp preset desktop`. Bật ở đâu cũng phải xác nhận: app hỏi lại, dòng lệnh hỏi hoặc cần `--yes`. Chưa bật thì agent không có công cụ này và sẽ báo như vậy): server `src/desktop-mcp.mjs`
 cho agent các tool `screenshot`, `list_windows`, `focus_window`, `click`, `move`, `drag`, `scroll`, `type`
 (gõ được tiếng Việt), `key` (vd `ctrl+s`, `win+r`), `wait` và `done` (xong việc, trả máy cho bạn). Toạ độ là pixel trên ảnh chụp gần nhất, nên agent
 chụp trước rồi mới bấm. Lưu ý an toàn:
@@ -607,8 +608,12 @@ chụp trước rồi mới bấm. Lưu ý an toàn:
 - Chữ có dấu được **dán qua clipboard** (bộ gõ như UniKey làm sai dấu khi giả lập phím); clipboard cũ được trả lại
   ngay và chữ dán không vào lịch sử Win+V.
 - Claude ở chế độ `acceptEdits` (mặc định) hỏi bạn từng thao tác qua thẻ **Cho phép/Từ chối** trong app;
-  `acm ask` ở terminal không có chỗ hỏi nên thao tác bị từ chối. Codex (`codex exec`) có thể gọi tool MCP
-  mà không hỏi; muốn chặn thì dùng `desktop-view` hoặc đặt `targets` của server chỉ còn `claude`.
+  `acm ask` ở terminal không có chỗ hỏi nên thao tác bị từ chối. Chọn **Luôn cho phép** ở thẻ đó thì quyền xem và quyền điều khiển
+  được nhớ riêng: cho phép chụp màn hình không cho phép bấm hay gõ. Gỡ hoặc đổi kiểu bật thì các quyền đã nhớ này bị xoá.
+- Codex (`codex exec`) gọi tool MCP mà không hỏi từng bước, nên **Điều khiển desktop** chỉ áp cho Claude; Codex chỉ được
+  xem (`desktop-view`). Muốn Codex điều khiển thì phải nêu rõ ở dòng lệnh: `acm mcp preset desktop --targets claude,codex`.
+  Máy đã bật từ 2.1.0 giữ nguyên cài đặt cũ, tức Codex vẫn điều khiển được: bật lại để theo cách mới.
+- Gỡ trong lúc agent đang chạy: server đọc lại cài đặt trước mỗi thao tác, nên thao tác kế tiếp bị từ chối và lớp phủ tắt.
 - Không bao giờ gõ hay bấm vào cửa sổ của trình quản lý mật khẩu và hộp thoại đăng nhập Windows
   (KeePass, 1Password, Bitwarden…). Đổi danh sách: thêm `ACM_DESKTOP_DENY=a,b` vào `env` của server `desktop`.
 - Không điều khiển được cửa sổ chạy quyền Administrator, màn hình khoá hay UAC (Windows chặn).
@@ -643,7 +648,7 @@ giữa các lượt), `providers.codex.appServer false`, "thử hai cách làm" 
 dừng đo thời gian (số đo chỉ lưu trên máy 30 ngày, không kèm nội dung).
 
 **Nâng cấp và quay lại bản cũ.** Đóng ACVX, chép `~/.acm` ra chỗ an toàn rồi cài bản mới. Muốn quay lại thì cài đè bản cũ:
-chat, dự án và tài khoản vẫn đọc được, trường mà bản cũ không biết thì nó bỏ qua. Nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước:
+chat, dự án và tài khoản vẫn đọc được, trường mà bản cũ không biết thì nó bỏ qua. Bản cũ cũng bỏ qua giới hạn mà nó không biết: chat mà bản này chỉ cho xem ("plan") chạy ở 2.0.0 với đủ quyền của tài khoản. Hai dự án chỉ khác chữ hoa (trên ổ phân biệt hoa thường) thì ở 2.0.0 một bên không hoàn tác được. `node tools/rollback-check.mjs v2.0.0` (chạy từ mã nguồn) nêu riêng từng phần: dữ liệu, chức năng, quyền và phần chưa thử. Nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước:
 bản trước 1.9 không biết quy trình. Key đã chuyển vào kho bí mật phải nhập
 lại nếu bản cũ chưa có kho này.
 

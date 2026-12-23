@@ -588,3 +588,15 @@ Bảy lỗi trên đều có bài test đỏ khi chạy với mã trước khi s
 | Chưa xác minh | Tài khoản thật với 2.1.0 (kết quả trong ma trận là của 2.0.0). CLI thật trên macOS và Linux. Chạy 8 giờ trên mã sau review. Bài A03-02 (nhập lịch sử bị cắt ở bước 26) không đạt một lần rồi đạt 960 lần cắt liên tiếp, chưa rõ nguyên nhân. F12, F15, F16, F18 mới xong một phần, xem tài liệu trả lời review. Hai workflow dò CLI trên Windows của GitHub còn đỏ, chưa đọc được log |
 | Quay lui | 2.0.0 đọc được toàn bộ dữ liệu của 2.1.0. Trước khi về 2.0.0, kiểm `storage.auto` là `false`: nếu `true`, 2.0.0 lại tự dọn và xoá nguyên kho lâu không dùng. Hai dự án chỉ khác chữ hoa (trên ổ phân biệt hoa thường) có kho hoàn tác riêng ở 2.1; 2.0.0 dùng chung một kho và báo mốc của dự án kia là đã dọn. Thư mục `chat-copies` xoá lúc nào cũng được |
 | Kết luận | Phát hành theo yêu cầu của chủ dự án ngày 2026-12-23, khi phần "Chưa xác minh" ở trên còn mở. Công bố làm Latest lúc 2026-12-23T07:56:24Z: chủ dự án chọn Latest khi được đề nghị ra bản thử trước. Bộ cài chỉ được dựng từ commit mà workflow Tests đạt trên cả ba hệ |
+
+## Sau review độc lập lần 2 — chưa phải bản phát hành
+
+Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử lại, nhập lịch sử mất tin khi thử lại, bản sao chat sai mà báo đúng) và nêu N01 đến N07. Phần sửa nằm ở sáu commit `8ae0b21`, `9518ffa`, `3ada390`, `1c0973b`, `19b95d8`, `d67f854` trên `main` ở máy làm việc, chưa push. Chi tiết, bằng chứng và phần chưa kiểm: [acvx-2.1.1-review-round2-response.vi.md](acvx-2.1.1-review-round2-response.vi.md).
+
+| Mục | Nội dung |
+|---|---|
+| Phiên bản | Vẫn 2.1.0. Chưa đổi số, chưa tag, chưa CI, chưa phát hành |
+| Cả bộ trên Windows 11, Node 24.19.0 | 1.095 bài. Phần 2/3 và 3/3 đạt. Phần 1/3 đỏ 2 trong 3 lần ở bài F11-05 (`test/take-in-cut.test.mjs`): `EPERM` khi rename đè tệp chat lúc làm tiếp một lần nhập bị cắt. Chưa rõ nguyên nhân |
+| Quay về 2.0.0 | `tools/rollback-check.mjs` nay nêu riêng: dữ liệu còn nguyên trong phạm vi đã thử; chức năng suy giảm (hai dự án chỉ khác chữ hoa); quyền không giữ được (trần "plan" không có hiệu lực ở 2.0.0); và danh sách chưa thử |
+| Đổi hành vi chờ chủ dự án duyệt | "Điều khiển desktop" chỉ áp cho Claude; Codex chỉ được xem trừ khi nêu rõ ở dòng lệnh. Máy đã bật từ 2.1.0 không bị đổi |
+| Kết luận | Chưa đủ điều kiện phát hành. Chờ review độc lập lần 3 |

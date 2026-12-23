@@ -267,11 +267,14 @@ test('F11-05, 06, 07: you write in your chats after an import was cut off and be
       saveChat(cfg, { ...loadChat(cfg, id), updatedAt: new Date().toISOString() });
       mine[id] = texts(box, id);
     }
-    await run(box, { recover: true });
+    const went = await run(box, { recover: true });
+    assert.ok(went.out, `${why}: going on ended with an error: ${went.err}`);
     kept(box, why);
     for (const [id, said] of Object.entries(mine)) assert.deepEqual(texts(box, id), said, `${why}: ${id} is as you left it, with your message last`);
     const was = state(box);
-    assert.equal((await run(box, { recover: true })).out.report, null, `${why}: nothing was left to do`);
+    const twice = await run(box, { recover: true });
+    assert.ok(twice.out, `${why}: going on twice ended with an error: ${twice.err}`);
+    assert.equal(twice.out.report, null, `${why}: nothing was left to do`);
     same(state(box), was, `${why}, twice`);
     assert.deepEqual(leftOf(box), [], why);
     // each chat of the pack is here once: in the chat you wrote in, or beside it
