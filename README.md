@@ -105,7 +105,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 - Tauri 2, bundled Node.js, 10 languages, 7 themes, appearance controls and signature-verified updates.
 - Local backend on `127.0.0.1`, per-run token and data in `~/.acm`. Content needed for inference is still sent to the selected provider.
-- **Data safety:** when the disk fills up or the data folder is locked during a turn, the reply is kept and written later. When a power cut damages a file, accounts, settings, projects and the chat list come back from their last copy and the other chats still open. The messages of a chat get a second copy once you turn on **Copy chats after each turn** in Settings → Data & migration: a chat whose file is damaged or gone is brought back from it as a new chat. The copy is on the same disk, so it does not replace a backup elsewhere, and it is off until you turn it on.
+- **Data safety:** when the disk fills up or the data folder is locked during a turn, the reply is kept and written later. When a power cut damages a file, accounts, settings, projects and the chat list come back from their last copy and the other chats still open. The messages of a chat get a second copy once you turn on **Copy chats after each turn** in Settings → Data & migration: a chat whose file is damaged or gone is brought back from it as a new chat. The copy is on the same disk, so it does not replace a backup elsewhere, and it is off until you turn it on. A copy counts as compared only once it is written; **Check the copy** compares each part with the chat and says when the copy differs. A copy written by 2.1.0 and not compared since is written again at the next copy.
 - Optional OS secret storage (DPAPI, Keychain, Linux keyring), off by default; API keys are excluded from transfers.
 - Local diagnostics exclude chat content, keys, paths and account names.
 - The [support matrix](docs/acvx-support-matrix.vi.md) (in Vietnamese) lists what was tried on which system and CLI version. With real accounts: Claude, Codex and Antigravity on Windows. On macOS and Linux only the CLIs' options and protocol are checked, and turns use simulated agents. Not tried: Gemini with an API key, screen readers, sleep/wake. See [Releases](https://github.com/a365ngay/ACVX/releases) for version history.
@@ -348,7 +348,8 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   `~/.acm/shared/checkpoints/` (the project's `.git` is untouched; `node_modules`, `dist`, `.venv`… are skipped; no
   snapshots in Plan mode, on a drive root or the home folder). Under the answer a "Changed N files" card shows each
   diff, and **Undo** restores a file to how it was before the turn; files edited again afterwards are kept and
-  reported. A file over 50 MB is only marked as changed: its content is not copied, so it has no diff and no undo. The same
+  reported: ACVX looks at the file again right before every attempt to replace it. Between the last look and the replacement there is still a very short
+  moment the operating system gives no lock for; a save that lands exactly there can be overwritten. A file over 50 MB is only marked as changed: its content is not copied, so it has no diff and no undo. The same
   goes for the largest files when one turn brings more than 512 MB of new content. Disable: `acm config set checkpoints.enabled false`.
 - **Storage**: the undo store is what takes most of ACVX's space. Nothing leaves it unless you said so: in
   **Settings → Data & migration** click **Preview clearing** to see what would go and then agree, or turn on **Clear automatically
@@ -589,7 +590,7 @@ acm mcp list | sync | remove <name>
 
 **Desktop control** (Windows only, nothing to install; **off until you turn it on**, once on each machine: in the app
 open Settings → Advanced → Skill & MCP and click **+ Desktop control** or **+ Desktop view only**, or run
-`acm mcp preset desktop`. Until then the agent has no such tool and says so): `src/desktop-mcp.mjs` gives the
+`acm mcp preset desktop`. Either way you confirm: the app asks again, the command line asks or needs `--yes`. Until then the agent has no such tool and says so): `src/desktop-mcp.mjs` gives the
 agent `screenshot`, `list_windows`, `focus_window`, `click`, `move`, `drag`, `scroll`, `type` (Vietnamese works),
 `key` (e.g. `ctrl+s`, `win+r`), `wait` and `done` (finished, hand the machine back). Coordinates are pixels of the
 latest screenshot, so the agent screenshots before it clicks. Safety notes:
@@ -611,8 +612,12 @@ latest screenshot, so the agent screenshots before it clicks. Safety notes:
 - Accented text is **pasted through the clipboard** (input methods like UniKey garble simulated keys); the previous
   clipboard is restored at once and the paste stays out of Win+V history.
 - Claude in `acceptEdits` mode (default) asks for each action through an **Allow / Deny** card in the app; `acm ask`
-  in a terminal has nowhere to ask, so actions are denied. Codex (`codex exec`) may call MCP tools without asking;
-  to prevent that use `desktop-view` or limit the server's `targets` to `claude`.
+  in a terminal has nowhere to ask, so actions are denied. **Always allow** on that card is remembered separately for looking and for
+  controlling: allowing screenshots does not allow clicks or typing. Removing the server or turning it on another way clears what was remembered.
+- Codex (`codex exec`) calls MCP tools without asking for each step, so **Desktop control** applies to Claude only; Codex gets
+  the view (`desktop-view`). To let Codex control, say so on the command line: `acm mcp preset desktop --targets claude,codex`.
+  A machine that turned it on under 2.1.0 keeps its setting, so Codex can still control there: turn it on again to follow the new rule.
+- Removed while an agent runs: the server reads the setting again before every action, so the next one is refused and the overlay goes away.
 - It never types into or clicks password managers or the Windows sign-in dialog (KeePass, 1Password, Bitwarden…).
   Extend the list with `ACM_DESKTOP_DENY=a,b` in the `desktop` server's `env`.
 - Windows blocks control of elevated (Administrator) windows, the lock screen and UAC.
@@ -648,7 +653,7 @@ stops the time measurements (kept on this computer for 30 days, without content)
 
 **Updating and going back.** Close ACVX, copy `~/.acm` somewhere safe, then install the new version. To go back, install
 the older version over it: chats, projects and accounts stay readable, and fields the older version does not know are
-ignored. End a workflow that waits in the middle of a step first: versions before 1.9 do not know workflows. A key that was moved into the key store has to be entered again in versions that have no key store.
+ignored. So are limits it does not know: a chat this version holds to looking ("plan") runs under 2.0.0 with all its account allows. Of two projects whose folders differ only in letter case (on a disk that tells them apart), one cannot be undone under 2.0.0. `node tools/rollback-check.mjs v2.0.0` (from source) reports data, function, permissions and what it did not try, each on its own. End a workflow that waits in the middle of a step first: versions before 1.9 do not know workflows. A key that was moved into the key store has to be entered again in versions that have no key store.
 
 **Checking the CLIs.** `node tools/cli-matrix.mjs --probe` (from source) checks that the installed Claude, Codex, Gemini and
 Antigravity still speak the way ACVX expects. It calls no model and uses no login.
