@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v2.0.0](https://github.com/a365ngay/ACVX/releases/tag/v2.0.0)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.1.0](https://github.com/a365ngay/ACVX/releases/tag/v2.1.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -64,7 +64,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 - Tìm kiếm toàn văn không cần dấu, cập nhật chỉ mục, mở lại phiên hoặc chuyển ngữ cảnh sang agent khác. Khả năng tiếp tục phiên gốc phụ thuộc provider.
 - **Đổi thư mục của dự án** sau khi đã chuyển hoặc đổi tên thư mục: chat, tên, tài khoản, mốc hoàn tác, bài học và lịch sử Claude, Codex, Gemini đi theo.
 - **Mang một dự án sang máy khác:** để lịch sử vào thư mục dự án, chép cả thư mục, thêm nó ở máy kia là nhận lại được, đường dẫn tự đổi. Cũng xuất/nhập được toàn bộ dữ liệu; không xuất thông tin đăng nhập hoặc API key.
-- **Tự dọn dung lượng mỗi ngày:** bỏ bản chép tệp lớn trong kho hoàn tác; chat và tệp của dự án không bị đụng tới.
+- **Dọn dung lượng khi bạn đồng ý:** xem trước những gì sẽ rời kho hoàn tác rồi mới dọn, hoặc bật tự dọn mỗi ngày. Ba thay đổi mới nhất của mỗi dự án luôn được giữ; chat và tệp của dự án không bị đụng tới.
 
 ### 👥 Đội agent
 
@@ -105,7 +105,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - Tauri 2, Node.js đi kèm bộ cài, 10 ngôn ngữ, 7 theme, tùy chỉnh giao diện và cập nhật có xác minh chữ ký.
 - Backend local trên `127.0.0.1`, token riêng mỗi lần chạy; dữ liệu trong `~/.acm`. Nội dung cần xử lý vẫn được gửi đến provider đã chọn.
-- **An toàn dữ liệu:** ổ đĩa đầy hoặc thư mục dữ liệu bị khóa giữa lượt thì câu trả lời vẫn được giữ và ghi lại sau. Mất điện làm hỏng một tệp thì tài khoản, cấu hình, dự án và danh sách chat được lấy lại từ bản sao gần nhất, các chat khác vẫn mở được. Riêng nội dung tin nhắn của một chat không có bản sao thứ hai.
+- **An toàn dữ liệu:** ổ đĩa đầy hoặc thư mục dữ liệu bị khóa giữa lượt thì câu trả lời vẫn được giữ và ghi lại sau. Mất điện làm hỏng một tệp thì tài khoản, cấu hình, dự án và danh sách chat được lấy lại từ bản sao gần nhất, các chat khác vẫn mở được. Nội dung tin nhắn của một chat có bản sao thứ hai khi bạn bật **Chép nội dung chat sau mỗi lượt** trong Cài đặt → Dữ liệu & chuyển máy: chat có tệp bị hỏng hoặc mất được lấy lại từ đó thành một chat mới. Bản sao nằm trên cùng ổ đĩa nên không thay được bản sao lưu ở nơi khác, và tắt cho tới khi bạn bật.
 - Kho bí mật hệ điều hành tùy chọn (DPAPI, Keychain, Linux keyring), mặc định tắt; không xuất API key khi chuyển máy.
 - Báo cáo chẩn đoán tại máy không chứa nội dung chat, key, đường dẫn hoặc tên tài khoản.
 - [Ma trận hỗ trợ](docs/acvx-support-matrix.vi.md) ghi rõ đã thử gì trên hệ điều hành và phiên bản CLI nào. Với tài khoản thật: Claude, Codex và Antigravity trên Windows. Trên macOS và Linux mới kiểm tham số và giao thức của CLI, còn lượt chạy dùng agent giả. Chưa thử: Gemini bằng API key, trình đọc màn hình, ngủ rồi thức. Xem [Releases](https://github.com/a365ngay/ACVX/releases) để biết lịch sử phiên bản.
@@ -355,11 +355,14 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
   Dưới câu trả lời có thẻ "Đã đổi N tệp": bấm từng tệp để xem diff, **Hoàn tác** đưa tệp về như trước lượt. Tệp đã
   bị sửa tiếp sau lượt đó được giữ nguyên và báo lại. Tệp trên 50 MB chỉ được ghi nhận là đã đổi, không chép nội dung,
   nên không xem diff hay hoàn tác được; các tệp lớn nhất cũng vậy khi một lượt có hơn 512 MB nội dung mới. Tắt: `acm config set checkpoints.enabled false`.
-- **Dung lượng**: kho hoàn tác là phần chiếm chỗ nhiều nhất của ACVX. Mỗi ngày một lần, khi không có lượt nào chạy, ACVX
+- **Dung lượng**: kho hoàn tác là phần chiếm chỗ nhiều nhất của ACVX. Không gì rời kho nếu bạn chưa đồng ý: trong
+  **Cài đặt → Dữ liệu & chuyển máy** bấm **Xem trước khi dọn** để thấy những gì sẽ bị bỏ rồi mới đồng ý, hoặc bật **Tự dọn mỗi ngày**.
+  ACVX 2.0 tự dọn mỗi ngày trừ khi bạn tắt; từ 2.1 thì tắt cho tới khi bạn bật. Một lượt dọn chạy khi không có lượt chat nào đang chạy,
   bỏ khỏi kho bản chép của tệp trên 50 MB, và của các tệp lớn nhất khi kho của một dự án vượt 1 GB. Những tệp đó không còn
-  hoàn tác được; mã và tài liệu thì vẫn được. Mốc cũ hơn 30 ngày (chọn được 7 hoặc 90) được bỏ khi việc đó giải phóng từ 50 MB,
-  kho không dùng quá thời gian đó thì bỏ cả. Chat, tệp đính kèm và tệp của dự án không bị đụng tới. Xem dung lượng, tắt tự dọn hoặc
-  dọn ngay: **Cài đặt → Dữ liệu & chuyển máy**. Lịch sử của chính Claude Code và Codex (`~/.claude`, `~/.codex`) không thuộc ACVX nên không bị dọn.
+  hoàn tác được; mã và tài liệu thì vẫn được. Mốc cũ hơn 30 ngày (chọn được 7 hoặc 90) được bỏ khi việc đó giải phóng từ 50 MB;
+  ba thay đổi mới nhất của mỗi dự án luôn được giữ. Kho không dùng quá thời gian đó chỉ bị xoá cả khi bạn đánh dấu từng kho và
+  xác nhận, lượt tự dọn không bao giờ làm việc đó. Chat, tệp đính kèm và tệp của dự án không bị đụng tới. Lịch sử của chính
+  Claude Code và Codex (`~/.claude`, `~/.codex`) không thuộc ACVX nên không bị dọn.
 - **Gợi ý trong ô nhập**: `@` chèn đường dẫn tệp của dự án, `/` ở đầu tin chọn skill.
 - **Việc cần làm**: danh sách việc của agent (kế hoạch của Codex, write_todos của Gemini; Claude tích từng bước bằng
   `update_plan`, công cụ do ACVX cấp; Antigravity, ZCode viết khối `acm-plan` mà ACVX dặn sẵn) hiện thành checklist có tiêu
@@ -554,8 +557,12 @@ acm import D:\acm-export.acm.tar.gz --map "D:\Code=E:\Work;C:\Users\cu=C:\Users\
   với cùng tên nhưng phải đăng nhập lại.
 - Đổi đường dẫn (`--map`, hoặc bảng trong app): sửa đường dẫn trong chat, nhóm dự án và lịch sử gốc. Lịch sử
   Claude được chuyển sang thư mục mà Claude dùng cho đường dẫn mới. Thư mục nhà của máy cũ tự đổi thành thư mục nhà của máy mới.
-- Nhập là gộp chứ không ghi đè. Nếu có hai bản: chat dùng bản mới hơn, lịch sử gốc dùng bản dài hơn. Bản còn lại được cất ở
-  `~/.acm/shared/_conflicts/import-<thời điểm>/`. Nhập lại cùng một file thì không thay đổi gì.
+- Nhập là thêm vào chứ không ghi đè. Cả file được đọc và kiểm xong rồi mới đổi dữ liệu; lần nhập bị cắt giữa chừng được làm tiếp
+  khi mở lại. Chat có ở cả hai bên được xét theo nội dung đã nói, không theo ngày: bản này nối tiếp bản kia thì phần còn thiếu
+  được thêm vào; mỗi bản đi một hướng thì giữ cả hai, thành hai chat. Tệp khác nhau theo cách khác không bị ghi đè: bản được nhập
+  cất ở `~/.acm/shared/_conflicts/import-<thời điểm>/`. Nhập lại cùng một file thì không thay đổi gì.
+- Chat được nhập không mang theo quyền: chế độ quyền, quy tắc luôn cho phép và quyền dùng trình duyệt hay Android được đặt ở
+  máy này, lịch hẹn của nó thì ở trạng thái tắt.
 - File là `.tar.gz` thường. `tar` của Windows mở được, nhưng bỏ qua những tệp có tên tiếng Việt có dấu (acm vẫn nhập đủ).
 
 ## MCP, skills và Chrome
@@ -576,7 +583,9 @@ acm mcp add jira --command uvx --args "mcp-atlassian --env-file C:\x\jira.env"
 acm mcp list | sync | remove <tên>
 ```
 
-**Điều khiển desktop** (`acm mcp preset desktop`, chỉ Windows, không cài gì thêm): server `src/desktop-mcp.mjs`
+**Điều khiển desktop** (chỉ Windows, không cài gì thêm; **tắt cho tới khi bạn bật**, mỗi máy bật một lần: trong app vào
+Cài đặt → Nâng cao → Skill & MCP rồi bấm **+ Điều khiển desktop** hoặc **+ Chỉ xem desktop**, hoặc chạy
+`acm mcp preset desktop`. Chưa bật thì agent không có công cụ này và sẽ báo như vậy): server `src/desktop-mcp.mjs`
 cho agent các tool `screenshot`, `list_windows`, `focus_window`, `click`, `move`, `drag`, `scroll`, `type`
 (gõ được tiếng Việt), `key` (vd `ctrl+s`, `win+r`), `wait` và `done` (xong việc, trả máy cho bạn). Toạ độ là pixel trên ảnh chụp gần nhất, nên agent
 chụp trước rồi mới bấm. Lưu ý an toàn:
