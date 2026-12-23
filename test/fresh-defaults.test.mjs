@@ -142,3 +142,28 @@ test('a chat keeps its own choice while the default is one agent', async () => {
   assert.equal((await api(`chats/${chat.id}`)).chat.team.effective, 'off');
   assert.ok(existsSync(folder) && loadChat(loadConfig(env), chat.id));
 });
+
+test('review 2: "do not tidy by itself" could not be written down: nothing is tidied meanwhile, and it is written the next time', async () => {
+  const { createUpkeep } = await import('../src/storage.mjs');
+  for (const [had, want] of [[undefined, false], [false, false], [true, true]]) {
+    const c = { hub: join(box.root, `hub-${had}`), ...(had === undefined ? {} : { storage: { auto: had, days: 90 } }) };
+    mkdirSync(c.hub, { recursive: true });
+    let fail = true;
+    const written = [];
+    const tidied = [];
+    let t = 1_000_000;
+    const up = createUpkeep({ cfg: () => c, busy: () => false, now: () => t, tidy: async (...a) => { tidied.push(a); return {}; },
+      keep: (x) => { if (fail) throw Object.assign(new Error('EROFS'), { code: 'EROFS' }); written.push(structuredClone(x.storage)); } });
+    up.tick();
+    t += 3_600_000; // long after ACVX began: a round of the day would be due
+    up.tick();
+    assert.deepEqual([written, up.view(c).auto], [[], want], `${had}: the write failed, and the setting in use is ${want}`);
+    if (!want) assert.deepEqual(tidied, [], `${had}: nothing was tidied while it could not be written`);
+    fail = false;
+    up.tick();
+    // what you had chosen is never written over: only silence is given a word
+    assert.deepEqual(written, had === undefined ? [{ auto: false }] : [], `${had}`);
+    if (had !== undefined) assert.equal(c.storage.days, 90);
+    await up.close();
+  }
+});

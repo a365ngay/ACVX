@@ -223,6 +223,20 @@ async function npmGone(note, ms, wait, who = identify) {
   }
 }
 
+/**
+ * The note of an ACVX that ended before it wrote down its npm. One may have begun all the same: the note is written
+ * right before npm is started, and its number right after. Nobody can find that npm (there is no number, and a command
+ * line alone is anybody's), so it is never ended. The folder is left alone for as long as an install may take, counted
+ * from the note, and must have been quiet since. `left`: how long is still to wait, for who cannot wait here.
+ */
+const unwritten = (note) => note.v === 2 && !note.npm && !(note.owner === process.pid);
+const unwrittenLeft = (note, ms) => (unwritten(note) ? Math.max(0, (note.at ?? 0) + ms - Date.now()) : 0);
+async function unwrittenGone(note, ms, wait) {
+  if (!unwritten(note)) return true;
+  while (unwrittenLeft(note, ms) > 0) await wait(Math.min(1000, unwrittenLeft(note, ms)));
+  return quiet(note, ms, wait);
+}
+
 /** Nobody writes in the program's folder any more: a script of an npm that is gone cannot be told by its number. */
 async function quiet(note, ms, wait) {
   const at = join(note.prefix, ...(isWin ? [] : ['lib']), 'node_modules', PROVIDERS[note.id].npmPackage, '..'); // npm puts the new one beside it first
@@ -247,7 +261,7 @@ async function quiet(note, ms, wait) {
  */
 export async function leftOver(prefix, env = process.env, { ms = INSTALL_MS, wait = sleep, who = identify } = {}) {
   for (const note of notesOf(env).filter((m) => same(m.prefix, prefix))) {
-    if (oldOwner(note) || !await npmGone(note, ms, wait, who) || (note.npm && !await quiet(note, ms, wait))) return false;
+    if (oldOwner(note) || !await npmGone(note, ms, wait, who) || !await unwrittenGone(note, ms, wait) || (note.npm && !await quiet(note, ms, wait))) return false;
     if (note.install) drop(note); // nothing was there before it, so there is nothing to put back
   }
   return true;
@@ -342,6 +356,9 @@ export function createCliUpdates({ cfg, env = process.env, busy, release = () =>
     const s = seen.get(note.id);
     const fail = (error, ms) => { s.last = { from: note.from, to: note.from, at: Date.now(), error }; later(ms); return false; };
     if (!await npmGone(note, installMs, wait, who)) return fail('npm của lần cập nhật trước chưa dừng, ACVX sẽ thử lại sau', 10 * 60_000);
+    // ended between starting npm and writing its number down: it is looked at again once an install's time is over
+    if (unwrittenLeft(note, installMs) > 0) return fail('npm của lần cập nhật trước chưa dừng, ACVX sẽ thử lại sau', unwrittenLeft(note, installMs) + 1000);
+    if (unwritten(note) && !await quiet(note, installMs, wait)) return fail('npm của lần cập nhật trước chưa dừng, ACVX sẽ thử lại sau', 10 * 60_000);
     if (note.install) { // nothing was there before it: its npm is waited for, and that is all
       if (note.npm && !await quiet(note, installMs, wait)) return fail('npm của lần cập nhật trước chưa dừng, ACVX sẽ thử lại sau', 10 * 60_000);
       settled(note);
