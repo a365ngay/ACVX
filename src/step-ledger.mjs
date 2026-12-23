@@ -143,9 +143,6 @@ export const isReadStep = (name, command = null, shell = name) => READS.test(Str
 /** Tells the same command line again, without its text. Where its output goes on screen makes no difference. */
 export const commandMark = (command) => createHash('sha256').update(String(command ?? '').trim().replace(/\s+2>&1$/, '')).digest('hex').slice(0, 16);
 
-/** Tools that read one file, named in the step's detail. */
-const FILE_READS = /^(read|read_file|view_file)$/i;
-
 const SECRET = /(sk-[\w-]{8,}|gh[pousr]_[\w]{8,}|xox[abpr]-[\w-]{8,}|AKIA[\w]{12,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|\b(?:bearer|token|apikey|api_key|password|passwd|secret)\b\s*[:=]?\s*["']?[^\s"']{6,})/gi;
 
 /** A step's detail as told to another agent: short, one line, with what looks like a key hidden. */
@@ -169,7 +166,9 @@ const RESULTS = new Set(['ok', 'error', 'refused']);
  * runs what the project put there. That the agent went on, or looked at a log, does not tell what the step
  * did, so it stays in doubt until something says it of that very step:
  *   - the same command, started after the failure, ended well: it is done now;
- *   - it was a tool that edits a file, and the agent read or edited that file since: what is in it is known;
+ *   - it was a tool that edits a file, and the same agent edited that file since, and that went well: an edit only goes
+ *     through on the file as it is, so what is in it is what the agent meant. That it read the file is not enough
+ *     (review 2, F03): a read shows a part of the file to the agent, and tells ACVX nothing of what the edit did;
  *   - it is `again`, the command you set for the project to be run by itself after each turn: made to be repeated.
  */
 export function stepTracker({ again = null } = {}) {
@@ -181,14 +180,14 @@ export function stepTracker({ again = null } = {}) {
   const fileOf = (step) => (step.file && !step.file.endsWith('…') ? step.file : null);
   const settles = (step, was) => step.task === was.task && step.at > was.ended && (
     (step.mark && step.mark === was.mark && step.name === was.name)
-    || (fileOf(step) && step.file === was.file && EDITS.test(was.name) && (EDITS.test(step.name) || FILE_READS.test(step.name)) && (!step.sub || was.sub)));
+    || (fileOf(step) && step.file === was.file && EDITS.test(was.name) && EDITS.test(step.name) && (!step.sub || was.sub)));
   return {
     event(ev, cut = false) {
       if (ev?.type === 'tool') {
         const name = String(ev.name ?? '').slice(0, 80);
         // `look`: the runner saw the whole command and it only reads (tool-events.mjs); `detail` is cut short
         running.set(`${ev.task ?? ''}/${ev.id}`, { name, detail: stepDetail(ev.detail), acts: !ev.look && !isReadStep(name), task: ev.task ?? '', at: n += 1, sub: Boolean(ev.sub), mark: ev.mark ?? null,
-          file: EDITS.test(name) || FILE_READS.test(name) ? String(ev.detail ?? '') : null });
+          file: EDITS.test(name) ? String(ev.detail ?? '') : null });
       } else if (ev?.type === 'tool-end') {
         const key = `${ev.task ?? ''}/${ev.id}`;
         const step = running.get(key);
