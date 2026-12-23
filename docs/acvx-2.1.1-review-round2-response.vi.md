@@ -19,7 +19,9 @@ Lúc bắt đầu, `main` ở `3542735`; một phiên làm việc khác trên c�
 | R4 | Claude chờ sẵn và MCP; F03 | `3ada390` | `1c0973b035bfddd3b042d95e083dc70488264512` |
 | R5 | F12, mặc định tự dọn, N07 (công cụ quay lui) | `1c0973b` | `19b95d87fb610e63951df88338c0954cb1185151` |
 | R6 | N06 (F16), chất lượng bài thử | `19b95d8` | `d67f854069fdce73e2271e2d138e34674cf03792` |
-| R7 | README, tài liệu, báo cáo này | `d67f854` | commit chứa tệp này |
+| R7 | README, tài liệu, báo cáo này | `d67f854` | `a95718f24e9714985e849b0e887606feb20bced5` |
+| R8 | Bài nhập lịch sử lúc đỏ lúc xanh (F11-05, A03-02): nguyên nhân và sửa | `a95718f` | `f7c61b85bf80564aea4ee7b7f5a534d2252c0c5e` |
+| R9 | Báo cáo này, cập nhật theo R8 | `f7c61b8` | commit chứa lần sửa này |
 
 Tổng từ `9d6091e` tới `d67f854`: 35 tệp, +1.115 / −121 dòng.
 
@@ -70,7 +72,7 @@ Cột "Review 2" là kết luận của reviewer. Cột "Sau đợt này" là vi
 | Mã | Reviewer nêu | Tôi kết luận | Đã làm | Bài thử |
 |---|---|---|---|---|
 | N01 | Hoàn tác ghi đè khi thử lại rename | Đúng, tái hiện | `renameOver(from, to, { still })` (`src/fsx.mjs:79`) hỏi lại trước **mỗi** lần thử; `replaceFile` (`src/checkpoint.mjs:463`) so dấu vết tệp (kích thước, mtime, ctime, inode) và đường dẫn còn trống. Tệp chỉ đọc trên Windows: gỡ thuộc tính, xem lại, và đặt lại chỉ đọc nếu bỏ dở | 4 bài `N01:` + bài reviewer, `test/store-lock.test.mjs` |
-| N02 | Nhập lịch sử làm mất tin khi thử lại | Đúng, tái hiện | `settle` (`src/take-in.mjs`) xem lại phiên bản đích trước mỗi lần thử, tối đa 5 vòng, hết thì cất bản của gói sang bên thay vì ghi đè. Chat mới được tạo bằng `linkSync` độc quyền; ổ không có hard link thì giữ chỗ bằng `open('wx')`. `version` thêm `ctimeNs` | 4 bài `N02:` + bài reviewer, `test/take-in-cut.test.mjs` |
+| N02 | Nhập lịch sử làm mất tin khi thử lại | Đúng, tái hiện | `settle` (`src/take-in.mjs`) xem lại phiên bản đích trước mỗi lần thử, tối đa 5 vòng, hết thì cất bản của gói sang bên thay vì ghi đè. Chat mới được tạo bằng `linkSync` độc quyền; ổ không có hard link thì giữ chỗ bằng `open('wx')` (từ R8, Windows cũng giữ chỗ như vậy). `version` thêm `ctimeNs` | 4 bài `N02:` + bài reviewer, `test/take-in-cut.test.mjs` |
 | N03 | Bản sao sai nhưng báo đúng | Đúng, tái hiện | Trạng thái "đã đối chiếu" chỉ được ghi sau khi bản sao ghi xong (`beginCompare` / `endCompare`, `src/chats.mjs:282–293`). Manifest có `rule: 2`; manifest không có dấu này (do 2.1.0 ghi) bị coi là chưa đối chiếu và được so lại toàn bộ một lần. `check` trả thêm `differed`, `differs` | 6 bài `N03:` + 2 bài reviewer, `test/chat-copies.test.mjs` |
 | N04 | Bật quyền desktop không cần xác nhận ở tầng dịch vụ | Đúng | `addPreset` (`src/mcp.mjs:61`) từ chối (409) nếu không có đúng từ xác nhận của thứ được thêm: `desktop-view`, `desktop`, `desktop+codex`. `addServer` từ chối `desktop-mcp.mjs` đi đường khác. Dòng lệnh hỏi, hoặc cần `--yes`. Server desktop đọc lại cài đặt trước mỗi thao tác (`grantNow`, `src/desktop-mcp.mjs:122`): gỡ trong Cài đặt thì agent đang chạy bị từ chối ở bước kế tiếp | 4 bài `N04:`, `test/desktop-grant.test.mjs` |
 | N05 | "Luôn cho phép" quá rộng, sống lâu hơn quyền | Đúng | Khoá luật tách `mcp:desktop:view` và `mcp:desktop:control` (`src/web/server.mjs:224`). Gỡ hoặc đổi preset thì xoá các luật này (`dropAllowRules`, `src/chats.mjs:75`) | bài `N05:`, `test/desktop-grant.test.mjs` |
@@ -83,6 +85,8 @@ Thêm trong R4 và R5, ngoài danh sách N:
 - **R5, lỗi thật do bài mới tìm ra:** khi không ghi được `storage.auto: false`, cấu hình trong bộ nhớ đã bị đổi trước nên lần sau không ghi lại nữa. Nay chỉ tính là đã ghi khi ghi thành công (`src/storage.mjs`). Bài `review 2: "do not tidy by itself" could not be written down…`.
 - **R5, F12:** ghi chú cài đặt kiểu mới (`v: 2`) được viết trước khi gọi npm, số tiến trình được viết ngay sau. ACVX bị tắt giữa hai lúc đó thì bản chạy sau thấy ghi chú chưa có số: nó chờ, không cài đè và không kết thúc tiến trình nào (`unwritten`, `src/cli-update.mjs:232`).
 
+- **R8, lỗi có từ 2.1.0, tìm ra nhờ bài thử lúc đỏ lúc xanh:** trên Windows, một lần nhập lịch sử bị cắt rồi làm tiếp ngay có lúc dừng với `EPERM`. Nguyên nhân, số đo và cách sửa ở mục 7.
+
 ## 5. Tệp đã đổi
 
 | Commit | Tệp |
@@ -93,7 +97,8 @@ Thêm trong R4 và R5, ngoài danh sách N:
 | `1c0973b` | `src/lazy-config.mjs`, `src/runners.mjs`, `src/step-ledger.mjs`, `test/step-ledger.test.mjs`, `test/turn-timing.test.mjs` (+51) |
 | `19b95d8` | `src/cli-update.mjs` (+19), `src/storage.mjs`, `tools/rollback-check.mjs` (+34), `test/cli-update-lock.test.mjs` (+30), `test/fresh-defaults.test.mjs` (+25) |
 | `d67f854` | `tools/test-env.mjs`, `test/isolation.test.mjs`, `test/cli-update-lock.test.mjs`, `test/safe-resume.test.mjs` |
-| R7 | `README.md`, `README.vi.md`, `docs/acvx-upgrade-status.vi.md`, tệp này, `test/take-in-cut.test.mjs` (chỉ thêm lời chẩn đoán) |
+| `a95718f` | `README.md`, `README.vi.md`, `docs/acvx-upgrade-status.vi.md`, tệp này, `test/take-in-cut.test.mjs` (chỉ thêm lời chẩn đoán) |
+| `f7c61b8` | `src/take-in.mjs`, `test/take-in-cut.test.mjs`, `test/fixtures/import-worker.mjs` |
 
 Xem từng dòng: `git show <sha>`.
 
@@ -109,6 +114,8 @@ Xem từng dòng: `git show <sha>`.
 | R4 | Trường hợp đổi thứ tự khoá đỏ trước khi sửa `sig` (mở lại tiến trình khi không cần) | `turn-timing` + `step-ledger` + `lazy-mcp` + `safe-resume`: 45/45 |
 | R5 | Bài khoảng hở npm đỏ; bài `storage.auto` đỏ | Các bài CLI 37/37; `fresh-defaults` + `storage` + `checkpoint-tidy` 24/24 |
 | R6 | A07-02 đỏ khi có `NODE_USE_ENV_PROXY=1` | `isolation` 7/7 ở cả hai môi trường; `cli-update-lock` 18/18; `safe-resume` 23/23 |
+
+| R8 | Bài "the system keeps a file open that was just put there…" đỏ trên `v2.1.0` và trên `a95718f`, đúng lỗi `EPERM` đã gặp. Bài "ended right where a place was taken and not filled yet…" đỏ trên `a95718f` | `take-in-cut` 35/35; `take-in` + `relocate-cut` + `chat-copies` 55/55 |
 
 Cả bộ trên mã cuối: xem mục 7.
 
@@ -128,38 +135,64 @@ Bài cũ có đổi kỳ vọng, và lý do:
 | `test/isolation.test.mjs` | A07-02 chạy hai lần (thường, và có proxy) | N06 |
 | `test/turn-timing.test.mjs` | Agent giả ghi `started.jsonl`, biết "slow answer" | Để bài mới đếm số lần khởi động |
 | `test/take-in-cut.test.mjs` (F11-05) | Hai lần "làm tiếp" nay phải trả kết quả, và lỗi của chúng được in ra | Trước đó lần đầu không được kiểm, lần hai hỏng mà không nói vì sao. Chặt hơn |
+| `test/take-in-cut.test.mjs` (`noLinks`, dùng trong bài `N02` về ổ không có hard link) | Chương trình khác chen vào cả ở lúc ACVX giữ chỗ, không chỉ ở lúc xin link | R8: Windows không xin link nữa. Điều được kiểm giữ nguyên |
 
-Bài bị bỏ qua: 6 bài chỉ có nghĩa trên macOS và Linux, như ở 2.1.0. Ba bài mới chỉ chạy trên Windows: hai bài `N04` (qua server và qua dòng lệnh) và bài `N01` về tệp chỉ đọc. Trên macOS và Linux chúng được bỏ qua, có ghi lý do.
+Bài bị bỏ qua: 6 bài chỉ có nghĩa trên macOS và Linux, như ở 2.1.0. Bốn bài mới chỉ chạy trên Windows: hai bài `N04` (qua server và qua dòng lệnh), bài `N01` về tệp chỉ đọc, và bài R8 về tệp bị hệ thống giữ. Trên macOS và Linux chúng được bỏ qua, có ghi lý do.
 
-**Cả bộ trên mã cuối** (`d67f854` + README, Windows 11, Node 24.19.0, ba phần chạy lần lượt, `--test-concurrency=3 --test-timeout=180000`):
+**Cả bộ trên mã R8** (`f7c61b8`, Windows 11, Node 24.19.0, ba phần chạy cùng lúc, `--test-concurrency=2 --test-timeout=180000`):
 
 | Phần | Bài | Đạt | Lỗi | Bỏ qua | Mã thoát |
 |---|---:|---:|---:|---:|---:|
-| 1/3, lần 1 | 392 | 391 | **1** | 0 | 1 |
-| 1/3, lần 2 | 392 | 391 | **1** | 0 | 1 |
-| 1/3, lần 3 | 392 | 392 | 0 | 0 | 0 |
+| 1/3 | 394 | 394 | 0 | 0 | 0 |
 | 2/3 | 295 | 293 | 0 | 2 | 0 |
 | 3/3 | 408 | 404 | 0 | 4 | 0 |
+| 1/3, chạy thêm lần 1 | 394 | 394 | 0 | 0 | 0 |
+| 1/3, chạy thêm lần 2 | 394 | 394 | 0 | 0 | 0 |
 
-Tổng 1.095 bài (2.1.0: 1.017). Không lần nào tìm cách ra ngoài máy.
+Tổng 1.097 bài (2.1.0: 1.017). Không lần nào tìm cách ra ngoài máy. Ba phần đầu chạy trọn trên đúng mã đã commit. Hai lần chạy thêm (hai bản cùng lúc, `--test-concurrency=3`) bắt đầu trên đúng mã đó; khoảng 80 giây cuối, một phiên làm việc khác bắt đầu sửa `src/chats.mjs` và `src/orchestrator.mjs` trên cùng thư mục. `src/take-in.mjs` không đổi.
 
-**Bộ thử chưa xanh ổn định.** Phần 1/3 đỏ ở 2 trong 3 lần chạy, cùng một bài: `F11-05, 06, 07: you write in your chats after an import was cut off and before it goes on…` (`test/take-in-cut.test.mjs`). Lần 1 bài chỉ báo `Cannot read properties of null`; tôi thêm lời chẩn đoán (kiểm tra thêm, không bớt) và lần 2 cho thấy nguyên văn:
+**Bài nhập lịch sử lúc đỏ lúc xanh: đã rõ nguyên nhân, đã sửa ở R8.** Ở `a95718f`, phần 1/3 đỏ 3 trong 5 lần chạy trọn: hai lần ở F11-05, một lần ở A03-02. Lần đầu bài chưa in ra lỗi; hai lần sau là cùng một lỗi:
 
 ```
-ended at 41: chat aaaa0004 data <: going on ended with an error:
 Nhập chưa xong: EPERM: operation not permitted, rename '…\_import\…\aaaa0004.new' -> '…\chats\aaaa0004.jsonl'. Dữ liệu cũ còn nguyên. ACVX sẽ làm tiếp phần còn lại khi mở lại…
 ```
 
-Tức lần "làm tiếp" bị Windows từ chối rename đè lên tệp chat mà bài thử vừa ghi thêm vài mili giây trước, sau đủ sáu lần thử (khoảng 600 ms). Về dữ liệu thì đúng như lời báo: không mất gì, lần sau làm tiếp được. Nhưng bài thử đòi làm tiếp xong ngay, và nó đỏ.
+*Nguyên nhân.* ACVX đặt lịch sử của một chat mới vào chỗ bằng hard link, rồi xoá tên tạm. Trên Windows, với một phần nhỏ các tệp được đặt kiểu đó, chính hệ thống (tiến trình 4, System) còn mở tệp thêm khoảng 20 giây tới hơn một phút, và trong lúc đó Windows không cho rename đè lên nó. Lần nhập nào bị cắt khi lịch sử đã vào chỗ mà dữ liệu chat chưa ghi, rồi làm tiếp ngay, sẽ đặt lại đúng tệp ấy và bị từ chối. Không mất dữ liệu; làm tiếp muộn hơn thì xong.
 
-Đã làm để tìm nguyên nhân, và kết quả:
+Bản trước của báo cáo này viết rằng bài thử vừa ghi thêm vào tệp đó. Câu ấy sai: chat đó chưa có trong danh sách nên bài không ghi vào nó.
 
-- Chạy riêng bài này 6 lần với `ACVX_ROUNDS=100` (đủ mọi bước cắt): 6/6 đạt.
-- Chạy `take-in-cut` + `take-in` bốn bản cùng lúc, ba vòng: 12/12 đạt. Chạy cạnh `store-lock`, `turn-timing` với `--test-concurrency=3`: 2/2 đạt.
-- Đọc mã bài thử và `appendChatTranscript`: không thấy chỗ nào để tệp mở.
-- Lần 3 của phần 1/3 chạy với một đoạn đo tạm trong `writeLines` (đã gỡ, không commit) để ghi tệp bị giữ bao lâu: lần đó không gặp `EPERM` nào, nên không có số đo.
+| Đo trên Windows 11, máy đang bận | Link rồi xoá tên tạm (2.1.0, `a95718f`) | Cách khác |
+|---|---|---|
+| Tệp riêng lẻ, bảy tiến trình cạnh nhau, 45 giây | 31 kẹt trong 9.589 | rename: 0 trong 11.785. Giữ chỗ rồi rename (R8): 0 trong 10.438 |
+| Script bên dưới, bốn tiến trình cạnh nhau | 23 kẹt trong 8.357 | R8: 0 trong 10.869 |
+| Nhập thật 40 chat, bỏ tệp dữ liệu của chúng như thể bị cắt trước khi ghi, rồi nhập tiếp ngay; `a95718f` và R8 cạnh nhau | 8 lần bị từ chối trong 72 | R8: 0 trong 76 |
+| Tiến trình nào mở tệp (`NtQueryInformationFile`, `FileProcessIdsUsingFileInformation`) | Tệp kẹt: chỉ tiến trình 4 | Tệp thường, và tệp kẹt sau khi được thả: không có |
 
-**Chưa rõ nguyên nhân.** Chưa biết ai giữ tệp (phần mềm diệt virus hoặc trình lập chỉ mục là phỏng đoán, không có bằng chứng), và **chưa loại trừ được đây là lỗi do đợt sửa này**: đoạn rename đó ở 2.1.0 cũng thử lại y như vậy, nhưng lần chạy cả bộ của 2.1.0 không đỏ ở đây. Bài A03-02 từng hỏng một lần ở 2.1.0 (bước 26, không rõ nguyên nhân) thuộc cùng họ và có thể là cùng một hiện tượng. Tôi không nới thời gian thử lại trong sản phẩm để làm xanh khi chưa có số đo.
+*Chưa biết:* thành phần nào của hệ thống giữ tệp. Phần mềm diệt virus đang bật trên máy này là một khả năng, chưa chứng minh. Máy khác có thể gặp nhiều hơn, ít hơn hoặc không gặp.
+
+*Có từ 2.1.0.* `writeLines` của `v2.1.0` dùng đúng cách link đó, và bài mới đỏ trên `v2.1.0` tại `file 12 >`. Lần A03-02 hỏng không rõ nguyên nhân hồi 2.1.0 cũng dừng đúng tại `file 12 >` (điểm cắt 26). Lỗi lần đó không được ghi lại nên không chứng minh được là một, nhưng khớp cả chỗ cắt lẫn trạng thái để lại. Nhóm R1 của đợt này đã làm rộng thêm: nó dùng link cho cả tệp đính kèm và phiên của agent.
+
+*Cách sửa* (`makeFile`, `src/take-in.mjs`). Trên Windows không dùng link nữa: giữ chỗ bằng một tệp rỗng tạo độc quyền (`wx`), rồi rename đè lên chính tệp đó khi nó vẫn rỗng. Vẫn chỉ một bên tạo được, và tệp của chương trình khác vẫn không bị ghi đè. macOS và Linux giữ nguyên cách link. Không đổi số lần thử lại hay thời gian chờ. ACVX bị tắt đúng giữa hai việc thì một tệp rỗng ở lại; làm tiếp nhận ra và lấp nó, đã thử với chat, chat tách đôi, tệp đính kèm, phiên Claude, Codex và Gemini. Quay về 2.1.0 đúng lúc có tệp rỗng như vậy: 2.1.0 vẫn làm tiếp không lỗi và không mất gì của gói, nhưng không nhận ra tệp rỗng, nên chat thành một chat khác có đuôi "(2)", còn tệp đính kèm và phiên Gemini thì bản đủ nằm ở `_conflicts`.
+
+Script tái hiện, chạy vài bản cùng lúc với `link` và `place`:
+
+```js
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'link-')), wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const write = (f) => { const fd = fs.openSync(f, 'w'); fs.writeSync(fd, 'x'.repeat(280)); fs.fsyncSync(fd); fs.closeSync(fd); };
+const put = {
+  link: (a, b) => { fs.linkSync(a, b); fs.unlinkSync(a); }, // 2.1.0
+  place: (a, b) => { fs.closeSync(fs.openSync(b, 'wx')); fs.renameSync(a, b); }, // R8
+};
+const way = process.argv[2]; let made = 0, held = 0;
+for (const end = Date.now() + 45_000; Date.now() < end;) {
+  const a = path.join(root, `${made}.new`), b = path.join(root, `${made}.jsonl`); made += 1;
+  write(a); put[way](a, b); fs.readFileSync(b); write(a);
+  for (let i = 0; ; i += 1) try { fs.renameSync(a, b); break; } catch (e) { if (i === 5) { held += 1; break; } wait(40 * (i + 1)); }
+}
+console.log(`${way}: ${made} files, ${held} that nothing could be put in the place of for 600 ms`);
+fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+```
 
 **CI: chưa chạy.** Chạy CI cần push, và push không nằm trong việc được giao. Vì vậy **chưa có kết quả nào trên macOS và Linux cho các thay đổi này**, kể cả các bài đã từng chập chờn ở đó. Không có link CI để đưa.
 
@@ -191,8 +224,8 @@ Tức lần "làm tiếp" bị Windows từ chối rename đè lên tệp chat m
 - Điều khiển desktop Windows thật: các bài N04/N05 dùng MCP giả và agent giả, đúng yêu cầu. Lớp phủ và thao tác chuột thật không được chạy.
 - Vận hành trình duyệt cho giao diện (F18), kể cả hộp xác nhận mới trong Cài đặt và thông báo mới của bản sao.
 - Hai workflow nhận diện CLI trên Windows đang đỏ: chưa xem.
-- Nguyên nhân bài F11-05 đỏ 2 trong 3 lần chạy cả phần (mục 7).
-- A03-02 (nhập lịch sử bị cắt ở bước 26, hỏng một lần) và A05-03 (hai tiến trình cùng đổi thư mục, hỏng một lần trên Ubuntu): chưa rõ nguyên nhân. Cả hai bài đã mang lời chẩn đoán trong assertion; không tái hiện được lần nào trong đợt này.
+- Thành phần nào của Windows giữ tệp vừa đặt bằng hard link (mục 7).
+- A05-03 (hai tiến trình cùng đổi thư mục, hỏng một lần trên Ubuntu): chưa rõ nguyên nhân. Bài đã mang lời chẩn đoán trong assertion; không tái hiện được lần nào trong đợt này.
 - Phía điện thoại không thêm được quyền desktop: kết luận từ đọc mã, chưa có bài thử.
 - Sơ đồ mã Understand-Anything không được dựng lại cho đợt này (cần dựng lại toàn bộ, chưa hỏi chủ dự án).
 
@@ -202,13 +235,16 @@ Tức lần "làm tiếp" bị Windows từ chối rename đè lên tệp chat m
 > - Hoàn tác và nhập lịch sử xem lại tệp trước mỗi lần thử thay nó: nội dung bạn hoặc agent vừa lưu trong lúc ACVX thử lại không còn bị ghi đè.
 > - Bản sao chat chỉ được coi là đã đối chiếu khi đã ghi xong. Bản sao do 2.1.0 ghi được so lại một lần.
 > - Bật điều khiển desktop phải xác nhận ở mọi đường; quyền xem và quyền điều khiển được nhớ riêng; gỡ là hết hiệu lực ngay. Điều khiển chỉ áp cho Claude, Codex chỉ được xem trừ khi bạn nêu rõ.
+> - Trên Windows, nhập lịch sử bị cắt rồi làm tiếp ngay không còn dừng vì hệ thống đang giữ tệp vừa tạo.
 > - Claude chờ sẵn không còn bị mở lại khi danh sách MCP chỉ đổi thứ tự.
 > - Còn lại: xem "Giới hạn còn lại" trong tài liệu trả lời review.
 
 ## 12. Đề xuất
 
-**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: bộ thử trên Windows chưa xanh ổn định (mục 7: một bài nhập lịch sử đỏ 2 trong 3 lần chạy cả phần, chưa rõ nguyên nhân); chưa có lần chạy CI nào trên macOS và Linux cho các thay đổi về tệp và khoá, vốn là phần phụ thuộc hệ điều hành nhiều nhất; và quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
+**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có lần chạy CI nào trên macOS và Linux cho các thay đổi về tệp và khoá, vốn là phần phụ thuộc hệ điều hành nhiều nhất; và quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
 
-Điều kiện để xét GO: (0) tìm ra ai giữ tệp chat trong bài F11-05 và sửa đúng chỗ, hoặc chứng minh nó có từ 2.1.0; (1) chủ dự án cho push và CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`; (3) chủ dự án quyết về Codex và điều khiển desktop.
+Lần đề xuất trước còn một lý do nữa là bài thử lúc đỏ lúc xanh trên Windows. Nay đã rõ nguyên nhân và đã sửa (mục 7).
+
+Điều kiện để xét GO: (1) chủ dự án cho push và CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`; (3) chủ dự án quyết về Codex và điều khiển desktop.
 
 Giữ 2.1.0 là Latest trong lúc chờ, như reviewer đề nghị. Tôi dừng ở đây và chờ review lần 3.
