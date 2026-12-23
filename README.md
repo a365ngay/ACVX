@@ -50,7 +50,8 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 - Streaming replies, task lists, subagent steps, background tasks, tool status and Allow/Deny cards; permission behavior depends on the CLI.
 - Send messages and files while agents work, edit queued messages before delivery, and stop a turn while preserving completed work.
-- **Branch, Retry and Edit:** create a separate chat from earlier messages without changing the original. Branch includes the reply; Retry and Edit resend the message with its attachments. The agent starts a new session with prior context. Files are not automatically reverted.
+- **Retry and Edit:** work in the open chat, as in the Claude apps. The conversation goes back to just before that message, and the message is sent again (as it was, or as you changed it) with its attachments; the messages after it leave the chat. The agent's own session goes back with it: Claude (and the services that run through Claude Code) resumes its session at that point, Codex continues in a fork of its thread from before that turn. Gemini CLI, Antigravity, ZCode, and Codex without its app server start a new session with the messages that remain. For files the removed turns changed, ACVX asks whether to keep them or undo them.
+- **Branch:** create a separate chat with the history up to that message and its reply, without changing the original. The agent starts a new session with prior context.
 - Attach up to 10 items, drag folders (up to 5,000 files each), use `@` for project files and `/` for skills.
 - Inspect unified or side-by-side diffs, open files in VS Code and undo eligible files or turns through separate checkpoints. Delete idle chats to recoverable Trash.
 - **Verified or not:** each change card says whether the result was checked, from tests or builds that really ran and not from what the agent says: verified, partly passed, not verified or check failed. Set a check command per project.

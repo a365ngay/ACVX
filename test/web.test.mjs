@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { makeIco } from '../src/app.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { loadChat } from '../src/chats.mjs';
+import { loadChat, readRewound } from '../src/chats.mjs';
 import { createAcmServer, recoverInterrupted } from '../src/web/server.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
@@ -30,7 +30,8 @@ const runTurn = async (opts) => {
   if (step?.gate) await step.gate;
   if (opts.inject) opts.inject.fn = null;
   if (step?.fail) return { ok: false, text: '', vendorSessionId: null, error: { kind: step.fail, message: 'usage limit reached', resetAt: Date.now() + 3_600_000 } };
-  return { ok: true, text: step?.text ?? 'ok', vendorSessionId: opts.vendorSessionId ?? `sess-${opts.profile.name}`, cost: 0.01 };
+  // `result`: what else this turn's CLI says of it (the mark its session keeps of the turn, a refusal)
+  return { ok: true, text: step?.text ?? 'ok', vendorSessionId: opts.vendorSessionId ?? `sess-${opts.profile.name}`, cost: 0.01, ...step?.result?.(opts) };
 };
 
 const logins = [];
@@ -539,7 +540,7 @@ test('gemini accounts are API-key only: no key is refused, a key turns Google si
   assert.equal(kind.auth, 'key');
 });
 
-test('Rẽ nhánh / Thử lại / Sửa: a new chat with the earlier messages, the old one untouched, a new agent session given them', async () => {
+test('Rẽ nhánh (and what the branch endpoint does for a message that is sent again): a new chat with the earlier messages, the old one untouched, a new agent session given them', async () => {
   const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
   for (const [text, reply] of [['tin một', 'đáp một'], ['tin hai', 'đáp hai']]) {
     script.push({ text: reply });
@@ -559,7 +560,7 @@ test('Rẽ nhánh / Thử lại / Sửa: a new chat with the earlier messages, t
   assert.notEqual(fork.chat.id, chat.id);
   assert.deepEqual((await call('GET', `/api/chats/${fork.chat.id}`)).json().transcript.map((e) => e.text), ['tin một', 'đáp một']);
 
-  // Thử lại / Sửa on the second: the branch holds what came before, and the message comes back to be sent
+  // from before the second (the page's own Thử lại / Sửa stay in the chat: see below): the branch holds what came before, and the message comes back to be sent
   const retry = (await branch(2, 'before')).json();
   assert.equal(retry.message.text, 'tin hai');
   assert.equal(retry.chat.cwd, chat.cwd);
@@ -574,4 +575,142 @@ test('Rẽ nhánh / Thử lại / Sửa: a new chat with the earlier messages, t
 
   // the chat it came from is as it was
   assert.deepEqual((await call('GET', `/api/chats/${chat.id}`)).json().transcript.map((e) => e.text), ['tin một', 'đáp một', 'tin hai', 'đáp hai']);
+});
+
+/** A chat with the exchanges `said` ([yours, the reply]); `more(n)`: what else the stand-in CLI says of turn n. */
+async function chatOf(said, more = () => ({})) {
+  const chat = (await call('POST', '/api/chats', { body: { cwd: process.cwd() } })).json();
+  const seen = []; // what each turn was started with
+  const say = async (text, reply, { rewind, result = more(seen.length + 1) } = {}) => {
+    script.push({ text: reply, onRun: (opts) => seen.push(opts), result: () => result });
+    return call('POST', `/api/chats/${chat.id}/send`, { body: { text, ...(rewind ? { rewind } : {}) } });
+  };
+  for (const [text, reply] of said) await say(text, reply);
+  const read = async () => (await call('GET', `/api/chats/${chat.id}`)).json().transcript;
+  const vendor = () => Object.values(loadChat(loadConfig(), chat.id).vendors)[0];
+  return { chat, seen, say, read, vendor };
+}
+const THREE = [['tin một', 'đáp một'], ['tin hai', 'đáp hai'], ['tin ba', 'đáp ba']];
+
+test('Thử lại / Sửa in the chat itself: it goes back to before the message, which is sent again there', async () => {
+  const { chat, seen, say, read } = await chatOf(THREE);
+  const was = await read();
+  // not your message, not the one the page showed, none at all: refused, and nothing leaves the chat
+  for (const rewind of [{ at: 1, ts: was[1].ts }, { at: 2, ts: '2000-01-01T00:00:00.000Z' }, { at: 9, ts: 'x' }, { at: '2', ts: was[2].ts }, 'x']) {
+    assert.equal((await say('tin hai, đã sửa', 'không', { rewind })).status, 409, JSON.stringify(rewind));
+    script.pop();
+  }
+  assert.deepEqual([(await read()).length, seen.length, readRewound(loadConfig(), chat.id).length], [6, 3, 0]);
+
+  // Sửa of the second message
+  const sent = await say('tin hai, đã sửa', 'đáp mới', { rewind: { at: 2, ts: was[2].ts } });
+  assert.equal(sent.status, 200);
+  assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp một', 'tin hai, đã sửa', 'đáp mới']);
+  // a page that shows this chat elsewhere is told where it went back to
+  assert.deepEqual(sent.text.trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.type === 'rewound').map((e) => e.at), [2]);
+  // the stand-in CLI keeps no mark of a turn, like one that cannot take its session back: a new session, given what stays
+  assert.equal(seen.at(-1).vendorSessionId, null);
+  assert.equal(seen.at(-1).rewind, undefined);
+  assert.match(seen.at(-1).prompt, /tin một/);
+  assert.match(seen.at(-1).prompt, /tin hai, đã sửa/);
+  assert.doesNotMatch(seen.at(-1).prompt, /đáp hai|tin ba/, 'nothing of what left the chat');
+  // what left it is kept beside it
+  assert.deepEqual(readRewound(loadConfig(), chat.id).map((r) => [r.from, r.entries.map((e) => e.text)]), [[2, ['tin hai', 'đáp hai', 'tin ba', 'đáp ba']]]);
+
+  // Thử lại of the very first message: the chat begins again
+  const now = await read();
+  assert.equal((await say('tin một', 'đáp đầu', { rewind: { at: 0, ts: now[0].ts } })).status, 200);
+  assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp đầu']);
+  assert.equal(seen.at(-1).vendorSessionId, null);
+  assert.doesNotMatch(seen.at(-1).prompt, /đáp một|đã sửa/);
+});
+
+test('Thử lại / Sửa: an agent whose CLI keeps a mark of each turn is resumed in its own session, taken back to before that turn', async () => {
+  const { chat, seen, say, read, vendor } = await chatOf(THREE, (n) => ({ mark: `m${n}` }));
+  const was = await read();
+  const session = vendor().id;
+  assert.deepEqual(was.filter((e) => e.role === 'user').map((e) => e.native.map((n) => [n.id, n.mark, n.seen])), [[[session, 'm1', undefined]], [[session, 'm2', 2]], [[session, 'm3', 4]]]);
+
+  // Thử lại of the third: the same session, taken back to before the turn it began with; it knows the rest already
+  await say('tin ba', 'đáp ba mới', { rewind: { at: 4, ts: was[4].ts }, result: { mark: 'm4', rewound: true } });
+  assert.deepEqual([seen.at(-1).vendorSessionId, seen.at(-1).rewind], [session, { before: 'm3' }]);
+  assert.doesNotMatch(seen.at(-1).prompt, /tin một|tin hai/, 'not told again what its session holds');
+  assert.deepEqual([vendor().id, vendor().synced, vendor().rewind], [session, 6, undefined]);
+  assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp một', 'tin hai', 'đáp hai', 'tin ba', 'đáp ba mới']);
+
+  // Stop before the CLI got as far as taking the session back: that is still to be done, by the next turn
+  let now = await read();
+  await say('tin ba, lần ba', '', { rewind: { at: 4, ts: now[4].ts }, result: { ok: false, text: '', error: { kind: 'aborted', message: 'Đã dừng' } } });
+  assert.deepEqual([vendor().id, vendor().rewind, vendor().synced], [session, { before: 'm4' }, 4]);
+  await say('tiếp', 'đáp tiếp', { result: { mark: 'm5', rewound: true } });
+  assert.deepEqual(seen.at(-1).rewind, { before: 'm4' });
+  assert.match(seen.at(-1).prompt, /tin ba, lần ba/, 'what the chat has and the session never got is told');
+  assert.equal(vendor().rewind, undefined);
+
+  // The CLI says it cannot take this session back (an older one): the session is let go, the turn goes on in a new one
+  now = await read();
+  const at = now.findLastIndex((e) => e.role === 'user');
+  script.push({ onRun: (opts) => seen.push(opts), result: () => ({ ok: false, text: '', cannotRewind: true, error: { kind: 'resume-missing', message: 'cannot' } }) });
+  await say('tiếp, đã sửa', 'đáp cuối', { rewind: { at, ts: now[at].ts }, result: { mark: 'm6' } });
+  assert.deepEqual([seen.at(-2).vendorSessionId, seen.at(-2).rewind, seen.at(-1).vendorSessionId, seen.at(-1).rewind], [session, { before: 'm5' }, null, undefined]);
+  assert.match(seen.at(-1).prompt, /tin một/, 'the new session is given what stays');
+  const last = (await read()).at(-1);
+  assert.deepEqual([last.text, last.retries, last.cut], ['đáp cuối', undefined, undefined], 'no failed try is counted: nothing was sent');
+
+  // back to the first message: the session began with that turn, there is nothing before it to go back to
+  now = await read();
+  await say('tin một', 'đáp đầu', { rewind: { at: 0, ts: now[0].ts }, result: { mark: 'm7' } });
+  assert.deepEqual([seen.at(-1).vendorSessionId, seen.at(-1).rewind], [null, undefined]);
+  assert.equal(readRewound(loadConfig(), chat.id).length, 4);
+});
+
+test('Thử lại / Sửa: an agent that goes on in a fork of its session (Codex) is taken back to before a turn from before the fork too', async () => {
+  const { seen, say, read, vendor } = await chatOf(THREE, (n) => ({ mark: `m${n}` }));
+  const was = await read();
+  const thread = vendor().id;
+  // Thử lại of the third: the chat goes on in a fork of the thread, another session. Where it came from is written down
+  await say('tin ba', 'đáp ba mới', { rewind: { at: 4, ts: was[4].ts }, result: { mark: 'f3', rewound: true, vendorSessionId: 'fork-1' } });
+  assert.deepEqual([seen.at(-1).vendorSessionId, seen.at(-1).rewind], [thread, { before: 'm3' }]);
+  assert.deepEqual([vendor().id, vendor().synced, vendor().rewind], ['fork-1', 6, undefined]);
+  let now = await read();
+  assert.deepEqual(now[4].native.map((n) => [n.id, n.mark, n.seen, n.of]), [['fork-1', 'f3', 4, thread]]);
+
+  // Sửa of the second, which was said in the thread: the fork holds that turn under the id it had there
+  await say('tin hai, đã sửa', 'đáp hai mới', { rewind: { at: 2, ts: now[2].ts }, result: { mark: 'g2', rewound: true, vendorSessionId: 'fork-2' } });
+  assert.deepEqual([seen.at(-1).vendorSessionId, seen.at(-1).rewind], ['fork-1', { before: 'm2' }]);
+  assert.doesNotMatch(seen.at(-1).prompt, /tin một/, 'not told again what its session holds');
+  assert.deepEqual([vendor().id, vendor().synced], ['fork-2', 4]);
+  now = await read();
+  assert.deepEqual(now[2].native.map((n) => [n.id, n.mark, n.seen, n.of]), [['fork-2', 'g2', 2, 'fork-1']]);
+
+  // A fork was made, and you stopped the turn before it began: nothing says which turn of the fork that was. One more
+  // turn there, then Sửa of the second message again: taken back to before the only turn of it that is known, that
+  // session would still hold the second message. It is let go, and a new one is given what stays.
+  await say('tin ba', '', { result: { ok: false, text: '', rewound: true, vendorSessionId: 'fork-3', error: { kind: 'aborted', message: 'Đã dừng' } }, rewind: { at: 2, ts: now[2].ts } });
+  assert.deepEqual([seen.at(-1).vendorSessionId, seen.at(-1).rewind, vendor().id, vendor().rewind], ['fork-2', { before: 'g2' }, 'fork-3', undefined]);
+  await say('tin bốn', 'đáp bốn', { result: { mark: 'h4' } });
+  assert.deepEqual([seen.at(-1).vendorSessionId, seen.at(-1).rewind], ['fork-3', undefined]);
+  now = await read();
+  const at = now.findIndex((e) => e.role === 'user' && e.text === 'tin ba');
+  assert.equal(now[at].native, undefined);
+  await say('tin ba, đã sửa', 'đáp cuối', { rewind: { at, ts: now[at].ts }, result: { mark: 'n1' } });
+  assert.deepEqual([seen.at(-1).vendorSessionId, seen.at(-1).rewind], [null, undefined]);
+  assert.match(seen.at(-1).prompt, /tin một/, 'the new session is given what stays');
+  assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp một', 'tin ba, đã sửa', 'đáp cuối']);
+});
+
+test('Thử lại / Sửa is refused while the chat runs a turn, and nothing leaves it', async () => {
+  const { chat, say, read } = await chatOf(THREE.slice(0, 1));
+  const [first] = await read();
+  let open;
+  const called = Promise.withResolvers();
+  script.push({ text: 'đáp hai', onRun: () => called.resolve(), gate: new Promise((ok) => { open = ok; }) });
+  const running = call('POST', `/api/chats/${chat.id}/send`, { body: { text: 'tin hai' } });
+  await called.promise;
+  assert.equal((await say('tin một', 'không', { rewind: { at: 0, ts: first.ts } })).status, 409);
+  script.pop();
+  open();
+  await running;
+  assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp một', 'tin hai', 'đáp hai']);
+  assert.deepEqual(readRewound(loadConfig(), chat.id), []);
 });

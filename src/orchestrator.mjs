@@ -484,10 +484,13 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
   const told = new Set(); // what was explained once in this turn
   let failed = null; // the last try that did not work: { entries, message }
   const retries = []; // what the tries that did not work used
+  // What this turn began with in each agent session it was given to, the tries that did not work too: written on your
+  // message, so that Thử lại / Sửa can take the session back to just before it (rewind.mjs).
+  const marks = new Map(); // session id -> { p, id, mark, seen }
   let profile = pickProfile(cfg, state, chat, { exclude: tried });
   const startedAt = Date.now();
   while (profile) {
-    const vendor = chat.vendors[profile.provider];
+    let vendor = chat.vendors[profile.provider];
     const { entries: transcript, total } = readChatTail(cfg, chat.id, vendor ? vendor.synced ?? Infinity : 0);
     let settings = resolveRunSettings(cfg, profile, overrides());
     first ??= { provider: profile.provider, settings, mode: heldBack(cfg, profile, overrides()) ?? overrides()?.permission ?? modeOf(profile.provider, settings) };
@@ -579,12 +582,34 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     // Stop pressed while the turn was being prepared: no CLI is started either, and your message is kept as stopped
     const called = !signal?.aborted;
     const res = !called ? { ok: false, text: '', vendorSessionId: null, error: { kind: 'aborted', message: 'Đã dừng' } }
-      : await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, onPreview: ui.preview, signal, approval, browser, mobile: phone, plan: cfg.ui?.planCards !== false, attachments, attachDir: attachmentsDir(cfg, chat.id), inject });
+      : await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, onPreview: ui.preview, signal, approval, browser, mobile: phone, plan: cfg.ui?.planCards !== false, attachments, attachDir: attachmentsDir(cfg, chat.id), inject, ...(vendor?.rewind ? { rewind: vendor.rewind } : {}) });
 
     if (res.rateLimit?.utilization != null) {
       const ps = profileState(state, profile.name);
       ps.lastRateLimit = { ...res.rateLimit, at: Date.now() };
     }
+    // The chat was taken back (Thử lại / Sửa) and this agent's CLI cannot take its session back with it: nothing
+    // was sent. The session is let go, and a new one is given the messages the chat still holds.
+    if (res.cannotRewind && vendor?.rewind) {
+      delete chat.vendors[profile.provider];
+      saveTurnChat(cfg, chat);
+      continue;
+    }
+    // `seen`: how much of the chat the session held before this turn; none for a session that began with it.
+    // `of`: the session it was forked from for this turn (Codex, taken back): its earlier turns are this one's too.
+    if (called && res.mark && res.vendorSessionId && !marks.has(res.vendorSessionId)) {
+      const forked = vendor?.rewind && res.rewound && vendor.id !== res.vendorSessionId ? vendor.id : null;
+      marks.set(res.vendorSessionId, { p: profile.provider, id: res.vendorSessionId, mark: String(res.mark), ...(vendor ? { seen: vendor.synced ?? total } : {}), ...(forked ? { of: forked } : {}) });
+    }
+    if (vendor?.rewind && res.rewound) {
+      // The session was taken back for this turn (Codex: the chat goes on in a fork of its thread, another session).
+      // That is done, whatever becomes of the turn: from here on it is a session like any other.
+      const { rewind, ...rest } = vendor;
+      vendor = chat.vendors[profile.provider] = { ...rest, id: res.vendorSessionId ?? vendor.id };
+      saveTurnChat(cfg, chat);
+    }
+    // still to be taken back: the turn ended before the CLI got that far, so the session does not hold this turn either
+    const unrewound = Boolean(vendor?.rewind);
 
     // The turn as history entries: your message, then for each part the agent's reply (and the
     // message you added mid-turn that started the next part).
@@ -592,7 +617,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       const now = new Date().toISOString();
       const who = { profile: profile.name, provider: profile.provider, ...(profile.backend ? { kind: profile.backend } : {}) };
       const entries = [
-        { ts: now, role: 'user', text: shownText ?? userText, ...turnMarks(chat), ...who, ...(shownText ? { resumed: true } : {}), ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path, folder, files, linked }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files } : {}), ...(linked ? { linked } : {}) })) } : {}) },
+        { ts: now, role: 'user', text: shownText ?? userText, ...turnMarks(chat), ...who, ...(shownText ? { resumed: true } : {}), ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path, folder, files, linked }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files } : {}), ...(linked ? { linked } : {}) })) } : {}), ...(marks.size ? { native: [...marks.values()] } : {}) },
       ];
       segs.forEach((seg, i) => {
         if (i > 0) entries.push({ ts: seg.ts, role: 'user', text: seg.user, ...who, injected: true, ...(seg.attachments ? { attachments: seg.attachments } : {}) });
@@ -638,8 +663,8 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       keepChatTranscript(cfg, chat.id, entries);
       const sid = called ? res.vendorSessionId ?? vendor?.id : null;
       // the native session holds this part too: the same agent resumes it, already caught up (never
-      // called, it does not have your message: it is told next time)
-      if (sid) chat.vendors[profile.provider] = { id: sid, synced: total + entries.length, ...heard(vendor?.told?.mem ? vendor.told : noted?.told) };
+      // called, or not taken back yet, it does not have your message: it is told next time)
+      if (sid && !unrewound) chat.vendors[profile.provider] = { id: sid, synced: total + entries.length, ...heard(vendor?.told?.mem ? vendor.told : noted?.told) };
       chat.title ??= titleFrom(userText);
       saveTurnChat(cfg, chat);
       save();

@@ -343,6 +343,31 @@ test('A04-01: "Thử lại" of a step: the new chat may do what the step might, 
   }
 });
 
+test('A04-01: "Thử lại" / "Sửa" in the chat itself: not while a workflow is under way; of a step of one that ended, the chat may do what the step might, never more than it did', async (t) => {
+  const s = await serve(t, (o, n) => (n === 1 ? { text: ASKS } : null));
+  // it waits for your answer: the turns of the chat are not taken from under it
+  const asked = chatIn(folder(), 'full');
+  await s.call('POST', `chats/${asked.id}/flow`, { start: await define(s, [step('A', 'plan')]) });
+  await s.state(asked, 'question');
+  const first = readChatTranscript(loadConfig(), asked.id)[0];
+  const no = await s.call('POST', `chats/${asked.id}/send`, { text: 'lại', rewind: { at: 0, ts: first.ts } });
+  assert.equal(no.status, 409, JSON.stringify(no.body));
+  assert.equal(readChatTranscript(loadConfig(), asked.id).length, 2);
+  assert.equal((await s.flow(asked)).why, 'question');
+  for (const [chatMay, stepMay, retried] of [['full', 'plan', 'plan'], ['full', 'ask', 'ask'], [null, 'ask', 'ask'], [null, 'full', null], ['plan', 'full', 'plan'], ['edits', 'edits', 'edits']]) {
+    const chat = chatIn(folder(), chatMay);
+    await s.call('POST', `chats/${chat.id}/flow`, { start: await define(s, [step('A', stepMay)]) });
+    await s.state(chat, 'done');
+    const { ts, text } = readChatTranscript(loadConfig(), chat.id)[0];
+    const sent = await s.call('POST', `chats/${chat.id}/send`, { text, rewind: { at: 0, ts } });
+    assert.equal(sent.status, 200, `${chatMay} ${stepMay}`);
+    assert.equal(loadChat(loadConfig(), chat.id).overrides.permission ?? null, retried, `${chatMay} ${stepMay}`);
+    if (retried === 'plan') assert.equal(modes(s).at(-1), 'plan', `what the agent is started with: ${chatMay} ${stepMay}`);
+    assert.equal(readChatTranscript(loadConfig(), chat.id).length, 2, 'the step and its answer went; the message and its new answer are there');
+    assert.equal(await s.flow(chat), null, 'the card of a workflow whose steps left the chat is put away');
+  }
+});
+
 test('A04-01: what you always allow in the chat does not let a step that only plans change anything', async (t) => {
   const got = [];
   const s = await serve(t, async (o) => { got.push(await o.approval.ask({ tool: 'Write', input: { file_path: 'a.txt', content: 'x' }, detail: 'a.txt', rule: 'Write' }, o.signal)); return null; });

@@ -90,6 +90,23 @@ function askBox(text, { field = null, cancel = true } = {}) {
 }
 export const askYes = (text) => askBox(text);
 export const askNote = (text) => askBox(text, { cancel: false });
+/**
+ * One of several answers: `choices` are [value, label] in the order shown, the last one the one Enter gives.
+ * null when cancelled (the Cancel button, Escape).
+ */
+export function askChoice(text, choices) {
+  return new Promise((ok) => {
+    let answer = null;
+    const buttons = choices.map(([value, label], i) => h('button', { type: 'button', class: i === choices.length - 1 ? 'btn primary' : 'btn', onclick: () => { answer = value; dlg.close(); } }, label));
+    const dlg = h('dialog', { class: 'small-dialog', 'aria-labelledby': 'ask-text' },
+      h('div', { class: 'dialog-form' }, h('p', { class: 'ask-text', id: 'ask-text' }, String(text).trim()),
+        h('div', { class: 'dialog-actions choices' }, h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, tr('Huỷ')), buttons)));
+    dlg.addEventListener('close', () => { dlg.remove(); ok(answer); });
+    document.body.append(dlg);
+    dlg.showModal();
+    buttons.at(-1).focus();
+  });
+}
 /** The text typed, or null when cancelled. `secret`: not shown while typed. */
 export async function askText(text, value = '', { secret = false } = {}) {
   const field = h('input', { type: secret ? 'password' : 'text', class: 'ask-field', autocomplete: 'off', spellcheck: 'false', 'aria-labelledby': 'ask-text' });

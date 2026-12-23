@@ -50,7 +50,8 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 - Streaming, danh sách việc, subagent, tác vụ nền, trạng thái công cụ và thẻ cho phép/từ chối; hành vi quyền phụ thuộc CLI.
 - Gửi thêm tin và tệp khi agent đang làm; sửa tin còn trong hàng chờ, dừng lượt và giữ phần đã thực hiện.
-- **Rẽ nhánh, Thử lại, Sửa:** tạo chat mới từ lịch sử trước đó, giữ nguyên chat gốc. Rẽ nhánh giữ cả câu trả lời; thử lại và sửa gửi lại tin cùng tệp đính kèm. Agent mở phiên mới với ngữ cảnh trước đó. Không tự hoàn tác tệp đã sửa.
+- **Thử lại, Sửa:** chạy ngay trong chat đang mở, như ứng dụng Claude. Hội thoại quay về ngay trước tin đó rồi gửi lại tin (nguyên văn hoặc đã sửa) cùng tệp đính kèm; các tin sau nó rời khỏi chat. Phiên của agent lùi theo: Claude (và các dịch vụ chạy qua Claude Code) mở lại phiên tại đúng điểm đó, Codex chạy tiếp trong một nhánh của luồng từ trước lượt ấy. Gemini CLI, Antigravity, ZCode, hoặc Codex không dùng app-server, mở phiên mới kèm phần hội thoại còn lại. Tệp mà các lượt bị bỏ đã đổi: ACVX hỏi giữ nguyên hay hoàn tác.
+- **Rẽ nhánh:** tạo chat mới gồm lịch sử đến tin đó và câu trả lời của nó, giữ nguyên chat gốc. Agent mở phiên mới với ngữ cảnh trước đó.
 - Đính kèm tối đa 10 mục, kéo thả thư mục (tối đa 5.000 tệp mỗi thư mục), dùng `@` chọn tệp và `/` chọn skill.
 - Xem diff từng tệp dạng gộp hoặc song song, mở trong VS Code, hoàn tác tệp hoặc lượt bằng checkpoint riêng khi an toàn. Xóa chat vào thùng rác và khôi phục; không xóa khi lượt đang chạy.
 - **Đã kiểm chứng hay chưa:** thẻ thay đổi cho biết kết quả đã được kiểm tra chưa, dựa trên lệnh test hoặc build đã chạy thật chứ không dựa vào lời agent: đã kiểm chứng, đạt một phần, chưa kiểm chứng hoặc kiểm tra thất bại. Đặt được lệnh kiểm tra cho từng dự án.

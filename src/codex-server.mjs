@@ -14,6 +14,7 @@ import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
 // One private stdio server per conversation. Only idle servers are eligible for eviction.
 const idle = new Map();
 const halting = new Set(); // stopped by you, their commands are being ended
+const wholeForks = new Set(); // Codex programs whose fork of a thread cannot leave its last turns out (openThread)
 const policies = new Map([['read-only', 'readOnly'], ['workspace-write', 'workspaceWrite'], ['danger-full-access', 'dangerFullAccess']]);
 
 function stamp(path) {
@@ -119,16 +120,38 @@ async function openThread(proc, opts) {
   const params = { cwd, sandbox: settings.sandbox, approvalPolicy: policy, model: settings.model ?? null,
     // you, not the reviewer model Codex may use by default
     ...(policy === 'never' ? {} : { approvalsReviewer: 'user' }) };
-  const result = vendorSessionId
-    ? await proc.call('thread/resume', { ...params, threadId: vendorSessionId, excludeTurns: true })
-    : await proc.call('thread/start', params);
-  if (!result.thread?.id || (vendorSessionId && result.thread.id !== vendorSessionId) ||
+  const before = turnBefore(opts);
+  const result = before ? await proc.call('thread/fork', { ...params, threadId: vendorSessionId, beforeTurnId: before, excludeTurns: true })
+    : vendorSessionId ? await proc.call('thread/resume', { ...params, threadId: vendorSessionId, excludeTurns: true })
+      : await proc.call('thread/start', params);
+  // a resumed thread is the one asked for; a fork is another one
+  if (!result.thread?.id || (vendorSessionId && (result.thread.id === vendorSessionId) === Boolean(before)) ||
       result.sandbox?.type !== policies.get(settings.sandbox) || result.approvalPolicy !== policy ||
       (policy !== 'never' && result.approvalsReviewer !== 'user') ||
       resolve(result.cwd) !== resolve(cwd)) throw new Error('Incompatible Codex thread');
+  if (before) {
+    // A Codex that does not know `beforeTurnId` forks the whole thread and says nothing: the turns that left the
+    // chat would still be in it. It shows in the newest turn, which is then the same in both.
+    const [mine, theirs] = [await newestTurn(proc, result.thread.id), await newestTurn(proc, vendorSessionId)];
+    if (!theirs || mine === theirs) {
+      wholeForks.add(opts.cfg.providers.codex?.bin || 'codex');
+      await proc.call('thread/delete', { threadId: result.thread.id }).catch(() => {}); // made a moment ago, for nothing
+      throw new Error('Codex forked the whole thread');
+    }
+  }
   proc.threadId = result.thread.id;
   proc.file = result.thread.path;
 }
+
+/*
+ * Thử lại / Sửa took the chat back to before the turn `rewind.before` of this thread (rewind.mjs). Codex keeps a
+ * thread as it was written: the chat goes on in a fork of it, which holds what came before that turn and nothing from
+ * it on. The turns of a fork have the ids they had in the thread, so the chat can be taken back in the fork again.
+ */
+const turnBefore = (opts) => (opts.vendorSessionId && opts.rewind?.before ? String(opts.rewind.before) : null);
+
+/** The newest turn of a thread, by its id; null when it has none. */
+const newestTurn = async (proc, threadId) => (await proc.call('thread/turns/list', { threadId, sortDirection: 'desc', limit: 1, itemsView: 'notLoaded' }))?.data?.[0]?.id ?? null;
 
 /**
  * Codex sends no summary of its thinking unless asked, and "auto" gives none on recent models.
@@ -223,8 +246,10 @@ export async function appServerTurn(opts) {
   const { cfg, profile, vendorSessionId, settings, signal, onEvent, onPreview, live } = opts;
   const config = cfg.providers.codex ?? {};
   const timing = turnTiming();
+  const before = turnBefore(opts); // the thread is to be taken back first: see openThread
   if (config.appServer === false || (config.bin && config.bin !== 'codex' && config.appServer !== true) ||
-      opts.browser || opts.mobile || settings.extraArgs?.length || !policies.has(settings.sandbox)) {
+      opts.browser || opts.mobile || settings.extraArgs?.length || !policies.has(settings.sandbox) ||
+      (before && wholeForks.has(config.bin || 'codex'))) {
     const parked = idle.get(vendorSessionId);
     if (parked) dispose(parked);
     timing.warm('off');
@@ -236,9 +261,10 @@ export async function appServerTurn(opts) {
   if (proc) {
     idle.delete(vendorSessionId);
     clearTimeout(proc.timer);
+    // a process that is kept has the thread open as it was: one that is taken back is opened anew
     const why = config.keepWarm?.max === 0 || config.keepWarm?.idleMinutes === 0 ? 'off'
       : proc.closed || !proc.child.stdin.writable ? 'ended'
-        : proc.key !== key ? 'changed' : stamp(proc.file) !== proc.stamp ? 'session-changed' : 'hit';
+        : proc.key !== key || before ? 'changed' : stamp(proc.file) !== proc.stamp ? 'session-changed' : 'hit';
     timing.warm(why);
     if (why !== 'hit') {
       dispose(proc);
@@ -258,6 +284,8 @@ export async function appServerTurn(opts) {
   let turnId;
   let completed;
   let halt = null; // stopTurn's answer, once you pressed Stop
+  // what the turn began with in the thread, and whether the chat goes on in a fork of it (Thử lại / Sửa: openThread)
+  const taken = () => ({ ...(turnId ? { mark: turnId } : {}), ...(before && proc?.threadId && proc.threadId !== vendorSessionId ? { rewound: true } : {}) });
   const doing = new Map(); // steps that run now: id -> type
   const canWarm = (config.keepWarm?.max ?? 2) > 0 && (config.keepWarm?.idleMinutes ?? 5) > 0;
   const abort = () => {
@@ -343,7 +371,8 @@ export async function appServerTurn(opts) {
     });
     const input = (opts.attachments ?? []).filter(a => a.image).map(a => ({ type: 'localImage', path: a.path }));
     input.push({ type: 'text', text: opts.prompt, text_elements: [] });
-    if (!vendorSessionId) onEvent?.({ type: 'session', id: proc.threadId });
+    // a new thread, or the fork the chat goes on in: the chat owns it from now
+    if (proc.threadId !== vendorSessionId) onEvent?.({ type: 'session', id: proc.threadId });
     submitted = true;
     completed.catch(() => {});
     // a message you add goes into this turn; throws when Codex says no (`refused`) or is gone
@@ -383,10 +412,10 @@ export async function appServerTurn(opts) {
       while (idle.size > max) dispose(idle.values().next().value, 'limit');
       parked = true;
     }
-    return { ok, text, vendorSessionId: proc.threadId, usage, tokens, errText: turn.error?.message || turn.status, aborted: signal?.aborted };
+    return { ok, text, vendorSessionId: proc.threadId, usage, tokens, errText: turn.error?.message || turn.status, aborted: signal?.aborted, ...taken() };
   } catch (error) {
     if (!submitted && !signal?.aborted) return null;
-    return { ok: false, text, vendorSessionId: proc?.threadId ?? vendorSessionId, errText: error.message, aborted: signal?.aborted };
+    return { ok: false, text, vendorSessionId: proc?.threadId ?? vendorSessionId, errText: error.message, aborted: signal?.aborted, ...taken() };
   } finally {
     if (live) live.steer = null;
     stops.end();

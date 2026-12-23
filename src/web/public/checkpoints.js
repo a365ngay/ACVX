@@ -101,6 +101,23 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
   return card;
 }
 
+/**
+ * Undo what several turns changed, the newest first: each puts back the files that are still as its turn left them.
+ * For "Thử lại" / "Sửa" that takes the files back along with the chat (app.js, sendAgain). false: a file is still open
+ * in another program, so not everything is back and the rest was not tried.
+ */
+export async function undoTurns(cps, chatId) {
+  let kept = 0;
+  for (const cp of [...cps].sort((a, b) => b.at - a.at)) {
+    const r = await api(`chats/${encodeURIComponent(chatId)}/checkpoints/${cp.id}/undo`, { method: 'POST' });
+    if (S.chat?.id === chatId) app.refreshChanges(r.chat);
+    if (r.held.length) { toast(stillHeld(r.held.length), true); return false; }
+    kept += r.conflicts.length + r.large.length;
+  }
+  if (kept) toast(tf`Giữ nguyên ${kept} tệp đã bị sửa tiếp hoặc quá lớn.`, true);
+  return true;
+}
+
 async function undoCheckpoint(cp, chatId, card) {
   const later = (S.chat?.checkpoints ?? []).filter((x) => x.at > cp.at && !x.undone).length;
   const ok = await askYes(tf`Hoàn tác ${cp.files} tệp mà lượt này đã đổi?\n\nTệp mới tạo sẽ bị xoá, tệp đã sửa/xoá được đưa về như trước lượt. Tệp nào đã bị sửa tiếp sau đó (bởi bạn hoặc lượt sau) sẽ được giữ nguyên.${later ? tf`\n\nLưu ý: sau lượt này còn ${later} lượt khác cũng đổi tệp.` : ''}\n\nacm chụp lại thư mục trước khi hoàn tác.` + (cp.cut ? `\n\n${tr(CUT)}` : ''));
