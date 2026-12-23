@@ -485,7 +485,14 @@ function settingsLibrary(body) {
   loadLibrary(libBox);
 
   // MCP
-  const presets = [['chrome', 'Chrome DevTools'], ['playwright', 'Playwright (CDP)'], ['codex-agent', tr('Codex làm tool cho Claude')], ['claude-agent', tr('Claude làm tool cho Codex')]];
+  // [preset, label, what you are asked first]. The desktop ones hand an agent this machine's screen, so they ask.
+  const presets = [['chrome', 'Chrome DevTools'], ['playwright', 'Playwright (CDP)'], ['codex-agent', tr('Codex làm tool cho Claude')], ['claude-agent', tr('Claude làm tool cho Codex')],
+    ...(ov.desktopPreset ? [
+      ['desktop', tr('Điều khiển desktop'), tr('Cho agent nhìn màn hình và điều khiển chuột, bàn phím của máy này?\n\nÁp cho mọi tài khoản Claude và Codex. Claude hỏi bạn trước từng thao tác, trừ khi chat đang ở mức Toàn quyền. Codex có thể thao tác mà không hỏi; nếu không muốn vậy, hãy chọn Chỉ xem desktop. Muốn bỏ thì bấm Gỡ ở bảng này.')],
+      ['desktop-view', tr('Chỉ xem desktop'), tr('Cho agent chụp màn hình và xem danh sách cửa sổ của máy này?\n\nẢnh chụp gồm mọi thứ đang hiện trên màn hình và được gửi cho AI như nội dung chat. Agent không bấm hay gõ được. Áp cho mọi tài khoản Claude và Codex.')],
+    ] : [])];
+  // both desktop presets add the one server "desktop"; a server of yours named desktop-… is not it
+  const added = (n) => ov.mcp.some((s) => (n.startsWith('desktop') ? s.name === 'desktop' : s.name.startsWith(n === 'chrome' ? 'chrome-devtools' : n === 'playwright' ? 'playwright' : n)));
   body.append(h('section', {},
     h('h3', {}, tr('MCP · áp cho mọi tài khoản')),
     ov.mcp.length
@@ -497,8 +504,8 @@ function settingsLibrary(body) {
           h('td', {}, h('button', { class: 'btn small ghost', onclick: async () => { if (await askYes(tf`Gỡ MCP ${s.name} khỏi mọi tài khoản?`)) guard(async () => { S.ov = await api(`mcp/${encodeURIComponent(s.name)}`, { method: 'DELETE' }); renderSettings(); }); } }, tr('Gỡ'))))))
       : h('p', { class: 'hint' }, tr('Chưa có MCP nào do ACVX quản lý. MCP bạn tự cài vẫn giữ nguyên.')),
     h('div', { class: 'acct-actions', style: 'margin-top:8px' },
-      ...presets.filter(([n]) => !ov.mcp.some((s) => s.name.startsWith(n === 'chrome' ? 'chrome-devtools' : n === 'playwright' ? 'playwright' : n))).map(([n, l]) =>
-        h('button', { class: 'btn small', onclick: () => guard(async () => { S.ov = await api('mcp/preset', { method: 'POST', body: { name: n } }); toast(tf`Đã thêm ${l}`); renderSettings(); }) }, `+ ${l}`)),
+      ...presets.filter(([n]) => !added(n)).map(([n, l, ask]) =>
+        h('button', { class: 'btn small', onclick: () => guard(async () => { if (ask && !await askYes(ask)) return; S.ov = await api('mcp/preset', { method: 'POST', body: { name: n } }); toast(tf`Đã thêm ${l}`); renderSettings(); }) }, `+ ${l}`)),
       h('button', { class: 'btn small ghost', onclick: () => guard(async () => { S.ov = await api('mcp/sync', { method: 'POST' }); toast(tr('Đã đồng bộ MCP')); }) }, tr('Đồng bộ lại')))));
 }
 
