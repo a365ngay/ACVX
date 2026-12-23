@@ -74,21 +74,48 @@ function inside(root, parts) {
 const fileSize = (p) => statSync(p, { throwIfNoEntry: false })?.size ?? -1;
 
 /**
+ * Puts `from` at `to`, where nothing is: made, never put over another, so of two that do it only one can. False:
+ * somebody's file is there by now, and nothing was done.
+ * By a hard link, which is there whole or not at all. Not on Windows: of the files that got their place by a link and
+ * lost their first name right after, the system itself (process 4) keeps some open for 20 seconds to over a minute,
+ * and nothing can be put in the place of such a file until then (EPERM). Measured on a busy PC: 31 of 9,589 files made
+ * so, none of 22,223 made the two other ways. An import that was cut off and went on at once failed by it.
+ * There, and on a disk without links, the place is taken first, empty, which only one can do; then that file gives way,
+ * as long as it is still empty. Cut off in between, it stays, empty: `decide` and `settle` know it by that.
+ */
+function makeFile(from, to) {
+  if (process.platform !== 'win32') try { linkSync(from, to); rmSync(from, { force: true }); return true; } catch (error) {
+    if (error.code === 'EEXIST') return false;
+    if (error.code === 'EXDEV') throw error; // on another disk: moveFile takes it there first
+  }
+  let mine;
+  try {
+    const fd = openSync(to, 'wx');
+    try { mine = fstatSync(fd, { bigint: true }).ino; } finally { closeSync(fd); }
+  } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
+  const empty = () => { const s = statSync(to, { bigint: true, throwIfNoEntry: false }); return s?.ino === mine && s.size === 0n; };
+  try { return renameOver(from, to, { still: empty }); } catch (error) {
+    try { if (empty()) rmSync(to, { force: true }); } catch { /* it is taken as not there */ }
+    throw error;
+  }
+}
+
+/**
  * Moves a file, also to another disk: in its place it is whole, or not there. `still()`: what is in its place is what
- * the caller looked at; asked before every attempt (fsx renameOver). `fresh`: nothing was there, so it is made, never
- * put over another (a link, where the disk has them). False: something else is there now, and nothing was done.
+ * the caller looked at; asked before every attempt (fsx renameOver). `fresh`: nothing was there, so it is made (makeFile).
+ * False: something else is there now, and nothing was done.
  */
 function moveFile(src, dst, { still = null, fresh = false } = {}) {
   ensureDir(dirname(dst));
-  if (fresh) try { linkSync(src, dst); rmSync(src, { force: true }); return true; } catch (error) { if (error.code === 'EEXIST') return false; /* another disk, or one without links: as below */ }
-  try { return renameOver(src, dst, { still }); } catch (error) {
+  const put = (from) => (fresh ? makeFile(from, dst) : renameOver(from, dst, { still }));
+  try { return put(src); } catch (error) {
     if (error.code !== 'EXDEV') throw error;
     const tmp = `${dst}.acm-import`;
     copyFileSync(src, tmp);
-    let put = false;
-    try { put = renameOver(tmp, dst, { still }); } finally { if (!put) rmSync(tmp, { force: true }); }
-    if (put) rmSync(src, { force: true });
-    return put;
+    let done = false;
+    try { done = put(tmp); } finally { if (!done) rmSync(tmp, { force: true }); }
+    if (done) rmSync(src, { force: true });
+    return done;
   }
 }
 
@@ -633,7 +660,7 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
     for (let tries = 0; ; tries += 1) {
       const seen = version(dest); // before it is read: whatever is written there from here on is seen when the pack's file is put there
       let how = 'aside';
-      if (seen === null) how = 'added';
+      if (seen === null || (had === 'added' && fileSize(dest) === 0)) how = 'added'; // empty: the place this import had taken for it when it was cut off (makeFile)
       else if (fileSize(dest) === fileSize(file(n)) && sameContent(dest, file(n))) how = 'same';
       else { const r = relate?.(dest, file(n)); if (r?.endB) how = 'same'; else if (r?.endA) how = 'updated'; }
       if (how === 'aside' && parked(n, rel)) return 'parked';
@@ -688,7 +715,7 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
     const there = existsSync(chatFile(c.id, 'json'));
     const local = there ? readJsonOr(chatFile(c.id, 'json')) : null;
     const r = compare(c.id);
-    // an empty history without a chat's data holds nothing: the place an import took and could not fill (writeLines)
+    // an empty history without a chat's data holds nothing: the place an import took and did not get to fill (makeFile)
     if (!there && (fileSize(chatFile(c.id, 'jsonl')) <= 0 || (r.endA && r.endB))) return { how: 'added', to: c.id };
     if (local && r.endB) return { how: 'same', to: c.id };
     if (local && r.endA && time(local.createdAt) === time(meta.createdAt) && !inUse(local)) return { how: 'updated', to: c.id, from: r.fromB, updatedAt: local.updatedAt };
@@ -704,7 +731,7 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
     for (let i = 0; ; i += 1) {
       const id = createHash('sha256').update(`${c.id}\n${i}\n${content}`).digest('hex').slice(0, 8);
       if (existsSync(chatFile(id, 'json'))) continue;
-      if (existsSync(chatFile(id, 'jsonl'))) { const s = compare(id); if (!s.endA || !s.endB) continue; }
+      if (fileSize(chatFile(id, 'jsonl')) > 0) { const s = compare(id); if (!s.endA || !s.endB) continue; } // an empty one: as above
       return { how: 'both', to: id, common: local ? r.common : 0 };
     }
   };
@@ -730,15 +757,7 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
     // looked at in the very step that puts it there, as late as can be: whoever wrote there meanwhile is seen, and it is decided anew
     return step(`chat ${c.id} said`, () => {
       if (before !== null) return renameOver(tmp, dest, { still: () => version(dest) === before }); // looked at again before every attempt
-      // a file that is not there is made, never put over another: of two that make it only one can
-      try { linkSync(tmp, dest); rmSync(tmp, { force: true }); return true; } catch (error) { if (error.code === 'EEXIST') return false; /* a disk without links: as below */ }
-      // there the place is taken first, empty, which only one can do; then that empty file alone gives way
-      let made;
-      try { closeSync(openSync(dest, 'wx')); made = version(dest); } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
-      try { return renameOver(tmp, dest, { still: () => version(dest) === made }); } catch (error) {
-        try { if (version(dest) === made) rmSync(dest, { force: true }); } catch { /* an empty one is taken as not there */ }
-        throw error;
-      }
+      return makeFile(tmp, dest);
     });
   };
   const settleChat = (c) => {
