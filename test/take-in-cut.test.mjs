@@ -345,3 +345,112 @@ test('A03-02: a pack that is cut off, changed on its way, short of files or too 
   assert.equal(readMeta(box.cfg).groups[box.app.toLowerCase()]?.pack, undefined, 'it is offered again: not all of it could be taken in');
   assert.equal(await recoverImports(box.cfg, { env: box.env }), null);
 });
+import fsReview from 'node:fs';
+import {syncBuiltinESMExports as resyncReview} from 'node:module';
+async function interfere(dest,change,go){
+const orig=fsReview.renameSync;let hit=false;
+fsReview.renameSync=function(a,b){if(b===dest&&!hit){hit=true;change();throw Object.assign(Error('busy'),{code:'EBUSY'})}return orig(a,b)};
+resyncReview();try{await go()}finally{fsReview.renameSync=orig;resyncReview()}assert.ok(hit)}
+test('reviewer import',async()=>{
+const box=computer(),pack=await makePack(join(box.root,'goi.acm.tar.gz'),false), f=join(box.cfg.hub,'chats','aaaa0001.jsonl');
+await interfere(f,()=>appendFileSync(f,say('user save')),()=>importPack(box.cfg,pack,{map:[{from:OLD,to:box.app}],env:box.env}));assert.ok(texts(box,'aaaa0001').includes('user save'))})
+
+/** The first `n` attempts to put a file where `match` says fail with `code`, as when another program holds it; `change` runs in the last of them. */
+async function heldBack(match, n, code, change, go) {
+  const orig = fsReview.renameSync;
+  let seen = 0;
+  fsReview.renameSync = function (a, b) {
+    if (seen >= n || !match(b)) return orig(a, b);
+    seen += 1;
+    if (seen === n) change(b);
+    throw Object.assign(new Error(code), { code });
+  };
+  resyncReview();
+  let out;
+  try { out = await go(); } finally { fsReview.renameSync = orig; resyncReview(); }
+  assert.equal(seen, n, 'the attempts were made');
+  return out;
+}
+/** A disk that has no hard links; `at(dest)` runs when one is asked for. */
+async function noLinks(at, go) {
+  const orig = fsReview.linkSync;
+  fsReview.linkSync = function (a, b) { at(b); throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); };
+  resyncReview();
+  try { return await go(); } finally { fsReview.linkSync = orig; resyncReview(); }
+}
+const take = (box, pack, more = {}) => importPack(box.cfg, pack, { map: [{ from: OLD, to: box.app }], env: box.env, ...more });
+const twinOf = (report, id) => report.twins.find((t) => t.of === id);
+
+test('N02: a message sent between two attempts of the import to put its history there is kept, and so is the pack\'s: at every attempt, for every reason to try again', { timeout: 300_000 }, async (t) => {
+  for (const code of ['EBUSY', 'EPERM', 'EACCES']) for (const n of [1, 2, 3, 4, 5]) await t.test(`${code}, attempt ${n}`, async () => {
+    const box = computer();
+    const pack = await makePack(join(box.root, 'goi.acm.tar.gz'), false);
+    const f = join(box.cfg.hub, 'chats', 'aaaa0001.jsonl');
+    const report = await heldBack((b) => b === f, n, code, () => appendFileSync(f, say('tin vừa gửi')), () => take(box, pack));
+    assert.deepEqual(texts(box, 'aaaa0001'), ['một', 'hai', 'tin vừa gửi'], 'yours, whole, and nothing of the pack mixed in');
+    const twin = twinOf(report, 'aaaa0001');
+    assert.ok(twin, JSON.stringify(report.twins));
+    assert.deepEqual([texts(box, twin.id), report.chats.updated], [PACKED.aaaa0001, 0], 'the pack\'s history is a chat of its own');
+    kept(box, 'N02');
+    sound(box, 'N02', { aaaa0001: ['tin vừa gửi'] });
+    const was = state(box);
+    assert.equal(await recoverImports(box.cfg, { env: box.env }), null);
+    await take(box, pack);
+    same(state(box), was, 'a second time changes nothing');
+  });
+});
+
+test('N02: a history that is only held, and not written, is still given the rest when it is let go', async () => {
+  const box = computer();
+  const pack = await makePack(join(box.root, 'goi.acm.tar.gz'), false);
+  const f = join(box.cfg.hub, 'chats', 'aaaa0001.jsonl');
+  const report = await heldBack((b) => b === f, 5, 'EBUSY', () => {}, () => take(box, pack));
+  assert.deepEqual([texts(box, 'aaaa0001'), report.chats.updated, twinOf(report, 'aaaa0001')], [PACKED.aaaa0001, 1, undefined]);
+});
+
+test('N02: an agent writes its own session between two attempts of the import to put a longer one there: its line stays, the pack\'s session is kept aside', async () => {
+  const box = computer();
+  const pack = await makePack(join(box.root, 'goi.acm.tar.gz'), false);
+  const mine = session(uuid(1), box.app, 'năm');
+  let dest = null;
+  const report = await heldBack((b) => b.endsWith(`${uuid(1)}.jsonl`) && !b.includes('_conflicts'), 2, 'EBUSY', (b) => { dest = b; appendFileSync(b, mine); }, () => take(box, pack));
+  assert.ok(readFileSync(dest, 'utf8').endsWith(mine) && !readFileSync(dest, 'utf8').includes('bốn'), 'the session is as its agent left it');
+  assert.deepEqual([report.native.updated, report.native.keptAside], [0, 2]);
+  const aside = readdirSync(report.conflictsDir, { recursive: true }).map(String).filter((n) => n.endsWith(`${uuid(1)}.jsonl`));
+  assert.equal(aside.length, 1, 'what the pack says of it can still be read');
+});
+
+test('N02: on a disk without hard links a new chat is still made by one alone, and what another program put there first is not written over', async (t) => {
+  const usual = computer();
+  const pack = await makePack(join(usual.root, 'goi.acm.tar.gz'), false);
+  await take(usual, pack);
+  await t.test('nobody else: the same as with links', async () => {
+    const box = computer();
+    await noLinks(() => {}, () => take(box, pack));
+    same(state(box), state(usual), 'the same import');
+  });
+  const theirs = say('của chương trình khác');
+  const others = {
+    'another program makes the file first': (box, f) => noLinks((b) => { if (b === f && !existsSync(f)) writeFileSync(f, theirs); }, () => take(box, pack)),
+    'another program writes into the place the import took': (box, f) => noLinks(() => {}, () => heldBack((b) => b === f, 1, 'EBUSY', () => appendFileSync(f, theirs), () => take(box, pack))),
+  };
+  for (const [name, go] of Object.entries(others)) await t.test(name, async () => {
+    const box = computer();
+    const report = await go(box, join(box.cfg.hub, 'chats', 'aaaa0004.jsonl'));
+    assert.deepEqual(texts(box, 'aaaa0004'), ['của chương trình khác'], 'theirs is there, whole');
+    const twin = twinOf(report, 'aaaa0004');
+    assert.ok(twin, JSON.stringify(report.twins));
+    assert.deepEqual(texts(box, twin.id), PACKED.aaaa0004);
+    assert.ok(!existsSync(join(box.cfg.hub, 'chats', 'aaaa0004.json')), 'nothing says that their history is the pack\'s chat');
+  });
+  await t.test('the place was taken and could not be filled: the next import fills it', async () => {
+    const box = computer();
+    const f = join(box.cfg.hub, 'chats', 'aaaa0004.jsonl');
+    await assert.rejects(noLinks(() => {}, () => heldBack((b) => b === f, 6, 'EBUSY', () => {}, () => take(box, pack))));
+    assert.ok(!existsSync(f), 'no empty history is left');
+    writeFileSync(f, ''); // and had it been left (the power went)
+    assert.equal(await recoverImports(box.cfg, { env: box.env }) === null, false);
+    await take(box, pack);
+    same(state(box), state(usual), 'as an import that was never cut off');
+  });
+});

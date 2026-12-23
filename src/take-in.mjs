@@ -73,15 +73,22 @@ function inside(root, parts) {
 
 const fileSize = (p) => statSync(p, { throwIfNoEntry: false })?.size ?? -1;
 
-/** Moves a file, also to another disk: in its place it is whole, or not there. */
-function moveFile(src, dst) {
+/**
+ * Moves a file, also to another disk: in its place it is whole, or not there. `still()`: what is in its place is what
+ * the caller looked at; asked before every attempt (fsx renameOver). `fresh`: nothing was there, so it is made, never
+ * put over another (a link, where the disk has them). False: something else is there now, and nothing was done.
+ */
+function moveFile(src, dst, { still = null, fresh = false } = {}) {
   ensureDir(dirname(dst));
-  try { renameOver(src, dst); } catch (error) {
+  if (fresh) try { linkSync(src, dst); rmSync(src, { force: true }); return true; } catch (error) { if (error.code === 'EEXIST') return false; /* another disk, or one without links: as below */ }
+  try { return renameOver(src, dst, { still }); } catch (error) {
     if (error.code !== 'EXDEV') throw error;
     const tmp = `${dst}.acm-import`;
     copyFileSync(src, tmp);
-    renameOver(tmp, dst);
-    rmSync(src, { force: true });
+    let put = false;
+    try { put = renameOver(tmp, dst, { still }); } finally { if (!put) rmSync(tmp, { force: true }); }
+    if (put) rmSync(src, { force: true });
+    return put;
   }
 }
 
@@ -623,23 +630,27 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
     if (!existsSync(file(n))) { if (had === 'aside') report.conflictsDir = conflicts; return had ?? 'same'; } // done before it was cut off
     const dest = place(rel, depth);
     if (!dest) return 'skipped';
-    let how = 'aside';
-    if (!existsSync(dest)) how = 'added';
-    else if (fileSize(dest) === fileSize(file(n)) && sameContent(dest, file(n))) how = 'same';
-    else { const r = relate?.(dest, file(n)); if (r?.endB) how = 'same'; else if (r?.endA) how = 'updated'; }
-    if (how === 'aside' && parked(n, rel)) return 'parked';
-    if (how === 'same') return had ?? how;
-    note(k, { how });
-    try {
-      step(k, () => (how === 'aside' ? aside(n, rel) : moveFile(file(n), dest)));
-    } catch (error) {
-      if (['ENAMETOOLONG', 'EINVAL', 'ENOTDIR', 'EISDIR'].includes(error.code)) return 'skipped'; // no such name on this computer
-      if (how !== 'updated' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-      note(k, { how: 'aside' }); // a program has it open: what it writes there is not to be lost
+    for (let tries = 0; ; tries += 1) {
+      const seen = version(dest); // before it is read: whatever is written there from here on is seen when the pack's file is put there
+      let how = 'aside';
+      if (seen === null) how = 'added';
+      else if (fileSize(dest) === fileSize(file(n)) && sameContent(dest, file(n))) how = 'same';
+      else { const r = relate?.(dest, file(n)); if (r?.endB) how = 'same'; else if (r?.endA) how = 'updated'; }
+      if (how === 'aside' && parked(n, rel)) return 'parked';
+      if (how === 'same') return had ?? how;
+      note(k, { how });
+      try {
+        const put = step(k, () => (how === 'aside' ? (aside(n, rel), true) : moveFile(file(n), dest, { still: () => version(dest) === seen, fresh: seen === null })));
+        if (put) return how;
+        if (tries < 5) continue; // it was written meanwhile: decided anew, by what is there now
+      } catch (error) {
+        if (['ENAMETOOLONG', 'EINVAL', 'ENOTDIR', 'EISDIR'].includes(error.code)) return 'skipped'; // no such name on this computer
+        if (how !== 'updated' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+      }
+      note(k, { how: 'aside' }); // a program has it open, or keeps writing it: what it writes there is not to be lost
       aside(n, rel);
       return 'aside';
     }
-    return how;
   };
   const tell = (part, how) => { if (how === 'skipped') report.skipped += 1; else report[part][how === 'aside' ? 'keptAside' : how === 'parked' ? 'same' : how] += 1; };
 
@@ -677,7 +688,8 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
     const there = existsSync(chatFile(c.id, 'json'));
     const local = there ? readJsonOr(chatFile(c.id, 'json')) : null;
     const r = compare(c.id);
-    if (!there && (!existsSync(chatFile(c.id, 'jsonl')) || (r.endA && r.endB))) return { how: 'added', to: c.id };
+    // an empty history without a chat's data holds nothing: the place an import took and could not fill (writeLines)
+    if (!there && (fileSize(chatFile(c.id, 'jsonl')) <= 0 || (r.endA && r.endB))) return { how: 'added', to: c.id };
     if (local && r.endB) return { how: 'same', to: c.id };
     if (local && r.endA && time(local.createdAt) === time(meta.createdAt) && !inUse(local)) return { how: 'updated', to: c.id, from: r.fromB, updatedAt: local.updatedAt };
     for (const t of twins.filter((x) => x.twin.of === c.id && existsSync(chatFile(x.id, 'json')))) {
@@ -717,12 +729,16 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
     } finally { closeSync(fd); }
     // looked at in the very step that puts it there, as late as can be: whoever wrote there meanwhile is seen, and it is decided anew
     return step(`chat ${c.id} said`, () => {
-      if (before === null) { // a file that is not there is made, never put over another: of two that make it only one can
-        try { linkSync(tmp, dest); rmSync(tmp, { force: true }); return true; } catch (error) { if (error.code === 'EEXIST') return false; /* a disk without links: as below */ }
+      if (before !== null) return renameOver(tmp, dest, { still: () => version(dest) === before }); // looked at again before every attempt
+      // a file that is not there is made, never put over another: of two that make it only one can
+      try { linkSync(tmp, dest); rmSync(tmp, { force: true }); return true; } catch (error) { if (error.code === 'EEXIST') return false; /* a disk without links: as below */ }
+      // there the place is taken first, empty, which only one can do; then that empty file alone gives way
+      let made;
+      try { closeSync(openSync(dest, 'wx')); made = version(dest); } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
+      try { return renameOver(tmp, dest, { still: () => version(dest) === made }); } catch (error) {
+        try { if (version(dest) === made) rmSync(dest, { force: true }); } catch { /* an empty one is taken as not there */ }
+        throw error;
       }
-      if (version(dest) !== before) return false;
-      renameOver(tmp, dest);
-      return true;
     });
   };
   const settleChat = (c) => {
@@ -781,7 +797,7 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
   return report;
 }
 
-const version = (f) => { const s = statSync(f, { bigint: true, throwIfNoEntry: false }); return s ? `${s.ino}:${s.size}:${s.mtimeNs}` : null; };
+const version = (f) => { const s = statSync(f, { bigint: true, throwIfNoEntry: false }); return s ? `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : null; };
 
 function endsLine(f) {
   const size = fileSize(f);
