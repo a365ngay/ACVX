@@ -15,7 +15,10 @@ export const AGENT_CLIS = ['claude', 'codex', 'gemini', 'agy'];
 
 // Names that may hold a credential, or lead a program to one of your accounts or to your data
 const PRIVATE = /(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|BEARER)|^(ANTHROPIC|CLAUDE|CODEX|OPENAI|GEMINI|GOOGLE|AWS|AZURE|GH|GITHUB|GITLAB|JIRA|HF|HUGGING|SQLCMD|NPM_CONFIG|ACM|KUBE|SSH|GIT)_|^(CLAUDECODE|KUBECONFIG|ANDROID_HOME|ANDROID_SDK_ROOT|ANDROID_USER_HOME|ANDROID_AVD_HOME)$/i;
-const PROXY = /^(https?|all|no|ftp)_proxy$/i;
+// NODE_USE_ENV_PROXY: where it is set (a computer behind a proxy), Node's fetch goes to the proxy named below instead of
+// to the name it asked for. That proxy refuses it too, but then the guard never sees it: the test is not told
+// ENETUNREACH, and the refusal has no test's name on it (review 2, N06). A Node program is refused by the guard itself.
+const PROXY = /^((https?|all|no|ftp)_proxy|NODE_USE_ENV_PROXY)$/i;
 const HOME = /^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|XDG_(CONFIG|DATA|CACHE|STATE)_HOME|ONEDRIVE)$/i;
 const TEMP = /^(TEMP|TMP|TMPDIR)$/i;
 

@@ -55,14 +55,17 @@ test('a stand-in here', async () => {
   s.close(); s.closeAllConnections();
 });
 `);
-  const r = await node([RUN, '--test-reporter=spec', file], process.env);
-  assert.match(r.out, /pass 2/);
-  assert.match(r.out, /fail 0/);
-  assert.equal(r.code, 1, 'every test passed, and the run still fails');
-  for (const host of ['provider.invalid:443', '192.0.2.1:443', 'name.invalid', '127.0.0.1:11434', 'child.invalid:443', 'grandchild.invalid:443', 'worker.invalid:443']) {
-    assert.match(r.out, new RegExp(`x (connect|dns) ${host.replaceAll('.', '\\.')} \\| gets-out\\.test\\.mjs `), host);
+  // the same on a computer that sends Node's own requests through a proxy (review 2, N06): refused by the guard, by the test's name
+  for (const [where, base] of [['as it is', process.env], ['behind a proxy', { ...process.env, NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://proxy.invalid:3128', https_proxy: 'http://proxy.invalid:3128' }]]) {
+    const r = await node([RUN, '--test-reporter=spec', file], base);
+    assert.match(r.out, /pass 2/, where);
+    assert.match(r.out, /fail 0/, where);
+    assert.equal(r.code, 1, `${where}: every test passed, and the run still fails`);
+    for (const host of ['provider.invalid:443', '192.0.2.1:443', 'name.invalid', '127.0.0.1:11434', 'child.invalid:443', 'grandchild.invalid:443', 'worker.invalid:443']) {
+      assert.match(r.out, new RegExp(`x (connect|dns) ${host.replaceAll('.', '\\.')} \\| gets-out\\.test\\.mjs `), `${where}: ${host}`);
+    }
+    assert.doesNotMatch(r.out, /CANARY|private-path|proxy\.invalid/, `${where}: only the host is written down, and the proxy of this computer is never asked`);
   }
-  assert.doesNotMatch(r.out, /CANARY|private-path/, 'only the host is written down');
 });
 
 test('A07-02: git and curl do not get out either', { timeout: 60_000 }, async () => {
