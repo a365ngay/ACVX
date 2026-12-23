@@ -8,6 +8,13 @@
  *   C  this code again:   what B added is there, the copies are whole, the limit and the question are still there.
  * Then `App` and `app`, two folders where the disk tells them apart: a store of undo points each under this code, one
  * for both under the older one. Nothing of either may be lost on the way there and back.
+ *
+ * What it tells at the end are four different things, never one "passed" (review 2, N07):
+ *   DATA_INTACT               nothing that was written is lost or changed. The only one a failure of ends the run with 1.
+ *   FUNCTIONAL_COMPATIBILITY  what still works on the way there and back; an undo that is refused loses nothing, and
+ *                             does not work either.
+ *   PERMISSION_COMPATIBILITY  whether the older ACVX holds a chat to what this code held it to.
+ *   NOT_VERIFIED              what this tool does not try. Nobody may read a pass here as a word about those.
  *   node tools/rollback-check.mjs [v2.0.0]
  */
 import assert from 'node:assert/strict';
@@ -153,7 +160,10 @@ if (process.argv[2] === '--stage') {
     const v = await call('storage/copies');
     out.copies = { count: v.count, messages: v.messages, waiting: v.waiting, look: v.chats.length };
     assert.equal(v.waiting, 0, 'what the older one added is copied too');
-    for (const id of [was.ids.chat, was.ids.held]) assert.equal((await call(`storage/copies/${id}/check`, {})).bad, 0, `copy of ${id} is whole`);
+    for (const id of [was.ids.chat, was.ids.held]) {
+      const r = await call(`storage/copies/${id}/check`, {});
+      assert.deepEqual([r.bad, r.differs], [0, 0], `copy of ${id} is whole, and is what the chat says now`);
+    }
     assert.equal(loadConfig().storage?.auto, false);
   }
   console.log(JSON.stringify(out));
@@ -227,11 +237,31 @@ const said = (name, r) => {
   console.log(`${name}: ok ${JSON.stringify({ ...short, ...(copyTree ? { copyFiles: Object.keys(copyTree).length } : {}) })}`);
   return r.out;
 };
+const got = {};
 for (const [name, src] of [['A', here], ['B', old], ['C', here]]) {
   const out = said(`${tag} ${name}`, await run(['--stage', name, src, cwd]));
   if (!out) break;
+  got[name] = JSON.parse(out);
   if (name === 'A') writeFileSync(state, out);
 }
-said(`${tag} App/app`, await run(['--case', old, root]));
+const both = said(`${tag} App/app`, await run(['--case', old, root]));
+got.case = both ? JSON.parse(both) : null;
 rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+
+// four answers, each by what was measured above
+const works = [];
+if (got.case && !got.case.skipped) {
+  if (got.case.olderUndo.app !== 'done') works.push(`under ${tag}, undo in "app" is refused: its points are in a store the older one does not look in`);
+  if (got.case.undoAgainHere.App !== 'done') works.push('back on this code, undo in "App" is refused: the older one wrote points of "app" into its store');
+}
+const held = got.B ? got.B.heldPermission : undefined;
+console.log(`\nDATA_INTACT: ${failed ? 'NO (see FAILED above)' : 'yes, in what was tried'}`);
+console.log(`FUNCTIONAL_COMPATIBILITY: ${failed ? 'not judged' : works.length ? `DEGRADED\n  - ${works.join('\n  - ')}` : got.case?.skipped ? `yes for one project; App/app not tried (${got.case.skipped})` : 'yes, in what was tried'}`);
+console.log(`PERMISSION_COMPATIBILITY: ${held === undefined ? 'not judged' : held === 'plan' ? 'yes' : `NO: a chat this code holds to looking ("plan") runs under ${tag} with what its accounts have (the older one shows "${held}"); the limit is still written in the chat and holds again on this code`}`);
+console.log(`NOT_VERIFIED (not tried by this tool):
+  - storage.auto set to true, or not written (the first write failed), with a store nobody used for long: what ${tag} clears
+  - both versions open on the same data at the same time
+  - an import, a move of a project's folder, or an update of an agent's program cut off under one version and gone on with under the other
+  - a chat's copy that 2.1.0 left wrong (review 2, N03), read by ${tag}
+  - a real agent, a real account`);
 process.exitCode = failed ? 1 : 0;

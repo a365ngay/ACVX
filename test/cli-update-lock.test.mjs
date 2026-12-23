@@ -429,3 +429,33 @@ test('the lock of the folder is the same by whatever path it is reached', async 
   await aloneIn(join(shared, mine[0]), async () => { b.want('claude'); await settle(b); });
   assert.equal(works(box).length, 1);
 });
+
+test('review 2: ACVX ended between starting npm and writing its number down: nothing is installed beside what may be at work, and no program is ended for it', { timeout: 90_000 }, async (t) => {
+  const box = place('npm chưa ghi', '2.1.100');
+  t.after(() => writeFileSync(old(box.env), '{}'));
+  const note = (more) => writeFileSync(old(box.env), JSON.stringify({ v: 2, token: 't', id: 'claude', prefix: box.prefix, from: '2.1.100', owner: 1, npm: null, npmAt: null, npmStart: null, ...more }));
+  const bystander = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'install', '-g', '--prefix', box.prefix], { stdio: 'ignore' }); // looks like an npm there, and is nobody's
+  t.after(() => bystander.kill());
+  // the time an install may take is counted from the note: until then the folder is not touched
+  note({ at: Date.now() });
+  let began = Date.now();
+  assert.equal(await leftOver(box.prefix, box.env, { ms: 7000 }), true);
+  assert.ok(Date.now() - began >= 7000, `waited ${Date.now() - began} ms`);
+  // and after it, something still writes there: that is the npm nobody wrote down
+  const pkg = join(box.prefix, ...(isWin ? [] : ['lib']), 'node_modules', '@anthropic-ai');
+  mkdirSync(pkg, { recursive: true });
+  let n = 0;
+  const writer = setInterval(() => writeFileSync(join(pkg, 'being-installed.tmp'), String(n += 1)), 200);
+  note({ at: Date.now() - 60_000 });
+  began = Date.now();
+  try { assert.equal(await leftOver(box.prefix, box.env, { ms: 7000 }), false, 'still at work'); } finally { clearInterval(writer); }
+  // an old note and a quiet folder: free again, and the program that only looked like npm was never ended
+  note({ at: Date.now() - 60_000 });
+  assert.equal(await leftOver(box.prefix, box.env, { ms: 7000 }), true);
+  assert.equal(bystander.exitCode === null && bystander.signalCode === null, true);
+  // a note whose npm was written down is not held up by this
+  note({ at: Date.now(), npm: 999_999_999, npmAt: Date.now() });
+  began = Date.now();
+  assert.equal(await leftOver(box.prefix, box.env, { ms: 60_000 }), true);
+  assert.ok(Date.now() - began < 8000, 'its npm is gone: nothing to wait for but a quiet folder');
+});

@@ -168,7 +168,8 @@ export function createUpkeep({ cfg, busy, keep = null, env = process.env, tidy =
     tick() {
       const c = cfg();
       // written down once, so that ACVX 2.0 on the same data does not take silence for a yes
-      if (keep && typeof c.storage?.auto !== 'boolean') { c.storage = { ...c.storage, auto: false }; try { keep(c); } catch { /* the next time */ } }
+      // only what is on the disk counts as written: a write that failed is tried again at every look, whoever keeps the settings in memory
+      if (keep && typeof c.storage?.auto !== 'boolean') { const storage = { ...c.storage, auto: false }; try { keep({ ...c, storage }); c.storage = storage; } catch { /* the next time */ } }
       if (working || !storageSettings(c).auto || now() - from < 10 * 60_000) return;
       const { at = 0, left = 0 } = readJsonOr(file(c), {}) ?? {};
       // agents may be at work day and night: then it is done beside them, in the folders they are not in
