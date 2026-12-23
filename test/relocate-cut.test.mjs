@@ -283,7 +283,11 @@ test('A05-03: undo points that cannot go along: held by another program or anoth
   same(state(box), before);
   // two at once: one of them does it, the other is told it is done
   const two = await Promise.all([1, 2].map(() => run(box, { from: box.from, to: box.to, fails: true })));
-  assert.deepEqual(two.map((x) => x.killed).sort(), [false, true]);
+  // What each of them said and what was left, for the day this fails where nobody can look: once, on a build machine,
+  // both answered failure, and all that came back was `[true, true]`.
+  const said = two.map((x, i) => `${i + 1}: ${x.killed ? `failed, ${String(x.err).split('\n').map((l) => l.trim()).filter((l) => /^\w*Error\b/.test(l)).join(' | ').slice(0, 300) || String(x.err).trim().slice(-300)}` : 'done'}`).join('; ')
+    + `; left: ${movesOf(box.cfg.hub).length} move(s) written, a move ${existsSync(join(box.cfg.hub, 'moving.json')) ? 'not finished' : 'not under way'}, undo points at the old folder: ${existsSync(repoFor(box.cfg, box.from))}, at the new: ${folderOf(repoFor(box.cfg, box.to)) === box.to}`;
+  assert.deepEqual(two.map((x) => x.killed).sort(), [false, true], said);
   assert.match(two.find((x) => x.killed).err, /vừa được chuyển sang thư mục này rồi|đang nhập hoặc chuyển lịch sử/);
   assert.equal(movesOf(box.cfg.hub).length, 1);
   assert.equal(folderOf(repoFor(box.cfg, box.to)), box.to);
