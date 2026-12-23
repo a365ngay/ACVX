@@ -2,7 +2,7 @@
  * An ACVX that keeps one program current, with an npm that is a stand-in (cli-update-lock.test.mjs). `node update-worker.mjs <json>`:
  * rounds: how many versions to go through, together with another one, each round begun by the test; hang/slow: how the stand-in behaves.
  */
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -32,7 +32,8 @@ for (let i = 1; i <= (o.rounds ?? 1); i += 1) {
     if (version().version !== latest) await sleep(20);
   }
   await quiet();
-  if (o.rounds) writeFileSync(join(o.gate, `done-${i}-${o.name}`), version().version);
+  // under its name only when it is whole: the test reads it the moment it is there
+  if (o.rounds) { const done = join(o.gate, `done-${i}-${o.name}`); writeFileSync(`${done}.part`, version().version); renameSync(`${done}.part`, done); }
 }
 process.stdout.write(JSON.stringify(version()));
 process.exit(0);

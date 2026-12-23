@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 
-import { belowIn, processTable, stopTree } from '../src/proc-tree.mjs';
+import { belowIn, hasArg, identify, processTable, stopTree } from '../src/proc-tree.mjs';
 import { runCodexTurn } from '../src/runners.mjs';
 import { killTree, runJsonLines } from '../src/spawnx.mjs';
 
@@ -92,6 +92,17 @@ test('the process table knows this process, its parent and when it started', pos
   assert.equal(me.parent, process.ppid);
   assert.ok(me.start);
   assert.equal(processTable().get(process.pid).start, me.start);
+});
+
+// F10-03 on macOS: ps in the C locale wrote such letters as escapes, so a leftover npm was never known by its folder
+test('a process is known by its command line also when that holds letters outside ASCII', { timeout: 60_000 }, async (t) => {
+  // a plain word first: node takes what follows it for the script's, not for an option of its own
+  const kid = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'install', '--prefix', 'số tiến trình/thư mục'], { stdio: 'ignore' });
+  t.after(() => kid.kill());
+  const p = (await identify([kid.pid])).get(kid.pid);
+  assert.ok(p, 'it is in the list');
+  assert.equal(hasArg(p, 'số tiến trình/thư mục'), true);
+  assert.equal(hasArg(p, 'số tiến trình'), false, 'a part of a longer argument is not that argument');
 });
 
 test('once the CLI is gone, a process that got its number later is not taken for it, nor what that one started', () => {
