@@ -140,11 +140,14 @@ export async function identify(pids) {
     }
     return out;
   }
-  const ps = (field) => {
-    const { stdout } = spawnSync('/bin/ps', ['-ww', '-p', want.join(','), '-o', 'pid=', '-o', `${field}=`], { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 5000 });
+  // A name or a command line is asked for in UTF-8: in the C locale ps writes each letter outside ASCII as an escape
+  // (\M-…), and a folder with such a letter in its name is then never found in them. The start stays in C: it is
+  // compared with the one of the table above.
+  const ps = (field, locale = 'C') => {
+    const { stdout } = spawnSync('/bin/ps', ['-ww', '-p', want.join(','), '-o', 'pid=', '-o', `${field}=`], { encoding: 'utf8', env: { LC_ALL: locale }, timeout: 5000 });
     return new Map([...(stdout ?? '').matchAll(/^\s*(\d+) (.*)$/gm)].map((m) => [Number(m[1]), m[2].trim()]));
   };
-  const [exes, lines, still] = [ps('comm'), ps('command'), ps('lstart')];
+  const [exes, lines, still] = [ps('comm', 'en_US.UTF-8'), ps('command', 'en_US.UTF-8'), ps('lstart')];
   for (const pid of want) {
     const p = table.get(pid);
     if (p && still.get(pid) === p.start) out.set(pid, { start: p.start, at: p.at, id: p.start, exe: exes.get(pid) || null, args: null, line: lines.get(pid) || null });

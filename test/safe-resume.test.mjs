@@ -144,8 +144,9 @@ test('R01: killed after the step had its result: goes on by itself, once', { tim
   assert.equal(loadChat(c, id).interrupted.ask, undefined);
 });
 
-test('A01-02/A01-03: killed in a command that hides a write, or after one that failed, looked at since or not: not run again; in a plain look: goes on', { timeout: 60_000 }, async () => {
-  await Promise.all([['command that hides a write', 'step', 1], ['command into a variable', 'step', 1], ['command that failed', 'step', 1], ['command that failed, then a look', 'step', 1], ['command that failed, a test, then a look', 'step', 1], ['command that reads', null, 0]].map(async ([point, ask, count]) => {
+test('A01-02/A01-03: killed in a command that hides a write, or after one that failed, looked at since or not: not run again; in a plain look: goes on', { timeout: 180_000 }, async () => {
+  // one after another: six servers starting at once took more than the child's 20 s on a build machine with four cores
+  for (const [point, ask, count] of [['command that hides a write', 'step', 1], ['command into a variable', 'step', 1], ['command that failed', 'step', 1], ['command that failed, then a look', 'step', 1], ['command that failed, a test, then a look', 'step', 1], ['command that reads', null, 0]]) {
     const { c, deploys } = await killedAt(point);
     const [{ id }] = listChats(c);
     assert.deepEqual(await recoverInterrupted(c), ask ? [] : [id], point);
@@ -153,7 +154,7 @@ test('A01-02/A01-03: killed in a command that hides a write, or after one that f
     assert.equal(deploys(), count, point);
     assert.equal(loadChat(c, id).interrupted.ask ?? null, ask, point);
     assert.deepEqual(loadChat(c, id).interrupted.steps ?? [], ask ? ['Bash'] : [], point);
-  }));
+  }
 });
 
 test('R10: when what a turn is doing cannot be written, it is not known, so it does not go on by itself', () => {

@@ -97,11 +97,13 @@ test('A06-03: the version a program says is read whole', () => {
   assert.deepEqual(['1.2.3 (Claude Code)', 'codex-cli 1.2.30', 'v1.2.3-beta.1.', '11.2.3', '1.2.3.4', 'có bản 1.2.4.\n1.2.3', '', null].map(versionsIn), [['1.2.3'], ['1.2.30'], ['1.2.3-beta.1'], ['11.2.3'], [], ['1.2.4', '1.2.3'], [], []]);
 });
 
-test(`A06-01: two ACVX on different data, one npm folder, ${ROUNDS} versions: never two at it, and each version is there after its round`, { timeout: 240_000 }, async () => {
+test(`A06-01: two ACVX on different data, one npm folder, ${ROUNDS} versions: never two at it, and each version is there after its round`, { timeout: 240_000 }, async (t) => {
   const box = place('both', '2.1.100');
   const gate = join(root, 'gate'); mkdirSync(gate);
   const homes = ['a', 'b'].map((name) => { const env = { ...box.env, ACM_HOME: join(root, `data-${name}`) }; initAcm({ log: silent, env }); return env; });
   const two = homes.map((env, i) => worker(box, { rounds: ROUNDS, gate, name: String(i), latest: '2.1.100' }, env));
+  // when a round fails here they wait for the next one for ever, and this file would never end
+  t.after(() => two.forEach((w) => w.child.kill()));
   let over = false;
   Promise.all(two.map((w) => w.done)).then(() => { over = true; });
   for (let i = 1; i <= ROUNDS; i += 1) {
@@ -323,10 +325,11 @@ test('F12-01: ACVX is ended while it installs a program: the next one waits for 
   }
 });
 
-test(`F12-02: two ACVX install into one npm folder, ${ROUNDS} rounds: never two npm at it, and no note is left`, { timeout: 240_000 }, async () => {
+test(`F12-02: two ACVX install into one npm folder, ${ROUNDS} rounds: never two npm at it, and no note is left`, { timeout: 240_000 }, async (t) => {
   const box = place('hai bên cài', '2.1.100');
   const gate = join(root, 'gate-install'); mkdirSync(gate);
   const two = [0, 1].map((n) => installer(box, { rounds: ROUNDS, gate, name: String(n) }));
+  t.after(() => two.forEach((w) => w.child.kill())); // as above: they wait for the next round for ever
   let over = false;
   Promise.all(two.map((w) => w.done)).then(() => { over = true; });
   for (let i = 1; i <= ROUNDS; i += 1) {
