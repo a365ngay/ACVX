@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createCipheriv } from 'node:crypto';
+import { createCipheriv, createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { changes, fileDiff, folderOf, repoFor, snapshot, undo } from '../src/checkpoint.mjs';
-import { tidyStore, tooMuch } from '../src/checkpoint-tidy.mjs';
+import { previewStore, tidyStore, tooMuch } from '../src/checkpoint-tidy.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
 
@@ -37,6 +37,10 @@ function project(files = {}) {
 }
 const past = new Date(Date.now() - 60_000);
 const settle = (dir, ...names) => { for (const n of names) utimesSync(join(dir, n), past, past); };
+/** As many small changes as are always kept: what came before them is no longer among the last. */
+const later = async (dir, days = 2) => { for (const n of [1, 2, 3]) { writeFileSync(join(dir, 'sau.txt'), `${n}\n`); await snap(dir, days); } };
+/** Every file of a store with what is in it: nothing at all has changed when it is the same. */
+const print = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? print(join(d, e.name)) : [`${join(d, e.name)} ${createHash('sha1').update(readFileSync(join(d, e.name))).digest('hex')}`])).sort();
 
 test('tidy: what an older ACVX copied whole becomes a note, and turns on text can still be undone', async () => {
   const dir = project({ [FILM]: noise(300_000), 'nhỏ/ảnh.png': noise(900) });
@@ -70,10 +74,11 @@ test('tidy: a turn that changed a large file still says so, and undoing it leave
   writeFileSync(join(dir, 'a.txt'), 'hai\n');
   const post = await snap(dir, 3);
   rmSync(join(dir, 'v.bin'));
-  const later = await snap(dir, 2);
+  const without = await snap(dir, 2);
+  await later(dir);
   await tidyStore(repoFor(cfg, dir), { cwd: dir, limits: small });
   assert.deepEqual(shown(await changes(cfg, dir, pre, post)), ['M a.txt', 'M v.bin (large)']);
-  assert.deepEqual(shown(await changes(cfg, dir, post, later)), ['D v.bin (large)']);
+  assert.deepEqual(shown(await changes(cfg, dir, post, without)), ['D v.bin (large)']);
   assert.deepEqual((await undo(cfg, dir, pre, post)).large, ['v.bin']);
   assert.ok(!existsSync(join(dir, 'v.bin')));
 });
@@ -98,15 +103,42 @@ test('tidy: above the size in all, the largest go first; what the last day chang
   assert.deepEqual(await changes(cfg, dir, at, await snap(dir, 0, small)), []);
 });
 
+test('A02-01/A02-04: the last three changes can be undone however old and large they are; what that is above the limit is told', async () => {
+  const dir = project({ 'v.bin': noise(5000), 'yên.bin': noise(7000) });
+  settle(dir, 'v.bin', 'yên.bin');
+  await snap(dir, 90);
+  writeFileSync(join(dir, 'a.txt'), 'hai\n');
+  const pre = await snap(dir, 80);
+  writeFileSync(join(dir, 'v.bin'), noise(6000));
+  const one = await snap(dir, 70);
+  rmSync(join(dir, 'v.bin'));
+  const two = await snap(dir, 60);
+  writeFileSync(join(dir, 'w.bin'), noise(4000));
+  const post = await snap(dir, 50);
+  const store = repoFor(cfg, dir);
+  let over = null;
+  // the file no change touched goes (it lies in the project itself), the three that were changed stay
+  assert.equal(await tidyStore(store, { cwd: dir, limits: small, most: 1000, worth: 1, expire: 'now', over: (n) => { over = n; } }), 'less');
+  assert.ok(over >= 14_000 && over < 15_000, `${over} above the limit`);
+  whole(dir);
+  assert.equal(git(dir, 'rev-list', '--count', 'refs/acm/latest').trim(), '4', 'the point before them too');
+  for (const [from, to, large] of [[two, post, null], [one, two, 6000], [pre, one, 5000]]) {
+    const r = await undo(cfg, dir, from, to);
+    assert.deepEqual([r.conflicts, r.large], [[], []]);
+    if (large) assert.deepEqual(readFileSync(join(dir, 'v.bin')), noise(large));
+  }
+  assert.deepEqual(readFileSync(join(dir, 'yên.bin')), noise(7000));
+});
+
 test('tidy: points older than the days asked for go, the ones within them all stay', async () => {
   const dir = project();
   const ids = [];
-  for (const days of [50, 40, 31, 20, 10]) { writeFileSync(join(dir, 'a.txt'), noise(1000 + days)); writeFileSync(join(dir, `f${days}`), `${days}\n`); ids.push(await snap(dir, days)); }
+  for (const days of [50, 40, 31, 20, 10, 6, 4, 2]) { writeFileSync(join(dir, 'a.txt'), noise(1000 + days)); writeFileSync(join(dir, `f${days}`), `${days}\n`); ids.push(await snap(dir, days)); }
   const store = repoFor(cfg, dir);
   assert.equal(await tidyStore(store, { cwd: dir, worth: 100_000 }), null, 'too little to be worth it');
   assert.equal(await tidyStore(store, { cwd: dir, worth: 1, expire: 'now' }), 'less');
   whole(dir);
-  assert.equal(git(dir, 'rev-list', '--count', 'refs/acm/latest').trim(), '3');
+  assert.equal(git(dir, 'rev-list', '--count', 'refs/acm/latest').trim(), '6');
   await assert.rejects(changes(cfg, dir, ids[0], ids[1]), /đã được dọn/);
   await assert.rejects(undo(cfg, dir, ids[1], ids[2]), /đã được dọn/);
   assert.deepEqual(shown(await changes(cfg, dir, ids[2], ids[3])), ['A f20', 'M a.txt'], 'the first turn within them, whole');
@@ -115,7 +147,32 @@ test('tidy: points older than the days asked for go, the ones within them all st
   await assert.rejects(changes(cfg, dir, ids[2], ids[3]), /đã được dọn/);
   assert.deepEqual(shown(await changes(cfg, dir, ids[3], ids[4])), ['A f10', 'M a.txt']);
   writeFileSync(join(dir, 'a.txt'), 'tiếp\n');
-  assert.deepEqual(shown(await changes(cfg, dir, ids[4], await snap(dir))), ['M a.txt']);
+  assert.deepEqual(shown(await changes(cfg, dir, ids[7], await snap(dir))), ['M a.txt']);
+});
+
+test('A02-01: a preview says what would go and changes nothing; only that very preview is carried out', async () => {
+  const dir = project({ 'v.bin': noise(5000) });
+  await snap(dir, 60);
+  writeFileSync(join(dir, 'v.bin'), noise(6000));
+  await snap(dir, 50);
+  await later(dir, 10);
+  const store = repoFor(cfg, dir);
+  const was = print(store);
+  const how = { limits: small, worth: 1 };
+  const look = await previewStore(store, how);
+  assert.deepEqual([look.points, look.oldPoints, look.turns, look.unused, look.something], [5, 1, 0, false, true]);
+  assert.deepEqual([look.files, look.fileCount], [[{ path: 'v.bin', size: 6000 }], 1]);
+  assert.ok(look.bytes > 5000);
+  assert.deepEqual(print(store), was, 'not one byte of the store is different');
+  // a turn in between: what was said yes to is not what would happen now
+  writeFileSync(join(dir, 'a.txt'), 'hai\n');
+  await snap(dir);
+  assert.equal(await tidyStore(store, { ...how, cwd: dir, agreed: look }), 'changed');
+  assert.equal(git(dir, 'rev-list', '--count', 'refs/acm/latest').trim(), '6');
+  const again = await previewStore(store, how);
+  assert.equal(await tidyStore(store, { ...how, cwd: dir, agreed: again, expire: 'now' }), 'less');
+  assert.equal(git(dir, 'rev-list', '--count', 'refs/acm/latest').trim(), String(again.points - again.oldPoints));
+  whole(dir);
 });
 
 test('tidy: what another ACVX is just writing there stays, and goes later when nothing names it', async () => {
@@ -138,13 +195,20 @@ test('tidy: what another ACVX is just writing there stays, and goes later when n
   whole(dir);
 });
 
-test('tidy: a store unused for that long goes whole, and the next turn there starts a new one', async () => {
-  const dir = project();
+test('A02-01: a store unused for that long is not touched by itself; it goes whole only when you say so for it', async () => {
+  const dir = project({ 'v.bin': noise(5_000_000) });
   const old = await snap(dir, 60);
   const store = repoFor(cfg, dir);
   for (const f of ['index', 'acvx-folder']) utimesSync(join(store, f), new Date(Date.now() - 59 * DAY), new Date(Date.now() - 59 * DAY));
   assert.equal(folderOf(store), dir);
-  assert.equal(await tidyStore(store, { cwd: null }), 'gone');
+  const was = print(store);
+  assert.equal(await tidyStore(store, { cwd: null }), null, 'the round of the day');
+  assert.equal(await tidyStore(store, { cwd: null, whole: true }), 'changed', 'not without a preview');
+  const look = await previewStore(store);
+  assert.deepEqual([look.unused, look.something, look.points], [true, false, 1]);
+  assert.equal(await tidyStore(store, { cwd: null, agreed: look }), null, 'nor with one alone');
+  assert.deepEqual(print(store), was);
+  assert.equal(await tidyStore(store, { cwd: null, agreed: look, whole: true }), 'gone');
   assert.ok(!existsSync(store) && !existsSync(`${store}.gone`));
   await assert.rejects(changes(cfg, dir, old, 'a'.repeat(40)), /đã được dọn/);
   const pre = await snap(dir);

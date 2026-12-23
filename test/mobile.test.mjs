@@ -589,6 +589,121 @@ test('a card is about the screen as it is then, and your answer counts only whil
   await on.close(p.id);
 });
 
+test('A04-03: another app, another button or another place, however soon after the look: nothing is done, you are asked again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const page = (label, y = 200, more = '', w = 720) => screen(node([0, 0, w, 2000 - w], {}, more, node([40, y, 680, y + 80], { as: 'Button', text: label, is: 'clickable' })));
+  const p = fake.add('soon', { xml: page('Mua') });
+  let meanwhile = null;
+  const { on, turn, call, cards } = await turnOn(p, { ask: () => { meanwhile?.(); return { allow: true }; } });
+  const back = () => { p.front = 'com.demo'; p.xml = page('Mua'); p.w = 720; p.h = 1280; };
+  for (const ms of [0, 100, 1000, 3000, 3999, 4000, 5000]) {
+    for (const [what, args, change] of [
+      ['another app', { label: 'Mua' }, () => { p.front = 'com.bank'; p.xml = page('Mua').replaceAll('com.demo', 'com.bank'); }],
+      ['another app is coming up', { label: 'Mua' }, () => { p.front = 'com.bank'; }],
+      ['another button in its place', { label: 'Mua' }, () => { p.xml = page('Xoá'); }],
+      ['a question over it', { label: 'Mua' }, () => { p.xml = page('Mua', 200, node([40, 40, 680, 90], { as: 'TextView', text: 'Xoá tài khoản?' })); }],
+      ['a point: the button went away from it', { x: 337, y: 225 }, () => { p.xml = page('Mua', 700); }],
+      ['a number: another button', { n: 1 }, () => { p.xml = page('Xoá'); }],
+    ]) {
+      back();
+      await call('elements');
+      p.did = [];
+      const asked = cards.length;
+      meanwhile = () => { t.mock.timers.tick(ms); change(); };
+      const r = await call('tap', args);
+      assert.match(r.text, /^The user allowed it, but the screen had changed by then, so nothing was done\.\nApp: /, `${what} after ${ms} ms`);
+      assert.deepEqual([p.did, cards.length - asked], [[], 1], `${what} after ${ms} ms`);
+    }
+    // nothing changed: done, once. It moved: done where it is now
+    for (const [change, tap] of [[() => {}, 'input tap 360 240'], [() => { p.xml = page('Mua', 600); }, 'input tap 360 640']]) {
+      back();
+      await call('elements');
+      p.did = [];
+      meanwhile = () => { t.mock.timers.tick(ms); change(); };
+      assert.equal((await call('tap', { label: 'Mua' })).bad, false);
+      assert.deepEqual(p.did, [tap], `${ms} ms`);
+    }
+  }
+  // the phone was turned while there was nothing on it to read: the point is another one
+  back();
+  p.xml = screen(node([0, 0, 720, 1280]));
+  await call('elements');
+  p.did = [];
+  meanwhile = () => { p.w = 1280; p.h = 720; };
+  assert.equal((await call('tap', { x: 300, y: 300 })).bad, true);
+  assert.deepEqual(p.did, []);
+  // the account changed to one that may only look, while you were asked
+  back();
+  await call('elements');
+  meanwhile = () => turn.use('plan');
+  assert.match((await call('tap', { label: 'Mua' })).text, /plan mode/);
+  assert.deepEqual(p.did, []);
+  turn.end();
+  await on.close(p.id);
+});
+
+test('A04-04: typed only into the field you allowed, and not after Stop', async () => {
+  const form = (focused, { second = 'pass', more = '', y = 400 } = {}) => screen(node([0, 0, 720, 1280], {},
+    node([40, y, 680, y + 80], { as: 'EditText', id: 'name', is: `clickable ${focused === 1 ? 'focused' : ''}` }), node([40, y + 100, 680, y + 180], { as: 'EditText', id: second, is: `clickable ${focused === 2 ? 'focused' : ''}` }), more));
+  const p = fake.add('cursor', { xml: form(0) });
+  let meanwhile = null;
+  const { on, turn, call, stop } = await turnOn(p, { ask: () => { meanwhile?.(); return { allow: true }; } });
+  const start = async (xml) => { meanwhile = null; p.onDo = null; p.front = 'com.demo'; p.xml = xml; await call('elements'); p.did = []; };
+  const typed = () => p.did.filter((c) => /input (text|keyevent|keycombination)/.test(c));
+
+  // the cursor goes from one field to the other while you decide
+  await start(form(1));
+  meanwhile = () => { p.xml = form(2); };
+  assert.match((await call('type', { text: 'bí mật' })).text, /the screen had changed by then/);
+  assert.deepEqual(p.did, []);
+  // the tap puts it elsewhere, nowhere, in another app; or the screen moves for ever
+  for (const [change, why] of [
+    [() => { p.xml = form(2); }, /the cursor is not in it, so nothing was typed\. Choose again:\n[^]*\[2\] EditText #pass @\d+,\d+ input focused/],
+    [() => {}, /the cursor is not in it/],
+    [() => { p.xml = form(1).replaceAll('com.demo', 'com.bank'); }, /the cursor is not in it/],
+    [() => { p.xml = 'ERROR: could not get idle state.'; }, /does not come to rest[^]*nothing was typed/],
+  ]) {
+    await start(form(0));
+    p.onDo = (cmd) => { if (cmd.startsWith('input tap')) change(); };
+    assert.match((await call('type', { n: 1, text: 'abc', enter: true, clear: true })).text, why);
+    assert.deepEqual([p.did.length, typed()], [1, []], String(why));
+  }
+  // the right one, moved up by the keyboard; also where fields have the same name, the same one of them
+  for (const [second, n, ok] of [['pass', 1, true], ['name', 1, true], ['name', 2, false]]) {
+    await start(form(0, { second }));
+    p.onDo = (cmd) => { if (cmd.startsWith('input tap')) p.xml = form(1, { second, y: 100 }); };
+    const r = await call('type', { n, text: 'abc', enter: true });
+    assert.deepEqual([r.bad, typed()], [!ok, ok ? ["input text 'abc'", 'input keyevent 66'] : []], `${second} ${n}`);
+  }
+  // it goes on from there: the field that has the cursor now needs no tap
+  await start(form(0));
+  p.onDo = (cmd) => { if (cmd.startsWith('input tap')) p.xml = form(2); };
+  await call('type', { n: 1, text: 'abc' });
+  p.did = [];
+  assert.equal((await call('type', { n: 2, text: 'abc' })).bad, false);
+  assert.deepEqual(p.did, ["input text 'abc'"]);
+
+  // Stop after you allowed it, and between the tap and the words
+  await start(form(0));
+  p.onDo = (cmd) => { if (cmd.startsWith('input tap')) { p.xml = form(1); stop.abort(); } };
+  assert.equal((await call('type', { n: 1, text: 'abc', enter: true })).bad, true);
+  assert.deepEqual(typed(), []);
+  turn.end();
+  const next = await turnOn(p, { on, ask: () => { meanwhile?.(); return { allow: true }; } });
+  p.xml = form(1);
+  p.onDo = null;
+  await next.call('elements');
+  p.did = [];
+  meanwhile = () => next.stop.abort();
+  for (const [name, args] of [['tap', { n: 1 }], ['type', { text: 'abc' }], ['key', { key: 'enter' }], ['open_app', { app: 'Settings' }]]) assert.equal((await next.call(name, args)).bad, true, name);
+  next.turn.end();
+  // the turn is over while its step is on the way: nothing is done to what is another turn's now
+  const last = await turnOn(p, { on, ask: () => { last.turn.end(); return { allow: true }; } });
+  assert.match((await last.call('key', { key: 'enter' })).text, /This turn is over/);
+  assert.deepEqual(p.did, ['input keyevent 224; wm dismiss-keyguard']);
+  await on.close(p.id);
+});
+
 test('one emulator, one turn at a time: another chat is told who has it, and gets it afterwards', async () => {
   const p = fake.add('shared', { xml: app('Vào') });
   const a = await turnOn(p);

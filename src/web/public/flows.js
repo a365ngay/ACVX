@@ -7,17 +7,21 @@ import { S, $, h, api, askYes, guard, toast } from './ui.js';
 import { locale, tr, tf } from './i18n.js';
 import { serverText } from './server-text.js';
 import { icon } from './icons.js';
+import { WHYS } from './verdict.js';
 
 const LOOK_MS = 1500; // the project's check has no stream to follow
 const enc = encodeURIComponent;
 
-/** `perms()`: the permission modes; `follow(chatId)`: loads the chat again and follows its turn. */
-export function initFlows({ box, perms, follow, openSettings, editCheck }) {
+/** What is enough for a check step, in words. One written before there was a choice says nothing: you are asked. */
+const ACCEPTS = { full: 'Chỉ khi đạt đầy đủ', partial: 'Cả khi chỉ đạt một phần' };
+
+/** `perms()`: the permission modes; `follow(chatId)`: loads the chat again and follows its turn; `changes()`: opens what the chat changed. */
+export function initFlows({ box, perms, follow, openSettings, editCheck, changes }) {
   let timer = null;
   let open = false; // the list of steps
   const permOf = (id) => perms().find((p) => p.id === id);
   const permChip = (id) => { const p = permOf(id); return p ? h('span', { class: `flow-perm${id === 'full' ? ' full' : ''}`, title: p.desc }, icon(p.icon, { size: 12 }), p.label) : null; };
-  const whatOf = (s) => (s.kind === 'check' ? h('span', { class: 'flow-perm' }, icon('check', { size: 12 }), tr('Lệnh kiểm tra của dự án')) : permChip(s.permission));
+  const whatOf = (s) => (s.kind === 'check' ? h('span', { class: 'flow-perm' }, icon('check', { size: 12 }), tr('Lệnh kiểm tra của dự án'), s.accept === 'partial' ? ` · ${tr('chấp nhận đạt một phần')}` : '') : permChip(s.permission));
 
   async function act(body) {
     const id = S.chat.id;
@@ -39,7 +43,11 @@ export function initFlows({ box, perms, follow, openSettings, editCheck }) {
       closed: () => tr('ACVX đã đóng khi bước này đang chạy.'),
       check: () => tr('Lệnh kiểm tra chưa đạt. Nhắn agent sửa tiếp rồi bấm Kiểm tra lại.'),
       nocheck: () => tr('Dự án này chưa có lệnh kiểm tra.'),
+      partial: () => tf`Kiểm tra mới đạt một phần: ${tr(run.note ?? '')}. Bước này chỉ cho đi tiếp khi đạt đầy đủ.`,
+      policy: () => tf`Kiểm tra mới đạt một phần: ${tr(run.note ?? '')}. Quy trình này chưa nói có được đi tiếp hay không, nên bạn quyết định trước khi bước sau thay đổi tệp.`,
+      stale: () => tr('Tệp đã đổi sau khi kiểm tra nên kết quả cũ không còn giá trị. Bước sau chưa chạy.'),
     }[run.why]?.() ?? '';
+    if (run.why === 'partial' || run.why === 'policy') return text;
     return run.note ? `${text} ${serverText(run.note)}` : text;
   }
 
@@ -48,11 +56,13 @@ export function initFlows({ box, perms, follow, openSettings, editCheck }) {
     if (run.state === 'done' || run.state === 'ended') return [b(tr('Đóng'), { do: 'close' }, 'ghost')];
     const end = h('button', { type: 'button', class: 'btn small ghost', 'data-focus-key': 'flow-end', onclick: () => guard(async () => { if (await askYes(tr('Kết thúc quy trình? Các bước sau không chạy nữa. Bước đang chạy, nếu có, vẫn chạy cho xong.'))) await act({ do: 'end' }); }) }, tr('Kết thúc'));
     if (run.state === 'running') return [end];
+    const held = ['partial', 'policy', 'stale'].includes(run.why); // less than a full pass: yours to let through
     const again = run.steps[run.at].kind === 'check' ? tr('Kiểm tra lại') : tr('Chạy tiếp bước này');
     return [
       run.why === 'nocheck' ? h('button', { type: 'button', class: 'btn small primary', onclick: () => editCheck(S.chat.cwd) }, tr('Đặt lệnh kiểm tra')) : null,
       run.why === 'question' ? null : b(run.why === 'pause' ? tr('Chạy bước này') : again, { do: 'go' }, run.why === 'nocheck' ? '' : 'primary'),
-      b(tr('Bỏ qua bước này'), { do: 'skip' }), end,
+      ['check', 'partial', 'policy', 'stale'].includes(run.why) ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': 'flow-diff', onclick: () => changes() }, tr('Xem thay đổi')) : null,
+      held ? b(tr('Vẫn đi tiếp'), { do: 'accept' }) : b(tr('Bỏ qua bước này'), { do: 'skip' }), end,
     ].filter(Boolean);
   }
 
@@ -66,7 +76,9 @@ export function initFlows({ box, perms, follow, openSettings, editCheck }) {
     const skipped = run.results.filter((r) => r?.state === 'skipped').length;
     const state = run.state === 'done' ? (skipped ? tf`Đã xong, bỏ qua ${skipped} bước` : tr('Đã xong')) : run.state === 'ended' ? tf`Đã kết thúc ở bước ${run.at + 1}/${run.steps.length}` : tf`Bước ${run.at + 1}/${run.steps.length} · ${s.title}`;
     const mark = (i) => (run.results[i] ? ({ ok: '✓', nothing: '–', skipped: '–' }[run.results[i].state]) : i === run.at && run.state !== 'ended' ? '●' : '○');
-    const word = (i) => ({ ok: tr('xong'), nothing: tr('không có gì để kiểm tra'), skipped: tr('bỏ qua') }[run.results[i]?.state] ?? '');
+    /** What a check went on with, when that was less than a full pass. */
+    const trace = (r) => (r?.part ? `${tr(WHYS[r.part] ?? '')} · ${r.by === 'you' ? tr('bạn cho đi tiếp') : tr('quy trình cho phép')}` : '');
+    const word = (i) => trace(run.results[i]) || ({ ok: tr('xong'), nothing: tr('không có gì để kiểm tra'), skipped: tr('bỏ qua') }[run.results[i]?.state] ?? '');
     const active = document.activeElement?.dataset?.focusKey;
     const had = box.contains(document.activeElement);
     box.className = `flow-card ${run.state}`;
@@ -168,6 +180,9 @@ export function initFlows({ box, perms, follow, openSettings, editCheck }) {
               h('span', { class: 'flow-tools' }, move(-1, tr('Lên'), 'arrowUp'), move(1, tr('Xuống'), 'arrowDown'),
                 h('button', { type: 'button', class: 'btn ghost icon', disabled: steps.length === 1, title: tr('Bỏ bước này'), 'aria-label': tf`Bỏ bước ${n}`, onclick: () => { steps.splice(i, 1); draw(`step-${Math.max(0, i - 1)}-title`); } }, icon('x', { size: 14 })))),
             s.kind === 'check' ? null : h('label', { class: 'field' }, tr('Việc cần làm'), h('textarea', { rows: 4, placeholder: tr('{{input}} là chỗ chèn yêu cầu bạn nhập khi bắt đầu'), oninput: (e) => { s.prompt = e.target.value; } }, s.prompt ?? '')),
+            s.kind === 'check' ? h('label', { class: 'field' }, tr('Được đi tiếp khi nào'), h('select', { onchange: (e) => { s.accept = e.target.value; } },
+              ...Object.entries(ACCEPTS).map(([id, label]) => h('option', { value: id, selected: (s.accept ?? 'full') === id }, tr(label))))) : null,
+            s.kind === 'check' ? h('p', { class: 'hint' }, tr('Đạt một phần: mới build, có test bị bỏ qua, chỉ chạy một phần test, hoặc không đọc được số test. Quy trình ghi lại lần nào đi tiếp như vậy.')) : null,
             s.permission && s.kind !== 'check' ? h('p', { class: `hint${s.permission === 'full' ? ' flow-warn' : ''}` }, permOf(s.permission)?.desc) : null,
             i ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(s.pause), onchange: (e) => { s.pause = e.target.checked; } }), tr('Chờ tôi bấm rồi mới chạy bước này')) : null);
         }));
@@ -180,7 +195,7 @@ export function initFlows({ box, perms, follow, openSettings, editCheck }) {
         try { list(await load(w.id ? 'PUT' : 'POST', w.id ?? '', { name: name.value, steps })); toast(tr('Đã lưu quy trình')); } catch (x) { error.textContent = x.message; }
       } },
       h('label', { class: 'field' }, tr('Tên quy trình'), name), rows,
-      h('div', { class: 'flow-line' }, add(() => ({ kind: 'agent', title: '', prompt: '', permission: '' }), tr('+ Bước cho agent')), add(() => ({ kind: 'check', title: tr('Kiểm tra') }), tr('+ Bước kiểm tra'))),
+      h('div', { class: 'flow-line' }, add(() => ({ kind: 'agent', title: '', prompt: '', permission: '' }), tr('+ Bước cho agent')), add(() => ({ kind: 'check', title: tr('Kiểm tra'), accept: 'full' }), tr('+ Bước kiểm tra'))),
       error, h('div', { class: 'dlg-foot' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => list(workflows) }, tr('Huỷ')), h('button', { type: 'submit', class: 'btn primary' }, tr('Lưu')))));
       draw();
       name.focus();

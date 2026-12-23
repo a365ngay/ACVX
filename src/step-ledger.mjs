@@ -17,44 +17,85 @@ const SHELLS = /^(bash|shell|powershell|local_shell|run_shell_command|runcommand
 /*
  * Commands that only look at things. A command line counts as read-only only if every part of it
  * (split at |, &&, || and ;) is one of these and nothing in it writes: no redirection, no command
- * substitution, no background, nothing cut short. Anything else is treated as able to change something.
+ * substitution, no background, nothing cut short. This is no shell parser: it knows a few plain forms,
+ * and anything else is treated as able to change something.
  */
-const LOOK = new Set(['cat', 'head', 'tail', 'ls', 'dir', 'pwd', 'cd', 'echo', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'find',
-  'sed', 'awk', 'sort', 'cut', 'tr', 'nl', 'stat', 'file', 'du', 'df', 'which', 'where', 'type', 'tree', 'diff', 'cmp',
-  'basename', 'dirname', 'realpath', 'readlink', 'true', 'date', 'whoami', 'uname', 'jq', 'git',
+// no option of theirs writes a file or runs a program
+const LOOK = new Set(['cat', 'head', 'tail', 'ls', 'dir', 'pwd', 'cd', 'echo', 'wc', 'grep', 'egrep', 'fgrep',
+  'cut', 'tr', 'nl', 'stat', 'du', 'df', 'which', 'where', 'type', 'diff', 'cmp',
+  'basename', 'dirname', 'realpath', 'readlink', 'true', 'whoami', 'uname',
   'get-childitem', 'get-content', 'select-string', 'get-location', 'test-path', 'get-item', 'resolve-path', 'gci', 'gc', 'sls']);
-const GIT_LOOK = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'grep', 'blame', 'describe', 'shortlog', 'cat-file', 'merge-base', 'ls-tree']);
 
-// sed: only "print these lines"; its other commands can write files and run programs
-const SED_LOOK = /^(?:(?:\d+|\$|\/[^/]*\/)(?:,(?:\d+|\$|\+\d+|\/[^/]*\/))?!?[pq=]?\s*;?\s*)+$/;
+/** In a word: something the shell fills in (a variable, a file name for `*`, an escape). It may turn out to be an option. */
+const LIVE = '\u0002';
+
+/** Every option is one of these, written in full: GNU tools take a long name cut short, and one letter after the other. */
+const optionsIn = (args, known) => args.every((a) => !a.startsWith('-') || a === '-' || known.test(a));
+
+/*
+ * sed: only "print these lines". Its other commands write files and run programs, and one can hide in a
+ * second -e, after ';', or in an option after the file name.
+ */
+const SED_ADDR = String.raw`(?:\d+|\$|\/(?:[^/\\]|\\[^/])*\/)`;
+const SED_LOOK = new RegExp(String.raw`^\s*(?:${SED_ADDR}(?:,(?:${SED_ADDR}|\+\d+))?)?!?[pq=]\s*$`);
+function sedLooks(args) {
+  const scripts = [];
+  const rest = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (/^(?:-[nErsuz]*e)$/.test(a)) scripts.push(args[i += 1] ?? '');
+    else if (!/^(?:-[nErsuz]+|--quiet|--silent)$/.test(a)) rest.push(a);
+  }
+  if (rest.length + scripts.length === args.length || rest.some((a) => a.startsWith('-'))) return false;
+  if (!scripts.length) scripts.push(rest[0] ?? '');
+  return scripts.every((x) => x.split(';').every((c) => SED_LOOK.test(c)));
+}
+
+/** awk: only -F and -v before the program, and nothing in the program that runs or loads something. */
+function awkLooks(args) {
+  let i = 0;
+  while (/^-[Fv]/.test(args[i] ?? '')) i += args[i].length === 2 ? 2 : 1;
+  const [program, ...files] = args.slice(i);
+  return program !== undefined && !program.startsWith('-') && !/system\s*\(|[|@]|getline/.test(program) && !files.some((a) => a.startsWith('-') && a !== '-');
+}
+
+const GIT_LOOK = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'grep', 'blame', 'describe', 'shortlog', 'cat-file', 'merge-base', 'ls-tree']);
+const GIT_ACTS = ['--output', '--ext-diff', '--open-files-in-pager', '--textconv', '--filters'];
+function gitLooks(args) {
+  let i = 0;
+  // -c can set a pager or a diff tool that runs a program: not a look
+  while (args[i] === '-C' || args[i] === '--no-pager') i += args[i] === '--no-pager' ? 1 : 2;
+  const [sub, ...rest] = args.slice(i);
+  // git takes the beginning of an option's name for the option
+  const acts = (a) => { const name = a.split('=')[0]; return name !== '--' && name !== '--text' && GIT_ACTS.some((x) => x.startsWith(name)); };
+  if (GIT_LOOK.has(sub)) return !rest.some((a) => (a.startsWith('--') ? acts(a) : /^-(?:[oO]|\w*O)/.test(a)));
+  if (sub === 'branch') return rest.every((a) => /^(-a|-r|-v|-vv|--list|--show-current|--all|--remotes)$/.test(a));
+  if (sub === 'remote') return !rest.length || (rest[0] === '-v' && rest.length === 1) || ['show', 'get-url'].includes(rest[0]);
+  if (sub === 'config') return /^(--get|--get-all|--list|-l)$/.test(rest[0] ?? '') && !rest.slice(1).some((a) => a.startsWith('-'));
+  return false;
+}
+
+// commands that look, except with some of their options: judged by all their words
+const WITH_CARE = {
+  find: (args) => !args.some((a) => /^-(exec|ok|delete|fprint|fls)/.test(a)),
+  sed: sedLooks,
+  awk: awkLooks,
+  // `/O file` is how the sort of Windows writes one
+  sort: (args) => optionsIn(args, /^(?:-[bdfghiMnRrVcCmsuz]*(?:[kt].*)?|--(?:numeric-sort|reverse|unique|human-numeric-sort|version-sort|ignore-case|check|stable|(?:key|field-separator)=.*)|-(?:property|descending|unique))$/i)
+    && !args.some((a) => /^-[a-z]*o/i.test(a.replace(/[kt].*/, '')) || /(?:^|[,;=])\/o[a-z]*$/i.test(a)),
+  tree: (args) => optionsIn(args, /^(?:-[adfilpsuhgDFqNACSULPIx]+|--(?:dirsfirst|noreport|du|prune|si|inodes|gitignore))$/),
+  rg: (args) => !args.some((a) => /^--(pre|hostname-bin)(=|$)/.test(a)),
+  file: (args) => optionsIn(args, /^(?:-[bikLhNnrsz0v]+|--(?:brief|mime|mime-type|mime-encoding|dereference))$/),
+  date: (args) => args.every((a) => /^(\+.*|-u|-R|-I\w*|--utc|--iso-8601.*)$/.test(a)),
+  jq: (args) => !args.some((a) => /^(?:-\w*i|--in-place)/.test(a)),
+  git: gitLooks,
+};
 
 function lookOnly([cmd, ...args]) {
   const name = String(cmd ?? '').toLowerCase().replace(/\.exe$/, '');
-  if (!LOOK.has(name)) return false;
-  const flag = (re) => args.some((a) => re.test(a));
-  if (name === 'find') return !flag(/^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/);
-  if (name === 'sed') {
-    const rest = args.filter((a) => !/^(-n|-E|-r|-e|-nE|-ne|-nr|--quiet|--silent)$/.test(a));
-    return rest.length < args.length && !rest.some((a) => a.startsWith('-')) && SED_LOOK.test(rest[0] ?? '') && (!args.includes('-e') || args.filter((a) => a === '-e').length === 1);
-  }
-  if (name === 'awk') return !flag(/system\s*\(|\||getline|@load|@include/) && !flag(/^-(?:[filE]|-(?:file|include|load|exec))/);
-  if (name === 'sort') return !flag(/^(-\w*o|--output|--compress-program|-T)/);
-  if (name === 'tree') return !flag(/^(-o|--output)/);
-  if (name === 'rg') return !flag(/^--(pre|hostname-bin)(=|$)/);
-  if (name === 'file') return !flag(/^(-C|--compile)$/);
-  if (name === 'date') return args.every((a) => /^(\+.*|-u|-R|-I\w*|--utc|--iso-8601.*)$/.test(a));
-  if (name === 'git') {
-    let i = 0;
-    // -c can set a pager or a diff tool that runs a program: not a look
-    while (args[i] === '-C' || args[i] === '--no-pager') i += args[i] === '--no-pager' ? 1 : 2;
-    const [sub, ...rest] = args.slice(i);
-    if (GIT_LOOK.has(sub)) return !rest.some((a) => /^(--output|--ext-diff|--open-files-in-pager|--textconv|--filters)(=|$)|^-[oO]/.test(a));
-    if (sub === 'branch') return rest.every((a) => /^(-a|-r|-v|-vv|--list|--show-current|--all|--remotes)$/.test(a));
-    if (sub === 'remote') return !rest.length || (rest[0] === '-v' && rest.length === 1) || ['show', 'get-url'].includes(rest[0]);
-    if (sub === 'config') return /^(--get|--get-all|--list|-l)$/.test(rest[0] ?? '') && !rest.slice(1).some((a) => a.startsWith('-'));
-    return false;
-  }
-  return true;
+  if (LOOK.has(name)) return true;
+  // a word the shell fills in may turn out to be the very option this is about
+  return Object.hasOwn(WITH_CARE, name) && !args.some((a) => a.includes(LIVE)) && WITH_CARE[name](args);
 }
 
 /**
@@ -64,9 +105,11 @@ function lookOnly([cmd, ...args]) {
  */
 export function readOnlyCommand(command) {
   let line = String(command ?? '').trim();
-  if (!line || line.length > 2000 || /…$/.test(line) || /[\r\n]/.test(line)) return false;
-  // where a quote ends differs between shells once one is escaped
-  if (/\\["']/.test(line)) return false;
+  if (!line || line.length > 2000 || /…$/.test(line)) return false;
+  // a second line; a control character (some mark places below); a space only some shells split at
+  if (/[\x00-\x08\x0a-\x1f\x7f\u0085\u00a0\u2000-\u200b\u2028\u2029\u202f\u3000\ufeff]/.test(line)) return false; // eslint-disable-line no-control-regex
+  // where a quote ends differs between shells once one is escaped; PowerShell takes curly ones for quotes
+  if (/[\\^]["']|[\u2018-\u201f]/.test(line)) return false;
   // output thrown away writes nothing
   line = line.replace(/\s\d?>(?:&\d|\s*\/dev\/null|\s*\$null)(?=\s|$)/g, ' ');
   // writes or runs something hidden: redirection, substitution, here-docs
@@ -75,12 +118,16 @@ export function readOnlyCommand(command) {
   let odd = false;
   line = line.replace(/"([^"]*)"|'([^']*)'/g, (_, d, s) => {
     if (s !== undefined && /[|;&]/.test(s)) odd = true; // cmd does not know this quote
-    quoted.push(d ?? s);
+    quoted.push(d === undefined ? s : d.replace(/\$(?=[\w{@*#?!$-])/g, LIVE));
     return `\u0001${quoted.length - 1}\u0001`;
   });
   // a quote left open, a group or script block, something in the background
   if (odd || /["'(){}]/.test(line) || /(^|[^&])&($|[^&])/.test(line)) return false;
-  const word = (w) => w.replace(/\u0001(\d+)\u0001/g, (_, i) => quoted[i]);
+  const word = (w) => {
+    // a variable; a file name put in place of `*`; an escape before or inside an option
+    const live = /\$|^[*?[\\^]/.test(w) || (w.startsWith('-') && /[\\^]/.test(w));
+    return (live ? LIVE : '') + w.replace(/\u0001(\d+)\u0001/g, (_, i) => quoted[i]);
+  };
   return line.split(/\|\||&&|;|\|/).every((p) => p.trim() && lookOnly(p.trim().split(/\s+/).map(word)));
 }
 
@@ -105,27 +152,37 @@ const RESULTS = new Set(['ok', 'error', 'refused']);
 /**
  * Follow the steps of one try: which ones that may change something ended, and which did not.
  * `cut`: the turn is being stopped, so a step that ends now (not with 'ok') may have been cut halfway.
+ *
+ * A step that failed may have done a part of what it was for. It stays in doubt until the agent takes
+ * its next step: by then it has read the failure. Steps started before that, and those of a helper
+ * agent (`sub`), say nothing about it. A failed test or build (`rerun`) leaves nothing half done.
  */
 export function stepTracker() {
   const open = new Map(); // key -> { name, detail }
+  const failed = new Map(); // key -> { name, detail, task }: failed, and the agent has done nothing since
   const done = [];
   return {
     event(ev, cut = false) {
-      // `look`: the runner saw the whole command and it only reads (tool-events.mjs); `detail` is cut short
-      if (ev?.type === 'tool' && !ev.look && !isReadStep(ev.name)) open.set(`${ev.task ?? ''}/${ev.id}`, { name: String(ev.name ?? '').slice(0, 80), detail: stepDetail(ev.detail) });
-      else if (ev?.type === 'tool-end') {
+      if (ev?.type === 'tool') {
+        const task = ev.task ?? '';
+        if (!ev.sub) for (const [key, step] of failed) if (step.task === task) failed.delete(key);
+        // `look`: the runner saw the whole command and it only reads (tool-events.mjs); `detail` is cut short
+        if (!ev.look && !isReadStep(ev.name)) open.set(`${task}/${ev.id}`, { name: String(ev.name ?? '').slice(0, 80), detail: stepDetail(ev.detail), ...(ev.rerun ? { rerun: true } : {}) });
+      } else if (ev?.type === 'tool-end') {
         const key = `${ev.task ?? ''}/${ev.id}`;
         const step = open.get(key);
         if (!step || !RESULTS.has(ev.status) || (cut && ev.status !== 'ok')) return;
         open.delete(key);
-        done.push({ ...step, status: ev.status });
+        const { rerun, ...told } = step;
+        done.push({ ...told, status: ev.status });
+        if (ev.status === 'error' && !rerun) failed.set(key, { ...told, task: ev.task ?? '' });
       } else if (ev?.type === 'background') {
         if (ev.tasks?.length) open.set('background', { name: 'background', detail: '' });
         else open.delete('background');
       }
     },
-    /** Steps that may change something and have no end yet. */
-    open: () => [...open.values()],
+    /** Steps that may change something and whose effect is not known: no end yet, or failed just now. */
+    open: () => [...open.values(), ...failed.values()].map(({ name, detail }) => ({ name, detail })),
     /** Steps that may change something and ended (ok or not), in order. */
     done: () => [...done],
   };
@@ -139,7 +196,7 @@ export const stepNames = (steps) => [...new Set((steps ?? []).map((s) => String(
  * null when it may; else why you are asked:
  *   'unknown' nothing on disk tells what the turn was doing (older data, a record that could not be written or read);
  *   'team'    a team turn would start again from its plan;
- *   'step'    a step that may change something has no result.
+ *   'step'    a step that may change something has no result, or failed and may have done a part.
  */
 export function resumeDecision({ known = true, phase = 'run', team = false, open = [] } = {}) {
   if (!known) return 'unknown';
@@ -155,7 +212,9 @@ export function resumeDecision({ known = true, phase = 'run', team = false, open
 export function stepNote({ done = [], open = [] } = {}, max = 12) {
   const line = (s) => `- ${String(s.name ?? '').slice(0, 80)}${s.detail ? `: ${stepDetail(s.detail)}` : ''}${s.status && s.status !== 'ok' ? ` (kết thúc: ${s.status})` : ''}`;
   const parts = [];
-  if (done.length) parts.push(`Các bước có thể thay đổi dữ liệu đã chạy xong ở lần trước (đừng chạy lại nếu không cần, kiểm tra kết quả của chúng trước):\n${done.slice(-max).map(line).join('\n')}${done.length > max ? `\n(và ${done.length - max} bước trước đó)` : ''}`);
+  const list = (steps, head) => { if (steps.length) parts.push(`${head}\n${steps.slice(-max).map(line).join('\n')}${steps.length > max ? `\n(và ${steps.length - max} bước trước đó)` : ''}`); };
+  list(done.filter((s) => s.status !== 'error'), 'Các bước có thể thay đổi dữ liệu đã chạy xong ở lần trước (đừng chạy lại nếu không cần, kiểm tra kết quả của chúng trước):');
+  list(done.filter((s) => s.status === 'error'), 'Các bước KẾT THÚC BẰNG LỖI (có thể đã làm được một phần, kiểm tra trước khi chạy lại):');
   if (open.length) parts.push(`Các bước CHƯA RÕ kết quả (có thể đã chạy):\n${open.slice(0, max).map(line).join('\n')}\nKiểm tra tác động của chúng (file, git, dịch vụ ngoài) trước khi chạy lại; không chạy lại khi chưa chắc.`);
   return parts.join('\n\n');
 }

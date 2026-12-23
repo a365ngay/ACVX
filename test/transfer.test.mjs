@@ -99,14 +99,14 @@ test('export on one machine, import on another: chats, projects, accounts and hi
   assert.equal(again.native.updated, 0);
   assert.equal(again.attachments.same, 1);
 
-  // a newer copy of the chat wins; the older local one is set aside, not lost
+  // what you changed for it here stays, whichever of the two has the later date; nothing said in it differs
   const local = loadChat(cfgB, chat.id);
   local.title = 'sửa trên máy mới';
   saveChat(cfgB, local);
   const older = await importPack(cfgB, out.file, { map: [{ from: 'D:\\work', to: 'E:\\proj' }], env: b.env });
-  assert.equal(older.chats.keptAside, 1);
+  assert.deepEqual([older.chats.same, older.chats.added, older.chats.updated, older.chats.both], [1, 0, 0, 0]);
   assert.equal(loadChat(cfgB, chat.id).title, 'sửa trên máy mới');
-  assert.ok(existsSync(join(older.conflictsDir, 'chats', `${chat.id}.json`)));
+  assert.deepEqual([older.native.keptAside, older.conflictsDir], [0, null], 'put aside once, not with every import');
 });
 
 test('an API key stays behind: the pack has none, the new machine says whose is missing, and works once it is entered', async () => {

@@ -671,7 +671,7 @@ function browserLogEl(e) {
 
 /* ---------------- permission modes (per chat; new chats of a project start with the last one picked there) ---------------- */
 
-const flows = initFlows({ box: $('#flow'), perms: permissionOptions, openSettings: (tab) => openSettings(tab), editCheck: (cwd) => editProjectCheck(cwd, renderMessages),
+const flows = initFlows({ box: $('#flow'), perms: permissionOptions, openSettings: (tab) => openSettings(tab), editCheck: (cwd) => editProjectCheck(cwd, renderMessages), changes: () => showChanges(),
   async follow(chatId) { // a step was started by the server: show it like any turn
     const d = await api(`chats/${encodeURIComponent(chatId)}`);
     if (S.chat?.id !== chatId || S.streaming) return;
@@ -1908,9 +1908,16 @@ function renderChatSettings() {
     h('button', { type: 'button', class: 'linkish', onclick: () => editProjectAccounts(chat.cwd, pa) }, tr('Đổi…'))));
   box.append(h('p', { class: 'hint proj-acc-hint' }, tr('Kiểm chứng:'), ' ', chat.projectCheck ? h('span', { class: 'mono' }, chat.projectCheck.command) : tr('chưa đặt lệnh kiểm tra.'), ' ',
     h('button', { type: 'button', class: 'linkish', onclick: () => editProjectCheck(chat.cwd, renderMessages) }, tr('Đổi…'))));
-  box.append(h('p', { class: 'hint proj-acc-hint' }, tr('Quy trình:'), ' ', h('button', { type: 'button', class: 'linkish', onclick: () => guard(flows.startDialog) }, tr('Chạy quy trình…'))));
-  box.append(teamSettings(chat));
   box.append(scheduleSettings(chat));
+  // One agent does the work unless you ask for more, so the rest is folded. It is open where it is in use;
+  // once you open or close it yourself it stays that way in every chat.
+  const inUse = Boolean(chat.flow) || (chat.team?.effective ?? 'off') !== 'off';
+  const kept = localStorage.getItem('acm.chatMore');
+  box.append(h('details', { class: 'chat-adv', id: 'chat-more', open: kept ? kept === '1' : inUse },
+    h('summary', { onclick: (e) => localStorage.setItem('acm.chatMore', e.currentTarget.parentElement.open ? '0' : '1') },
+      tr('Nâng cao'), h('span', { class: 'hint' }, ` · ${inUse ? tr('đang dùng') : tr('quy trình, nhóm agent')}`)),
+    h('p', { class: 'hint proj-acc-hint' }, tr('Quy trình:'), ' ', h('button', { type: 'button', class: 'linkish', onclick: () => guard(flows.startDialog) }, tr('Chạy quy trình…'))),
+    teamSettings(chat)));
   const vendors = Object.entries(chat.vendors ?? {});
   if (vendors.length) {
     // technical session ids: useful when debugging, folded away otherwise (fold survives re-renders)

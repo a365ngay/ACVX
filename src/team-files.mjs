@@ -6,7 +6,8 @@
  * A plan can be wrong or leave files out, so what the tasks really changed is followed too: in one
  * shared folder the later write may have undone the earlier one; in copies of their own both changes
  * came in, but neither agent saw the other's. Changes made by commands (a script, a formatter) name
- * no file and are not seen here in a shared folder; in a copy its patch lists them.
+ * no file and are not seen here in a shared folder; in a copy its patch lists them, and before it comes in each
+ * file of it is compared with the one in the project (applyWorktree), whoever changed that.
  */
 import { isAbsolute, relative, resolve } from 'node:path';
 
@@ -81,6 +82,8 @@ export function fileLedger() {
       }
       return found;
     },
+    /** The other tasks that changed this file since this one started. */
+    others: (task, path) => [...changed.get(fold(path))?.by ?? []].filter(([t, at]) => t !== task && at > (started.get(task) ?? 0)).map(([t]) => t),
     /** What this task changed so far. */
     of: (task) => [...changed.values()].filter((r) => r.by.has(task)).map((r) => r.path),
     shared: () => [...shared.values()].map((s) => ({ path: s.path, tasks: [...s.tasks], merged: s.merged })),

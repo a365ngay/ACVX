@@ -78,12 +78,23 @@ const child = join(root, 'child.mjs');
 writeFileSync(child, `
 import { readFileSync, writeFileSync } from 'node:fs';
 import { initAcm } from '${src}profiles.mjs';
+import { toolTracker } from '${src}tool-events.mjs';
 import { createAcmServer } from '${src}web/server.mjs';
 const [point, cwd, effects] = process.argv.slice(2);
 initAcm({ log() {} });
 const die = () => { process.kill(process.pid, 'SIGKILL'); return new Promise(() => {}); };
 const hit = (w) => writeFileSync(effects, readFileSync(effects, 'utf8') + w + '\\n');
 const runTurn = async (o) => {
+  if (point.startsWith('command')) {
+    // as the runners report it: judged on the whole command. It writes (the counter), then ACVX is killed
+    const tools = toolTracker(o.onEvent);
+    const command = point === 'command that hides a write' ? "sed -ne '1p' -e 'w copy.txt' input.txt" : point === 'command that reads' ? 'git status' : 'deploy --all';
+    tools.start('t', { name: 'Bash', command, detail: command });
+    if (point !== 'command that reads') hit('deploy');
+    if (point === 'command that failed') tools.end('t', { status: 'error', exit: 1 });
+    await new Promise((ok) => setTimeout(ok, 50));
+    return die();
+  }
   // the CLI reports the step, runs it (the counter), and ACVX is killed before the step's result comes
   o.onEvent({ type: 'tool', id: 'x', name: 'Bash', detail: 'deploy --token sk-test-0000000000000000' });
   hit('deploy');
@@ -129,6 +140,18 @@ test('R01: killed after the step had its result: goes on by itself, once', { tim
   assert.deepEqual(await recoverInterrupted(c), [id]);
   assert.equal(deploys(), 1);
   assert.equal(loadChat(c, id).interrupted.ask, undefined);
+});
+
+test('A01-02/A01-03: killed in a command that hides a write, or right after one that failed: not run again; in a plain look: goes on', { timeout: 60_000 }, async () => {
+  await Promise.all([['command that hides a write', 'step', 1], ['command that failed', 'step', 1], ['command that reads', null, 0]].map(async ([point, ask, count]) => {
+    const { c, deploys } = await killedAt(point);
+    const [{ id }] = listChats(c);
+    assert.deepEqual(await recoverInterrupted(c), ask ? [] : [id], point);
+    if (ask) assert.deepEqual(await recoverInterrupted(c), [], `${point}: nor at the next start`);
+    assert.equal(deploys(), count, point);
+    assert.equal(loadChat(c, id).interrupted.ask ?? null, ask, point);
+    assert.deepEqual(loadChat(c, id).interrupted.steps ?? [], ask ? ['Bash'] : [], point);
+  }));
 });
 
 test('R10: when what a turn is doing cannot be written, it is not known, so it does not go on by itself', () => {
@@ -247,6 +270,47 @@ test('R03 chat, with the runners\' own step tracker: a step the CLI left open wh
   } });
   assert.equal(calls, 1);
   assert.equal(res.error.kind, 'uncertain');
+});
+
+test('A01-02 chat: out of quota or signed out in a command that hides a write, or right after one that failed: no other account runs it', async () => {
+  for (const [how, command, end] of [[quota, "sed -ne '1p' -e 'w copy.txt' input.txt", null], [auth, "sed -ne '1p' -e 'w copy.txt' input.txt", null], [quota, 'deploy --all', 'error'], [auth, 'deploy --all', 'error']]) {
+    freeAccounts();
+    const c = fresh();
+    const chat = loadChat(c, newChat().id);
+    chat.current = 'claude-main';
+    const fx = counter();
+    let calls = 0;
+    const res = await sendMessage(c, chat, 'việc', { runTurn: async (o) => {
+      calls += 1;
+      const tools = toolTracker(o.onEvent);
+      tools.start('t', { name: 'Bash', command, detail: command });
+      fx.hit('write');
+      if (end) { tools.end('t', { status: end, exit: 1 }); o.onEvent({ type: 'text', text: "You've hit your limit" }); }
+      tools.finish('stopped');
+      return how();
+    } });
+    assert.deepEqual([calls, fx.count('write'), res.error?.kind], [1, 1, 'uncertain'], `${command}, ${end}`);
+    assert.equal(loadChat(c, chat.id).interrupted?.ask, 'step');
+  }
+  // a red test run, and a failure the agent saw and went on after: another account takes over, and hears of it
+  for (const then of [null, 'cat log.txt']) {
+    freeAccounts();
+    const c = fresh();
+    const chat = loadChat(c, newChat().id);
+    chat.current = 'claude-main';
+    const prompts = [];
+    const res = await sendMessage(c, chat, 'việc', { runTurn: async (o) => {
+      prompts.push(o.prompt);
+      if (prompts.length > 1) return ok('xong');
+      const tools = toolTracker(o.onEvent);
+      tools.start('t', { name: 'Bash', command: then ? 'deploy --all' : 'npm test', detail: then ? 'deploy --all' : 'npm test' });
+      tools.end('t', { status: 'error', exit: 1 });
+      if (then) { tools.start('u', { name: 'Bash', command: then, detail: then }); tools.end('u', {}); }
+      return quota();
+    } });
+    assert.equal(res.ok, true);
+    assert.match(prompts[1], then ? /KẾT THÚC BẰNG LỖI[\s\S]*Bash: deploy --all/ : /KẾT THÚC BẰNG LỖI[\s\S]*Bash: npm test/);
+  }
 });
 
 test('R06: Stop pressed while another account was about to take over: no CLI is started', async () => {

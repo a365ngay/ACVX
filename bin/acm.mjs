@@ -511,12 +511,16 @@ async function cmdImport(pos, flags) {
   }
   const r = await importPack(cfg, man.file, { map, native: !flags['no-native'], onProgress: progressLine('Đang nhập') });
   log('\nĐã nhập xong.');
-  log(`  Chat: ${r.chats.added} mới, ${r.chats.updated} cập nhật, ${r.chats.same} trùng, ${r.chats.keptAside} để riêng`);
+  log(`  Chat: ${r.chats.added} mới, ${r.chats.updated} được nối thêm, ${r.chats.same} đã có, ${r.chats.both} giữ cả hai bản`);
+  for (const t of r.twins) log(`  Khác nội dung với chat ${t.of} nên thành chat riêng: ${t.id}${t.title ? ` "${t.title} (2)"` : ''}`);
+  if (r.chats.incomplete) log(c.yellow(`  ${r.chats.incomplete} chat trong gói bị thiếu nội dung nên không nhận. Hãy xuất lại từ máy cũ.`));
+  if (r.chats.tamed) log(`  ${r.chats.tamed} chat có quyền riêng hoặc lịch hẹn ở máy cũ. Hãy chọn lại quyền và bật lại lịch trên máy này nếu cần.`);
+  if (r.skipped) log(c.dim(`  ${r.skipped} tệp trong gói không được nhận`));
   log(`  Dự án: ${r.projects.added} nhóm mới, ${r.projects.merged} nhóm gộp · Đính kèm: ${r.attachments.added} mới`);
   if (r.native.imported) log(`  Lịch sử gốc: ${r.native.added} mới, ${r.native.updated} cập nhật, ${r.native.same} trùng, ${r.native.keptAside} để riêng`);
   if (r.profiles.created.length) log(`  Tài khoản mới (cần đăng nhập): ${r.profiles.created.join(', ')}. Chạy: acm login <tên>`);
   for (const [from, to] of Object.entries(r.profiles.mapped)) log(`  Tài khoản ${from} của máy cũ -> ${to} trên máy này`);
-  if (r.conflictsDir) log(c.yellow(`  Bản trùng khác nội dung được cất ở: ${r.conflictsDir}`));
+  if (r.conflictsDir) log(c.yellow(`  Tệp trùng tên nhưng khác nội dung được cất ở: ${r.conflictsDir}`));
   log(c.dim('Chạy acm index (hoặc mở app) để nạp lại chỉ mục tìm kiếm.'));
   return 0;
 }

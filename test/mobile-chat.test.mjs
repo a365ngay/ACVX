@@ -117,11 +117,17 @@ async function say(id, text, card = () => assert.fail('nobody should be asked'))
       if (!line.startsWith('{')) continue;
       const e = JSON.parse(line);
       events.push(e);
-      if (e.type === 'approval') assert.ok((await call('POST', `/api/chats/${id}/approval`, { id: e.id, ...card(e) })).ok);
+      const answer = e.type === 'approval' ? await card(e) : null; // null: it has answered itself
+      if (answer) assert.ok((await call('POST', `/api/chats/${id}/approval`, { id: e.id, ...answer })).ok);
     }
   }
   const last = readChatTranscript(cfg, id).filter((m) => m.role === 'assistant').at(-1)?.text;
   try { return { events, said: JSON.parse(last) }; } catch { return assert.fail(`${last}\n${JSON.stringify(events).slice(-900)}`); }
+}
+/** Presses Allow twice at once, as an impatient click does. */
+async function twice(id, card) {
+  const press = () => call('POST', `/api/chats/${id}/approval`, { id: card.id, allow: true });
+  return (await Promise.all([press(), press(), press()])).map((r) => r.status).sort();
 }
 const agentCall = (tok, tool, args = {}) => call('POST', '/api/mobile', { tool, args }, { 'x-acm-mobile-token': tok });
 
@@ -161,6 +167,17 @@ test('a turn opens the emulator, the agent uses it, you are asked before each st
   assert.equal(loadChat(cfg, id).mobile, undefined);
   const d = await say(id, 'chào');
   assert.deepEqual([d.said.token, d.said.note, d.said.allowed], [null, null, '--allowedTools=mcp__acm_plan__update_plan']);
+});
+
+test('A04-04: Allow pressed several times does the step once', { timeout: 30_000 }, async () => {
+  const id = await newChat();
+  Object.assign(p, { onDo: null, xml: login('Mua') });
+  await say(id, 'elements {}');
+  p.did = [];
+  let presses = null;
+  const { said, events } = await say(id, 'tap {"label":"Mua"}', async (e) => { presses = await twice(id, e); return null; });
+  assert.deepEqual([presses, p.did.filter((c) => c.startsWith('input tap'))], [[200, 404, 404], ['input tap 360 240']]);
+  assert.deepEqual([said.did, events.filter((e) => e.type === 'approval').length], [['App: com.demo\n[1] "Mua"'], 1]);
 });
 
 test('the modes: full access asks nobody, planning cannot act', { timeout: 30_000 }, async () => {

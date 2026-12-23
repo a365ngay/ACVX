@@ -1,7 +1,7 @@
 // 1.9.0: work written down as steps, each with its own permission; it can be stopped and gone on with.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test as run } from 'node:test';
@@ -25,7 +25,7 @@ const CHECK = { kind: 'check', title: 'Kiểm tra' };
 
 test('a definition: every agent step says its permission and its work; the first never waits', () => {
   const w = normalizeWorkflow({ name: ' A ', steps: [{ ...step('1', 'plan'), pause: true }, { ...CHECK, pause: 1, prompt: 'x', permission: 'full' }] });
-  assert.deepEqual([w.name, w.steps[0].pause, w.steps[1]], ['A', false, { kind: 'check', title: 'Kiểm tra', pause: true }]);
+  assert.deepEqual([w.name, w.steps[0].pause, w.steps[1]], ['A', false, { kind: 'check', title: 'Kiểm tra', accept: 'full', pause: true }]);
   for (const [bad, why] of [[{ steps: [step('1', 'plan')] }, /Đặt tên/], [{ name: 'a', steps: [] }, /ít nhất một bước/], [{ name: 'a', steps: [{ title: 'x', prompt: 'y' }] }, /Bước 1: chọn quyền/],
     [{ name: 'a', steps: [step('1', 'plan'), step('2', 'bypassPermissions')] }, /Bước 2: chọn quyền/], [{ name: 'a', steps: [step('1', 'plan', '  ')] }, /Bước 1: nhập việc/], [{ name: 'a', steps: Array(13).fill(step('1', 'plan')) }, /tối đa 12/]]) assert.throws(() => normalizeWorkflow(bad), why);
 });
@@ -209,7 +209,7 @@ test("the project's check: passes, does not pass, is not set, has nothing to loo
   chat = await flowOf('edits');
   await s.state(chat, 'nocheck');
   const c = loadConfig();
-  setProjectCheck(c, cwd, { command: `"${process.execPath}" -e "process.exit(require('fs').existsSync('ok.txt')?0:1)"` }); saveConfig(c);
+  setProjectCheck(c, cwd, { command: `"${process.execPath}" -e "(ok=>(console.log('# tests 1\\n# pass '+(ok?1:0)+'\\n# fail '+(ok?0:1)),process.exit(ok?0:1)))(require('fs').existsSync('ok.txt'))"` }); saveConfig(c);
   await s.call('POST', `chats/${chat.id}/flow`, { do: 'go' });
   await s.state(chat, 'done');
 
@@ -271,6 +271,143 @@ test('changing or deleting a workflow does not change what a run may do', async 
   await s.state(chat, 'done');
   assert.deepEqual(modes(s), ['plan', 'plan']);
   assert.equal((await s.call('POST', `chats/${chat.id}/flow`, { start: id })).status, 404);
+});
+
+const ASKS = 'Cần chọn.\n```acm-ask\n{"questions":[{"question":"A hay B?","options":["A","B"]}]}\n```';
+const mode = (x) => x.settings.permissionMode ?? { 'read-only': 'plan', 'workspace-write': 'edits', 'danger-full-access': 'bypassPermissions' }[x.settings.sandbox];
+const idle = (s, chat) => until(async () => !(await s.call('GET', `chats/${chat.id}/flow`)).body.running, 'idle');
+
+test('A04-01: you change the agent in the middle of a step: your message still has the permission of that step, and so has your answer', async (t) => {
+  const s = await serve(t, async (o, n) => {
+    if (n === 1) { o.inject.fn = () => false; await new Promise((ok) => o.signal.addEventListener('abort', ok, { once: true })); return { ok: false, aborted: true, error: { kind: 'aborted' } }; }
+    return n === 2 ? { text: ASKS } : null;
+  });
+  const chat = chatIn(folder(), 'full');
+  await s.call('POST', `chats/${chat.id}/flow`, { start: await define(s, [step('A', 'plan'), step('B', 'ask', 'b', true)]) });
+  await until(() => s.seen.length === 1);
+  assert.equal((await s.call('PATCH', `chats/${chat.id}`, { profile: Object.keys(loadConfig().profiles).find((p) => p !== s.seen[0].profile) })).status, 200);
+  await s.call('POST', `chats/${chat.id}/queue`, { text: 'xem cả tệp này' });
+  await until(() => s.seen.length === 2);
+  await idle(s, chat);
+  assert.equal((await s.flow(chat)).why, 'question', 'the step waits: its first turn was cut short');
+  await s.call('POST', `chats/${chat.id}/send`, { text: 'Chọn A' });
+  await idle(s, chat);
+  assert.deepEqual([s.seen.map(mode), s.seen[0].profile !== s.seen[1].profile], [['plan', 'plan', 'plan'], true]);
+  assert.equal((await s.flow(chat)).at, 1);
+});
+
+test('A04-01: ACVX closed right after a step asked you: your answer is still for that step', async (t) => {
+  const s = await serve(t, (o, n) => (n === 1 ? { text: ASKS } : null));
+  const chat = chatIn(folder(), 'full');
+  await s.call('POST', `chats/${chat.id}/flow`, { start: await define(s, [step('A', 'plan')]) });
+  const run = await s.state(chat, 'question');
+  const file = chatPaths(loadConfig(), chat.id).flow;
+  const { why, ...before } = run;
+  writeFileSync(file, JSON.stringify({ ...before, state: 'running' })); // it was not written yet that the turn is over
+  const u = await serve(t);
+  u.recoverFlows();
+  assert.equal((await u.flow(chat)).why, 'question');
+  await u.call('POST', `chats/${chat.id}/send`, { text: 'Chọn A' });
+  await u.state(chat, 'done');
+  assert.deepEqual(modes(u), ['plan']);
+  // the last answer is that of the step before: this one was cut off
+  writeFileSync(file, JSON.stringify({ ...before, state: 'running', steps: [...before.steps, ...before.steps], at: 1 }));
+  u.recoverFlows();
+  assert.equal((await u.flow(chat)).why, 'closed');
+});
+
+test('A04-01: "Thử lại" of a step: the new chat may do what the step might, never more than the old chat', async (t) => {
+  const s = await serve(t);
+  for (const [chatMay, stepMay, retried] of [['full', 'plan', 'plan'], ['full', 'ask', 'ask'], [null, 'ask', 'ask'], [null, 'full', null], ['plan', 'full', 'plan'], ['edits', 'edits', 'edits']]) {
+    const chat = chatIn(folder(), chatMay);
+    await s.call('POST', `chats/${chat.id}/flow`, { start: await define(s, [step('A', stepMay)]) });
+    await s.state(chat, 'done');
+    const { ts } = readChatTranscript(loadConfig(), chat.id)[0];
+    const [before, reply] = await Promise.all(['before', 'reply'].map((keep) => s.call('POST', `chats/${chat.id}/branch`, { at: 0, ts, keep })));
+    assert.deepEqual([before.body.chat.permission, reply.body.chat.permission], [retried, chatMay], `${chatMay} ${stepMay}`);
+    assert.equal(loadChat(loadConfig(), chat.id).overrides.permission, chatMay);
+  }
+  // the chat leaves it to the accounts, and one of them may do everything: the step might not
+  const c = loadConfig();
+  const [name, own] = Object.entries(c.profiles)[0];
+  const was = [own.permissionMode, own.sandbox];
+  Object.assign(own, own.provider === 'codex' ? { sandbox: 'danger-full-access' } : { permissionMode: 'bypassPermissions' });
+  saveConfig(c);
+  t.after(() => { const x = loadConfig(); Object.assign(x.profiles[name], { permissionMode: was[0], sandbox: was[1] }); saveConfig(x); });
+  for (const [stepMay, retried] of [['edits', 'edits'], ['full', null]]) {
+    const chat = chatIn(folder(), null);
+    await s.call('POST', `chats/${chat.id}/flow`, { start: await define(s, [step('A', stepMay)]) });
+    await s.state(chat, 'done');
+    const { ts } = readChatTranscript(loadConfig(), chat.id)[0];
+    assert.equal((await s.call('POST', `chats/${chat.id}/branch`, { at: 0, ts, keep: 'before' })).body.chat.permission, retried, stepMay);
+  }
+});
+
+test('A04-01: what you always allow in the chat does not let a step that only plans change anything', async (t) => {
+  const got = [];
+  const s = await serve(t, async (o) => { got.push(await o.approval.ask({ tool: 'Write', input: { file_path: 'a.txt', content: 'x' }, detail: 'a.txt', rule: 'Write' }, o.signal)); return null; });
+  const chat = chatIn(folder(), 'full');
+  const c = loadConfig();
+  saveChat(c, { ...loadChat(c, chat.id), allowRules: ['Write'] });
+  await s.call('POST', `chats/${chat.id}/flow`, { start: await define(s, [step('A', 'ask'), step('B', 'plan')]) });
+  const card = await until(async () => (await s.call('GET', 'board')).body.waiting.find((x) => x.chat === chat.id && x.kind === 'approval'), 'card');
+  assert.deepEqual(got, [{ allow: true, auto: true }], 'the step that asks goes by your rule');
+  // pressed twice: the second one finds nothing
+  const press = () => s.call('POST', `chats/${chat.id}/approval`, { id: card.id ?? card.approval?.id, allow: false });
+  assert.deepEqual((await Promise.all([press(), press()])).map((r) => r.status).sort(), [200, 404]);
+  await s.state(chat, 'done');
+  assert.equal(got[1].allow, false);
+});
+
+test('A04-02: a cut-off step goes on only in its own run, at its own step, while that is open; else nothing starts and you are told why', async (t) => {
+  const s = await serve(t, (o, n) => { if (n === 1) { o.onEvent({ type: 'tool', id: 'x', name: 'Bash', detail: 'npm publish' }); return { ok: false, error: { kind: 'quota', message: 'hết quota' } }; } return null; });
+  const chat = chatIn(folder(), 'full');
+  await s.call('POST', `chats/${chat.id}/flow`, { start: await define(s, [step('A', 'plan'), step('B', 'plan', 'b', true)]) });
+  const run = await s.state(chat, 'failed');
+  await idle(s, chat);
+  const c = loadConfig();
+  rmSync(join(process.env.ACM_HOME, 'state.json')); // the quota is back
+  const cut = loadChat(c, chat.id);
+  assert.deepEqual(cut.interrupted.flow, { run: run.id, step: 0, permission: 'plan' });
+  const { flow: file } = chatPaths(c, chat.id);
+  const text = (x) => (x === null ? null : JSON.stringify(x));
+  const bare = structuredClone(run); delete bare.steps[0].permission;
+  const wide = structuredClone(run); wide.steps[0].permission = 'everything';
+  for (const [what, disk, why] of [
+    ['ended', text({ ...run, state: 'ended' }), /đã kết thúc/], ['done', text({ ...run, state: 'done', at: 2 }), /đã kết thúc/], ['another run', text({ ...run, id: 'other' }), /quy trình khác/],
+    ['the next step', text({ ...run, at: 1 }), /sang bước khác/], ['gone', null, /Không còn dữ liệu/], ['cut in half', text(run).slice(0, 80), /Không còn dữ liệu/],
+    ['a step without permission', text(bare), /Không còn dữ liệu/], ['an unknown permission', text(wide), /Không còn dữ liệu/], ['a place outside', text({ ...run, at: 7 }), /Không còn dữ liệu/],
+  ]) {
+    if (disk === null) rmSync(file, { force: true }); else writeFileSync(file, disk);
+    const r = await s.call('POST', `chats/${chat.id}/resume`, {});
+    assert.equal(r.status, 409, what);
+    assert.match(r.body.error, why, what);
+    assert.equal(s.resumeInterrupted(chat.id, 'x', s.port), false, `${what}: nor by itself`);
+    assert.ok(loadChat(c, chat.id).interrupted, 'it is still there');
+  }
+  await tick(50);
+  assert.equal(s.seen.length, 1);
+  // a run that does not say what its step may do is not started either
+  writeFileSync(file, text({ ...bare, state: 'paused', why: 'pause' }));
+  assert.equal((await s.call('POST', `chats/${chat.id}/flow`, { do: 'go' })).status, 404);
+  // the mark in the chat asks for more than the run gives: the run counts
+  writeFileSync(file, text(run));
+  saveChat(c, { ...loadChat(c, chat.id), interrupted: { ...cut.interrupted, flow: { ...cut.interrupted.flow, permission: 'full' } } });
+  assert.equal((await s.call('POST', `chats/${chat.id}/resume`, {})).status, 200);
+  await s.state(chat, 'pause');
+  assert.deepEqual(s.seen.map(mode), ['plan', 'plan']);
+});
+
+test('A04-02: ended while its step is still getting ready: no agent is started', async (t) => {
+  const s = await serve(t);
+  const chat = chatIn(folder(), 'full');
+  const id = await define(s, [step('A', 'edits'), step('B', 'full')]);
+  await s.call('POST', `chats/${chat.id}/flow`, { start: id }); // the folder is recorded first
+  await s.call('POST', `chats/${chat.id}/flow`, { do: 'end' });
+  await idle(s, chat);
+  await tick(50);
+  assert.deepEqual([s.seen.length, (await s.flow(chat)).state], [0, 'ended']);
+  assert.equal(readChatTranscript(loadConfig(), chat.id).at(-1).cut, 'stopped');
 });
 
 // last: it leaves an account without quota

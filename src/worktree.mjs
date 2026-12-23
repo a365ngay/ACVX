@@ -12,7 +12,7 @@
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { ensureDir, isLink, linkDir, readJson, removeLink, writeJsonAtomic } from './fsx.mjs';
@@ -120,22 +120,52 @@ export async function worktreePatch(path, base, { env = process.env } = {}) {
 }
 
 /**
+ * The files a task changed: [{ path, was }], `was` the id of what the copy started from (null: it was not there).
+ * Read from the copy itself, so also what a command made, renamed (the old name and the new one) or deleted.
+ */
+async function changedIn(path, base, env) {
+  const raw = (await git(path, ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '-z', base], { env })).toString('utf8').split('\0');
+  const out = [];
+  for (let i = 0; i + 1 < raw.length; i += 2) out.push({ path: raw[i + 1], was: /^:\d+ \d+ ([0-9a-f]+) /.exec(raw[i])[1].replace(/^0+$/, '') || null });
+  return out;
+}
+
+/** Of these files, the ones that are not in the project as the copy started from: something else changed them there since. */
+async function changedThere(cwd, files, env) {
+  const kind = (f) => { try { return lstatSync(join(cwd, f.path)).isFile() ? 'file' : 'other'; } catch { return null; } };
+  const there = files.map((f) => ({ ...f, kind: kind(f) }));
+  const same = new Set();
+  const read = there.filter((f) => f.was && f.kind === 'file' && !/[\r\n]/.test(f.path));
+  // as git would take the file in, or byte for byte: either way it is what the copy began with
+  for (const raw of [[], ['--no-filters']]) {
+    const left = read.filter((f) => !same.has(f));
+    if (!left.length) break;
+    const ids = (await git(cwd, ['hash-object', ...raw, '--stdin-paths'], { input: `${left.map((f) => f.path).join('\n')}\n`, env })).toString().trim().split('\n');
+    left.forEach((f, i) => { if (ids[i] === f.was) same.add(f); });
+  }
+  return there.filter((f) => (f.was ? !f.kind || (read.includes(f) && !same.has(f)) : f.kind)).map((f) => f.path);
+}
+
+/**
  * Bring a task's changes into the project folder. Applied only if the whole patch applies cleanly;
  * otherwise nothing changes there and the patch is saved next to the worktree.
- * Returns { applied, files, patchFile, error }.
+ * Returns { applied, files, met, patchFile, error }. `met`: the files that something else had changed in the
+ * project since the copy was made, whether both changes fit together or not.
  */
 export async function applyWorktree(cwd, path, base, { env = process.env } = {}) {
   const patch = await worktreePatch(path, base, { env });
   if (!patch.length) return { applied: true, files: [] };
-  const files = (await git(path, ['diff', '--cached', '--name-only', '--no-renames', '-z', base], { env })).toString('utf8').split('\0').filter(Boolean);
+  const mine = await changedIn(path, base, env);
+  const files = mine.map((f) => f.path);
+  const met = await changedThere(cwd, mine, env).catch(() => []); // only to say why: what fits is for git to decide
   try {
     await git(cwd, ['apply', '--check', '--whitespace=nowarn', '-'], { input: patch, env });
     await git(cwd, ['apply', '--whitespace=nowarn', '-'], { input: patch, env });
-    return { applied: true, files };
+    return { applied: true, files, met };
   } catch (e) {
     const patchFile = `${path}.patch`;
-    writeFileSync(patchFile, patch);
-    return { applied: false, files, patchFile, error: e.message };
+    writeFileSync(patchFile, patch, { mode: 0o600 });
+    return { applied: false, files, met, patchFile, error: e.message };
   }
 }
 
@@ -152,10 +182,10 @@ export async function worktreeChanges(path, base = null, { env = process.env } =
   return (await git(path, ['diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', from], { env })).toString('utf8');
 }
 
-/** The team is done with this copy but it stays: from now on you may delete it (team-copies.mjs). */
-export function keepWorktree(path, why = null) {
+/** The team is done with this copy but it stays: from now on you may delete it (team-copies.mjs). `clash`: the files in the way, in words. */
+export function keepWorktree(path, why = null, clash = []) {
   const { pid, ...note } = readJson(copyNote(path), null) ?? {};
-  try { writeJsonAtomic(copyNote(path), { ...note, ...(why ? { why } : {}) }); } catch { /* it then counts as in use until ACVX closes */ }
+  try { writeJsonAtomic(copyNote(path), { ...note, ...(why ? { why } : {}), ...(clash.length ? { clash: clash.slice(0, 20) } : {}) }); } catch { /* it then counts as in use until ACVX closes */ }
 }
 
 /**

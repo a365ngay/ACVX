@@ -57,7 +57,7 @@ export function checksPart(cp, chatId) {
       if (view.running.tail.trim()) body.append(h('pre', { class: 'cp-check-out' }, view.running.tail.trim().split('\n').slice(-8).join('\n')));
       return;
     }
-    if (why) body.append(h('p', { class: 'hint' }, `${tr(STATES[now.state])}: ${tr(why)}.`));
+    if (why) body.append(h('p', { class: 'hint' }, `${tr(STATES[now.state])}: ${tr(why)}${now.why === 'stale' && view?.moved ? ` (${view.moved.join(', ')})` : ''}.`));
     if (runs.length) body.append(h('ul', {}, runs.map((r) => runLine(r, now))));
     if (view?.output) body.append(h('details', {}, h('summary', {}, tr('Kết quả in ra')), h('pre', { class: 'cp-check-out' }, view.output.trim())));
     if (!newest || !view) return;
@@ -101,6 +101,8 @@ export async function editProjectCheck(cwd, saved = () => {}) {
   const minutes = h('input', { type: 'number', min: 1, max: 120, 'aria-label': tr('Dừng sau (phút)') });
   minutes.value = got.check?.minutes ?? 15;
   const auto = h('input', { type: 'checkbox', checked: Boolean(got.check?.auto) });
+  const inputs = h('textarea', { class: 'ask-field mono', rows: 2, spellcheck: 'false', autocomplete: 'off', placeholder: '.env.local' });
+  inputs.value = (got.check?.inputs ?? []).join('\n');
   const send = (check) => guard(async () => {
     const r = await api('projects', { method: 'PATCH', body: { cwd, check } });
     dlg.close();
@@ -108,7 +110,7 @@ export async function editProjectCheck(cwd, saved = () => {}) {
     if (S.chat?.cwd === cwd) { S.chat.projectCheck = r.check; app.renderChatSettings(); }
     saved();
   });
-  const form = h('form', { class: 'dialog-form', onsubmit: (e) => { e.preventDefault(); send({ command: command.value, minutes: Number(minutes.value), auto: auto.checked }); } },
+  const form = h('form', { class: 'dialog-form', onsubmit: (e) => { e.preventDefault(); send({ command: command.value, minutes: Number(minutes.value), auto: auto.checked, inputs: inputs.value.split('\n') }); } },
     h('div', { class: 'dialog-head' }, h('h2', {}, tr('Lệnh kiểm tra của dự án')), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: () => dlg.close() }, icon('x', { size: 16 }))),
     h('p', { class: 'hint' }, h('span', { class: 'mono' }, cwd)),
     h('p', { class: 'hint' }, tr('ACVX chạy lệnh này trong thư mục dự án bằng quyền của bạn, để biết thay đổi của agent có qua được test hay build không. Chỉ đặt lệnh bạn tin.')),
@@ -116,6 +118,8 @@ export async function editProjectCheck(cwd, saved = () => {}) {
     got.suggest.length ? h('div', { class: 'cp-check-line' }, h('span', { class: 'hint' }, tr('Dự án có sẵn:')), got.suggest.map((s) => h('button', { type: 'button', class: 'btn small mono', onclick: () => { command.value = s; command.focus(); } }, s))) : null,
     h('label', { class: 'cp-check-line' }, tr('Dừng sau (phút)'), minutes),
     h('label', { class: 'check' }, auto, tr('Tự chạy sau mỗi lượt có đổi tệp')),
+    h('label', { class: 'field' }, tr('Tệp ngoài Git ảnh hưởng tới kết quả (mỗi dòng một đường dẫn)'), inputs),
+    h('p', { class: 'hint' }, tr('Khi một tệp trong đó đổi, kết quả cũ hết giá trị. ACVX chỉ giữ dấu để so sánh, không giữ nội dung.')),
     h('div', { class: 'dialog-actions' },
       got.check ? h('button', { type: 'button', class: 'btn', onclick: () => send(null) }, tr('Bỏ lệnh này')) : null,
       h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, tr('Huỷ')),

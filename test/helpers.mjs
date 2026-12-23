@@ -1,6 +1,23 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+
+import { GUARD, isolatedEnv, refusals, refusingClis } from '../tools/test-env.mjs';
+
+// `node --test` started directly, not through tools/test-run.mjs: the same home of its own, and no way out
+if (!process.env.ACVX_TEST_DIR) {
+  const dir = mkdtempSync(join(tmpdir(), 'acm-test-env-'));
+  const env = isolatedEnv(dir);
+  for (const k of Object.keys(process.env)) if (!Object.hasOwn(env, k)) delete process.env[k];
+  Object.assign(process.env, env);
+  createRequire(import.meta.url)(GUARD);
+  process.on('exit', () => {
+    const out = refusals(env.ACVX_TEST_GUARD_LOG);
+    if (out.length) { console.error(`Attempts to leave this computer were refused. A test must use a stand-in:\n  ${out.join('\n  ')}`); process.exitCode ||= 1; }
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* a busy file: tools/test-run.mjs removes it later */ }
+  });
+}
 
 /**
  * Do a write now and again until the returned stop() is called. macOS starts a file watch a moment
@@ -28,23 +45,11 @@ export function pidsToEnd() {
 }
 
 /**
- * The CLIs installed on this computer, out of reach: the base accounts of the fake machine run without a home of
- * their own, so a CLI started by name would use your real sign-in, your quota and your history. These stand in
- * front of them and refuse; a test that needs an agent gives ACVX a stand-in (`providers.<name>.bin`, `runTurn`).
+ * Fake machine: ACM_HOME plus "already logged in" Claude and Codex homes with some history. The CLIs installed on this
+ * computer are out of reach: the base accounts here run without a home of their own, so a CLI started by name would use
+ * your sign-in, your quota and your history. Stand-ins in front of them refuse; a test that needs an agent gives ACVX
+ * one of its own (`providers.<name>.bin`, `runTurn`).
  */
-function noRealClis(root) {
-  const dir = join(root, 'no-real-cli');
-  mkdirSync(dir);
-  for (const name of ['claude', 'codex', 'gemini', 'agy']) {
-    const script = join(dir, process.platform === 'win32' ? `${name}.mjs` : name);
-    writeFileSync(script, `#!/usr/bin/env node\nconsole.error('a test must not start the real ${name}');\nprocess.exitCode = 1;\n`);
-    if (process.platform === 'win32') writeFileSync(join(dir, `${name}.cmd`), `@ECHO off\r\n"%dp0%\\${name}.mjs" %*\r\n`);
-    else chmodSync(script, 0o755);
-  }
-  return dir;
-}
-
-/** Fake machine: ACM_HOME plus "already logged in" Claude and Codex homes with some history. */
 export function makeSandbox() {
   const root = mkdtempSync(join(tmpdir(), 'acm-test-'));
   // Remove the fake machine (it holds fake credential files) when the test process ends.
@@ -92,7 +97,7 @@ export function makeSandbox() {
     ANDROID_AVD_HOME: join(root, 'avd'), // never the real Android emulators
   };
   const path = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'; // Windows writes it Path
-  env[path] = `${noRealClis(root)}${delimiter}${env[path] ?? ''}`;
+  env[path] = `${refusingClis(root)}${delimiter}${env[path] ?? ''}`;
   Object.assign(process.env, env);
   return { root, claudeBase, codexBase, env };
 }

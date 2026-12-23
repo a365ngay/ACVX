@@ -1,0 +1,253 @@
+/* An import that is cut off: ACVX is ended, or the disk fills up, at each step. Nothing you had is lost, and going on gives what an import that was never cut off gives. */
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+
+import { loadConfig } from '../src/config.mjs';
+import { claudeDirName } from '../src/path-map.mjs';
+import { initAcm } from '../src/profiles.mjs';
+import { readMeta } from '../src/projects.mjs';
+import { importPack, importsLeft, recoverImports } from '../src/take-in.mjs';
+import { writeTarGz } from '../src/tar.mjs';
+
+import { makeSandbox, silent } from './helpers.mjs';
+
+const WORKER = fileURLToPath(new URL('fixtures/import-worker.mjs', import.meta.url));
+const OLD = 'D:\\máy cũ\\app';
+const at = '2026-12-02T01:00:00.000Z';
+const uuid = (n) => `${String(n).padStart(8, '0')}-1111-4222-8333-444444444444`;
+const lines = (list) => list.map((x) => `${JSON.stringify(x)}\n`).join('');
+const say = (...texts) => lines(texts.map((text, i) => ({ ts: at, role: i % 2 ? 'assistant' : 'user', text })));
+const chat = (id, cwd, more = {}) => ({ id, title: `Chat ${id}`, cwd, createdAt: at, updatedAt: at, current: 'claude-2', pinned: false, vendors: {}, overrides: { byProvider: {} }, imported: null, ...more });
+const session = (id, cwd, ...texts) => lines(texts.map((text) => ({ type: 'user', cwd, sessionId: id, timestamp: at, message: { role: 'user', content: text } })));
+const codex = (id, cwd, text) => lines([{ timestamp: at, type: 'session_meta', payload: { id, cwd, timestamp: at } }, { timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } }]);
+const FILE = '20261201000000-abcdef-ảnh.png';
+const DIR = '20261201000000-abcde0-thư mục';
+const LINK = '20261201000000-abcde1-ngoài.txt';
+
+/** A computer with chats of its own; the same every time. */
+function computer() {
+  const box = makeSandbox();
+  const cfg = initAcm({ log: silent, env: box.env });
+  const app = join(box.root, 'Code', 'app');
+  mkdirSync(app, { recursive: true });
+  const put = (rel, body) => { const f = join(cfg.hub, ...rel.split('/')); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof body === 'string' ? body : JSON.stringify(body)); };
+  const mine = {
+    aaaa0001: say('một', 'hai'), // goes on in the pack
+    aaaa0002: say('một', 'ở đây khác', 'và tiếp'), // goes another way there
+    aaaa0003: say('một', 'hai', 'ba'), // says more here
+  };
+  put('chats/aaaa0001.json', chat('aaaa0001', app, { title: 'Tên tôi đặt', overrides: { permission: 'full', byProvider: {} }, vendors: { claude: { id: uuid(1), synced: 2 } } }));
+  put('chats/aaaa0002.json', chat('aaaa0002', app));
+  put('chats/aaaa0003.json', chat('aaaa0003', app));
+  for (const [id, text] of Object.entries(mine)) put(`chats/${id}.jsonl`, text);
+  const claude = `claude/projects/${claudeDirName(app)}`;
+  put(`${claude}/${uuid(1)}.jsonl`, session(uuid(1), app, 'một', 'hai'));
+  put(`${claude}/${uuid(3)}.jsonl`, session(uuid(3), app, 'của máy này'));
+  return { ...box, cfg, app, mine };
+}
+
+async function makePack(file, folder) {
+  const j = (name, x) => ({ name, data: Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)), mtimeMs: 0 });
+  const path = (id) => `D:\\nhà cũ\\.acm\\shared\\attachments\\${id}\\${FILE}`;
+  const withFile = (id, ...texts) => lines(texts.map((text, i) => ({ ts: at, role: i % 2 ? 'assistant' : 'user', text, ...(i ? {} : { attachments: [{ id: FILE, name: 'ảnh.png', path: path(id) }] }) })));
+  const entries = [
+    j('acm/projects.json', { groups: { [OLD.toLowerCase()]: { name: 'Tên dự án', cwd: OLD, added: true } } }),
+    j('acm/chats/aaaa0001.json', chat('aaaa0001', OLD, { vendors: { claude: { id: uuid(1), synced: 4 } }, updatedAt: '2999-01-01T00:00:00Z' })), j('acm/chats/aaaa0001.jsonl', say('một', 'hai', 'ba', 'bốn')),
+    j('acm/chats/aaaa0002.json', chat('aaaa0002', OLD, { updatedAt: '2999-01-01T00:00:00Z' })), j('acm/chats/aaaa0002.jsonl', say('một') + withFile('aaaa0002', 'ở kia khác', 'và tiếp')),
+    j('acm/chats/aaaa0003.json', chat('aaaa0003', OLD)), j('acm/chats/aaaa0003.jsonl', say('một', 'hai')),
+    j('acm/chats/aaaa0004.json', chat('aaaa0004', OLD, { vendors: { claude: { id: uuid(2), synced: 2 } } })), j('acm/chats/aaaa0004.jsonl', withFile('aaaa0004', 'mới', 'vâng')),
+    j('acm/chats/aaaa0005.json', chat('aaaa0005', OLD, { branchOf: { id: 'aaaa0002', upto: 1 } })), j('acm/chats/aaaa0005.jsonl', say('một', 'nhánh')),
+    ...['aaaa0001', 'aaaa0002', 'aaaa0004'].map((id) => j(`acm/attachments/${id}/${FILE}`, `ảnh của ${id}`)),
+    j(`acm/attachments/aaaa0004/${DIR}/trong/a.txt`, 'trong thư mục'),
+    j('acm/attachments/aaaa0004/.links.json', { [LINK]: `${OLD}\\ghi chú.txt` }),
+    j(`native/claude/projects/cu/${uuid(1)}.jsonl`, session(uuid(1), OLD, 'một', 'hai', 'ba', 'bốn')),
+    j(`native/claude/projects/cu/${uuid(2)}.jsonl`, session(uuid(2), OLD, 'mới')),
+    j(`native/claude/projects/cu/${uuid(3)}.jsonl`, session(uuid(3), OLD, 'của máy kia, dài hơn')),
+    j('native/gemini/tmp/app/.project_root', OLD),
+    j('native/gemini/tmp/app/chats/session-1.json', { sessionId: uuid(5), messages: [{ id: 'm', type: 'user', content: 'gemini' }] }),
+    j(`native/codex/sessions/2026/12/02/rollout-2026-12-02T01-00-00-${uuid(4)}.jsonl`, codex(uuid(4), OLD, 'codex')),
+    j('native/codex/session_index.jsonl', lines([{ id: uuid(4), thread_name: 'phiên codex' }])),
+    ...(folder ? [] : [j('acm/trash/chats/2026-01-01T00-00-00-000Z-eeeeeeee.json', chat('eeeeeeee', OLD)), j('acm/trash/chats/2026-01-01T00-00-00-000Z-eeeeeeee.jsonl', say('đã xoá'))]),
+  ];
+  const manifest = { format: 'acm-export', version: 1, createdAt: at, native: true, ...(folder ? { folder: OLD } : {}), files: entries.length, bytes: entries.reduce((s, e) => s + e.data.length, 0), claudeDirs: { cu: OLD }, roots: [], profiles: [{ name: 'claude-2', provider: 'claude', enabled: false }], poolOrder: [] };
+  await writeTarGz(file, [j('acm-export.json', manifest), ...entries]);
+  return file;
+}
+
+const today = new Date().toISOString().slice(0, 10);
+/** Everything a person has there: { path: what is in it }, without where this fake computer is, and the time of this run. */
+function state(box) {
+  const out = {};
+  const walk = (dir, rel) => {
+    if (!existsSync(dir)) return;
+    if (statSync(dir).isFile()) {
+      const text = readFileSync(dir).toString('latin1');
+      const root = Buffer.from(box.root).toString('latin1');
+      const clean = [root, root.replaceAll('\\', '\\\\'), root.toLowerCase().replaceAll('\\', '\\\\'), claudeDirName(box.root)].reduce((s, r) => s.replaceAll(r, '<root>'), text)
+        .replace(/"updatedAt": "([\d-]+)T[\d:.]+Z"/g, (all, day) => (day >= today ? '"updatedAt": now' : all));
+      out[rel.replaceAll(claudeDirName(box.root), '<root>').replace(/import-[\dTZ-]+/, 'import')] = clean.length > 300 ? createHash('sha1').update(clean).digest('hex') : Buffer.from(clean, 'latin1').toString();
+      return;
+    }
+    for (const n of readdirSync(dir).sort()) if (!n.endsWith('.bak')) walk(join(dir, n), `${rel}/${n}`);
+  };
+  for (const d of ['chats', 'attachments', 'trash', 'projects.json', '_conflicts', 'gemini']) walk(join(box.cfg.hub, d), d);
+  walk(join(box.claudeBase, 'projects'), 'claude');
+  walk(join(box.codexBase, 'sessions'), 'codex');
+  walk(join(box.codexBase, 'session_index.jsonl'), 'codex-index');
+  out.accounts = Object.entries(loadConfig(box.env).profiles).map(([n, p]) => `${n} ${p.enabled}`).sort().join();
+  return out;
+}
+
+function same(got, want, why) {
+  const other = [...new Set([...Object.keys(got), ...Object.keys(want)])].filter((k) => got[k] !== want[k]);
+  assert.deepEqual(other.map((k) => [k, got[k]]), other.map((k) => [k, want[k]]), why);
+}
+
+const run = (box, o) => new Promise((ok, fail) => {
+  execFile(process.execPath, ['--no-warnings', WORKER, JSON.stringify(o)], { env: box.env, maxBuffer: 1e8 }, (error, out, err) => (error && !error.signal && error.code !== 1 && !o.dieAt ? fail(new Error(err)) : ok({ killed: Boolean(error), out: error ? null : JSON.parse(out), err })));
+});
+
+/** `job` for every one of `list`, a few at a time. */
+async function each(list, job, width = 4) {
+  const todo = [...list];
+  await Promise.all(Array.from({ length: width }, async () => { while (todo.length) await job(todo.shift()); }));
+}
+
+/** What an import left behind of its own. */
+const leftOf = (box) => { const d = join(box.cfg.hub, '_import'); return existsSync(d) ? readdirSync(d) : []; };
+/** Every step with ACVX_ROUNDS=100, a third of them else: the two kinds of pack take turns. */
+const some = (list, from) => (Number(process.env.ACVX_ROUNDS) >= 100 ? list : list.filter((_, i) => i % 3 === from));
+
+/** What was said here is still here, whatever happened. */
+function kept(box, why) {
+  for (const [id, text] of Object.entries(box.mine)) {
+    assert.ok(readFileSync(join(box.cfg.hub, 'chats', `${id}.jsonl`), 'utf8').startsWith(text), `${why}: ${id}`);
+    const data = JSON.parse(readFileSync(join(box.cfg.hub, 'chats', `${id}.json`), 'utf8'));
+    assert.equal(data.title, id === 'aaaa0001' ? 'Tên tôi đặt' : `Chat ${id}`, `${why}: ${id}`);
+  }
+}
+
+for (const project of [false, true]) {
+  const opts = (box, pack) => ({ pack, map: [{ from: OLD, to: box.app }], ...(project ? { only: box.app, taken: { folder: box.app, at } } : {}) });
+  const name = project ? 'the history of one project' : 'everything from another computer';
+
+  test(`A03-02: ${name}: ended at any step, going on once or twice gives what an import that was not cut off gives`, async () => {
+    const first = computer();
+    const pack = await makePack(join(first.root, 'goi.acm.tar.gz'), project);
+    const whole = await run(first, opts(first, pack));
+    const { steps, report } = whole.out;
+    const want = state(first);
+    assert.deepEqual([report.chats.added, report.chats.updated, report.chats.same, report.chats.both], [2, 1, 1, 1]);
+    assert.deepEqual([report.native.updated, report.native.keptAside, report.twins.length], [1, 1, 1]);
+    kept(first, 'whole');
+    // the one that goes on was given the rest, and its agent's session holds it too; what was chosen for it here stays
+    const one = JSON.parse(readFileSync(join(first.cfg.hub, 'chats', 'aaaa0001.json'), 'utf8'));
+    assert.deepEqual([one.vendors.claude, one.overrides.permission, one.updatedAt < '2999'], [{ id: uuid(1), synced: 4 }, 'full', true]);
+    // the other one is a chat of its own, with its file
+    const twin = JSON.parse(readFileSync(join(first.cfg.hub, 'chats', `${report.twins[0].id}.json`), 'utf8'));
+    assert.deepEqual([twin.title, twin.twin, twin.branchOf, twin.vendors], ['Chat aaaa0002 (2)', { of: 'aaaa0002' }, { id: 'aaaa0002', upto: 1 }, {}]);
+    assert.match(readFileSync(join(first.cfg.hub, 'chats', `${twin.id}.jsonl`), 'utf8'), new RegExp(`attachments\\\\\\\\${twin.id}\\\\\\\\`));
+    assert.equal(readFileSync(join(first.cfg.hub, 'attachments', twin.id, FILE), 'utf8'), 'ảnh của aaaa0002');
+    assert.ok(!existsSync(join(first.cfg.hub, 'attachments', 'aaaa0002')));
+    // the branch of it is told which chat it branched off now
+    assert.equal(JSON.parse(readFileSync(join(first.cfg.hub, 'chats', 'aaaa0005.json'), 'utf8')).branchOf.id, twin.id);
+    assert.equal(readFileSync(join(first.cfg.hub, 'attachments', 'aaaa0004', DIR, 'trong', 'a.txt'), 'utf8'), 'trong thư mục');
+    assert.equal(JSON.parse(readFileSync(join(first.cfg.hub, 'attachments', 'aaaa0004', '.links.json'), 'utf8'))[LINK], join(first.app, 'ghi chú.txt'));
+    assert.ok(steps.length > 20, steps.join());
+
+    const again = await run(first, opts(first, pack));
+    same(state(first), want, 'a second time changes nothing');
+    assert.deepEqual([again.out.report.chats.same, again.out.report.native.keptAside], [5, 0]);
+
+    await each(some(steps.map((_, i) => i + 1), project ? 1 : 0), async (dieAt) => {
+      const box = computer();
+      const why = `ended at ${dieAt}: ${steps[dieAt - 1]}`;
+      const cut = await run(box, { ...opts(box, pack), dieAt });
+      assert.ok(cut.killed, why);
+      kept(box, why);
+      if (project && dieAt < steps.length - 1) assert.notEqual(readMeta(box.cfg).groups[box.app.toLowerCase()]?.pack, steps[dieAt - 1] === 'taken >' ? null : at, `${why}: not marked as taken in`);
+      if (dieAt % 4 === 0) { assert.ok((await run(box, { recover: true, dieAt: 3 })).killed || true); kept(box, `${why}, and once more`); } // cut off again while it goes on
+      const r = await run(box, { recover: true });
+      const got = state(box);
+      if (steps[dieAt - 1] === 'journal <') { // nothing had begun: the pack is taken in anew
+        assert.equal(r.out.report, null);
+        same(got, state(computer()), why);
+        await run(box, opts(box, pack));
+      }
+      same(state(box), want, why);
+      await run(box, { recover: true });
+      same(state(box), want, `${why}, twice`);
+      assert.deepEqual(leftOf(box), [], why);
+      if (r.out.report && dieAt % 4) assert.deepEqual([r.out.report.chats, r.out.report.twins], [report.chats, report.twins], `${why}: it tells the same`);
+    });
+  });
+}
+
+test('A03-02: the disk is full at any step: an error, nothing lost, and the next import does the rest', async () => {
+  const first = computer();
+  const pack = await makePack(join(first.root, 'goi.acm.tar.gz'), true);
+  const o = (box) => ({ map: [{ from: OLD, to: box.app }], only: box.app, taken: { folder: box.app, at }, env: box.env });
+  const steps = [];
+  await importPack(first.cfg, pack, { ...o(first), at: (s) => { steps.push(s); } });
+  const want = state(first);
+  for (const i of some(steps.map((_, k) => k).filter((k) => steps[k].endsWith('<')), 0)) { // after one is as before the next
+    const box = computer();
+    let n = 0;
+    const full = () => { if (n++ === i) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); };
+    await assert.rejects(importPack(box.cfg, pack, { ...o(box), at: full }), steps[i] === 'journal <' ? /ENOSPC/ : /^Error: Nhập chưa xong: ENOSPC.*Dữ liệu cũ còn nguyên/, steps[i]);
+    kept(box, steps[i]);
+    assert.equal(importsLeft(box.cfg), steps[i] !== 'journal <', steps[i]);
+    if (steps[i] !== 'finish <') assert.equal(readMeta(box.cfg).groups[box.app.toLowerCase()]?.pack, undefined, `${steps[i]}: not marked as taken in`);
+    await importPack(box.cfg, pack, o(box)); // pressed again, with room on the disk
+    same(state(box), want, steps[i]);
+    assert.equal(importsLeft(box.cfg), false);
+  }
+});
+
+test('A03-02: a pack that is cut off, changed on its way, short of files or too large for the disk changes nothing', async () => {
+  const box = computer();
+  const good = await makePack(join(box.root, 'goi.acm.tar.gz'), true);
+  const o = { map: [{ from: OLD, to: box.app }], only: box.app, taken: { folder: box.app, at }, env: box.env };
+  const before = state(box);
+  const bytes = readFileSync(good);
+  const bad = join(box.root, 'hong.acm.tar.gz');
+  const refuse = async (body, why, more = {}, how = undefined) => {
+    writeFileSync(bad, body);
+    await assert.rejects(importPack(box.cfg, bad, { ...o, ...more }), how, why);
+    same(state(box), before, why);
+    assert.deepEqual(leftOf(box), [], why);
+  };
+  for (let i = 1; i < 24; i += 1) await refuse(bytes.subarray(0, Math.floor((bytes.length * i) / 24)), `cut at ${i}/24`);
+  for (const less of [1, 4, 8, 9]) await refuse(bytes.subarray(0, bytes.length - less), `${less} bytes short`, {}, /cụt/);
+  for (let i = 1; i < 24; i += 1) {
+    const other = Buffer.from(bytes);
+    other[Math.floor((bytes.length * i) / 24)] ^= 0x10;
+    try { if (gunzipSync(other).equals(gunzipSync(bytes))) continue; } catch { /* as it should be */ } // a few bits of a .gz say nothing
+    await refuse(other, `a bit changed at ${i}/24`);
+  }
+  await refuse(bytes, 'no room', { free: () => 100 * 1024 * 1024 }, /Không đủ chỗ trống/);
+  await refuse(bytes, 'no room left for the histories', { free: () => (leftOf(box).some((n) => existsSync(join(box.cfg.hub, '_import', n, '0'))) ? 1000 : 1e12) }, /Không đủ chỗ trống/);
+  await refuse(bytes, 'too many files', { limits: { files: 5, bytes: 1e9 } }, /lớn hơn mức/);
+  await refuse(bytes, 'too many bytes', { limits: { files: 1000, bytes: 2000 } }, /lớn hơn mức/);
+  // one file fewer than it says: put together by something else, or by an ACVX that was stopped
+  const j = (name, x) => ({ name, data: Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)) });
+  const small = [j('acm/chats/aaaa0009.json', chat('aaaa0009', OLD)), j('acm/chats/aaaa0009.jsonl', say('một'))];
+  const head = (files) => j('acm-export.json', { format: 'acm-export', version: 1, files, bytes: 1, folder: OLD });
+  await writeTarGz(bad, [head(3), ...small]);
+  await refuse(readFileSync(bad), 'a file missing', {}, /thiếu tệp: có 2 trong 3/);
+  await writeTarGz(bad, [head(3), ...small, small[1]]);
+  await refuse(readFileSync(bad), 'a file twice', {}, /hai tệp cùng tên/);
+  // a chat without what was said in it, though its agent was told of two messages
+  await writeTarGz(bad, [head(3), ...small, j('acm/chats/aaaa0010.json', chat('aaaa0010', OLD, { vendors: { claude: { id: uuid(9), synced: 2 } } }))]);
+  const r = await importPack(box.cfg, bad, o);
+  assert.deepEqual([r.chats.added, r.chats.incomplete], [1, 1]);
+  assert.ok(!existsSync(join(box.cfg.hub, 'chats', 'aaaa0010.json')));
+  assert.equal(readMeta(box.cfg).groups[box.app.toLowerCase()]?.pack, undefined, 'it is offered again: not all of it could be taken in');
+  assert.equal(await recoverImports(box.cfg, { env: box.env }), null);
+});

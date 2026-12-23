@@ -1,4 +1,4 @@
-/* tools/acvx-eval.mjs from start to end with a stand-in CLI: what it runs, hands over, teaches, counts and keeps. */
+/* tools/acvx-eval.mjs from start to end, as a real run with a stand-in CLI in your CLI's place, and offline: what it runs, hands over, teaches, counts and keeps. */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,7 +56,7 @@ const go = (...args) => new Promise((done) => {
 
 test('a run: ceiling kept, sessions dropped where asked, lessons given only in their mode, nothing private kept', { timeout: 100_000 }, async () => {
   const out = join(root, 'r.jsonl');
-  const args = ['--out', out, '--tasks', 'bug-average,rf-split,fo-mind', '--modes', 'cli,acvx,nohint,learn', '--slots', '2'];
+  const args = ['--real', '--max-tokens', '1000000', '--out', out, '--tasks', 'bug-average,rf-split,fo-mind', '--modes', 'cli,acvx,nohint,learn', '--slots', '2'];
   const first = await go(...args, '--max-runs', '3');
   assert.equal(first.code, 1, first.stderr);
   assert.match(first.stdout, /Dừng sớm: đã đủ 3 lần chạy/);
@@ -64,7 +64,7 @@ test('a run: ceiling kept, sessions dropped where asked, lessons given only in t
   const rest = await go(...args, '--max-runs', '50');
   assert.equal(rest.code, 0, rest.stderr + rest.stdout);
   const { head, runs } = readResult(out);
-  assert.deepEqual([head.version, head.cli, head.seed], [VERSION, '0.0.1 (Fake)', 1]);
+  assert.deepEqual([head.version, head.cli, head.seed, head.fake], [VERSION, '0.0.1 (Fake)', 1, false]);
   // bug-average: cli acvx nohint; rf-split: all four; fo-mind: acvx nohint (no cli; it has no lesson)
   assert.equal(runs.length, 9);
   assert.equal(new Set(runs.map((r) => r.order)).size, 9, 'none done twice');
@@ -85,5 +85,55 @@ test('a run: ceiling kept, sessions dropped where asked, lessons given only in t
   assert.match(other.stderr, /seed khác/);
   assert.deepEqual(readdirSync(temp).filter((d) => d.startsWith('acvxeval')), [], 'nor does one that could not go on leave its folder');
   const report = await go('--report', out);
-  assert.match(report.stdout, /ACVX so với CLI gốc \(2 task, ít nhất 1 lần mỗi bên, chỉ để thăm dò\)/);
+  assert.match(report.stdout, /ACVX so với CLI gốc \(2 task, ít nhất 1 lần mỗi bên, chỉ để thăm dò\).*mẫu nhỏ, chưa kết luận/);
+  assert.doesNotMatch(report.stdout, /DỮ LIỆU GIẢ|khác biệt rõ/);
+  // an offline run is not mixed into it
+  const mixed = await go('--out', out, '--tasks', 'bug-average,rf-split,fo-mind');
+  assert.match(mixed.stderr, /fake khác/);
+  assert.equal(readFileSync(out, 'utf8'), kept);
+});
+
+test('C01-01: without --real no CLI of yours is started; the same tasks, seed and limits give the same result twice', { timeout: 100_000 }, async () => {
+  const before = readFileSync(seen, 'utf8');
+  // mf-discount: two files, so two workers; bug-average: done at the second try in a team; hard-router: never done
+  const args = ['--tasks', 'bug-average,mf-discount,fo-mind,bug-date-range', '--modes', 'cli,acvx,balanced,team', '--slots', '3', '--seed', '3'];
+  const files = [join(root, 'a.jsonl'), join(root, 'b.jsonl')];
+  const ran = await Promise.all(files.map((f) => go(...args, '--out', f)));
+  for (const r of ran) assert.equal(r.code, 0, r.stderr + r.stdout);
+  const [a, b] = files.map(readResult);
+  const same = ({ head, runs }) => ({ head: { ...head, at: 0 }, runs: runs.toSorted((x, y) => x.order - y.order).map(({ ms, turns, ...r }) => ({ ...r, turns: turns.length })) });
+  assert.deepEqual(same(a), same(b));
+  assert.deepEqual([a.head.fake, a.head.cli, a.runs.length], [true, '0.0.0 (ACVX stand-in)', 14]);
+  assert.equal(readFileSync(seen, 'utf8'), before, 'the claude on PATH was not called');
+  assert.equal(readdirSync(temp).filter((d) => d.startsWith('acvxeval')).length, 0);
+  assert.ok(!existsSync(join(home, '.acm')));
+
+  // no mode is made to look better than another, and a plain CLI is sent nothing but your words
+  for (const task of new Set(a.runs.map((r) => r.task))) assert.equal(new Set(a.runs.filter((r) => r.task === task).map((r) => r.ok)).size, 1, task);
+  assert.ok(a.runs.filter((r) => r.mode === 'cli').every((r) => r.sent === 0));
+  // what ACVX says it adds is what it sends, where nothing was handed over
+  for (const r of a.runs.filter((x) => ['acvx', 'balanced'].includes(x.mode) && !x.handed)) assert.ok(Math.abs(r.sent - r.added.notes) <= 5, JSON.stringify(r));
+  assert.ok(a.runs.filter((r) => r.handed).every((r) => r.added.handoff > 0));
+  for (const r of a.runs.filter((x) => x.mode === 'team')) assert.ok(r.parts.plan > 0 && r.parts.work > 0 && r.parts.review > 0, JSON.stringify(r));
+
+  const said = ran[0].stdout;
+  assert.match(said, /DỮ LIỆU GIẢ/);
+  assert.match(said, /ACVX \+ Saver vừa so với ACVX \(4 task\): phần ACVX thêm vào tin ×0\.\d\d/);
+  assert.doesNotMatch(said, /tỷ lệ đạt [+-]?\d|khác biệt/, 'no conclusion about what passed');
+  assert.match((await go('--report', files[1])).stdout, /DỮ LIỆU GIẢ/);
+  // a real run does not go on in a made-up file
+  const mixed = await go('--real', '--max-runs', '9', '--max-tokens', '9', ...args, '--out', files[0]);
+  assert.match(mixed.stderr, /fake khác/);
+  assert.equal(readFileSync(seen, 'utf8'), before);
+});
+
+test('C01-01: a real run asks for both ceilings and a file, and starts nothing without them', async () => {
+  const before = readFileSync(seen, 'utf8');
+  for (const args of [['--real'], ['--real', '--out', join(root, 'n.jsonl')], ['--real', '--out', join(root, 'n.jsonl'), '--max-runs', '3'], ['--real', '--out', join(root, 'n.jsonl'), '--max-tokens', '3'], ['--provider', 'codex'], ['--model', 'x']]) {
+    const r = await go(...args);
+    assert.equal(r.code, 2, args.join(' '));
+    assert.match(r.stderr, /--max-runs|--out|--real/);
+  }
+  assert.ok(!existsSync(join(root, 'n.jsonl')));
+  assert.equal(readFileSync(seen, 'utf8'), before);
 });

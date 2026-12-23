@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node relay.mjs",
-    "test": "node --test remote.test.mjs"
+    "test": "node ../tools/test-run.mjs --test-reporter=spec remote.test.mjs"
   },
   "engines": {
     "node": ">=22.16"

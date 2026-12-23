@@ -61,20 +61,22 @@ export function writeFileAtomic(path, content, { mode, flush = true, copy = fals
     writeFileSync(tmp, content, { mode: PRIVATE, flush });
     if ((keep & 0o777) !== PRIVATE) chmodSync(tmp, keep & 0o777);
   }
-  // Windows: rename over a file another process briefly holds open (a watcher, antivirus) fails
-  // with EPERM/EBUSY/EACCES; retry a few times before giving up.
+  try { renameOver(tmp, path); } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore */ }
+    throw error;
+  }
+  if (copy) try { copyFileSync(path, copyOf(path)); } catch { /* the file itself is written */ }
+}
+
+/**
+ * Windows: rename over a file another process briefly holds open (a watcher, antivirus) fails
+ * with EPERM/EBUSY/EACCES; retry a few times before giving up.
+ */
+export function renameOver(from, to) {
   for (let attempt = 0; ; attempt += 1) {
-    try {
-      renameSync(tmp, path);
-      if (copy) try { copyFileSync(path, copyOf(path)); } catch { /* the file itself is written */ }
-      return;
-    } catch (error) {
-      if (attempt < 5 && ['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40 * (attempt + 1));
-        continue;
-      }
-      try { unlinkSync(tmp); } catch { /* ignore */ }
-      throw error;
+    try { return renameSync(from, to); } catch (error) {
+      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40 * (attempt + 1));
     }
   }
 }

@@ -4,6 +4,7 @@ import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileS
 import { join } from 'node:path';
 
 import { copyOf, ensureDir, readJsonOr, writeJsonAtomic } from './fsx.mjs';
+import { movesOf, remapPath } from './path-map.mjs';
 
 /**
  * An acm chat is the one conversation you talk to. It owns its own transcript (the shared history
@@ -183,6 +184,9 @@ function trashDir(cfg) {
   return join(cfg.hub, 'trash', 'chats');
 }
 
+/** The stamp of a deleted chat was made from an ISO time with : and . replaced by - */
+const trashedAt = (stamp) => stamp.replace(/^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, '$1:$2:$3.$4Z');
+
 /** Deleted chats, newest first: { key, id, title, cwd, deletedAt, messages }. */
 export function listTrash(cfg) {
   const dir = trashDir(cfg);
@@ -194,9 +198,7 @@ export function listTrash(cfg) {
     const meta = readJsonOr(join(dir, f)) ?? {};
     const tr = join(dir, `${m[1]}-${m[2]}.jsonl`);
     const messages = existsSync(tr) ? readFileSync(tr, 'utf8').split('\n').filter(Boolean).length : 0;
-    // stamp was made from an ISO time with : and . replaced by -
-    const iso = m[1].replace(/^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, '$1:$2:$3.$4Z');
-    out.push({ key: `${m[1]}-${m[2]}`, id: m[2], title: meta.title ?? null, cwd: meta.cwd ?? null, deletedAt: iso, messages });
+    out.push({ key: `${m[1]}-${m[2]}`, id: m[2], title: meta.title ?? null, cwd: meta.cwd ?? null, deletedAt: trashedAt(m[1]), messages });
   }
   return out.sort((a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt)));
 }
@@ -212,7 +214,18 @@ export function restoreChat(cfg, key) {
   if (existsSync(dst.meta)) throw new Error(`Đã có chat ${id}, không khôi phục đè lên được`);
   renameSync(src.meta, dst.meta);
   if (existsSync(src.transcript)) renameSync(src.transcript, dst.transcript);
-  return loadChat(cfg, id);
+  const chat = loadChat(cfg, id);
+  // its project got another folder while it lay in the trash
+  const at = trashedAt(key.slice(0, -9));
+  for (const m of movesOf(cfg.hub)) {
+    const to = at < m.at ? remapPath(chat.cwd, [m]) : chat.cwd;
+    if (to === chat.cwd) continue;
+    chat.moved = [...(chat.moved ?? []), { from: chat.cwd, to, at: m.at }];
+    for (const v of Object.values(chat.vendors ?? {})) if (v?.id) v.from ??= chat.cwd;
+    chat.cwd = to;
+    writeJsonAtomic(dst.meta, chat, { copy: true });
+  }
+  return chat;
 }
 
 export function readChatTranscript(cfg, id) {

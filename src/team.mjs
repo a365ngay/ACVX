@@ -4,7 +4,7 @@ import { chatPaths, keepChat, keepChatTranscript, loadChat, readChatTranscript, 
 import { keepWithin, openState, profileState, resolveRunSettings } from './config.mjs';
 import { saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
-import { earliestRecovery, fmtTime, handoffEntries, markLimited, missingNote, projectPool, unavailableReason, titleFrom, UI_PREVIEW_NOTE } from './orchestrator.mjs';
+import { earliestRecovery, fmtTime, handoffEntries, markLimited, missingNote, projectPool, unavailableReason, titleFrom, turnMarks, UI_PREVIEW_NOTE } from './orchestrator.mjs';
 import { BACKENDS, PROVIDERS, kindOf } from './providers.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
 import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, lessonsFor, listExperiences, parseExperience, recordExperience, recordOutcome } from './team-experience.mjs';
@@ -557,7 +557,7 @@ function verdictPrompt(text) {
 
 /** What the tests and builds that were run said, next to the reviewer's word. */
 const checkLine = (c) => {
-  const parts = [['tests', 'test'], ['build', 'build/lint']].filter(([k]) => k in c).map(([k, label]) => `${label} ${!c[k] ? 'HỎNG' : c.partial?.includes(k) ? 'đạt, nhưng chỉ chạy một phần' : 'đạt'}`)
+  const parts = [['tests', 'test'], ['build', 'build/lint']].filter(([k]) => k in c).map(([k, label]) => `${label} ${!c[k] ? 'HỎNG' : c.unread?.includes(k) ? 'chạy xong, nhưng không đọc được số test' : c.partial?.includes(k) ? 'đạt, nhưng chỉ chạy một phần' : 'đạt'}`)
     .concat([['tests', 'test'], ['build', 'build/lint']].filter(([k]) => c.stale?.includes(k)).map(([, label]) => `${label} đã đạt trước lần sửa cuối, chưa chạy lại`));
   return parts.length ? `**Kiểm tra đã chạy:** ${parts.join(', ')}` : '';
 };
@@ -658,6 +658,16 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       ui.warn?.(s.merged ? `${s.tasks.join(', ')} cùng sửa ${s.path}. Đã gộp các thay đổi, nhưng những agent đó không thấy phần của nhau. Hãy xem lại tệp này.`
         : `${s.tasks.join(', ')} cùng sửa ${s.path} trong một thư mục. Thay đổi trước có thể đã bị ghi đè. Hãy xem lại tệp này.`);
     }
+  };
+  const firstOf = (l) => `${l.slice(0, 5).join(', ')}${l.length > 5 ? '…' : ''}`;
+  /** `met` (worktree.mjs) in words: which of a copy's files the project has otherwise by now, and by which tasks. */
+  const inTheWay = (task, met) => (met ?? []).map((path) => { const by = ledger.others(task, path); return by.length ? `${path} (${by.join(', ')})` : path; });
+  /** Why a copy did not go in: the files, when that is known, else what git says. */
+  const mergeWhy = (task, merge) => { const l = inTheWay(task, merge.met); return l.length ? `dự án đã có thay đổi khác ở ${firstOf(l)}` : merge.error; };
+  /** It went in beside a change of yours or of a command: no other task is known to have made that one, so it is said here. */
+  const tellMet = (task, merge) => {
+    const l = (merge.met ?? []).filter((path) => !ledger.others(task, path).length);
+    if (l.length) ui.warn?.(`${task}: ${firstOf(l)} đã đổi trong dự án khi task đang chạy. Đã gộp cả hai thay đổi. Hãy xem lại.`);
   };
   /** Follows a task that works in the project folder itself: which files its steps change. */
   const following = (task) => {
@@ -785,7 +795,8 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     await cleanup(merge && !merge.applied ? pick : null);
     if (merge && !merge.applied) {
       probeXp = null; // it never got into the project: no test and no review there can bear it out
-      keepWorktree(pick.wt.path, 'conflict');
+      keepWorktree(pick.wt.path, 'conflict', inTheWay(task.id, merge.met));
+      merge.error = mergeWhy(task.id, merge);
       ui.warn?.(`${task.id}: bản ${pick.label} không gộp được vào dự án (${merge.error}). Giữ worktree ${pick.wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
     }
     const loser = done.find((l) => l !== pick);
@@ -795,7 +806,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
       borrow.length && loser ? `Điểm nên lấy thêm từ bản ${loser.label} (review quyết định có giao sửa không):\n- ${borrow.join('\n- ')}` : '',
       merge && !merge.applied ? `Thay đổi CHƯA được gộp vào dự án vì xung đột: ${merge.error}. Worktree: ${pick.wt.path}${merge.patchFile ? `; bản vá: ${merge.patchFile}` : ''}.` : '',
     ].filter(Boolean).join('\n');
-    if (pick && merge?.applied) { checks.merged(`${task.id}${pick.label}`); tellShared(ledger.change(task.id, merge.files ?? [], { merged: true })); }
+    if (pick && merge?.applied) { checks.merged(`${task.id}${pick.label}`); tellMet(task.id, merge); tellShared(ledger.change(task.id, merge.files ?? [], { merged: true })); }
     for (const l of lanes) checks.move(`${task.id}${l.label}`, l === pick ? task.id : null); // the other version is gone
     const info = { task: task.id, pick: pick?.label ?? null, why: selection?.why ?? '', borrow, agents: lanes.map((l) => l.r.profile ?? null) };
     probeInfo.push(info);
@@ -844,9 +855,10 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
     if (wt) {
       if (r.ok) {
         merge = await iso.lock(() => applyWorktree(chat.cwd, wt.path, wt.base, { env })).catch((e) => ({ applied: false, error: e.message }));
-        if (merge.applied) { checks.merged(task.id); tellShared(ledger.change(task.id, merge.files ?? [], { merged: true })); await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {}); }
+        if (merge.applied) { checks.merged(task.id); tellMet(task.id, merge); tellShared(ledger.change(task.id, merge.files ?? [], { merged: true })); await removeWorktree(chat.cwd, wt.path, { env }).catch(() => {}); }
         else {
-          keepWorktree(wt.path, 'conflict');
+          keepWorktree(wt.path, 'conflict', inTheWay(task.id, merge.met));
+          merge.error = mergeWhy(task.id, merge);
           ui.warn?.(`${task.id}: thay đổi không gộp được vào dự án (${merge.error}). Giữ nguyên worktree ${wt.path}${merge.patchFile ? `, bản vá ở ${merge.patchFile}` : ''}. Xem hoặc xoá trong Cài đặt → Nâng cao → Nhóm agent.`);
         }
       } else if (r.uncertain) {
@@ -1037,7 +1049,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   reported = true;
   const details = [...results.values()].map((r) => `### ${r.id} · ${r.title} (${r.profile ?? '?'})\n${String(r.text ?? r.error ?? '').slice(-3000)}`).join('\n\n');
   keepChatTranscript(cfg, chat.id, [
-    { ts: now, role: 'user', text: request, team: true, ...(chat.pendingTurn?.turn ? { turn: chat.pendingTurn.turn } : {}) },
+    { ts: now, role: 'user', text: request, team: true, ...turnMarks(chat) },
     { ts: now, role: 'assistant', text: `${summary}\n\n---\n**Chi tiết từng agent**\n\n${details}`, profile: 'nhóm agent', provider: 'team', cost: used.cost, tokens: used.tokens, ms: Date.now() - startedAt, usage: usageByAccount(ctx.attempts), attempts: ctx.attempts, team: { outcome, plan, review, results: [...results.values()].map(({ text, ...r }) => r) } },
   ], ctx.experience);
   chat.title ??= titleFrom(request);
@@ -1046,7 +1058,7 @@ export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = d
   if (doubtful.length && !signal?.aborted) {
     const p = chat.pendingTurn;
     chat.interrupted = {
-      text: p?.text ?? request, at: Date.now(), auto: 1, ask: 'team', why: doubtful[0].why ?? 'quota',
+      text: p?.text ?? request, at: Date.now(), auto: 1, ask: 'team', why: doubtful[0].why ?? 'quota', ...(p?.flow ? { flow: p.flow } : {}),
       steps: doubtful.flatMap((r) => (r.steps?.length ? r.steps : ['?']).map((s) => `${r.id}: ${s}`)).slice(0, 20),
       ...(p?.attachments?.length ? { attachments: p.attachments.slice(0, 20) } : {}),
     };

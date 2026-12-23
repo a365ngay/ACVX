@@ -85,6 +85,16 @@ export async function processesBelow(root, known = new Map()) {
   return belowIn(table, root, known);
 }
 
+/** When each of these processes started (pid -> ms since 1970); one that is not there is left out. */
+export async function startsOf(pids) {
+  const table = await timedTable();
+  if (!table.size) throw new Error('No process list');
+  return new Map(pids.filter((pid) => table.has(pid)).map((pid) => [pid, table.get(pid).at]));
+}
+
+/** When this process started (ms since 1970); null when there is none with that number. */
+export const startOf = async (pid) => (await startsOf([pid])).get(pid) ?? null;
+
 /** The same from a list already read. */
 export function belowIn(table, root, known = new Map(), self = process.pid) {
   if (!known.has(root)) known.set(root, table.get(root) ?? { start: null }); // not there at the first look: never trusted later

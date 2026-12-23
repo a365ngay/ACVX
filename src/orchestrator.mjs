@@ -461,6 +461,9 @@ export async function sendMessage(cfg, chat, userText, opts = {}) {
 }
 
 /** A turn that failed for good stays in the history: your messages, what the agent did, and why it ended. */
+/** What your message in the history says of its turn: which one, and the workflow's step it was (what it might do). */
+export const turnMarks = ({ pendingTurn: p }) => ({ ...(p?.turn ? { turn: p.turn } : {}), ...(p?.flow ? { step: p.flow } : {}) });
+
 function keepFailed(cfg, chat, { entries, message }, userText) {
   Object.assign(entries.at(-1), { cut: 'failed', error: String(message ?? '').slice(0, 500) });
   keepChatTranscript(cfg, chat.id, entries);
@@ -553,8 +556,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     if (approval) approval.record = (ev) => segs.at(-1).flow.add(ev); // your Allow / Deny answers are saved with the turn
     // a resumed native session: remember it now, so a turn cut off by acm stopping can be read back
     if (vendor?.id && noteTurnSession(chat, profile, vendor.id)) saveTurnChat(cfg, chat);
-    // Stop pressed while the turn moved to this account: no CLI is started. (The first try goes to
-    // the runner as before: it ends at once and the turn keeps your message as stopped.)
+    // Stop pressed while the turn moved to this account: no CLI is started.
     if (signal?.aborted && failed) {
       failed.entries.at(-1).cut = 'stopped';
       keepChatTranscript(cfg, chat.id, failed.entries);
@@ -564,7 +566,10 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       return { ok: false, aborted: true, profile: profile.name };
     }
     const ranAt = Date.now();
-    const res = await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, onPreview: ui.preview, signal, approval, browser, mobile: phone, plan: cfg.ui?.planCards !== false, attachments, attachDir: attachmentsDir(cfg, chat.id), inject });
+    // Stop pressed while the turn was being prepared: no CLI is started either, and your message is kept as stopped
+    const called = !signal?.aborted;
+    const res = !called ? { ok: false, text: '', vendorSessionId: null, error: { kind: 'aborted', message: 'Đã dừng' } }
+      : await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, onPreview: ui.preview, signal, approval, browser, mobile: phone, plan: cfg.ui?.planCards !== false, attachments, attachDir: attachmentsDir(cfg, chat.id), inject });
 
     if (res.rateLimit?.utilization != null) {
       const ps = profileState(state, profile.name);
@@ -577,7 +582,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       const now = new Date().toISOString();
       const who = { profile: profile.name, provider: profile.provider, ...(profile.backend ? { kind: profile.backend } : {}) };
       const entries = [
-        { ts: now, role: 'user', text: shownText ?? userText, ...(chat.pendingTurn?.turn ? { turn: chat.pendingTurn.turn } : {}), ...who, ...(shownText ? { resumed: true } : {}), ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path, folder, files, linked }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files } : {}), ...(linked ? { linked } : {}) })) } : {}) },
+        { ts: now, role: 'user', text: shownText ?? userText, ...turnMarks(chat), ...who, ...(shownText ? { resumed: true } : {}), ...(answers?.length ? { answers } : {}), ...(attachments.length ? { attachments: attachments.map(({ id, name, mime, size, image, path, folder, files, linked }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files } : {}), ...(linked ? { linked } : {}) })) } : {}) },
       ];
       segs.forEach((seg, i) => {
         if (i > 0) entries.push({ ts: seg.ts, role: 'user', text: seg.user, ...who, injected: true, ...(seg.attachments ? { attachments: seg.attachments } : {}) });
@@ -621,8 +626,9 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       const entries = turnEntries(res.text || null);
       entries.at(-1).cut = 'stopped';
       keepChatTranscript(cfg, chat.id, entries);
-      const sid = res.vendorSessionId ?? vendor?.id;
-      // the native session holds this part too: the same agent resumes it, already caught up
+      const sid = called ? res.vendorSessionId ?? vendor?.id : null;
+      // the native session holds this part too: the same agent resumes it, already caught up (never
+      // called, it does not have your message: it is told next time)
       if (sid) chat.vendors[profile.provider] = { id: sid, synced: total + entries.length, ...heard(vendor?.told?.mem ? vendor.told : noted?.told) };
       chat.title ??= titleFrom(userText);
       saveTurnChat(cfg, chat);
@@ -647,13 +653,14 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       const why = kind === 'auth' ? 'mất đăng nhập' : `hết quota${resetAt ? ` (reset ${fmtTime(resetAt)})` : ''}`;
       const open = steps.open();
       if (open.length) {
-        // a step that may change something has no result: another account would do it again
+        // a step that may change something has no result, or has just failed (it may have done a part):
+        // another account would do it again
         // without knowing. The turn stops here; you check, then go on with "Tiếp tục lượt bị ngắt".
         const names = stepNames(open);
-        const message = `${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'} khi bước ${names.join(', ')} chưa có kết quả. ACVX dừng, không chuyển sang tài khoản khác để tránh chạy lại bước này. Kiểm tra tác động của nó rồi bấm "Tiếp tục lượt bị ngắt".`;
+        const message = `${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'} khi bước ${names.join(', ')} chưa rõ kết quả. ACVX dừng, không chuyển sang tài khoản khác để tránh chạy lại bước này. Kiểm tra tác động của nó rồi bấm "Tiếp tục lượt bị ngắt".`;
         ui.warn?.(message);
         chat.interrupted = {
-          text: userText, at: Date.now(), auto: 1, ask: 'step', steps: names, why: kind,
+          text: userText, at: Date.now(), auto: 1, ask: 'step', steps: names, why: kind, ...(chat.pendingTurn?.flow ? { flow: chat.pendingTurn.flow } : {}),
           ...(attachments.length ? { attachments: attachments.map((a) => a.id).filter(Boolean).slice(0, 20) } : {}),
         };
         keepFailed(cfg, chat, failed, userText);

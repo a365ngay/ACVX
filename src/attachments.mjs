@@ -9,6 +9,7 @@ import { appendFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readd
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 
 import { ensureDir, readJsonOr, writeJsonAtomic } from './fsx.mjs';
+import { movesOf, pathNow } from './path-map.mjs';
 
 // Like the Claude / Codex apps, a file from this computer has no size limit: it is streamed to disk,
 // never held whole in memory, and the agent reads it by path. Only the phone relay keeps a cap.
@@ -25,7 +26,7 @@ const MIME = {
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
 const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
-const ID = /^\d{14}-[0-9a-f]{6}-[^\\/:*?"<>|]{1,120}$/;
+export const ATTACHMENT_ID = /^\d{14}-[0-9a-f]{6}-[^\\/:*?"<>|]{1,120}$/;
 
 export function attachmentsDir(cfg, chatId) {
   if (!/^[0-9a-zA-Z-]{1,40}$/.test(String(chatId))) throw new Error('Id chat không hợp lệ');
@@ -146,7 +147,7 @@ export function startFolder(cfg, chatId, name) {
 
 /** Save one file of a dropped folder (rel: its path inside the folder, "/"-separated). Empty files are kept. */
 export async function saveFolderFileStream(cfg, chatId, folderId, rel, stream) {
-  if (!ID.test(String(folderId))) throw new Error('Thư mục đính kèm không hợp lệ');
+  if (!ATTACHMENT_ID.test(String(folderId))) throw new Error('Thư mục đính kèm không hợp lệ');
   const root = join(attachmentsDir(cfg, chatId), String(folderId));
   if (!existsSync(root) || !statSync(root).isDirectory()) throw new Error('Không còn thư mục đính kèm này');
   const segs = String(rel ?? '').split(/[\\/]+/).filter(Boolean).map(folderSegment);
@@ -221,7 +222,7 @@ export function linkAttachments(cfg, chatId, paths) {
 
 /** Give a new chat (a branch) the attachments of another chat that these ids name: links stay links, files are copied. */
 export function copyAttachments(cfg, fromChat, toChat, ids) {
-  const want = [...new Set(ids)].filter((id) => ID.test(String(id)));
+  const want = [...new Set(ids)].filter((id) => ATTACHMENT_ID.test(String(id)));
   if (!want.length) return;
   const from = attachmentsDir(cfg, fromChat);
   const to = ensureDir(attachmentsDir(cfg, toChat));
@@ -250,9 +251,9 @@ export function resolveAttachments(cfg, chatId, ids) {
   const out = [];
   for (const raw of ids.slice(0, MAX_PER_MESSAGE)) {
     const id = String(raw ?? '');
-    if (!ID.test(id)) throw new Error('Tệp đính kèm không hợp lệ');
+    if (!ATTACHMENT_ID.test(id)) throw new Error('Tệp đính kèm không hợp lệ');
     const name = id.replace(/^\d{14}-[0-9a-f]{6}-/, '');
-    const linked = Object.hasOwn(links, id) ? links[id] : null;
+    const linked = Object.hasOwn(links, id) ? pathNow(movesOf(cfg.hub), links[id]) : null; // in a project that got another folder: where it is now
     const path = linked ?? join(dir, id);
     if (!existsSync(path)) throw new Error(linked ? `Không còn ${linked}` : `Không còn tệp đính kèm ${id}`);
     out.push(describe(id, path, name, Boolean(linked)));
@@ -262,7 +263,7 @@ export function resolveAttachments(cfg, chatId, ids) {
 
 /** Path of one attachment of a chat, or null (for serving it back to the page). */
 export function attachmentPath(cfg, chatId, id) {
-  if (!ID.test(String(id))) return null;
+  if (!ATTACHMENT_ID.test(String(id))) return null;
   // a linked picture is shown back too (only pictures: a link may point anywhere on this computer)
   const links = readLinks(cfg, chatId);
   const linked = Object.hasOwn(links, String(id)) ? links[String(id)] : null;

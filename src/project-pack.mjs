@@ -7,16 +7,17 @@
  * somebody else with the project: taking it in brings text, never what an agent may do or what runs by itself
  * (importPack `only`), and nothing outside this project.
  */
-import { existsSync, lstatSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { listChats } from './chats.mjs';
-import { ensureDir, writeJsonAtomic } from './fsx.mjs';
+import { ensureDir } from './fsx.mjs';
 import { transcriptExists } from './history/parse.mjs';
 import { claudeDirName, cleanRoot, claudePlace, foldersBefore, movesOf, remapPath, winLike, within } from './path-map.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
-import { CARRIED, FORMAT, PACK_EXT, VERSION, claudeDirCwds, exportPack, importPack, inspectPack, walk } from './transfer.mjs';
+import { importPack, markPack } from './take-in.mjs';
+import { CARRIED, FORMAT, PACK_EXT, VERSION, claudeShare, exportPack, inspectPack, walk } from './transfer.mjs';
 
 export const PACK_DIR = '.acvx';
 export const packFile = (folder) => join(folder, PACK_DIR, `lich-su${PACK_EXT}`);
@@ -48,11 +49,20 @@ export function planProject(cfg, folder) {
   // looked into: there can be thousands
   const projects = join(hub, 'claude', 'projects');
   const head = claudeDirName(root).toLowerCase();
-  const cwds = claudeDirCwds(projects, (name) => name.toLowerCase().startsWith(head));
-  const claudeDirs = Object.fromEntries(Object.entries(cwds).map(([d, cwd]) => [d, claudePlace(movesOf(hub), d, cwd)]).filter(([, cwd]) => within(cwd, root)));
+  const claudeDirs = {};
   const own = claudeDirName(root); // D:\a.b and D:\a-b have the same name there
-  if (!cwds[own] && existsSync(join(projects, own))) claudeDirs[own] = root; // only a memory in it
-  const claude = Object.keys(claudeDirs).flatMap((d) => walk(join(projects, d), `native/claude/projects/${d}`, [])).filter((e) => CARRIED.test(e.name));
+  const dirs = existsSync(projects) ? readdirSync(projects, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : [];
+  for (const d of dirs.filter((name) => name.toLowerCase().startsWith(head))) {
+    const place = (cwd) => claudePlace(movesOf(hub), d, cwd);
+    const share = claudeShare(join(projects, d), (cwd) => within(place(cwd), root));
+    if (share.cwd) claudeDirs[d] = place(share.cwd);
+    else if (d === own && !share.others) claudeDirs[d] = root; // only a memory in it
+  }
+  // one that also holds another project's sessions: only this one's are given away, and not the notes, which may be the other's
+  const claude = Object.keys(claudeDirs).flatMap((d) => {
+    const { ids, others } = claudeShare(join(projects, d), (cwd) => within(claudePlace(movesOf(hub), d, cwd), root));
+    return walk(join(projects, d), `native/claude/projects/${d}`, []).filter((e) => !others || ids.includes(e.name.split('/')[4].replace(/\.jsonl$/, '')));
+  }).filter((e) => CARRIED.test(e.name));
   counts.claude = claude.filter((e) => /^[^/]+\/[^/]+\/[^/]+\/[^/]+\/[^/]+\.jsonl$/.test(e.name)).length;
   entries.push(...claude);
 
@@ -101,14 +111,6 @@ export function planProject(cfg, folder) {
   return { entries, manifest };
 }
 
-/** The packs this computer made or took in: not offered again. */
-function setTaken(cfg, folder, at) {
-  const meta = readMeta(cfg);
-  const key = normCwd(folder);
-  meta.groups[key] = { ...(meta.groups[key] ?? {}), pack: at };
-  writeJsonAtomic(join(cfg.hub, 'projects.json'), meta, { copy: true });
-}
-
 export async function packProject(cfg, folder, { onProgress } = {}) {
   if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Không tìm thấy thư mục ${folder}`);
   const plan = planProject(cfg, folder);
@@ -121,7 +123,7 @@ export async function packProject(cfg, folder, { onProgress } = {}) {
   for (const f of [join(dir, '.gitignore'), packFile(folder), `${packFile(folder)}.part`]) if (link(f)) rmSync(f);
   writeFileSync(join(dir, '.gitignore'), '# ACVX: your conversations, not for git\n*\n');
   const r = await exportPack(cfg, packFile(folder), { plan, overwrite: true, onProgress });
-  setTaken(cfg, folder, plan.manifest.createdAt);
+  markPack(cfg, folder, plan.manifest.createdAt);
   return r;
 }
 
@@ -141,13 +143,13 @@ export async function packIn(cfg, folder) {
   };
 }
 
-export async function takePack(cfg, folder, { env, onProgress } = {}) {
+/** `cfg.takePacks: false` turns this off: packs are still made, seen and read, and a backup you choose yourself is still taken in. */
+export async function takePack(cfg, folder, options = {}) {
+  if (cfg.takePacks === false) throw new Error('Nhận lịch sử từ thư mục dự án đang tắt (takePacks trong config.json)');
   const man = await inspectPack(packFile(folder));
   if (typeof man.folder !== 'string') throw new Error('Không phải lịch sử của một dự án');
   // everything in it names the folder it has here, also what was recorded before it had the one it comes from
   const here = [{ from: man.folder, to: folder }];
   const before = (Array.isArray(man.before) ? man.before : []).slice(0, 100).filter((m) => typeof m?.from === 'string' && m.from.length < 1000 && (winLike(m.from) || m.from.startsWith('/')) && within(m.to, man.folder)).map((m) => ({ from: m.from, to: remapPath(m.to, here) }));
-  const report = await importPack(cfg, man.file, { map: [...here, ...before], only: cleanRoot(folder), env, onProgress });
-  setTaken(cfg, folder, String(man.createdAt ?? ''));
-  return report;
+  return importPack(cfg, man.file, { ...options, map: [...here, ...before], only: cleanRoot(folder), taken: { folder, at: String(man.createdAt ?? '') } });
 }

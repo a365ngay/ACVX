@@ -4,7 +4,8 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import { basename, join, sep } from 'node:path';
 import { test } from 'node:test';
 
-import { appendChatTranscript, createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
+import { linkAttachments, resolveAttachments } from '../src/attachments.mjs';
+import { appendChatTranscript, createChat, deleteChat, listTrash, loadChat, readChatTranscript, restoreChat, saveChat } from '../src/chats.mjs';
 import { changes, folderOf, repoFor, snapshot, undo } from '../src/checkpoint.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { indexAll, recentSessions, searchMessages } from '../src/history/indexer.mjs';
@@ -241,6 +242,27 @@ test('a copy a team left still belongs to the project, and its git still knows i
   assert.equal(JSON.parse(readFileSync(copyNote(path), 'utf8')).cwd, to);
   assert.equal(git(path, 'status', '--short'), '');
   assert.ok(git(to, 'worktree', 'list').includes(basename(path)));
+});
+
+test('a chat in the trash and a file you attached from the project follow it too', async () => {
+  const [from, to] = [folder('R', 'cũ'), folder('R', 'mới')];
+  writeFileSync(join(from, 'ghi chú.txt'), 'x');
+  const [kept, gone] = [createChat(cfg, { cwd: from }), createChat(cfg, { cwd: from })];
+  const [{ id }] = linkAttachments(cfg, kept.id, [join(from, 'ghi chú.txt')]);
+  gone.vendors = { claude: { id: uuid(70), synced: 1 } };
+  saveChat(cfg, gone);
+  deleteChat(cfg, gone.id);
+  await new Promise((ok) => { setTimeout(ok, 5); });
+  renameSync(join(from, 'ghi chú.txt'), join(to, 'ghi chú.txt'));
+  await relocateProject(cfg, from, to);
+  assert.equal(resolveAttachments(cfg, kept.id, [id])[0].path, join(to, 'ghi chú.txt'));
+  const back = restoreChat(cfg, listTrash(cfg).find((t) => t.id === gone.id).key);
+  assert.deepEqual([back.cwd, back.moved.map((m) => [m.from, m.to]), back.vendors.claude.from], [to, [[from, to]], from]);
+  assert.equal(loadChat(cfg, gone.id).cwd, to);
+  // deleted in the old folder after that: it belongs there
+  const later = createChat(cfg, { cwd: from });
+  deleteChat(cfg, later.id);
+  assert.equal(restoreChat(cfg, listTrash(cfg).find((t) => t.id === later.id).key).cwd, from);
 });
 
 test('Claude Code holds its history open: nothing has changed, and you are told what to do', async () => {

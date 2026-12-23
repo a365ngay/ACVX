@@ -3,12 +3,13 @@
 // detached processes so they survive an ACVX restart; relay.json records them for desktop.mjs.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acmHome } from '../src/paths.mjs';
 import { findNpm } from '../src/cli-install.mjs';
+import { startsOf } from '../src/proc-tree.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const isWin = process.platform === 'win32';
@@ -92,8 +93,12 @@ function asset() {
 
 const reachable = url => fetch(url + '/', { signal: AbortSignal.timeout(8000) }).then(r => r.ok, () => false);
 
-export function localTunnel({ env = process.env, download = fetch, timeoutMs = 90_000, probe = reachable } = {}) {
+/** The two programs start this long before their record is written, at most: waiting for an address, then for the relay. */
+const STARTING_MS = 5 * 60_000;
+
+export function localTunnel({ env = process.env, download = fetch, timeoutMs = 90_000, probe = reachable, starts = startsOf } = {}) {
   const dir = relayDir(env);
+  const mine = new Set(); // started by this ACVX and still running: no need to ask whose they are
   let pending = null, error = null, phase = '', warning = null, checking = null;
 
   function status() {
@@ -175,7 +180,7 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
     await ensureDeps();
     const exe = await ensureCloudflared();
     const token = ensureToken();
-    stopProcesses();
+    await stopProcesses();
     phase = 'tunnel';
     const domain = readDomain(dir);
     let port;
@@ -196,6 +201,7 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
       : spawn(exe, ['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:' + port, '--logfile', tunnelLog],
         { detached: true, stdio: 'ignore', windowsHide: true });
     tunnel.unref();
+    hold(tunnel);
     let url, exited = false, refused = false;
     tunnel.once('exit', () => { exited = true; });
     for (const end = Date.now() + timeoutMs; !url && !exited && !refused && Date.now() < end;) {
@@ -219,6 +225,7 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
       env: { ...env, PORT: String(port), ACVX_ORIGIN: url, ACVX_RELAY_TOKEN: token },
     });
     relay.unref();
+    hold(relay);
     closeSync(out); closeSync(err);
     let ready = false;
     for (let i = 0; i < 40 && !ready && alive(relay.pid); i++) {
@@ -242,14 +249,31 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
     return pending.then(status);
   }
 
-  function stopProcesses() {
-    const config = readConfig(dir);
-    kill(config.relayPid);
-    kill(config.tunnelPid);
+  function hold(child) {
+    if (child.pid) mine.add(child.pid);
+    child.once('exit', () => mine.delete(child.pid));
   }
 
-  function stop() {
-    stopProcesses();
+  /**
+   * Ends the relay and the tunnel on record. They may be from before the computer restarted, and their
+   * numbers given to other programs since: one this ACVX did not start itself is only ended when it began
+   * in the minutes before the record was written. Throws when that cannot be told, and ends nothing.
+   */
+  async function stopProcesses() {
+    const config = readConfig(dir);
+    const there = [config.relayPid, config.tunnelPid].filter(alive);
+    const asked = there.filter(pid => !mine.has(pid));
+    let began = new Map();
+    if (asked.length) {
+      try { began = await starts(asked); } catch { throw Error('Chưa tắt được: không kiểm tra được chương trình đang chạy là của ACVX hay không. Thử lại sau ít phút.'); }
+    }
+    let at = Date.parse(config.startedAt);
+    if (!Number.isFinite(at)) at = asked.length ? statSync(join(dir, 'relay.json')).mtimeMs : 0; // from the older start.ps1
+    for (const pid of there) if (mine.has(pid) || (began.get(pid) >= at - STARTING_MS && began.get(pid) <= at + 1000)) kill(pid);
+  }
+
+  async function stop() {
+    try { await stopProcesses(); } catch (e) { error = e.message; return status(); } // still on, and shown as on
     checking = warning = null;
     try { mkdirSync(dir, { recursive: true }); write({ enabled: false }); } catch { /* nothing to record */ }
     error = null;
@@ -281,10 +305,7 @@ export function localTunnel({ env = process.env, download = fetch, timeoutMs = 9
     }
     const wasOn = readConfig(dir).enabled === true || status().running;
     error = null;
-    if (wasOn) {
-      stopProcesses();
-      start(true);
-    }
+    if (wasOn) start(true); // ends the old ones first
     return status();
   }
 

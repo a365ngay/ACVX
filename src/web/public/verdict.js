@@ -3,7 +3,9 @@
 /**
  * How one run counts: { state, why? }. `state`: passed, partial, unverified or failed.
  * `why` says what is missing: timeout, stopped, start (it did not start), empty (no test ran),
- * changed (files changed while it ran), stale, skipped, narrow (a part was picked), build (no tests).
+ * changed (files changed while it ran), stale, skipped, narrow (a part was picked), build (no tests),
+ * unread (it ended well, but nothing it printed says that a test ran). A command that ended well is not
+ * yet a suite that passed: only counted tests, none left out, make a pass.
  */
 export function judgeRun(run) {
   if (run.end === 'timeout' || run.end === 'stopped' || run.end === 'start') return { state: 'unverified', why: run.end };
@@ -13,7 +15,8 @@ export function judgeRun(run) {
   if (run.stale) return { state: 'unverified', why: 'stale' };
   if (run.kind === 'build') return { state: 'partial', why: 'build' };
   if (run.wide === false) return { state: 'partial', why: 'narrow' };
-  if (run.counts?.skipped) return { state: 'partial', why: 'skipped' };
+  if (!run.counts) return { state: 'partial', why: 'unread' };
+  if (run.counts.skipped) return { state: 'partial', why: 'skipped' };
   return { state: 'passed' };
 }
 
@@ -56,6 +59,7 @@ export const WHYS = {
   skipped: 'có test bị bỏ qua',
   narrow: 'mới chạy một phần test',
   build: 'mới build hoặc lint, chưa chạy test',
+  unread: 'lệnh chạy xong nhưng không đọc được số test',
   none: 'chưa chạy test nào',
   busy: 'đang có lượt chạy trong thư mục',
   looking: 'đang so với tệp hiện tại',

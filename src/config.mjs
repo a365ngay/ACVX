@@ -198,11 +198,18 @@ export function permissionSettings(providerId, mode, permissionMode, sandbox) {
 }
 
 const WIDTH = ['plan', 'ask', 'edits', 'full'];
+/** The narrower of the chat's mode and that of one step. null: whatever each account has set, `own` the widest of them. */
+export const narrower = (chatMode, stepMode, own = 'full') => {
+  const [chat, step] = [WIDTH.indexOf(chatMode ?? own), WIDTH.indexOf(stepMode)];
+  return step >= 0 && step < chat ? stepMode : chatMode ?? null;
+};
 /** Which of the chat's modes these settings amount to. Unset is what the CLI does by itself: ask. */
 export function modeOf(providerId, { permissionMode, sandbox }) {
   if (providerId === 'codex') return { 'read-only': 'plan', 'danger-full-access': 'full' }[sandbox] ?? 'edits';
   return WIDTH.find((m) => PERMISSION_MODES[m][providerId] === permissionMode) ?? (providerId === 'claude' && permissionMode ? 'edits' : 'ask');
 }
+/** The widest mode a turn of this chat would have with one of your accounts. */
+export const widestMode = (cfg, overrides) => WIDTH[Math.max(0, ...listProfiles(cfg).map((p) => WIDTH.indexOf(modeOf(p.provider, resolveRunSettings(cfg, p, overrides)))))];
 /**
  * The turn goes on with another account: that account's own settings must not allow more than the
  * one it began with. Returns the settings, and `kept`: the mode that was kept, when it had to be.
