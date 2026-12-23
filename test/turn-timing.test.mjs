@@ -21,10 +21,13 @@ const script = join(root, 'fake-claude.mjs');
 writeFileSync(script, `#!/usr/bin/env node
 import { createInterface } from 'node:readline';
 const out = (o) => console.log(JSON.stringify(o));
+import { appendFileSync } from 'node:fs';
 const id = process.argv[process.argv.findIndex((a) => a === '--session-id' || a === '--resume') + 1];
+appendFileSync(new URL('started.jsonl', import.meta.url), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2) }) + '\\n'); // every start, and with what
 out({ type: 'system', subtype: 'init', session_id: id });
 for await (const line of createInterface({ input: process.stdin })) {
   if (JSON.parse(line).type !== 'user') continue; // a control request is not a message
+  if (line.includes('slow answer')) await new Promise((ok) => setTimeout(ok, 600));
   out({ ...JSON.parse(line), isReplay: true });
   out({ type: 'assistant', message: { content: [{ type: 'text', text: 'secret answer' }] } });
   out({ type: 'result', subtype: 'success', session_id: id, result: 'secret answer' });
@@ -85,6 +88,54 @@ test('a real run: why it had a kept process or not', async () => {
   closeWarmClaude();
   assert.equal((await turn(other.id)).warm, 'ended');
   assert.equal((await turn('00000000-0000-4000-8000-000000000000')).warm, 'none');
+});
+
+test('review 2: MCP servers added, removed and changed between two messages of a kept claude: a new process for the next message, the same session, nothing more allowed, and the message being answered is left alone', async () => {
+  closeWarmClaude();
+  const log = join(root, 'started.jsonl');
+  const starts = () => readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const turn = async (vendorSessionId, prompt = 'secret prompt') => {
+    const timing = createTiming();
+    const r = await withTiming(timing, () => runTurn({ cfg, profile, settings: { permissionMode: 'plan', extraArgs: [] }, prompt, cwd: root, inject: {}, vendorSessionId, onEvent() {}, onPreview() {} }));
+    assert.ok(r.ok, JSON.stringify(r));
+    return { id: r.vendorSessionId, warm: timing.result({ ok: r.ok }).warm };
+  };
+  const file = claudeGlobalConfigFile(profile);
+  const read = () => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return {}; } };
+  const servers = (mcpServers) => writeFileSync(file, JSON.stringify({ ...read(), mcpServers }));
+  const jira = { type: 'stdio', command: 'uvx', args: ['jira', '--a'], env: { K: 'v', L: 'w' } };
+  servers({});
+  const first = await turn(null);
+  const count = starts().length;
+  assert.deepEqual([(await turn(first.id)).warm, starts().length], ['hit', count], 'nothing changed: the kept process');
+  // what must be the same for every process of this chat, whatever its servers: the session and what it may do
+  const held = (argv) => [argv[argv.indexOf('--resume') + 1], argv[argv.indexOf('--permission-mode') + 1], argv.includes('--dangerously-skip-permissions')];
+  const steps = [
+    ['a server is added', () => servers({ jira }), 'changed'],
+    ['the same settings written in another order: no new process', () => servers({ jira: { env: { L: 'w', K: 'v' }, args: ['jira', '--a'], command: 'uvx', type: 'stdio' } }), 'hit'],
+    ['what claude writes at every run: no new process', () => writeFileSync(file, JSON.stringify({ ...read(), numStartups: 99 })), 'hit'],
+    ['its arguments in another order are another command', () => servers({ jira: { ...jira, args: ['--a', 'jira'] } }), 'changed'],
+    ['it is turned off in this folder', () => writeFileSync(file, JSON.stringify({ ...read(), projects: { [root.replace(/\\/g, '/')]: { disabledMcpServers: ['jira'] } } })), 'changed'],
+    ['it is removed', () => servers({}), 'changed'],
+    ['the file cannot be read: a new process rather than servers nobody can tell are wanted', () => writeFileSync(file, '{"mcpServers":'), 'changed'],
+    ['and stays so: nothing new to tell', () => {}, 'hit'],
+    ['it can be read again', () => writeFileSync(file, JSON.stringify({ mcpServers: {} })), 'changed'],
+  ];
+  for (const [what, change, want] of steps) {
+    const before = starts().length;
+    change();
+    const r = await turn(first.id);
+    assert.deepEqual([r.warm, r.id, starts().length - before], [want, first.id, want === 'hit' ? 0 : 1], what);
+    if (want !== 'hit') assert.deepEqual(held(starts().at(-1).argv), [first.id, 'plan', false], `${what}: the same session goes on, and it may do no more than before`);
+  }
+  // changed while a message is being answered: that one ends as it began; the next one has the new process
+  const before = starts().length;
+  const slow = turn(first.id, 'slow answer');
+  await new Promise((ok) => setTimeout(ok, 150));
+  servers({ jira });
+  assert.deepEqual([(await slow).warm, starts().length - before], ['hit', 0], 'the running message was not ended');
+  assert.deepEqual([(await turn(first.id)).warm, starts().length - before], ['changed', 1]);
+  closeWarmClaude();
 });
 
 test('p50, p95 and the share of kept processes; old lines go away', () => {

@@ -41,14 +41,20 @@ function folderMcp(profile, cwd, env) {
  * stand-in (acm's own such as desktop, an eager one, an http/sse one, every one with lazy off) reaches
  * Claude through .claude.json alone, and a parked claude (runners.mjs) loaded those when it started: a
  * new stamp says it has to start again, or a server just added in Settings is missing from the next
- * message. Only these keys count: the rest of that file changes with every run. null: not readable.
+ * message. Only these keys count: the rest of that file changes with every run. The same settings written in another
+ * order (claude rewrites the file at every run) are the same stamp: a kept process is not ended for that.
+ * null: not readable. A file that could be read before and cannot now is a change too (runners.mjs compares the two):
+ * claude starts again, with whatever it can read then, rather than go on with servers nobody can tell are still wanted.
  */
 export function mcpStamp(profile, cwd, env = process.env) {
   const found = folderMcp(profile, cwd, env);
   if (!found) return null;
   const { mcpServers = {}, disabledMcpServers = [], enabledMcpjsonServers = [], disabledMcpjsonServers = [] } = found.proj;
-  return createHash('sha256').update(JSON.stringify([found.user, mcpServers, disabledMcpServers, enabledMcpjsonServers, disabledMcpjsonServers])).digest('hex');
+  const names = (list) => (Array.isArray(list) ? [...list].map(String).sort() : []);
+  return createHash('sha256').update(JSON.stringify([inOrder(found.user), inOrder(mcpServers), names(disabledMcpServers), names(enabledMcpjsonServers), names(disabledMcpjsonServers)])).digest('hex');
 }
+/** The same value with every object's keys in one order. Lists stay as they are: the order of a command's arguments counts. */
+export const inOrder = (v) => (Array.isArray(v) ? v.map(inOrder) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, inOrder(v[k])])) : v);
 
 /** The stdio servers Claude would start for this account in this folder: { name: config }. */
 export function configuredServers(profile, cwd, env = process.env) {

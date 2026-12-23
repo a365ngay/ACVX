@@ -193,11 +193,16 @@ test('F03: two steps in doubt are two, one settled leaves the other; one that be
   assert.equal(team.open().length, 1);
 });
 
-test('F03: an edit that failed is settled by reading or editing that file since, not by another file or a helper agent', () => {
+test('F03: an edit that failed is settled by an edit of that file that went well since, not by reading it, another file or a helper agent', () => {
   const failed = ['1', 'Edit', 'src/a.js', 'error'];
   assert.equal(follow([failed]).asks, 'step');
-  assert.equal(follow([failed, ['2', 'Read', 'src/a.js', 'ok']]).asks, null, 'the agent has seen what is in it');
+  // review 2: that the agent read the file tells nothing of what the edit did (this used to count as settled)
+  assert.deepEqual([follow([failed, ['2', 'Read', 'src/a.js', 'ok']]).asks, follow([failed, ['2', 'Read', 'src/a.js', 'ok']]).open], ['step', ['src/a.js']]);
+  assert.equal(follow([failed, ['2', 'Read', 'src/a.js', 'ok'], ['3', 'Bash', 'npm run build', 'ok']]).asks, 'step', 'nor that it went on');
   assert.equal(follow([failed, ['2', 'Edit', 'src/a.js', 'ok']]).asks, null);
+  assert.equal(follow([failed, ['2', 'Read', 'src/a.js', 'ok'], ['3', 'Edit', 'src/a.js', 'ok']]).asks, null, 'read, then edited: the edit says it');
+  assert.equal(follow([failed, ['2', 'Edit', 'src/a.js', 'error']]).open.length, 2, 'it failed again: two of them');
+  assert.equal(follow([failed, ['2', 'Edit', 'src/a.js', 'ok', { sub: true }]]).asks, 'step', 'a helper agent edited it, not this one');
   assert.equal(follow([failed, ['2', 'Read', 'src/a.js', 'error']]).asks, 'step', 'it could not be read');
   assert.equal(follow([failed, ['2', 'Read', 'src/a.js']]).asks, 'step', 'not read yet');
   assert.equal(follow([failed, ['2', 'Read', 'src/b.js', 'ok']]).asks, 'step');
