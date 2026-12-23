@@ -29,7 +29,7 @@ import { listProjects, moveProjectPaths, normCwd, readMeta } from './projects.mj
 import { indexPath, openHubIndex } from './sessions.mjs';
 import { isBusy } from './store-lock.mjs';
 import { aloneWithHistory, importsLeft } from './take-in.mjs';
-import { experienceFile, moveExperience } from './team-experience.mjs';
+import { experienceFile, moveExperience, newestExperience } from './team-experience.mjs';
 import { claudeShare } from './transfer.mjs';
 import { copiesDir, git } from './worktree.mjs';
 
@@ -147,6 +147,17 @@ function dropEmpty(dir) {
 
 /* ---------------- going ---------------- */
 
+/**
+ * Later than all the lessons and notes the project has: those go along, and what is newer belongs to another project,
+ * which uses the old folder since. Not simply when it moved: a clock that was set back after they were written would
+ * leave them behind, and nobody would be told.
+ */
+async function afterAll(cfg, j) {
+  const noted = j.learning ? await learningRequest(cfg, 'newest', { scopes: j.folders.map(([f]) => f) }).catch(() => null) : null; // cannot be read now: its part says so
+  return Math.max(Date.parse(j.at), 1 + Math.max(noted?.at ?? 0, ...j.folders.map(([f]) => newestExperience(cfg, f))));
+}
+const until = (j) => j.until ?? Date.parse(j.at); // one that ACVX 2.1.0 began has only `at`
+
 /** One chat: where it works now, and that it worked elsewhere before. Written once, and it is no newer for this. */
 function moveChat(cfg, id, j) {
   const { meta } = chatPaths(cfg, id);
@@ -194,12 +205,12 @@ const PARTS = {
       for (const [name] of j.dirs) dropEmpty(join(cfg.hub, 'claude', 'projects', name));
     },
   },
-  lessons: { name: 'kinh nghiệm của nhóm', run: (cfg, j) => { for (const [f, t] of j.folders) moveExperience(cfg, f, t, Date.parse(j.at)); } },
+  lessons: { name: 'kinh nghiệm của nhóm', run: (cfg, j) => { for (const [f, t] of j.folders) moveExperience(cfg, f, t, until(j)); } },
   learning: {
     name: 'ghi nhớ của dự án',
     run: async (cfg, j) => {
       if (!existsSync(join(learningRoot(cfg), 'memory.sqlite'))) return;
-      const r = await learningRequest(cfg, 'move', { pairs: j.folders.map(([from, to]) => ({ from, to })), before: Date.parse(j.at) });
+      const r = await learningRequest(cfg, 'move', { pairs: j.folders.map(([from, to]) => ({ from, to })), before: until(j) });
       if (r?.error) throw new Error(r.error);
     },
   },
@@ -361,9 +372,10 @@ async function relocate(cfg, from, to, { busy = () => false, env = process.env, 
         saveJournal(cfg, j);
         at('journal >');
         await carry(cfg, j, at);
+        const last = await afterAll(cfg, j);
         const all = mine();
         refuseBusy(all); // one may have started meanwhile
-        going = { ...j, state: 'going', chats: all.map((c) => c.id) };
+        going = { ...j, state: 'going', until: last, chats: all.map((c) => c.id) };
         at('going <');
         saveJournal(cfg, going);
       } catch (e) {

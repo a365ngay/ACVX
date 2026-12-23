@@ -9,5 +9,5 @@ const at = (label) => {
   if (steps.length === o.dieAt) process.kill(process.pid, 'SIGKILL');
 };
 const cfg = loadConfig();
-const report = o.recover ? await recoverMove(cfg, { at }) : await relocateProject(cfg, o.from, o.to, { at });
+const report = o.recover ? await recoverMove(cfg, { at }) : await relocateProject(cfg, o.from, o.to, { at, ...(o.now ? { now: new Date(o.now) } : {}) }); // now: what the clock of this computer says
 process.stdout.write(JSON.stringify({ steps, report }));

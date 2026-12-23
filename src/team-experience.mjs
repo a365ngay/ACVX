@@ -67,6 +67,12 @@ const writeStore = (cfg, cwd, entries) => {
   saveStore(file, { ...readStore(file), project: project(cwd), entries });
 };
 
+/** When the last of a project's lessons and runs was written down; 0 when it has none. */
+export function newestExperience(cfg, cwd) {
+  const { entries, outcomes } = readStore(experienceFile(cfg, cwd));
+  return Math.max(0, ...[...entries, ...outcomes].map((x) => Number(x?.at) || 0));
+}
+
 /**
  * The project's folder is another one now: its lessons go along, to those the new folder may have. What is newer than
  * `before` belongs to a project that uses the old folder since. Cut off in between, it can be done again: nothing is twice.

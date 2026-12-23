@@ -75,9 +75,10 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
   const dir = root(cfg);
   const file = join(dir,'memory.sqlite');
   if (!existsSync(file) && ['status','progress'].includes(op)) return {dailyLimit,settings:empty(), lessons:[], reports:[], pending:0, blocked:[], audit:[]};
-  if (op!=='progress') for (const name of ['pending','blocked']) mkdirSync(join(dir,name),{recursive:true,mode:0o700});
+  const reading = ['progress','newest'].includes(op);
+  if (!reading) for (const name of ['pending','blocked']) mkdirSync(join(dir,name),{recursive:true,mode:0o700});
   setAside(file);
-  const db = new DatabaseSync(file,{readOnly:op==='progress'});
+  const db = new DatabaseSync(file,{readOnly:reading});
   const run = (query,...args) => db.prepare(query).run(...args);
   const all = (query,...args) => db.prepare(query).all(...args);
   const one = (query,...args) => db.prepare(query).get(...args);
@@ -105,6 +106,11 @@ export function operate(cfg, op, body = {}, now = Date.now()) {
       const settings=JSON.parse(one('SELECT value FROM settings')?.value??'null')??empty();
       const budget=one('SELECT * FROM agent_budget WHERE day=?',weekId(new Date(now)))??{calls:0,input:0,output:0};
       return {settings,budget,dailyLimit,pending:pendingFiles().length,...progress()};
+    }
+    // When the last was written down of what goes along with these folders (op 'move').
+    if (op==='newest') {
+      db.exec('PRAGMA busy_timeout=1500');
+      return {at:Math.max(0,...body.scopes.map(project).flatMap(s=>[one('SELECT max(at) t FROM events WHERE scope=?',s).t,one('SELECT max(changed) t FROM lessons WHERE scope=?',s).t]))};
     }
     let scan;
     if (op==='previewHistory' || op==='importHistory') {
