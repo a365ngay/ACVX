@@ -240,8 +240,12 @@ export const trashedMark = (cfg, id) => join(cfg.hub, 'chat-copies', `${id}.tras
 /*
  * What chat-copies.mjs has compared whole holds for as long as only ACVX adds to the file: which file, and how it was then.
  * An append carries that along when the file was still so right before it; anybody else who writes there ends it.
+ * Two things, kept apart. `compared`: the copy that is written down holds what the file said then; set only once that
+ * copy is on the disk. `comparing`: somebody is reading the file to find out; it says nothing of the copy, and is only
+ * there to see whether anybody but ACVX wrote meanwhile. A comparison that ends badly (no room, an error) leaves neither.
  */
 const compared = new Map();
+const comparing = new Map();
 /** How this chat's file is now: { key, size, ino }; null when there is none. The key changes with every write. */
 export function chatVersion(cfg, id) {
   const v = version(chatPaths(cfg, id).transcript);
@@ -254,6 +258,25 @@ export function setCompared(cfg, id, key) {
 export function onlyAddedTo(cfg, id) {
   const file = chatPaths(cfg, id).transcript;
   return compared.has(file) && compared.get(file) === version(file)?.key;
+}
+/** A comparison of this chat's file begins: what was known of it does not count any more until it ends well. */
+export function beginCompare(cfg, id, key) {
+  const file = chatPaths(cfg, id).transcript;
+  compared.delete(file);
+  comparing.set(file, key);
+}
+/** Has only ACVX added to the file since the comparison began? */
+export function comparingHolds(cfg, id) {
+  const file = chatPaths(cfg, id).transcript;
+  return comparing.has(file) && comparing.get(file) === version(file)?.key;
+}
+/** The comparison is over. `ok`: its result is written down, so from here on the file counts as compared, as it is now. */
+export function endCompare(cfg, id, ok) {
+  const file = chatPaths(cfg, id).transcript;
+  const holds = ok && comparingHolds(cfg, id);
+  if (holds) compared.set(file, comparing.get(file));
+  comparing.delete(file);
+  return holds;
 }
 
 // Keep only counts, never message content. External edits invalidate the cursor.
@@ -319,10 +342,12 @@ function appendLines(file, { cfg, entries, learning }) {
   }
   if (learning) recordTurn(cfg, learning, Number(before?.size ?? 0), Buffer.byteLength(data));
   const carried = before && compared.get(file) === before.key;
-  if (!before || carried || prior?.stamp === before.key) {
+  const followed = before && comparing.get(file) === before.key;
+  if (!before || carried || followed || prior?.stamp === before.key) {
     const after = version(file);
     const expected = (before?.size ?? 0n) + BigInt(Buffer.byteLength(data));
     if (carried && after?.size === expected) compared.set(file, after.key);
+    if (followed && after?.size === expected) comparing.set(file, after.key);
     if ((!before || prior?.stamp === before.key) && after?.size === expected) remember(file, after, (before ? prior.total : 0) + entries.length);
   }
 }

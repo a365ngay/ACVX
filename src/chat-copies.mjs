@@ -14,6 +14,9 @@
  * what the chat says now: the file is the very one that was compared (`seen`: which file, its size and times), or only
  * ACVX added to it since (chats.mjs follows its own writing). Otherwise every piece is compared with the chat again,
  * and that at least once a day for a chat that is in use: a time stamp is not proof enough for ever.
+ * A comparison counts only once the copy it led to is written down (`rule` in the manifest says so): up to 2.1.0 a
+ * copy that could not be written (no room, an error) still left the chat as "compared", and the next copy then took the
+ * old pieces for the new bytes. A manifest without `rule` is therefore compared whole once, whatever it says.
  *
  * Nothing here is ever put back by itself. You restore a copy into a new chat, and what is there stays as it is. A chat
  * you deleted keeps its copy while it lies in the trash, and loses it once it is gone from there.
@@ -27,7 +30,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzip, gzip } from 'node:zlib';
 
-import { chatPaths, chatsDir, chatVersion, loadChat, onlyAddedTo, setCompared, trashedMark } from './chats.mjs';
+import { beginCompare, chatPaths, chatsDir, chatVersion, comparingHolds, endCompare, loadChat, onlyAddedTo, setCompared, trashedMark } from './chats.mjs';
 import { copyOf, ensureDir, makePrivate, PRIVATE, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { movesOf, remapPath } from './path-map.mjs';
 import { aloneIn, isBusy } from './store-lock.mjs';
@@ -39,6 +42,9 @@ const KEEP_OLD = 30 * DAY; // a generation that holds nothing the next one does 
 const KEEP_CHANGED = 3; // of those before somebody else than ACVX wrote in the chat's file: the last ones stay until you say so
 const LOW_DISK = 1e9; // free bytes that are left to everything else
 const ID = /^[0-9a-f]{8}$/;
+const RULE = 2; // see above: what a manifest says it has seen counts from this one on
+/** May what this manifest says it has seen be taken for true? */
+const trusted = (m) => m?.rule >= RULE;
 export const COPY_LIMITS = [250e6, 1e9, 5e9];
 
 /** Only for who turned it on: it takes room on your disk. What was copied before can be looked at and restored either way. */
@@ -116,14 +122,18 @@ function sweep(cfg, id, m) {
 }
 
 const room = (code, text) => Object.assign(new Error(text), { room: code });
+const noCopy = (id) => Object.assign(new Error(`Không có bản sao của chat "${id}"`), { status: 404 });
 
 /**
  * Copies what is new in this chat. `space(bytes)`: throws when that many more may not be written.
- * `at(step)`: for tests. Returns the manifest, or null when the chat holds nothing yet.
+ * `at(step)`: for tests. `all`: every piece is compared with the chat, whatever is known. Returns the manifest, or
+ * null when the chat holds nothing yet.
  */
-export async function copyChat(cfg, id, { space = async () => {}, at = () => {}, now = Date.now, wrote = () => {} } = {}) {
+export async function copyChat(cfg, id, { space = async () => {}, at = () => {}, now = Date.now, wrote = () => {}, all = false } = {}) {
   const file = chatPaths(cfg, id).transcript;
   let fh;
+  let comparing = false; // a comparison was begun here
+  let written = false; // and what it found is written down
   try { fh = await open(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return readManifest(cfg, id); throw e; }
   try {
     const st = chatVersion(cfg, id);
@@ -132,13 +142,16 @@ export async function copyChat(cfg, id, { space = async () => {}, at = () => {},
     const m = readManifest(cfg, id);
     const last = m?.gens.at(-1) ?? null;
     const whole = Boolean(last?.pieces.length) && !last.pieces.some((p) => p.bad);
-    if (whole && m.seen === st.key) { setCompared(cfg, id, st.key); sweep(cfg, id, m); return m; } // the very file that was compared
+    const sure = !all && whole && trusted(m);
+    if (sure && m.seen === st.key) { setCompared(cfg, id, st.key); sweep(cfg, id, m); return m; } // the very file that was compared
     // is what was copied still there? All of it is compared, unless only ACVX added to the file since that was done
     let kept = 0; // pieces that still hold
-    const known = whole && last.pieces.at(-1).to <= st.size && now() - (m.verified ?? 0) < DAY && onlyAddedTo(cfg, id);
+    const known = sure && last.pieces.at(-1).to <= st.size && now() - (m.verified ?? 0) < DAY && onlyAddedTo(cfg, id);
     if (known) kept = last.pieces.length;
     else {
-      setCompared(cfg, id, st.key); // from here on: what ACVX adds meanwhile is behind what is compared
+      // from here on: what ACVX adds meanwhile is behind what is compared. What is found counts once it is written down
+      beginCompare(cfg, id, st.key);
+      comparing = true;
       at('compare');
       const holds = async (p) => p.to <= st.size && sha(await readRange(fh, p.from, p.to)) === p.sha;
       while (last && kept < last.pieces.length && await holds(last.pieces[kept])) kept += 1;
@@ -175,13 +188,13 @@ export async function copyChat(cfg, id, { space = async () => {}, at = () => {},
       pieces[i] = whole;
     }
     // somebody else wrote there while it was read: what was read may be half of the one and half of the other
-    if (!onlyAddedTo(cfg, id)) { setCompared(cfg, id, null); return m; }
+    if (!(known ? onlyAddedTo(cfg, id) : comparingHolds(cfg, id))) { setCompared(cfg, id, null); return m; }
     let chat = null;
     try { chat = loadChat(cfg, id); } catch { /* gone, or damaged: what was known of it stays */ }
     const about = chat ? { title: chat.title ?? null, cwd: chat.cwd ?? null } : { title: m?.title ?? null, cwd: m?.cwd ?? null };
     const gen = { at: now(), pieces: [...pieces, ...fresh] };
     if (!gen.pieces.length) return m;
-    const next = { v: 1, id, ...about, ino: st.ino, size: st.size, seen: st.key, verified: known ? m.verified : now(), at: now(), checked: m?.checked ?? null, gens: [] };
+    const next = { v: 1, rule: RULE, id, ...about, ino: st.ino, size: st.size, seen: st.key, verified: known ? m.verified : now(), at: now(), checked: m?.checked ?? null, gens: [] };
     if (!last) next.gens = [gen];
     else if (same) next.gens = [...m.gens.slice(0, -1), { ...last, ...gen, since: last.since ?? last.at }];
     else {
@@ -192,9 +205,13 @@ export async function copyChat(cfg, id, { space = async () => {}, at = () => {},
     const changed = next.gens.filter((g) => g.changed).slice(-KEEP_CHANGED);
     next.gens = next.gens.filter((g, i) => i === next.gens.length - 1 || g.more || changed.includes(g) || now() - g.until < KEEP_OLD);
     save(cfg, id, next, at);
+    written = true;
     wrote(JSON.stringify(next).length);
     return next;
-  } finally { await fh.close(); }
+  } finally {
+    if (comparing) endCompare(cfg, id, written); // not written down: nothing is known of this chat, and the next look compares it all
+    await fh.close();
+  }
 }
 
 function save(cfg, id, m, at = () => {}) {
@@ -219,6 +236,24 @@ export async function checkCopy(cfg, id, { now = Date.now } = {}) {
   m.checked = now();
   save(cfg, id, m);
   return { manifest: m, bad };
+}
+
+/**
+ * Is the copy what the chat says now? Another question than whether it is whole (checkCopy), and asked of the chat's own
+ * bytes, whatever anybody remembers: { pieces, differ, beyond }; differ: pieces of the newest generation the chat does
+ * not have like that any more; beyond: bytes the chat holds after what was copied. null: no copy, or no chat to compare.
+ */
+export async function compareCopy(cfg, id) {
+  const gen = readManifest(cfg, id)?.gens.at(-1);
+  if (!gen) return null;
+  let fh;
+  try { fh = await open(chatPaths(cfg, id).transcript, 'r'); } catch { return null; }
+  try {
+    const size = Number((await fh.stat()).size);
+    let differ = 0;
+    for (const p of gen.pieces) if (!(p.to <= size && sha(await readRange(fh, p.from, p.to)) === p.sha)) differ += 1;
+    return { pieces: gen.pieces.length, differ, beyond: Math.max(0, size - (gen.pieces.at(-1)?.to ?? 0)) };
+  } finally { await fh.close(); }
 }
 
 /** What a generation holds: { data, messages, missing }; missing: how many messages were in pieces that do not hold any more. */
@@ -266,10 +301,10 @@ export async function restoreCopy(cfg, id, n = -1, { now = () => new Date() } = 
 
 /** The copy of this chat goes, for good: all of it, or (`n`) one older generation. */
 export function dropCopy(cfg, id, n = null) {
-  if (!ID.test(id)) throw new Error(`Không có bản sao của chat "${id}"`);
+  if (!ID.test(id)) throw noCopy(id);
   const m = n === null ? null : readManifest(cfg, id);
   if (n === null) { rmSync(dirOf(cfg, id), { recursive: true, force: true }); return; }
-  if (!m || n < 0 || n >= m.gens.length - 1) throw new Error(`Không có bản sao của chat "${id}"`);
+  if (!m || n < 0 || n >= m.gens.length - 1) throw noCopy(id);
   m.gens.splice(n, 1);
   save(cfg, id, m);
 }
@@ -284,7 +319,7 @@ async function compared(cfg, id, m) {
   const to = gen?.pieces.at(-1)?.to ?? 0;
   if (!st) return { waiting: 0, less: gen ? messages(gen) : 0, unsure: false };
   const bad = gen ? sum(gen.pieces, (p) => (p.bad ? p.lines : 0)) : 0;
-  const unsure = Boolean(gen) && m.seen !== st.key && !onlyAddedTo(cfg, id);
+  const unsure = Boolean(gen) && !(trusted(m) && m.seen === st.key) && !onlyAddedTo(cfg, id);
   if (st.size >= to) {
     if (st.size === to) return { waiting: bad, less: 0, unsure };
     const fh = await open(file, 'r');
@@ -319,26 +354,28 @@ export function createCopies({ cfg, now = Date.now, freeOn = async (dir) => { co
       if (!m) continue;
       const bytes = sizeOfCopy(m);
       total += bytes;
-      known.set(id, { seen: m.gens.at(-1).pieces.some((p) => p.bad) ? null : m.seen, bytes });
+      known.set(id, { seen: !trusted(m) || m.gens.at(-1).pieces.some((p) => p.bad) ? null : m.seen, bytes });
     }
   }
 
-  async function one(c, id) {
+  async function one(c, id, { all = false } = {}) {
     const st = chatVersion(c, id);
     const k = known.get(id);
-    if (!st || (k?.seen && k.seen === st.key)) return;
+    if (!st || (!all && k?.seen && k.seen === st.key)) return;
     const { max } = copySettings(c);
     const space = async (bytes) => {
       if (await freeOn(c.hub) < LOW_DISK) throw room('disk');
       if (total + bytes > max) throw room('quota');
     };
     try {
-      const m = await copyChat(c, id, { space, now, wrote: (n) => { wrote += n; } });
+      known.delete(id); // nothing is known of it until this ends well
+      const m = await copyChat(c, id, { space, now, all, wrote: (n) => { wrote += n; } });
       if (!m) return;
       const bytes = sizeOfCopy(m);
       total += bytes - (k?.bytes ?? 0);
-      known.set(id, { seen: m.seen, bytes });
+      known.set(id, { seen: trusted(m) ? m.seen : null, bytes });
     } catch (e) {
+      if (k) known.set(id, { seen: null, bytes: k.bytes });
       if (e.room) short = e.room;
       else if (['ENOSPC', 'EDQUOT'].includes(e.code)) short = 'disk';
       else error = e.message;
@@ -417,12 +454,20 @@ export function createCopies({ cfg, now = Date.now, freeOn = async (dir) => { co
       chats.sort((a, b) => Number(b.gone || b.less > 0 || b.older.length > 0) - Number(a.gone || a.less > 0 || a.older.length > 0) || b.at - a.at);
       return out;
     },
+    /**
+     * Two answers. Is the copy whole: { bad, left }, pieces that did not hold, and those the chat could not give again.
+     * Is it what the chat says now: { differed, differs }, pieces the chat did not have like that, and those it still
+     * does not after copying again (copies turned off, no room, or a chat that lost what its copy holds).
+     */
     check: (id) => queue(() => alone(cfg(), async () => {
-      const r = await checkCopy(cfg(), id, { now });
-      if (!r) throw new Error(`Không có bản sao của chat "${id}"`);
-      if (r.bad) { known.delete(id); total = null; counted(cfg()); known.delete(id); await one(cfg(), id); } // from the chat, where it still has those bytes
-      const m = readManifest(cfg(), id);
-      return { bad: r.bad, left: sum(m.gens, (g) => g.pieces.filter((p) => p.bad).length) };
+      const c = cfg();
+      const r = await checkCopy(c, id, { now });
+      if (!r) throw noCopy(id);
+      const differed = (await compareCopy(c, id))?.differ ?? 0;
+      // from the chat, where it still has those bytes; what differs only while copies are on: turned off, nothing more is written
+      if (r.bad || (differed && copySettings(c).on)) { total = null; counted(c); await one(c, id, { all: true }); }
+      const m = readManifest(c, id);
+      return { bad: r.bad, left: sum(m.gens, (g) => g.pieces.filter((p) => p.bad).length), differed, differs: (await compareCopy(c, id))?.differ ?? 0 };
     }, ASKED)),
     // not while another ACVX changes that copy; where locks do not work nobody does
     restore: (id, n) => queue(() => alone(cfg(), () => restoreCopy(cfg(), id, n), ASKED).catch((e) => { if (e.code !== 'STORE_LOCK') throw e; return restoreCopy(cfg(), id, n); })),
