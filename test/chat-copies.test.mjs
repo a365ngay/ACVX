@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checkCopy, copiesDir, copyChat, createCopies, dropCopy, readCopy, readManifest, restoreCopy } from '../src/chat-copies.mjs';
-import { appendChatTranscript, branchChat, chatPaths, createChat, deleteChat, listChats, listTrash, loadChat, readChatTranscript, restoreChat, saveChat } from '../src/chats.mjs';
+import { checkCopy, compareCopy, copiesDir, copyChat, createCopies, dropCopy, readCopy, readManifest, restoreCopy } from '../src/chat-copies.mjs';
+import { appendChatTranscript, branchChat, chatPaths, chatVersion, createChat, deleteChat, listChats, listTrash, loadChat, readChatTranscript, restoreChat, saveChat, setCompared } from '../src/chats.mjs';
 import { fixClaudeCosts } from '../src/cost-fix.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { planProject } from '../src/project-pack.mjs';
@@ -119,8 +119,8 @@ test('B01-02: a piece that is damaged is found, not counted on, and made again f
   const all = lines(readManifest(cfg, id));
   const hurt = (n) => { const p = readManifest(cfg, id).gens[0].pieces[n]; const f = join(copiesDir(cfg), id, `${p.from}-${p.sha.slice(0, 16)}.gz`); const b = readFileSync(f); b[b.length >> 1] ^= 255; writeFileSync(f, b); return p; };
   hurt(1);
-  assert.deepEqual(await c.check(id), { bad: 1, left: 0 });
-  assert.deepEqual(await c.check(id), { bad: 0, left: 0 });
+  assert.deepEqual(await c.check(id), { bad: 1, left: 0, differed: 0, differs: 0 });
+  assert.deepEqual(await c.check(id), { bad: 0, left: 0, differed: 0, differs: 0 });
   assert.equal(sha((await readCopy(cfg, id)).data), sha(bytes(id)));
   // the chat is gone as well: what is left is given back, and what is not is said
   const p = hurt(1);
@@ -384,7 +384,7 @@ test('over HTTP: a turn is copied after it ended, the page sees it, restores it 
     assert.deepEqual([mine.messages, mine.waiting, mine.gone], [readChatTranscript(cfg, id).length, 0, false]);
     const [ok, back] = await api(`storage/copies/${id}/restore`, 'POST', {});
     assert.deepEqual([ok, back.messages, readChatTranscript(cfg, back.id)], [200, mine.messages, readChatTranscript(cfg, id)]);
-    assert.deepEqual((await api(`storage/copies/${id}/check`, 'POST', {}))[1], { bad: 0, left: 0 });
+    assert.deepEqual((await api(`storage/copies/${id}/check`, 'POST', {}))[1], { bad: 0, left: 0, differed: 0, differs: 0 });
     assert.deepEqual((await api('storage/copies', 'PATCH', { on: false, max: 250e6 }))[1].max, 250e6);
     assert.equal((await api('storage/copies'))[1].on, false);
     for (const [path, method, body] of [['storage/copies', 'PATCH', { max: 1 }], [`storage/copies/${id}/restore`, 'POST', { n: -3 }]]) assert.equal((await api(path, method, body))[0], 400);
@@ -392,4 +392,156 @@ test('over HTTP: a turn is copied after it ended, the page sees it, restores it 
     assert.ok((await api('storage?use=1'))[1].use.copies > 0);
     await api('storage/copies', 'PATCH', { on: true, max: 1e9 });
   } finally { await stopAll(1000); server.closeAllConnections(); await new Promise((ok) => { server.close(ok); }); }
+});
+test('reviewer failed write retry',async()=>{
+const id=chat(9000,500);await copyChat(cfg,id);
+swap(id,bytes(id).indexOf('"tin 8')+1,'BBB');
+await assert.rejects(copyChat(cfg,id,{space:async()=>{throw Error('quota')}}),/quota/);
+await copyChat(cfg,id);
+assert.equal(sha((await readCopy(cfg,id)).data),sha(bytes(id)));
+})
+test('reviewer disk',async()=>{
+let free=1e12;const id=chat(9000,500),c=copies({freeOn:async()=>free});
+await c.touched(id); swap(id,bytes(id).indexOf('"tin 8')+1,'BBB');
+free=1e6;await c.touched(id);assert.equal((await c.view()).short,'disk');
+free=1e12;await c.touched(id);await c.touched(id);
+console.log((await c.view({all:true})).chats.find(x=>x.id===id),await c.check(id));
+assert.equal(sha((await readCopy(cfg,id)).data),sha(bytes(id)));
+})
+
+/*
+ * Review 2, N03: a copy that could not be written must not leave the chat as "compared". Each case: a chat that is
+ * copied, then changed where its size stays (so only its bytes tell), then a copy that fails in its own way, then
+ * copies that work. The copy must be the chat to the byte, and until it is, nothing may say that it is.
+ */
+const spots = { 'the beginning': 8, 'the middle': 4500, 'the end': 8990 };
+const change = (id, n) => swap(id, bytes(id).indexOf(`"tin ${n} `) + 1, 'BBB');
+const exact = async (id, why) => assert.equal(sha((await readCopy(cfg, id)).data), sha(bytes(id)), why);
+const fails = {
+  'no room left in what copies may take': (id) => assert.rejects(copyChat(cfg, id, { space: async () => { throw Object.assign(new Error('quota'), { room: 'quota' }); } }), /quota/),
+  'a disk that is full when a piece is written': (id) => assert.rejects(copyChat(cfg, id, { at: (s) => { if (s === 'piece <') throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); } }), /ENOSPC/),
+  'an error after a piece is written': (id) => assert.rejects(copyChat(cfg, id, { at: (s) => { if (s === 'piece >') throw new Error('EIO'); } }), /EIO/),
+  'an error when the list is written': (id) => assert.rejects(copyChat(cfg, id, { at: (s) => { if (s === 'manifest <') throw new Error('EIO'); } }), /EIO/),
+};
+
+test('N03: a chat changed where its size stays, and a copy that fails: the next copy is the chat to the byte, wherever the change and whatever failed', { timeout: 300_000 }, async (t) => {
+  for (const [where, n] of Object.entries(spots)) for (const [how, fail] of Object.entries(fails)) await t.test(`${where}, ${how}`, async () => {
+    const id = chat(9000, 500);
+    await copyChat(cfg, id);
+    change(id, n);
+    await fail(id);
+    assert.equal((await compareCopy(cfg, id)).differ > 0, true, 'what is written down is still the copy of before, and is told to differ');
+    await copyChat(cfg, id);
+    await exact(id, 'the first copy that works');
+    await copyChat(cfg, id);
+    await exact(id, 'and the one after');
+    const m = readManifest(cfg, id);
+    assert.deepEqual([m.gens.length, m.gens[0].changed, lines(m, 0)], [2, true, 9000], 'the copy of before is kept beside it, whole');
+    assert.deepEqual([(await checkCopy(cfg, id)).bad, await compareCopy(cfg, id)], [0, { pieces: m.gens.at(-1).pieces.length, differ: 0, beyond: 0 }]);
+  });
+});
+
+test('N03: the same through the keeper of the copies: what it tells is true before, while and after the disk is short', { timeout: 120_000 }, async () => {
+  let free = 1e12;
+  const id = chat(9000, 500);
+  const c = copies({ freeOn: async () => free });
+  const mine = async () => (await c.view({ all: true })).chats.find((x) => x.id === id);
+  await c.touched(id);
+  change(id, 8);
+  assert.equal((await mine()).unsure, true, 'changed and not looked at yet');
+  free = 1e6;
+  await c.touched(id);
+  assert.deepEqual([(await c.view()).short, (await mine()).unsure], ['disk', true], 'no room: it is not said to be protected');
+  await c.touched(id);
+  assert.equal((await mine()).unsure, true, 'and not after a second try either');
+  // asked to check while there is no room: whole, but not what the chat says, and it says so
+  const r = await c.check(id);
+  assert.deepEqual([r.bad, r.left, r.differed > 0, r.differs > 0], [0, 0, true, true]);
+  free = 1e12;
+  await c.touched(id);
+  await exact(id, 'room again');
+  assert.deepEqual([(await mine()).unsure, (await c.view()).short, await c.check(id)], [false, null, { bad: 0, left: 0, differed: 0, differs: 0 }]);
+  // and more is said: only that is written, as before
+  const { wrote } = await c.view();
+  appendChatTranscript(cfg, id, said(9000, 2));
+  await c.touched(id);
+  await exact(id, 'what was added');
+  assert.ok((await c.view()).wrote - wrote < statSync(file(id)).size / 10, 'not the whole chat again');
+  await c.close();
+});
+
+test('N03: after ACVX starts again nothing is remembered, and the copy is still made right', { timeout: 120_000 }, async () => {
+  const id = chat(9000, 500);
+  await copyChat(cfg, id);
+  change(id, 4500);
+  await fails['no room left in what copies may take'](id);
+  // another ACVX, with what is on the disk and nothing else
+  const c = copies();
+  await c.touched(id);
+  await exact(id, 'a keeper that knows nothing');
+  setCompared(cfg, id, null);
+  await copyChat(cfg, id);
+  await exact(id, 'nothing in memory at all');
+  await c.close();
+});
+
+test('N03: a copy written by 2.1.0 that says it has seen the chat is compared whole once, and put right', { timeout: 120_000 }, async () => {
+  const id = chat(9000, 500);
+  await copyChat(cfg, id);
+  // what 2.1.0 left: the pieces of before, and a list that says it has seen the file as it is now
+  change(id, 8);
+  const f = join(copiesDir(cfg), id, 'manifest.json');
+  const old = JSON.parse(readFileSync(f, 'utf8'));
+  delete old.rule;
+  old.seen = chatVersion(cfg, id).key;
+  old.verified = Date.now();
+  writeFileSync(f, JSON.stringify(old));
+  const c = copies();
+  const mine = async () => (await c.view({ all: true })).chats.find((x) => x.id === id);
+  assert.equal((await mine()).unsure, true, 'what it says it has seen does not count');
+  await c.tick();
+  await exact(id, 'compared with the chat, and copied again');
+  assert.deepEqual([(await mine()).unsure, readManifest(cfg, id).rule >= 2, readManifest(cfg, id).gens.length], [false, true, 2]);
+  // one that was right all along is compared too, and nothing of it is written again
+  const fine = chat(2000, 500);
+  await copyChat(cfg, fine);
+  const g = join(copiesDir(cfg), fine, 'manifest.json');
+  const was = JSON.parse(readFileSync(g, 'utf8'));
+  delete was.rule;
+  writeFileSync(g, JSON.stringify(was));
+  const had = pieces(fine).sort();
+  const d = copies();
+  await d.tick();
+  assert.deepEqual([pieces(fine).sort(), readManifest(cfg, fine).gens.length, readManifest(cfg, fine).rule >= 2], [had, 1, true]);
+  await exact(fine, 'still the chat');
+  await c.close();
+  await d.close();
+});
+
+test('N03: with copies turned off a check still tells that the copy is not the chat any more, and writes nothing', { timeout: 60_000 }, async () => {
+  const id = chat(3000, 500);
+  const c = copies();
+  await c.touched(id);
+  change(id, 8);
+  cfg.chatCopies = { on: false, max: 1e9 };
+  try {
+    const had = [pieces(id).sort(), readFileSync(join(copiesDir(cfg), id, 'manifest.json'), 'utf8').replace(/"checked": (\d+|null)/, '')];
+    const r = await c.check(id);
+    assert.deepEqual([r.bad, r.differed > 0, r.differs], [0, true, r.differed]);
+    assert.deepEqual([pieces(id).sort(), readFileSync(join(copiesDir(cfg), id, 'manifest.json'), 'utf8').replace(/"checked": (\d+|null)/, '')], had);
+  } finally { cfg.chatCopies = room; await c.close(); }
+});
+
+test('N03: a chat deleted while its copy is tried again, and a copy asked for that is not there', { timeout: 60_000 }, async () => {
+  const id = chat(3000, 500);
+  const c = copies();
+  await c.touched(id);
+  change(id, 8);
+  await fails['no room left in what copies may take'](id);
+  const before = sha((await readCopy(cfg, id)).data);
+  rmSync(file(id));
+  await c.touched(id);
+  assert.equal(sha((await readCopy(cfg, id)).data), before, 'the copy is all there is, and stays');
+  await assert.rejects(c.check('0123abcd'), (e) => e.status === 404);
+  await c.close();
 });

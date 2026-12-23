@@ -98,9 +98,12 @@ export function settingsCopies(body) {
   });
   const check = (c) => guard(async () => {
     const r = await api(`storage/copies/${c.id}/check`, { method: 'POST', body: {} });
-    if (!r.bad) toast(tr('Bản sao còn nguyên vẹn'));
-    else if (r.left) toast(tf`${r.left} đoạn của bản sao bị hỏng, chat không còn phần đó`, true);
-    else toast(tf`${r.bad} đoạn của bản sao bị hỏng, đã chép lại từ chat`);
+    // whole is one thing, the same as the chat now another: both are told
+    if (r.left) toast(tf`${r.left} đoạn của bản sao bị hỏng, chat không còn phần đó`, true);
+    else if (r.differs) toast(tf`Bản sao khác chat hiện nay ở ${r.differs} đoạn và chưa chép lại được`, true);
+    else if (r.differed) toast(tf`Bản sao khác chat ở ${r.differed} đoạn, đã chép lại theo chat; bản trước đó vẫn được giữ`);
+    else if (r.bad) toast(tf`${r.bad} đoạn của bản sao bị hỏng, đã chép lại từ chat`);
+    else toast(tr('Bản sao còn nguyên vẹn và khớp với chat'));
     load();
   });
   const drop = async (c, n = null) => {
