@@ -57,6 +57,8 @@ function works(box) {
   return out;
 }
 const notes = () => (existsSync(shared) ? readdirSync(shared).filter((n) => n.endsWith('.json')) : []);
+/** Waits until a note says which npm is at work, for at most `ms`: what an ACVX that is ended then leaves behind. */
+const numbered = async (ms = 5000) => { for (const until = Date.now() + ms; Date.now() < until; await sleep(10)) { try { if (notes().some((n) => JSON.parse(readFileSync(join(shared, n), 'utf8')).npm)) return true; } catch { /* being written */ } } return false; };
 /** The surroundings of an install into that folder with the stand-in npm. */
 const faked = (box, { slow = 15, version = '2.1.101', bin = 'claude', script = false } = {}) => ({ ...box.env, FAKE_PREFIX: box.prefix, FAKE_LOG: box.log, FAKE_SLOW: String(slow), FAKE_VERSION: version, FAKE_BIN: bin, FAKE_SCRIPT: script ? '1' : '' });
 /** Another ACVX that installs; its npm is its own child and goes on when it is ended. */
@@ -166,7 +168,7 @@ test('A06-02: ACVX is ended while npm is at work: what goes on without it is wai
   const box = place('killed', '2.1.100');
   const w = worker(box, { latest: '2.1.101', how: { slow: 3500, script: true } });
   while (!works(box).length) await sleep(10);
-  await sleep(300);
+  assert.ok(await numbered(), 'npm is at work, and its number is written down'); // a state, not a time (review 2)
   w.child.kill('SIGKILL');
   await w.done;
   assert.equal(npmCopy('claude', null, box.env), null, 'the program is taken apart');
@@ -240,7 +242,7 @@ test('A06-02: a program is installed anew where an update was cut off: not besid
   const box = place('mới', '2.1.100');
   const w = worker(box, { latest: '2.1.101', how: { slow: 2500, script: true } });
   while (!works(box).length) await sleep(10);
-  await sleep(300);
+  assert.ok(await numbered(), 'npm is at work, and its number is written down'); // a state, not a time (review 2)
   assert.equal(await leftOver(join(root, 'nơi khác nữa'), box.env), true, 'another folder has nothing to do with it');
   w.child.kill('SIGKILL');
   await w.done;

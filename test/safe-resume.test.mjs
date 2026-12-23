@@ -118,9 +118,9 @@ setTimeout(() => process.exit(4), 20000);
 const killedIn = join(root, 'project-of-the-killed');
 mkdirSync(killedIn);
 
-async function killedAt(point) {
-  const home = { ...env, ACM_HOME: join(root, `acm-${point.replace(/\W/g, '-')}`) };
-  const effects = join(root, `effects-${point.replace(/\W/g, '-')}.txt`);
+async function killedAt(point, run = '') {
+  const home = { ...env, ACM_HOME: join(root, `acm-${point.replace(/\W/g, '-')}${run}`) };
+  const effects = join(root, `effects-${point.replace(/\W/g, '-')}${run}.txt`);
   writeFileSync(effects, '');
   const code = await new Promise((ok) => spawn(process.execPath, [child, point, killedIn, effects], { env: home, stdio: ['ignore', 'ignore', 'inherit'] }).on('exit', (c, s) => ok(s ?? c)));
   assert.ok(code === 'SIGKILL' || code === 1, `${point}: killed, not ${code}`);
@@ -162,6 +162,20 @@ test('A01-02/A01-03: killed in a command that hides a write, or after one that f
     assert.equal(loadChat(c, id).interrupted.ask ?? null, ask, point);
     assert.deepEqual(loadChat(c, id).interrupted.steps ?? [], ask ? ['Bash'] : [], point);
   }
+});
+
+test('A01-02/A01-03, all six at once: no case is changed by the five that are killed and looked at beside it', { timeout: 180_000 }, async () => {
+  // the cases above run one after another so that a slow one shows as itself; this one is for what that cannot show (review 2)
+  const cases = [['command that hides a write', 'step', 1], ['command into a variable', 'step', 1], ['command that failed', 'step', 1], ['command that failed, then a look', 'step', 1], ['command that failed, a test, then a look', 'step', 1], ['command that reads', null, 0]];
+  const got = await Promise.all(cases.map(async ([point, ask]) => {
+    const { c, deploys } = await killedAt(point, '-together');
+    const [{ id }] = listChats(c);
+    const first = await recoverInterrupted(c);
+    const second = ask ? await recoverInterrupted(c) : [];
+    const it = loadChat(c, id).interrupted;
+    return [point, first.length, second.length, deploys(), it.ask ?? null, it.steps ?? []];
+  }));
+  assert.deepEqual(got, cases.map(([point, ask, count]) => [point, ask ? 0 : 1, 0, count, ask, ask ? ['Bash'] : []]));
 });
 
 test('R10: when what a turn is doing cannot be written, it is not known, so it does not go on by itself', () => {
