@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +15,7 @@ import { changes, git, repoFor, snapshot, undo } from '../src/checkpoint.mjs';
 import { tidyStore } from '../src/checkpoint-tidy.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { gitsIn, inStore, isBusy } from '../src/store-lock.mjs';
+import { gitsIn, inStore, isBusy, namesStore } from '../src/store-lock.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
@@ -70,11 +71,15 @@ test('A02-03: the lock of a process that is killed is free at once; one that liv
   kid.kill('SIGKILL');
   await over;
   // whether its git has ended cannot be told: nothing is cleared, while a snapshot, which only adds, goes on
-  await assert.rejects(inStore(store, 'tidy', async () => assert.fail('not sure'), { clears: true, list: async () => null }), isBusy);
+  const dark = { list: async () => null };
+  writeFileSync(note, JSON.stringify({ ...JSON.parse(readFileSync(note, 'utf8')), at: Date.now() }));
+  await assert.rejects(inStore(store, 'tidy', async () => assert.fail('not sure'), { clears: true, ...dark }), isBusy);
   let runs = 0;
-  await inStore(store, 'snapshot', async ({ left }) => { runs += 1; assert.equal(left, true); }, { list: async () => null });
-  await inStore(store, 'tidy', async ({ left }) => { runs += 1; assert.equal(left, false); }, { clears: true });
-  assert.equal(runs, 2);
+  await inStore(store, 'snapshot', async ({ left }) => { runs += 1; assert.equal(left, false, 'nothing may be cleared away'); }, dark);
+  await assert.rejects(inStore(store, 'tidy', async () => assert.fail('still not sure'), { clears: true, ...dark }), isBusy);
+  await inStore(store, 'tidy', async ({ left }) => { runs += 1; assert.equal(left, true); }, { clears: true });
+  await inStore(store, 'tidy', async ({ left }) => { runs += 1; assert.equal(left, false); }, { clears: true, ...dark });
+  assert.equal(runs, 3);
 });
 
 test('A02-03: what tidied last died and its git may still be clearing: nobody goes in until that is known', async () => {
@@ -120,10 +125,12 @@ test('A02-01: an older ACVX, which takes no lock, is at work in the store: its g
   writeFileSync(join(dir, 'a.txt'), '2');
   await assert.rejects(snapshot(cfg, dir, 'x', { signal: AbortSignal.timeout(5000) }), /đã dừng/); // longer than a git without its ACVX is given
   assert.deepEqual([ended, existsSync(lock)], [false, true]);
-  // the list of processes cannot be read: the lock is new, so somebody may be at it; one of hours ago is not
-  const doubt = { list: async () => null, doubt: () => Date.now() };
-  await assert.rejects(inStore(store, 'snapshot', async () => assert.fail('no'), doubt), isBusy);
-  await inStore(store, 'snapshot', async ({ left }) => assert.equal(left, true), { ...doubt, doubt: () => Date.now() - 3 * 3_600_000 });
+  // the list of processes cannot be read: somebody may be at it, however old the lock is, until the computer is started again
+  const dark = (at) => ({ list: async () => null, doubt: () => at });
+  const boot = Date.now() - uptime() * 1000;
+  for (const at of [Date.now(), Math.max(boot, Date.now() - 3 * 3_600_000)]) await assert.rejects(inStore(store, 'snapshot', async () => assert.fail('no'), dark(at)), isBusy);
+  assert.ok(existsSync(lock));
+  await inStore(store, 'snapshot', async ({ left }) => assert.equal(left, true), dark(boot - 3_600_000));
   kid.stdin.end();
   await over;
   assert.ok((await snapshot(cfg, dir)).id ?? true, 'it is over: the store is used again');
@@ -294,23 +301,97 @@ test('A02-03: an undo killed halfway is asked for again and goes on to the end',
   });
 });
 
-test('A02-03: a file the undo had only begun to write is written by the next one; what you did meanwhile stays', { timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(root, 'ghi dở '));
-  const write = (text) => { for (const n of ['rỗng', 'một nửa', 'chưa có', 'bạn sửa', 'xong', 'bạn xoá trắng']) writeFileSync(join(dir, `${n}.txt`), `${n} ${text}`); };
-  write('trước, và dài hơn');
+test('F04-01..03, 05, 07: a note of an older undo says nothing about what is in a file now: emptied, shortened or deleted, it is yours', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(root, 'của bạn '));
+  const names = ['rỗng', 'một nửa', 'chưa có', 'bạn sửa', 'xong'];
+  for (const n of names) writeFileSync(join(dir, `${n}.txt`), 'abcdef');
+  writeFileSync(join(dir, 'khác.txt'), 'không liên quan');
   const pre = await snapshot(cfg, dir);
-  write('sau');
+  for (const n of names) writeFileSync(join(dir, `${n}.txt`), 'xyz');
   const post = await snapshot(cfg, dir);
-  // the undo ended while git was writing
-  const note = join(repoFor(cfg, dir), 'acvx-undo');
-  writeFileSync(note, JSON.stringify({ [pre]: ['rỗng.txt', 'một nửa.txt', 'chưa có.txt', 'bạn sửa.txt', 'xong.txt'], [post]: ['x'] }));
-  for (const [n, text] of [['rỗng', ''], ['một nửa', 'một nửa trư'], ['bạn sửa', 'của bạn'], ['xong', 'xong trước, và dài hơn'], ['bạn xoá trắng', '']]) writeFileSync(join(dir, `${n}.txt`), text);
+  writeFileSync(join(repoFor(cfg, dir), 'acvx-undo'), JSON.stringify({ [pre]: names.map((n) => `${n}.txt`) }));
+  for (const [n, text] of [['rỗng', ''], ['một nửa', 'abc'], ['bạn sửa', 'của bạn'], ['xong', 'abcdef']]) writeFileSync(join(dir, `${n}.txt`), text);
   rmSync(join(dir, 'chưa có.txt'));
+  const was = sha(dir);
   const r = await undo(cfg, dir, pre, post);
-  assert.deepEqual([r.conflicts.sort(), r.restored.sort()], [['bạn sửa.txt', 'bạn xoá trắng.txt'], ['chưa có.txt', 'một nửa.txt', 'rỗng.txt', 'xong.txt']]);
-  for (const n of ['rỗng', 'một nửa', 'chưa có', 'xong']) assert.equal(readFileSync(join(dir, `${n}.txt`), 'utf8'), `${n} trước, và dài hơn`);
-  assert.deepEqual(['bạn sửa', 'bạn xoá trắng'].map((n) => readFileSync(join(dir, `${n}.txt`), 'utf8')), ['của bạn', '']);
-  assert.deepEqual(JSON.parse(readFileSync(note, 'utf8')), { [post]: ['x'] });
+  assert.deepEqual([r.conflicts.sort(), r.restored], [['bạn sửa.txt', 'chưa có.txt', 'một nửa.txt', 'rỗng.txt'], ['xong.txt']]);
+  assert.deepEqual(sha(dir), was);
+  // what it says can be looked at: the change of the turn is still there
+  assert.equal((await changes(cfg, dir, pre, post)).length, 5);
+});
+
+test('F04: a file you save while the undo is at work stays as you saved it', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(root, 'vừa lưu '));
+  const all = Array.from({ length: 40 }, (_, i) => `${i}.txt`);
+  for (const n of all) writeFileSync(join(dir, n), 'trước');
+  const pre = await snapshot(cfg, dir);
+  for (const n of all) writeFileSync(join(dir, n), 'sau');
+  writeFileSync(join(dir, 'mới.txt'), 'của lượt');
+  const post = await snapshot(cfg, dir);
+  // right after git has written what goes back, and before any of it takes its place
+  const store = repoFor(cfg, dir);
+  let saved = false;
+  const eye = setInterval(() => {
+    if (saved || !existsSync(join(store, 'acvx-undoing'))) return;
+    saved = true;
+    for (const n of ['7.txt', 'mới.txt']) writeFileSync(join(dir, n), 'bạn vừa lưu');
+  }, 1);
+  const r = await undo(cfg, dir, pre, post).finally(() => clearInterval(eye));
+  assert.ok(saved);
+  assert.deepEqual([r.conflicts.sort(), r.restored.length, r.removed], [['7.txt', 'mới.txt'], 39, []]);
+  assert.deepEqual(['7.txt', 'mới.txt', '8.txt'].map((n) => readFileSync(join(dir, n), 'utf8')), ['bạn vừa lưu', 'bạn vừa lưu', 'trước']);
+  assert.deepEqual(readdirSync(store).filter((n) => n.startsWith('acvx-undo')), []);
+});
+
+test('F04-04: an undo killed at every step of its writing: each file is whole, nothing else is left behind, and it goes on', { timeout: 300_000 }, async () => {
+  const cases = LONG ? Array.from({ length: 24 }, (_, i) => i + 1) : [1, 2, 3, 7, 12, 23, 24];
+  await each(cases, 4, async (at) => {
+    const dir = mkdtempSync(join(root, 'từng bước '));
+    mkdirSync(join(dir, 'bên trong'));
+    const body = (n, when) => `${n} ${when} ${'x'.repeat(when === 'trước' ? 9000 : 10)}`;
+    const all = Array.from({ length: 12 }, (_, i) => (i % 2 ? `bên trong/${i}.txt` : `${i}.txt`));
+    for (const n of all) writeFileSync(join(dir, n), body(n, 'trước'));
+    writeFileSync(join(dir, 'khác.txt'), 'không liên quan');
+    const pre = await snapshot(cfg, dir);
+    for (const n of all) writeFileSync(join(dir, n), body(n, 'sau'));
+    const post = await snapshot(cfg, dir);
+    const e = await worker('undoStep', { dir, pre, post, at }).over;
+    assert.ok(e.signal === 'SIGKILL' || e.code !== 0, `it was killed at ${at}: ${e.err}`);
+    const now = all.map((n) => { const t = readFileSync(join(dir, n), 'utf8'); return t === body(n, 'trước') ? 'trước' : t === body(n, 'sau') ? 'sau' : 'hỏng'; });
+    assert.ok(!now.includes('hỏng'), `${at}: ${now}`);
+    const r = await undo(cfg, dir, pre, post);
+    assert.deepEqual([r.conflicts, r.held, r.restored.length], [[], [], 12], `${at}`);
+    for (const n of all) assert.equal(readFileSync(join(dir, n), 'utf8'), body(n, 'trước'));
+    assert.deepEqual(readdirSync(dir, { recursive: true }).filter((n) => /acvx/.test(n)), [], `${at}: nothing of ACVX is left in your folder`);
+    assert.deepEqual((await changes(cfg, dir, pre, await snapshot(cfg, dir))), []);
+    assert.equal(readFileSync(join(dir, 'khác.txt'), 'utf8'), 'không liên quan');
+  });
+});
+
+test('F04-06: the right to run, links and read-only files come back as they were; nothing is written through a link out of the project', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(root, 'quyền '));
+  const out = mkdtempSync(join(root, 'ngoài '));
+  mkdirSync(join(dir, 'thư mục'));
+  for (const n of ['chạy.sh', 'chỉ đọc.txt', 'thư mục/a.txt', 'đích.txt']) writeFileSync(join(dir, n), 'trước');
+  const posix = process.platform !== 'win32';
+  if (posix) { chmodSync(join(dir, 'chạy.sh'), 0o755); symlinkSync('đích.txt', join(dir, 'liên kết')); }
+  const pre = await snapshot(cfg, dir);
+  for (const n of ['chạy.sh', 'chỉ đọc.txt', 'thư mục/a.txt']) writeFileSync(join(dir, n), 'sau');
+  if (posix) { chmodSync(join(dir, 'chạy.sh'), 0o644); rmSync(join(dir, 'liên kết')); writeFileSync(join(dir, 'liên kết'), 'tệp thường'); }
+  const post = await snapshot(cfg, dir);
+  chmodSync(join(dir, 'chỉ đọc.txt'), 0o444);
+  // the folder is a link to another place now, with the same file in it
+  rmSync(join(dir, 'thư mục'), { recursive: true });
+  writeFileSync(join(out, 'a.txt'), 'sau');
+  symlinkSync(out, join(dir, 'thư mục'), 'junction');
+  const r = await undo(cfg, dir, pre, post);
+  assert.equal(readFileSync(join(out, 'a.txt'), 'utf8'), 'sau');
+  assert.ok(r.conflicts.includes('thư mục/a.txt'), JSON.stringify(r));
+  assert.equal(readFileSync(join(dir, 'chỉ đọc.txt'), 'utf8'), 'trước');
+  if (posix) {
+    assert.ok(lstatSync(join(dir, 'chạy.sh')).mode & 0o111);
+    assert.equal(readlinkSync(join(dir, 'liên kết')), 'đích.txt');
+  }
 });
 
 test('A02-03: a file nobody can read at the snapshot is only noted: undoing the turn does not put older content in its place', { timeout: 60_000, skip: process.platform !== 'win32' && process.getuid?.() === 0 }, async () => {
@@ -334,16 +415,82 @@ test('A02-03: a file nobody can read at the snapshot is only noted: undoing the 
   assert.equal(readFileSync(file, 'utf8'), 'của lượt', 'not "cũ", which was not there before the turn either');
 });
 
-test('A02: a data folder where locks do not work: snapshots go on as before, clearing does not', async () => {
-  const dir = mkdtempSync(join(root, 'không khoá '));
-  writeFileSync(join(dir, 'a.txt'), '1');
-  const pre = await snapshot(cfg, dir);
+test('F05-01, 05: a data folder where locks do not work: snapshots go on, an undo and clearing do not, and say why', { timeout: 60_000 }, async () => {
+  const locks = join(cfg.hub, 'checkpoints', 'locks');
+  const no = {
+    'a folder in its place': [(f) => { rmSync(f, { force: true }); mkdirSync(f); }, /Không mở được tệp khoá|không có quyền ghi tệp khoá/],
+    // SQLite says 'exclusive' to everybody who may only read the file
+    'a file nobody may write': [(f) => chmodSync(f, 0o444), /không có quyền ghi tệp khoá/],
+  };
+  for (const [name, [spoil, why]] of Object.entries(no)) {
+    if (name.endsWith('write') && process.getuid?.() === 0) continue; // root may write it all the same
+    const dir = mkdtempSync(join(root, 'không khoá '));
+    writeFileSync(join(dir, 'a.txt'), '1');
+    const pre = await snapshot(cfg, dir);
+    spoil(join(locks, `${repoFor(cfg, dir).split(/[\\/]/).at(-1)}.lock`));
+    writeFileSync(join(dir, 'a.txt'), '2');
+    const post = await snapshot(cfg, dir);
+    assert.equal((await changes(cfg, dir, pre, post)).length, 1, name);
+    await assert.rejects(undo(cfg, dir, pre, post), (e) => { assert.match(e.message, /^Chưa hoàn tác được, chưa có tệp nào thay đổi: /); assert.match(e.message, why); return e.code === 'STORE_LOCK'; }, name);
+    assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), '2', name);
+    await assert.rejects(tidyStore(repoFor(cfg, dir), { cwd: dir, limits: small, worth: 1 }), (e) => e.code === 'STORE_LOCK', name);
+    whole(dir, name);
+  }
+});
+
+test('F05-04: a git that fails without the lock held clears nothing away: what is there may be somebody else\'s', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(root, 'khoá của ai '));
+  for (let i = 0; i < 400; i += 1) writeFileSync(join(dir, `${i}.txt`), `${i} ${'x'.repeat(4000)}`);
+  await snapshot(cfg, dir);
   const file = join(cfg.hub, 'checkpoints', 'locks', `${repoFor(cfg, dir).split(/[\\/]/).at(-1)}.lock`);
   rmSync(file, { force: true });
-  mkdirSync(file); // SQLite cannot open it
-  writeFileSync(join(dir, 'a.txt'), '2');
-  const post = await snapshot(cfg, dir);
-  assert.deepEqual((await undo(cfg, dir, pre, post)).restored, ['a.txt']);
-  await assert.rejects(tidyStore(repoFor(cfg, dir), { cwd: dir, limits: small, worth: 1 }));
-  assert.ok(existsSync(repoFor(cfg, dir)));
+  mkdirSync(file);
+  const theirs = join(repoFor(cfg, dir), 'refs', 'acm', 'other.lock');
+  writeFileSync(theirs, '');
+  writeFileSync(join(dir, '1.txt'), 'đổi');
+  await assert.rejects(snapshot(cfg, dir, 'x', { timeout: 1 }), /quá lâu/);
+  assert.ok(existsSync(theirs));
+});
+
+test('F05-02, F06-04: one folder by two paths, two undos at once: one waits for the other, and neither takes the other for your work', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(root, 'hai lối '));
+  const alias = `${dir} lối tắt`;
+  symlinkSync(dir, alias, 'junction');
+  for (let i = 0; i < 60; i += 1) writeFileSync(join(dir, `${i}.txt`), 'trước');
+  const pres = [await snapshot(cfg, dir), await snapshot(cfg, alias)];
+  for (let i = 0; i < 60; i += 1) writeFileSync(join(dir, `${i}.txt`), 'sau');
+  const posts = [await snapshot(cfg, dir), await snapshot(cfg, alias)];
+  const kids = [dir, alias].map((d, i) => worker('undo', { dir: d, pre: pres[i], post: posts[i] }).over);
+  for (const e of await Promise.all(kids)) assert.deepEqual([e.code, e.lines[0]?.conflicts, e.lines[0]?.restored], [0, 0, 60], e.err);
+  for (let i = 0; i < 60; i += 1) assert.equal(readFileSync(join(dir, `${i}.txt`), 'utf8'), 'trước');
+});
+
+test('F09-01: a store with a similar name, or the same name elsewhere, is another store', () => {
+  const at = join(root, 'tên gần giống', 'có khoảng trắng');
+  const [a, b, c] = ['0123456789abcdef.git', '0123456789abcdef.git-2', join('khác', '0123456789abcdef.git')].map((n) => { mkdirSync(join(at, n), { recursive: true }); return join(at, n); });
+  const line = (dir, q = '"') => `git.exe ${q}--git-dir=${dir}${q} ${q}--work-tree=${a}${q} add -A`;
+  for (const q of ['"', '']) {
+    assert.deepEqual([a, b, c].map((x) => namesStore(line(x, q), a)), [true, false, false]);
+    assert.deepEqual([a, b, c].map((x) => namesStore(line(x, q), b)), [false, true, false]);
+  }
+  assert.equal(namesStore(`git log --grep=--git-dir=${a}`, a), false, 'only the option itself');
+});
+
+test('F09-02, 03: a git that works on without its ACVX, or that cannot be told, is never ended', { timeout: 60_000 }, async () => {
+  const store = repoFor(cfg, join(root, 'không đóng ai'));
+  await inStore(store, 'snapshot', async () => {});
+  const note = join(cfg.hub, 'checkpoints', 'locks', `${store.split(/[\\/]/).at(-1)}.lock.json`);
+  // a program this test started, whose number the list gives: as if the number had been used again
+  const kid = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const over = new Promise((ok) => { kid.once('close', ok); });
+  let ended = false;
+  over.then(() => { ended = true; });
+  for (const what of ['snapshot', 'undo', 'tidy']) {
+    writeFileSync(note, JSON.stringify({ id: 'x', pid: 1, what, at: Date.now() }));
+    await assert.rejects(inStore(store, 'snapshot', async () => assert.fail('no'), { signal: AbortSignal.timeout(2500), list: async () => [kid.pid] }), /đã dừng/, what);
+  }
+  assert.equal(ended, false);
+  kid.kill();
+  await over;
+  rmSync(note, { force: true });
 });

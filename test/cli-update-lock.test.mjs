@@ -1,15 +1,16 @@
 /* Two ACVX, one npm folder: one at a time replaces a program there, and what one that ended left halfway is put right by the next. No real npm and no real agent. */
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installCli, npmLocks } from '../src/cli-install.mjs';
 import { createCliUpdates, leftOver, npmCopy, run, versionsIn } from '../src/cli-update.mjs';
+import { identify } from '../src/proc-tree.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { forgetBins } from '../src/spawnx.mjs';
 import { aloneIn } from '../src/store-lock.mjs';
@@ -20,6 +21,9 @@ const isWin = process.platform === 'win32';
 const PKG = '@anthropic-ai/claude-code';
 const NPM = fileURLToPath(new URL('fixtures/fake-npm.mjs', import.meta.url));
 const WORKER = fileURLToPath(new URL('fixtures/update-worker.mjs', import.meta.url));
+const CLI = fileURLToPath(new URL('fixtures/fake-npm-cli.mjs', import.meta.url)); // the npm command itself, for an install
+const INSTALLER = fileURLToPath(new URL('fixtures/install-worker.mjs', import.meta.url));
+const fakeNpm = { command: process.execPath, prefix: [CLI] };
 const ROUNDS = Number(process.env.ACVX_ROUNDS) >= 50 ? 50 : 12;
 const { root } = makeSandbox();
 const cfg = initAcm({ log: silent });
@@ -53,6 +57,35 @@ function works(box) {
   return out;
 }
 const notes = () => (existsSync(shared) ? readdirSync(shared).filter((n) => n.endsWith('.json')) : []);
+/** The surroundings of an install into that folder with the stand-in npm. */
+const faked = (box, { slow = 15, version = '2.1.101', bin = 'claude', script = false } = {}) => ({ ...box.env, FAKE_PREFIX: box.prefix, FAKE_LOG: box.log, FAKE_SLOW: String(slow), FAKE_VERSION: version, FAKE_BIN: bin, FAKE_SCRIPT: script ? '1' : '' });
+/** Another ACVX that installs; its npm is its own child and goes on when it is ended. */
+function installer(box, o, how) {
+  const child = spawn(process.execPath, ['--no-warnings', INSTALLER, JSON.stringify({ npm: CLI, ...o })], { env: faked(box, how), stdio: 'ignore' });
+  return { child, done: new Promise((ok) => { child.once('exit', (code, signal) => ok({ code, signal })); }) };
+}
+/*
+ * F16-01. CI on Linux had updateBlocked in phase3.test.mjs, which replaces no CLI. ACVX keeps the locks of the folders
+ * npm installs into for the whole computer, in ~/.acm/npm, and every test file of a run had the same home: while a file
+ * like this one held such a lock, the server of another file saw "another ACVX on this computer is replacing a CLI"
+ * (the test of that below), and held its update back. Which file ran beside which was a matter of timing.
+ */
+test('F16-01: every test file has a home of its own: the CLI one of them replaces is not "another ACVX at work" for the others', () => {
+  const here = (name) => JSON.stringify(pathToFileURL(fileURLToPath(new URL(name, import.meta.url))).href);
+  const other = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `
+import { homedir } from 'node:os';
+import { makeSandbox } from ${here('helpers.mjs')};
+import { npmLocks } from ${here('../src/cli-install.mjs')};
+const { root } = makeSandbox();
+console.log(JSON.stringify({ root, home: homedir(), locks: npmLocks() }));`], { encoding: 'utf8' });
+  assert.equal(other.status, 0, other.stderr);
+  const theirs = JSON.parse(other.stdout.trim().split('\n').at(-1));
+  const low = (p) => (isWin ? p.toLowerCase() : p);
+  assert.notEqual(low(theirs.locks), low(shared), 'not the folder of locks this file has');
+  for (const [mine, of] of [[shared, root], [theirs.locks, theirs.root], [theirs.home, theirs.root]]) assert.ok(low(mine).startsWith(low(of)), `${mine} lies in ${of}`);
+});
+
+const noOverlap = (at) => { for (let i = 1; i < at.length; i += 1) assert.ok(at[i - 1].to !== null && at[i].from >= at[i - 1].to, `two at once: ${JSON.stringify([at[i - 1], at[i]])}`); };
 const old = (env = process.env) => join(env.ACM_HOME, 'cli-update.json');
 function worker(box, o, env = box.env) {
   let child;
@@ -154,7 +187,9 @@ test('A06-02: the npm that was left alone does not end: it is given the time of 
   const at = Date.now();
   while (!works(box).length) await sleep(10);
   mkdirSync(shared, { recursive: true });
-  writeFileSync(old(), JSON.stringify({ v: 2, token: 't', id: 'claude', prefix: box.prefix, from: '2.1.100', to: '2.1.101', at, owner: gone.pid, npm: left.pid, npmAt: at }));
+  // as an update writes it: with the moment its npm began, which is what proves later that it is that npm
+  const npmStart = (await identify([left.pid])).get(left.pid).id;
+  writeFileSync(old(), JSON.stringify({ v: 2, token: 't', id: 'claude', prefix: box.prefix, from: '2.1.100', to: '2.1.101', at, owner: gone.pid, npm: left.pid, npmAt: at, npmStart }));
   const next = createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => false, npm: install(box), installMs: 6000 });
   await next.recover();
   const done = works(box);
@@ -217,7 +252,7 @@ test('A06-02: a program is installed anew where an update was cut off: not besid
   const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   const long = Date.now() - 86_400_000;
   writeFileSync(old(box.env), JSON.stringify({ v: 2, token: 't', id: 'claude', prefix: box.prefix, from: '2.1.101', at: long, owner: 1, npm: other.pid, npmAt: long }));
-  assert.equal(await leftOver(box.prefix, box.env, { started: async () => { throw new Error('No process list'); } }), false);
+  assert.equal(await leftOver(box.prefix, box.env, { who: async () => { throw new Error('No process list'); } }), false);
   await sleep(300);
   assert.deepEqual([other.exitCode, other.signalCode], [null, null]);
   // an ACVX up to 2.0.0 is at it: adding an account does not install over it
@@ -225,6 +260,115 @@ test('A06-02: a program is installed anew where an update was cut off: not besid
   await assert.rejects(installCli('claude', { env: { ...box.env, npm_config_prefix: box.prefix }, log: silent }), /Một ACVX khác đang cài/);
   other.kill();
   writeFileSync(old(box.env), '{}');
+});
+
+test('F10-03: the npm of a note is ended only when it is proven to be that npm: its number, or a time that is near, is not enough', { timeout: 90_000 }, async (t) => {
+  const box = place('số tiến trình', '2.1.100');
+  const kids = [];
+  t.after(() => { kids.forEach((k) => k.kill()); writeFileSync(old(box.env), '{}'); });
+  const start = (...args) => { const k = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', ...args], { stdio: 'ignore' }); kids.push(k); return k; };
+  const there = (k) => k.exitCode === null && k.signalCode === null;
+  const note = (more) => writeFileSync(old(box.env), JSON.stringify({ v: 2, token: 't', id: 'claude', prefix: box.prefix, from: '2.1.100', owner: 1, ...more }));
+  const other = start(); // some program that has the number the npm had
+  const p = (await identify([other.pid])).get(other.pid);
+  const over = p.at - 60_000; // the time of an install (ms: 1000) is long over
+
+  // it began at the very time the note says, as on Windows, where a number is given again within seconds: that proves nothing
+  note({ at: over, npm: other.pid, npmAt: p.at });
+  assert.equal(await leftOver(box.prefix, box.env, { ms: 1000 }), false, 'not known to be gone, so nothing is installed there');
+  // its command line cannot be read
+  assert.equal(await leftOver(box.prefix, box.env, { ms: 1000, who: async () => new Map([[other.pid, { ...p, exe: null, args: null, line: null }]]) }), false);
+  // which programs run cannot be read, whatever the note says
+  note({ at: over, npm: other.pid, npmAt: p.at, npmStart: p.id });
+  assert.equal(await leftOver(box.prefix, box.env, { ms: 1000, who: async () => { throw new Error('No process list'); } }), false);
+  assert.equal(there(other), true);
+  // the npm began at another moment than this program: its number was given away, and it is gone
+  note({ at: over, npm: other.pid, npmAt: p.at, npmStart: `${p.id}0` });
+  assert.equal(await leftOver(box.prefix, box.env, { ms: 6000 }), true);
+  await sleep(300);
+  assert.equal(there(other), true, 'never ended');
+
+  // F10-04: the npm itself is ended once its time is over: told by the moment it began
+  note({ at: over, npm: other.pid, npmAt: p.at, npmStart: p.id });
+  await leftOver(box.prefix, box.env, { ms: 1000 });
+  assert.equal(there(other), false);
+  // or, where that was not written down, by what it is doing there
+  const npm = start('install', '-g', '--prefix', box.prefix);
+  const q = (await identify([npm.pid])).get(npm.pid);
+  note({ at: q.at - 60_000, npm: npm.pid, npmAt: q.at });
+  await leftOver(box.prefix, box.env, { ms: 1000 });
+  assert.equal(there(npm), false);
+});
+
+test('F12-01: ACVX is ended while it installs a program: the next one waits for what goes on without it, and never installs beside it', { timeout: 120_000 }, async () => {
+  // what goes on: npm itself (Linux, macOS; on Windows it ends with its ACVX), or a script npm had begun (everywhere)
+  for (const script of [true, false]) {
+    const box = place(`cài dở ${script}`, '2.1.100');
+    const first = installer(box, {}, { slow: 3000, version: '2.1.101', script });
+    const written = () => { try { return notes().map((n) => JSON.parse(readFileSync(join(shared, n), 'utf8'))).find((m) => m.install && m.npm); } catch { return null; } };
+    while (!works(box).length) await sleep(10);
+    for (const until = Date.now() + 1500; !written() && Date.now() < until;) await sleep(10); // it is written down before npm says a word
+    const note = written();
+    first.child.kill('SIGKILL');
+    await first.done;
+    assert.equal(works(box)[0].to, null, 'it was in the middle');
+    await installCli('claude', { env: faked(box, { version: '2.1.102' }), log: silent, npm: fakeNpm });
+    const at = works(box);
+    assert.deepEqual(at.map((x) => x.version), ['2.1.101', '2.1.102']);
+    if (script || !isWin) noOverlap(at);
+    else assert.equal(at[0].to, null, 'Windows ended that npm together with its ACVX');
+    forgetBins();
+    assert.deepEqual([npmCopy('claude', null, box.env).version, notes()], ['2.1.102', []], `script: ${script}`);
+    assert.deepEqual([note?.id, note?.owner, note?.prefix], ['claude', first.child.pid, box.prefix], 'the note of the install that was cut off');
+  }
+});
+
+test(`F12-02: two ACVX install into one npm folder, ${ROUNDS} rounds: never two npm at it, and no note is left`, { timeout: 240_000 }, async () => {
+  const box = place('hai bên cài', '2.1.100');
+  const gate = join(root, 'gate-install'); mkdirSync(gate);
+  const two = [0, 1].map((n) => installer(box, { rounds: ROUNDS, gate, name: String(n) }));
+  let over = false;
+  Promise.all(two.map((w) => w.done)).then(() => { over = true; });
+  for (let i = 1; i <= ROUNDS; i += 1) {
+    const all = (what) => [0, 1].every((n) => existsSync(join(gate, `${what}-${i}-${n}`)));
+    while (!all('ready') && !over) await sleep(3);
+    writeFileSync(join(gate, `go-${i}`), '');
+    while (!all('done') && !over) await sleep(3);
+    assert.ok(!over || i === ROUNDS, 'one of them ended');
+    forgetBins();
+    assert.deepEqual([npmCopy('claude', null, box.env).version, notes(), works(box).length], [`2.1.${100 + i}`, [], 2 * i], `round ${i}`);
+  }
+  for (const w of two) assert.deepEqual(await w.done, { code: 0, signal: null });
+  noOverlap(works(box));
+});
+
+test('F12-03: an install and an update in one npm folder are never at work together, whichever began first', { timeout: 90_000 }, async () => {
+  const box = place('cài và cập nhật', '2.1.100');
+  box.latest = '2.1.101';
+  // another ACVX installs a second program there: the update here waits for it
+  const first = installer(box, { id: 'codex' }, { slow: 1500, version: '0.9.0', bin: 'codex' });
+  while (!works(box).length) await sleep(10);
+  const updates = createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => false, npm: install(box) });
+  await updates.check(true);
+  for (let n = 0; n < 500 && claude(updates).version !== '2.1.101'; n += 1) { // what is refused now is asked for again
+    updates.want('claude');
+    await settle(updates);
+    if (claude(updates).version !== '2.1.101') await sleep(20);
+  }
+  assert.deepEqual(await first.done, { code: 0, signal: null });
+  assert.deepEqual(works(box).map((x) => x.version), ['0.9.0', '2.1.101']);
+  noOverlap(works(box));
+  // an update is at work here: the install of another ACVX waits for it
+  box.latest = '2.1.102';
+  const slow = createCliUpdates({ cfg: () => cfg, env: box.env, busy: () => false, npm: install(box, { slow: 1500 }) });
+  await slow.check(true);
+  slow.want('claude');
+  while (works(box).length < 3) await sleep(10);
+  assert.deepEqual(await installer(box, { id: 'codex' }, { version: '0.9.1', bin: 'codex' }).done, { code: 0, signal: null });
+  await settle(slow);
+  assert.deepEqual(works(box).map((x) => x.version), ['0.9.0', '2.1.101', '2.1.102', '0.9.1']);
+  noOverlap(works(box));
+  assert.deepEqual([claude(slow).version, notes()], ['2.1.102', []]);
 });
 
 test('A06-03: another version than asked for, a broken one, and no way back: never said to have worked', { timeout: 60_000 }, async () => {

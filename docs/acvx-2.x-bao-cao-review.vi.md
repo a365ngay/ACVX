@@ -5,7 +5,7 @@ Ngày 23/12/2026. Người thực hiện: Claude Code (Opus 5.6). Kế hoạch g
 ## 1. Kết luận
 
 - **Mã của cả 10 mục đã xong và đạt trên Windows** với agent giả, trong môi trường cách ly. Chưa dùng tài khoản AI thật, chưa chạy lượt nào bằng CLI thật. Mã đã lên `main` theo yêu cầu của chủ dự án; chưa tạo tag, chưa đổi số phiên bản, chưa dựng bộ cài, chưa phát hành.
-- **Chưa đề nghị phát hành bản ổn định.** Còn thiếu: chạy trên macOS và Linux, bộ cài của đúng mã này, 90 phiên với AI thật (chưa duyệt ngân sách), kết quả bài tải 8 giờ (đang chạy khi viết báo cáo).
+- **Chưa đề nghị phát hành bản ổn định.** Còn thiếu: chạy trên macOS và Linux, bộ cài của đúng mã này, 90 phiên với AI thật (chưa duyệt ngân sách). Bài tải 8 giờ đã xong sau khi báo cáo này được viết (mục 6); review độc lập sau đó trả về NO-GO với 18 phát hiện, xem `docs/acvx-2x-independent-review-response.vi.md`.
 - **Đề nghị một bản vá sớm cho 2.0.0.** Đợt này xác minh nhiều lỗi mức P0 có trong bản đã phát hành (mục 4). Các lỗi đáng vá trước: Stop bị bỏ qua khi bấm trước lúc CLI mở, lệnh ghi bị coi là chỉ đọc, tự xoá nguyên kho hoàn tác lâu không dùng, nhập lịch sử thay mất chat trên máy.
 
 ## 2. Mã đang ở đâu
@@ -35,7 +35,7 @@ Trong báo cáo này, "mã 2.0.0" là mã của `5be3460` (chỗ bắt đầu đ
 | B01: bản sao nội dung chat | Đạt trên Windows | Khôi phục được khi tệp chat mất, rỗng hoặc hỏng; ghi thêm không chậm đi | `chat-copies.mjs` (`copyChat`, `restoreCopy`) |
 | B02: bằng chứng kiểm tra | Đạt trên Windows | "Đạt đầy đủ", "đạt một phần" và "không đạt" tách riêng, cùng một quy tắc ở giao diện, máy chủ, quy trình và nhóm | `web/public/verdict.js` (`judgeRun`), `check-inputs.mjs`, `web/checks.mjs` (`holds`), `web/flows.mjs` (`lookAgain`), `worktree.mjs` |
 | C01: đo chi phí, gọn giao diện | Phần offline đạt, phần AI thật chờ duyệt | Công cụ so sánh mặc định không gọi AI. Quy trình và nhóm agent nằm trong mục "Nâng cao" của khung chat | `tools/acvx-eval.mjs`, `tools/eval-stand-in.mjs`, `web/public/app.js` (`renderChatSettings`) |
-| A07 cuối đợt: nghiệm thu | Đạt một phần | Cả bộ test, tải và nâng cấp/quay về đạt trên Windows. Còn chờ macOS, Linux, bộ cài và bài tải 8 giờ | mục 6 và 7 |
+| A07 cuối đợt: nghiệm thu | Đạt một phần | Cả bộ test, tải và nâng cấp/quay về đạt trên Windows. Còn chờ macOS, Linux và bộ cài; bài tải 8 giờ đã xong trên mã `95ae26b` | mục 6 và 7 |
 
 Đường dẫn không ghi thư mục là trong `src/`.
 
@@ -125,7 +125,20 @@ Số đo theo phút của bài dồn lượt. Hai phút đầu có việc khác 
 
 Heap tăng 0,4 MB sau 1.390 lượt. RSS tăng chậm dần, từ 226 lên 251 MB; bài 8 giờ sẽ cho biết có dừng hẳn không. Thời gian một lượt gồm cả agent giả nên chỉ dùng để so trước và sau, không phải tốc độ thật.
 
-**Bài 8 giờ theo kế hoạch chưa có kết quả.** Đã bật lúc 02:08 ngày 23/12/2026, đang chạy khi viết báo cáo này: `node --expose-gc tools/server-soak.mjs --minutes 480 --pause 15000 --every 60`. Không tính là đạt cho tới khi có số theo giờ.
+**Bài 8 giờ đã xong** (bật 02:08 ngày 23/12/2026, `node --expose-gc tools/server-soak.mjs --minutes 480 --pause 15000 --every 60`, trên bản sao mã của `95ae26b`, tức trước đợt xử lý review): 7.123 lượt, 924 lần Stop, 1.112 tin xếp hàng, 644 trang đóng giữa chừng, thoát với mã 0, không kết nối nào ra ngoài, 0 tiến trình còn lại.
+
+| Giờ | Lượt | Heap MB | RSS MB | CPU % | Lượt ms (trung bình / p95) | Đĩa MB |
+|---|---|---|---|---|---|---|
+| 1 | 897 | 17,4 | 237 | 6,1 | 1.064 / 1.530 | 110 |
+| 2 | 1.797 | 17,4 | 247 | 6,1 | 1.072 / 1.196 | 221 |
+| 3 | 2.690 | 17,7 | 241 | 6,2 | 1.137 / 1.278 | 330 |
+| 4 | 3.586 | 17,5 | 243 | 6,5 | 1.106 / 1.260 | 441 |
+| 5 | 4.483 | 17,7 | 243 | 6,6 | 1.144 / 1.309 | 551 |
+| 6 | 5.376 | 17,8 | 256 | 6,7 | 1.150 / 1.303 | 661 |
+| 7 | 6.257 | 17,7 | 237 | 7,7 | 1.218 / 2.957 | 770 |
+| 8 | 7.123 | 17,8 | 230 | 9,1 | 1.569 / 2.904 | 876 |
+
+Heap không tăng (-0,3 MB sau khi dọn), RSS dao động 230–256 MB và không tăng dần. Đĩa tăng đều khoảng 110 MB mỗi giờ: đó là chat và mốc hoàn tác của 7.123 lượt, không phải rò rỉ. Hai giờ cuối p95 lên khoảng 2,9 giây: lúc đó cùng máy đang chạy các bộ thử khác, nên con số này không dùng để kết luận về tốc độ. Bài này chưa chạy lại trên mã sau đợt xử lý review.
 
 ### Ma trận phục hồi R01–R12
 
@@ -172,7 +185,7 @@ Không mô phỏng được: CLI thật mất kết nối giữa chừng, và y�
 
 | ID | Còn thiếu |
 |---|---|
-| A07-03 | Bài tải 8 giờ đang chạy, chưa có RSS, CPU và p95 theo giờ. Phần còn lại của mục này đã đạt trên Windows |
+| A07-03 | Bài tải 8 giờ đã xong trên mã `95ae26b` (số theo giờ ở mục 6), chưa chạy lại trên mã sau đợt xử lý review. Phần còn lại của mục này đã đạt trên Windows |
 | A07-04 | Cài, gỡ, cài lại, nâng cấp bằng bộ cài trên Windows, macOS, Linux. Chưa có bộ cài của mã này. Kết quả trong `docs/acvx-support-matrix.vi.md` là của 2.0.0, không dùng cho mã này |
 | A07-05 | Chưa có ứng viên phát hành để đối chiếu mã băm |
 | A01–B02 trên macOS và Linux | Cần CI. `.github/workflows/test.yml` đã sửa để chạy trong môi trường cách ly và tự chạy khi push lên `main`. Khi viết báo cáo chưa có kết quả |
@@ -280,7 +293,7 @@ Tất cả trên Windows, Node 24, agent giả. Trước và sau của từng ID
 | C01-03 | `node tools/acvx-eval.mjs --real --modes acvx,balanced …` | 0 | Chờ duyệt ngân sách |
 | C01-04 | `node tools/acvx-eval.mjs --real --modes acvx,team …` | 0 | Chờ duyệt ngân sách |
 | A07-01, A07-02 | `test/isolation.test.mjs`, `tools/test-run.mjs` | 1 | Đạt |
-| A07-03 | `node tools/test-run.mjs "test/*.test.mjs"`; `tools/server-soak.mjs`, `tools/kill-soak.mjs`, `tools/stream-soak.mjs` | 1; tắt 458 lần; 1.390 lượt | Đạt một phần: chờ bài 8 giờ |
+| A07-03 | `node tools/test-run.mjs "test/*.test.mjs"`; `tools/server-soak.mjs`, `tools/kill-soak.mjs`, `tools/stream-soak.mjs` | 1; tắt 458 lần; 1.390 lượt; 8 giờ với 7.123 lượt | Đạt trên Windows với mã `95ae26b`; chưa chạy lại 8 giờ trên mã sau đợt xử lý review |
 | A07-04 | `node tools/upgrade-check.mjs v2.0.0 v1.8.0 v1.7.2` | 1 mỗi bản | Đạt ở mức dữ liệu. Chưa có bộ cài của mã này; macOS và Linux chưa chạy |
 | A07-05 | — | 0 | Chờ |
 

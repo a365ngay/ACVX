@@ -2,7 +2,7 @@ import { existsSync, readdirSync, realpathSync, renameSync, rmSync, statSync } f
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { movedPath, movesOf, remapPath } from '../path-map.mjs';
+import { movedPath, movesOf, remapPath, winLike } from '../path-map.mjs';
 import { readTranscript, sessionIdFromFile } from './parse.mjs';
 import { EXTERNAL, isExternal } from './sources.mjs';
 
@@ -131,16 +131,17 @@ export function applyMoves(db, moves) {
         const now = remapPath(cwd, [m]);
         if (now !== cwd) db.prepare('UPDATE sessions SET cwd = ? WHERE cwd = ? AND (first_ts IS NULL OR first_ts < ?)').run(now, cwd, m.at);
       }
-      const names = new Map((m.dirs ?? []).map(([a, b]) => [a.toLowerCase(), b]));
-      for (const { key, file } of names.size ? db.prepare("SELECT key, file FROM sessions WHERE provider = 'claude'").all() : []) {
+      const key = (name) => (winLike(m.from) ? name?.toLowerCase() : name); // elsewhere it may be another project's
+      const names = new Map((m.dirs ?? []).map(([a, b]) => [key(a), b]));
+      for (const { key: id, file } of names.size ? db.prepare("SELECT key, file FROM sessions WHERE provider = 'claude'").all() : []) {
         const parts = file.split(/([\\/])/);
-        const name = names.get(parts.at(-3)?.toLowerCase());
+        const name = names.get(key(parts.at(-3)));
         if (!name) continue;
         parts[parts.length - 3] = name;
         const next = parts.join('');
         if (!existsSync(next) || db.prepare('SELECT 1 FROM sessions WHERE key = ?').get(`claude:${next}`)) continue;
-        db.prepare('UPDATE sessions SET key = ?, file = ? WHERE key = ?').run(`claude:${next}`, next, key);
-        db.prepare('UPDATE msgs SET key = ? WHERE key = ?').run(`claude:${next}`, key);
+        db.prepare('UPDATE sessions SET key = ?, file = ? WHERE key = ?').run(`claude:${next}`, next, id);
+        db.prepare('UPDATE msgs SET key = ? WHERE key = ?').run(`claude:${next}`, id);
       }
       db.prepare('INSERT INTO moves VALUES (?)').run(m.at);
     }

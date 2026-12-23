@@ -203,6 +203,18 @@ export const narrower = (chatMode, stepMode, own = 'full') => {
   const [chat, step] = [WIDTH.indexOf(chatMode ?? own), WIDTH.indexOf(stepMode)];
   return step >= 0 && step < chat ? stepMode : chatMode ?? null;
 };
+/**
+ * The most a turn of this chat may do: kept with the chat (overrides.ceiling) when it does again what a workflow's
+ * step did. `narrower` goes by what your accounts are set to on that day, and says null when none of them does more
+ * than the step: the ceiling holds when one of them is set to more later. null: there is none.
+ * It is not a mode: an account that is set to less keeps doing less. You lift it by choosing the chat's permission.
+ */
+export const ceilingOf = (overrides) => (WIDTH.includes(overrides?.ceiling) ? overrides.ceiling : null);
+/** The ceiling of a chat that does a step again: that step's permission, or the ceiling it has when that is narrower. */
+export function ceilingWith(overrides, stepMode) {
+  const [had, step] = [WIDTH.indexOf(ceilingOf(overrides)), WIDTH.indexOf(stepMode)];
+  return step < 0 ? ceilingOf(overrides) : had >= 0 && had < step ? WIDTH[had] : stepMode;
+}
 /** Which of the chat's modes these settings amount to. Unset is what the CLI does by itself: ask. */
 export function modeOf(providerId, { permissionMode, sandbox }) {
   if (providerId === 'codex') return { 'read-only': 'plan', 'danger-full-access': 'full' }[sandbox] ?? 'edits';
@@ -210,6 +222,22 @@ export function modeOf(providerId, { permissionMode, sandbox }) {
 }
 /** The widest mode a turn of this chat would have with one of your accounts. */
 export const widestMode = (cfg, overrides) => WIDTH[Math.max(0, ...listProfiles(cfg).map((p) => WIDTH.indexOf(modeOf(p.provider, resolveRunSettings(cfg, p, overrides)))))];
+export const CEILING_NOTE = 'Chat này làm lại một bước của quy trình nên không làm nhiều hơn bước đó được phép, dù tài khoản được đặt quyền rộng hơn. Muốn khác, hãy chọn lại quyền cho chat.';
+/** Does the chat's ceiling hold this account back, which by itself or by the chat's mode would do more? The ceiling then, else null. */
+export function heldBack(cfg, profile, overrides = {}) {
+  const top = ceilingOf(overrides);
+  if (!top) return null;
+  const { ceiling: _, ...free } = overrides;
+  return WIDTH.indexOf(modeOf(profile.provider, resolveRunSettings(cfg, profile, free))) > WIDTH.indexOf(top) ? top : null;
+}
+/**
+ * A platform on which 'ask' does not ask before each thing: what holds it instead ('sandbox': Codex without approvals
+ * edits inside the project; 'as-edits': it edits files and refuses commands). null: it asks, or refuses.
+ */
+export function asksLess(cfg, providerId) {
+  const g = permissionGuarantees(providerId, cfg.providers?.[providerId])?.ask;
+  return ['sandbox', 'as-edits'].includes(g) ? g : null;
+}
 /**
  * The turn goes on with another account: that account's own settings must not allow more than the
  * one it began with. Returns the settings, and `kept`: the mode that was kept, when it had to be.
@@ -251,13 +279,17 @@ export function resolveRunSettings(cfg, profile, overrides = {}) {
     return [overrides.byProvider?.[profile.provider]?.[key], profile[key], prov[key]].find((v) => v != null && !/^cc-update-required/.test(v)) ?? null;
   };
   provider(profile.provider);
+  const own = permissionSettings(profile.provider, overrides.permission, pick('permissionMode'), pick('sandbox'));
+  // the chat's ceiling holds whatever the chat or this account is set to
+  const top = ceilingOf(overrides);
+  const mode = top && WIDTH.indexOf(modeOf(profile.provider, own)) > WIDTH.indexOf(top) ? top : overrides.permission;
   return {
     model: profile.backend ? backendModel(profile, overrides) : pick('model'),
     // Clamp to what the chosen model accepts (e.g. older Codex models stop at max, not ultra).
     effort: normalizeEffort(profile.provider, pick('effort'), modelEfforts(cfg, profile.provider, pick('model')) ?? undefined),
-    ...permissionSettings(profile.provider, overrides.permission, pick('permissionMode'), pick('sandbox')),
-    ...(profile.provider === 'codex' && prov.askApproval === true && !['plan', 'full'].includes(overrides.permission)
-      ? { approvals: overrides.permission === 'ask' ? 'untrusted' : 'on-request' } : {}),
+    ...(mode === overrides.permission ? own : permissionSettings(profile.provider, mode, own.permissionMode, own.sandbox)),
+    ...(profile.provider === 'codex' && prov.askApproval === true && !['plan', 'full'].includes(mode)
+      ? { approvals: mode === 'ask' ? 'untrusted' : 'on-request' } : {}),
     extraArgs: [...(prov.extraArgs ?? []), ...(profile.extraArgs ?? [])],
   };
 }

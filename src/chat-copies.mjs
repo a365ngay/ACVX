@@ -10,19 +10,24 @@
  * A chat that is not what was copied any more (rewritten, cut short, replaced) begins a new generation, which shares
  * the pieces that still hold. The one before stays for a while, and as long as you like when it holds more messages.
  *
+ * Two things are told apart. That a copy is whole: its pieces have the checksums they were given (checkCopy). That it is
+ * what the chat says now: the file is the very one that was compared (`seen`: which file, its size and times), or only
+ * ACVX added to it since (chats.mjs follows its own writing). Otherwise every piece is compared with the chat again,
+ * and that at least once a day for a chat that is in use: a time stamp is not proof enough for ever.
+ *
  * Nothing here is ever put back by itself. You restore a copy into a new chat, and what is there stays as it is. A chat
  * you deleted keeps its copy while it lies in the trash, and loses it once it is gone from there.
  *
  * It is on the same disk: it does not replace a backup somewhere else.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { open, readFile, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzip, gzip } from 'node:zlib';
 
-import { chatPaths, chatsDir, loadChat } from './chats.mjs';
+import { chatPaths, chatsDir, chatVersion, loadChat, onlyAddedTo, setCompared, trashedMark } from './chats.mjs';
 import { copyOf, ensureDir, makePrivate, PRIVATE, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { movesOf, remapPath } from './path-map.mjs';
 import { aloneIn, isBusy } from './store-lock.mjs';
@@ -31,11 +36,13 @@ const [zip, unzip] = [promisify(gzip), promisify(gunzip)];
 const PIECE = 256 * 1024; // of the chat's bytes; a longer line has a piece of its own
 const DAY = 86_400_000;
 const KEEP_OLD = 30 * DAY; // a generation that holds nothing the next one does not have
+const KEEP_CHANGED = 3; // of those before somebody else than ACVX wrote in the chat's file: the last ones stay until you say so
 const LOW_DISK = 1e9; // free bytes that are left to everything else
 const ID = /^[0-9a-f]{8}$/;
 export const COPY_LIMITS = [250e6, 1e9, 5e9];
 
-export const copySettings = (cfg) => ({ on: cfg.chatCopies?.on !== false, max: COPY_LIMITS.includes(cfg.chatCopies?.max) ? cfg.chatCopies.max : 1e9 });
+/** Only for who turned it on: it takes room on your disk. What was copied before can be looked at and restored either way. */
+export const copySettings = (cfg) => ({ on: cfg.chatCopies?.on === true, max: COPY_LIMITS.includes(cfg.chatCopies?.max) ? cfg.chatCopies.max : 1e9 });
 export const copiesDir = (cfg) => join(cfg.hub, 'chat-copies');
 
 const dirOf = (cfg, id) => join(copiesDir(cfg), id);
@@ -45,8 +52,6 @@ const sum = (list, of) => list.reduce((n, x) => n + of(x), 0);
 const good = (gen) => gen.pieces.filter((p) => !p.bad);
 const messages = (gen) => sum(good(gen), (p) => p.lines);
 const fileOf = (p) => `${p.from}-${p.sha.slice(0, 16)}.gz`;
-/** Which file it is, and how big; null when there is none. */
-const fileAt = (file) => { const st = statSync(file, { bigint: true, throwIfNoEntry: false }); return st ? { ino: `${st.dev}:${st.ino}`, size: Number(st.size) } : null; };
 
 /** The messages in these bytes: lines that can be read, as chats.mjs counts them. */
 function count(data) {
@@ -104,10 +109,10 @@ async function loadPiece(cfg, id, p) {
   } catch { return null; }
 }
 
-/** What is in the folder and in no generation: a piece of an update that was cut off, or one that was replaced. */
+/** What is in the folder and in no generation: a piece or a list of an update that was cut off, or one that was replaced. */
 function sweep(cfg, id, m) {
   const used = new Set(m.gens.flatMap((g) => g.pieces.map(fileOf)));
-  for (const f of readdirSync(dirOf(cfg, id))) if (!f.startsWith('manifest.json') && !used.has(f)) rmSync(join(dirOf(cfg, id), f), { force: true });
+  for (const f of readdirSync(dirOf(cfg, id))) if (!['manifest.json', 'manifest.json.bak'].includes(f) && !used.has(f)) rmSync(join(dirOf(cfg, id), f), { force: true });
 }
 
 const room = (code, text) => Object.assign(new Error(text), { room: code });
@@ -121,17 +126,22 @@ export async function copyChat(cfg, id, { space = async () => {}, at = () => {},
   let fh;
   try { fh = await open(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return readManifest(cfg, id); throw e; }
   try {
-    const big = await fh.stat({ bigint: true });
-    const st = { ino: `${big.dev}:${big.ino}`, size: Number(big.size) };
+    const st = chatVersion(cfg, id);
+    const opened = await fh.stat({ bigint: true });
+    if (!st || String(opened.ino) !== st.ino) return readManifest(cfg, id); // replaced this very moment: next time
     const m = readManifest(cfg, id);
     const last = m?.gens.at(-1) ?? null;
-    // is what was copied still there? The last piece is looked at each time; all of them when it is another file
+    const whole = Boolean(last?.pieces.length) && !last.pieces.some((p) => p.bad);
+    if (whole && m.seen === st.key) { setCompared(cfg, id, st.key); sweep(cfg, id, m); return m; } // the very file that was compared
+    // is what was copied still there? All of it is compared, unless only ACVX added to the file since that was done
     let kept = 0; // pieces that still hold
-    if (last) {
-      const all = m.ino !== st.ino || last.pieces.at(-1)?.to > st.size || last.pieces.some((p) => p.bad);
+    const known = whole && last.pieces.at(-1).to <= st.size && now() - (m.verified ?? 0) < DAY && onlyAddedTo(cfg, id);
+    if (known) kept = last.pieces.length;
+    else {
+      setCompared(cfg, id, st.key); // from here on: what ACVX adds meanwhile is behind what is compared
+      at('compare');
       const holds = async (p) => p.to <= st.size && sha(await readRange(fh, p.from, p.to)) === p.sha;
-      if (!all && (!last.pieces.length || await holds(last.pieces.at(-1)))) kept = last.pieces.length;
-      else while (kept < last.pieces.length && await holds(last.pieces[kept])) kept += 1;
+      while (last && kept < last.pieces.length && await holds(last.pieces[kept])) kept += 1;
     }
     if (last && kept === 0 && !st.size) return m; // emptied: the copy is all there is
     const same = last && kept === last.pieces.length;
@@ -144,7 +154,8 @@ export async function copyChat(cfg, id, { space = async () => {}, at = () => {},
       if (!piece) break;
       const p = { from, to: from + piece.data.length, sha: sha(piece.data), lines: count(piece.data), ...(piece.full ? { full: true } : {}) };
       from = p.to;
-      if (open_ && p.sha === open_.sha && !open_.bad) { fresh.push(open_); continue; }
+      const had = last?.pieces.find((x) => x.from === p.from && x.sha === p.sha && !x.bad); // also one behind what was changed
+      if (had) { fresh.push(had); continue; }
       const data = await zip(piece.data);
       await space(data.length);
       p.size = data.length;
@@ -163,20 +174,23 @@ export async function copyChat(cfg, id, { space = async () => {}, at = () => {},
       const { bad, ...whole } = p;
       pieces[i] = whole;
     }
+    // somebody else wrote there while it was read: what was read may be half of the one and half of the other
+    if (!onlyAddedTo(cfg, id)) { setCompared(cfg, id, null); return m; }
     let chat = null;
     try { chat = loadChat(cfg, id); } catch { /* gone, or damaged: what was known of it stays */ }
     const about = chat ? { title: chat.title ?? null, cwd: chat.cwd ?? null } : { title: m?.title ?? null, cwd: m?.cwd ?? null };
     const gen = { at: now(), pieces: [...pieces, ...fresh] };
     if (!gen.pieces.length) return m;
-    const next = { v: 1, id, ...about, ino: st.ino, size: st.size, at: now(), checked: m?.checked ?? null, gens: [] };
+    const next = { v: 1, id, ...about, ino: st.ino, size: st.size, seen: st.key, verified: known ? m.verified : now(), at: now(), checked: m?.checked ?? null, gens: [] };
     if (!last) next.gens = [gen];
     else if (same) next.gens = [...m.gens.slice(0, -1), { ...last, ...gen, since: last.since ?? last.at }];
     else {
       const less = messages(last) - messages(gen);
-      next.gens = [...m.gens.slice(0, -1), { ...last, until: now(), ...(less > 0 ? { more: less } : {}) }, gen];
+      next.gens = [...m.gens.slice(0, -1), { ...last, until: now(), ...(less > 0 ? { more: less } : {}), ...(m.ino === st.ino ? { changed: true } : {}) }, gen]; // ACVX itself never writes in the middle of the file: it makes a new one
     }
     // an older one goes once it holds nothing more than the next, some weeks later
-    next.gens = next.gens.filter((g, i) => i === next.gens.length - 1 || g.more || now() - g.until < KEEP_OLD);
+    const changed = next.gens.filter((g) => g.changed).slice(-KEEP_CHANGED);
+    next.gens = next.gens.filter((g, i) => i === next.gens.length - 1 || g.more || changed.includes(g) || now() - g.until < KEEP_OLD);
     save(cfg, id, next, at);
     wrote(JSON.stringify(next).length);
     return next;
@@ -234,9 +248,11 @@ export async function restoreCopy(cfg, id, n = -1, { now = () => new Date() } = 
   let old = null;
   try { old = loadChat(cfg, id); } catch { /* lost with the rest */ }
   const at = now().toISOString();
+  let fresh; // never one that is there already
+  do fresh = randomUUID().slice(0, 8); while (Object.values(chatPaths(cfg, fresh)).some(existsSync));
   const since = new Date(m.at).toISOString(); // its project may have got another folder since
   const chat = {
-    id: randomUUID().slice(0, 8), title: old?.title ?? m.title, cwd: old?.cwd ?? movesOf(cfg.hub).filter((x) => since < x.at).reduce((p, x) => remapPath(p, [x]), m.cwd), createdAt: at, updatedAt: at,
+    id: fresh, title: old?.title ?? m.title, cwd: old?.cwd ?? movesOf(cfg.hub).filter((x) => since < x.at).reduce((p, x) => remapPath(p, [x]), m.cwd), createdAt: at, updatedAt: at,
     current: null, pinned: false, vendors: {}, overrides: { byProvider: {} }, imported: null,
   };
   // as a branch has them (branchChat); a chat whose own file is gone gets what a new one has
@@ -260,20 +276,21 @@ export function dropCopy(cfg, id, n = null) {
 
 const sizeOfCopy = (m) => sum([...new Map(m.gens.flatMap((g) => g.pieces).map((p) => [fileOf(p), p.size ?? 0])).values()], (x) => x);
 
-/** Messages in the chat after what was copied, and how many it has less than its copy: { waiting, less }. */
+/** Messages in the chat after what was copied, how many it has less than its copy, and whether what was copied may have changed since: { waiting, less, unsure }. */
 async function compared(cfg, id, m) {
   const file = chatPaths(cfg, id).transcript;
-  const st = fileAt(file);
+  const st = chatVersion(cfg, id);
   const gen = m?.gens.at(-1);
   const to = gen?.pieces.at(-1)?.to ?? 0;
-  if (!st) return { waiting: 0, less: gen ? messages(gen) : 0 };
+  if (!st) return { waiting: 0, less: gen ? messages(gen) : 0, unsure: false };
   const bad = gen ? sum(gen.pieces, (p) => (p.bad ? p.lines : 0)) : 0;
+  const unsure = Boolean(gen) && m.seen !== st.key && !onlyAddedTo(cfg, id);
   if (st.size >= to) {
-    if (st.size === to) return { waiting: bad, less: 0 };
+    if (st.size === to) return { waiting: bad, less: 0, unsure };
     const fh = await open(file, 'r');
-    try { return { waiting: bad + count(await readRange(fh, to, st.size)), less: 0 }; } finally { await fh.close(); }
+    try { return { waiting: bad + count(await readRange(fh, to, st.size)), less: 0, unsure }; } finally { await fh.close(); }
   }
-  return { waiting: 0, less: Math.max(0, messages(gen) - count(await readFile(file))) };
+  return { waiting: 0, less: Math.max(0, messages(gen) - count(await readFile(file))), unsure };
 }
 
 /**
@@ -281,15 +298,17 @@ async function compared(cfg, id, m) {
  * other, one ACVX at a time, never in the way of a turn: it works on files nobody waits for.
  */
 export function createCopies({ cfg, now = Date.now, freeOn = async (dir) => { const s = await statfs(dir); return s.bavail * s.bsize; } }) {
-  const known = new Map(); // id -> { size, ino, bytes }: chats that need no look
+  const known = new Map(); // id -> { seen, bytes }: chats that need no look
   let total = null; // bytes of all copies
   let short = null; // 'quota' | 'disk': what is new was not copied
   let error = null;
   let wrote = 0;
   let closed = false;
   let chain = Promise.resolve();
-  const alone = (c, job) => aloneIn(join(ensureDir(copiesDir(c)), 'lock'), job, { wait: 200 });
+  const alone = (c, job, wait = 200) => aloneIn(join(ensureDir(copiesDir(c)), 'lock'), job, { wait });
+  const ASKED = 10_000; // you are waiting for it: another ACVX at it is waited for
   const ids = (c) => { try { return readdirSync(copiesDir(c)).filter((n) => ID.test(n)); } catch { return []; } };
+  const marks = (c) => { try { return readdirSync(copiesDir(c)).filter((n) => n.endsWith('.trashed')).map((n) => n.slice(0, 8)); } catch { return []; } };
   const queue = (job) => { const p = chain.then(job); chain = p.catch(() => {}); return p; };
 
   function counted(c) {
@@ -300,14 +319,14 @@ export function createCopies({ cfg, now = Date.now, freeOn = async (dir) => { co
       if (!m) continue;
       const bytes = sizeOfCopy(m);
       total += bytes;
-      known.set(id, { size: m.size, ino: m.ino, bytes });
+      known.set(id, { seen: m.gens.at(-1).pieces.some((p) => p.bad) ? null : m.seen, bytes });
     }
   }
 
   async function one(c, id) {
-    const st = fileAt(chatPaths(c, id).transcript);
+    const st = chatVersion(c, id);
     const k = known.get(id);
-    if (!st || (k && k.size === st.size && k.ino === st.ino)) return;
+    if (!st || (k?.seen && k.seen === st.key)) return;
     const { max } = copySettings(c);
     const space = async (bytes) => {
       if (await freeOn(c.hub) < LOW_DISK) throw room('disk');
@@ -318,7 +337,7 @@ export function createCopies({ cfg, now = Date.now, freeOn = async (dir) => { co
       if (!m) return;
       const bytes = sizeOfCopy(m);
       total += bytes - (k?.bytes ?? 0);
-      known.set(id, { ...st, bytes });
+      known.set(id, { seen: m.seen, bytes });
     } catch (e) {
       if (e.room) short = e.room;
       else if (['ENOSPC', 'EDQUOT'].includes(e.code)) short = 'disk';
@@ -331,23 +350,29 @@ export function createCopies({ cfg, now = Date.now, freeOn = async (dir) => { co
   function follow(c) {
     const here = new Set(readdirSync(chatsDir(c)).map((f) => f.slice(0, 8)));
     const inTrash = new Set(listTrashIds(c));
-    for (const id of ids(c)) {
-      const m = readManifest(c, id);
-      if (!m) continue;
-      if (inTrash.has(id) && !here.has(id)) { if (!m.trashed) save(c, id, { ...m, trashed: now() }); }
-      else if (here.has(id)) { if (m.trashed) { const { trashed, ...rest } = m; save(c, id, rest); } }
-      else if (m.trashed) { total -= known.get(id)?.bytes ?? 0; known.delete(id); dropCopy(c, id); }
+    const marked = new Set(marks(c));
+    for (const id of new Set([...ids(c), ...marked])) {
+      if (here.has(id)) { if (marked.has(id)) rmSync(trashedMark(c, id), { force: true }); }
+      else if (inTrash.has(id)) { if (!marked.has(id)) writeFileAtomic(trashedMark(c, id), ''); }
+      else if (marked.has(id) || readManifest(c, id)?.trashed) {
+        total -= known.get(id)?.bytes ?? 0;
+        known.delete(id);
+        dropCopy(c, id);
+        rmSync(trashedMark(c, id), { force: true }); // last: cut off before, it is done again
+      }
     }
   }
 
   async function round(list) {
     const c = cfg();
-    if (closed || !copySettings(c).on) return;
+    const { on } = copySettings(c);
+    if (closed || (!on && (list || !existsSync(copiesDir(c))))) return;
     try {
       await alone(c, async () => {
         counted(c);
         [short, error] = [null, null];
         if (!list) follow(c);
+        if (!on) return; // turned off: a chat that is deleted for good still takes its copy along
         for (const id of list ?? readdirSync(chatsDir(c)).filter((f) => /^[0-9a-f]{8}\.jsonl$/.test(f)).map((f) => f.slice(0, 8))) {
           if (closed) return;
           await one(c, id);
@@ -365,12 +390,15 @@ export function createCopies({ cfg, now = Date.now, freeOn = async (dir) => { co
       const c = cfg();
       const set = copySettings(c);
       const chats = [];
-      const out = { ...set, chats, count: 0, messages: 0, waiting: 0, bytes: 0, at: null, short, error, wrote };
+      const out = { ...set, chats, count: 0, messages: 0, waiting: 0, unsure: 0, none: 0, bytes: 0, at: null, short, error, wrote };
+      const trashed = new Set([...marks(c), ...listTrashIds(c)]);
       const lists = new Set(readdirSync(chatsDir(c)).filter((f) => /^[0-9a-f]{8}\.json$/.test(f)).map((f) => f.slice(0, 8)));
       for (const id of new Set([...ids(c), ...lists])) {
         const m = readManifest(c, id);
         if (!m && !lists.has(id)) continue;
-        const { waiting, less } = await compared(c, id, m).catch(() => ({ waiting: 0, less: 0 }));
+        if (!m) out.none += 1;
+        if (!m && !set.on) continue; // nothing is copied: not every chat is read to count that
+        const { waiting, less, unsure } = await compared(c, id, m).catch(() => ({ waiting: 0, less: 0, unsure: Boolean(m) }));
         if (m) {
           out.count += 1;
           out.messages += messages(m.gens.at(-1));
@@ -378,12 +406,13 @@ export function createCopies({ cfg, now = Date.now, freeOn = async (dir) => { co
           out.at = Math.max(out.at ?? 0, m.at);
         }
         out.waiting += waiting;
-        if (m?.trashed) continue;
+        out.unsure += unsure ? 1 : 0;
+        if (m?.trashed || (!lists.has(id) && trashed.has(id))) continue;
         const gone = !lists.has(id);
-        const older = (m?.gens ?? []).slice(0, -1).map((g, n) => ({ n, at: g.at, messages: messages(g), more: g.more ?? 0 })).filter((g) => g.more);
+        const older = (m?.gens ?? []).slice(0, -1).map((g, n) => ({ n, at: g.at, messages: messages(g), more: g.more ?? 0, ...(g.changed ? { changed: true } : {}) })).filter((g) => g.more || g.changed);
         if (!all && !gone && !less && !older.length) continue;
         if (!m) continue;
-        chats.push({ id, title: m.title, cwd: m.cwd, at: m.at, checked: m.checked, messages: messages(m.gens.at(-1)), waiting, less, gone, older });
+        chats.push({ id, title: m.title, cwd: m.cwd, at: m.at, checked: m.checked, messages: messages(m.gens.at(-1)), waiting, less, unsure, gone, older });
       }
       chats.sort((a, b) => Number(b.gone || b.less > 0 || b.older.length > 0) - Number(a.gone || a.less > 0 || a.older.length > 0) || b.at - a.at);
       return out;
@@ -394,9 +423,10 @@ export function createCopies({ cfg, now = Date.now, freeOn = async (dir) => { co
       if (r.bad) { known.delete(id); total = null; counted(cfg()); known.delete(id); await one(cfg(), id); } // from the chat, where it still has those bytes
       const m = readManifest(cfg(), id);
       return { bad: r.bad, left: sum(m.gens, (g) => g.pieces.filter((p) => p.bad).length) };
-    })),
-    restore: (id, n) => restoreCopy(cfg(), id, n),
-    drop: (id, n = null) => queue(() => alone(cfg(), () => { dropCopy(cfg(), id, n); known.delete(id); total = null; })),
+    }, ASKED)),
+    // not while another ACVX changes that copy; where locks do not work nobody does
+    restore: (id, n) => queue(() => alone(cfg(), () => restoreCopy(cfg(), id, n), ASKED).catch((e) => { if (e.code !== 'STORE_LOCK') throw e; return restoreCopy(cfg(), id, n); })),
+    drop: (id, n = null) => queue(() => alone(cfg(), () => { dropCopy(cfg(), id, n); known.delete(id); total = null; }, ASKED)),
   };
 }
 

@@ -116,12 +116,15 @@ function editProject(p, { at = 'name' } = {}) {
         err.textContent = tr('Đang chuyển những gì ACVX giữ của dự án…');
         const moved = await moveProjectPath(p, to);
         close();
-        toast(tf`Đã đổi thư mục của dự án, ${moved.chats} chat đi theo`);
-        if (moved.left?.length) {
-          const parts = moved.left.map((l) => serverText(l.name)).join(', ');
-          toast(moved.goesOn ? tf`Dự án đã ở thư mục mới, nhưng còn phần chưa chuyển xong: ${parts}. ACVX sẽ làm tiếp khi mở lại.` : tf`Không chuyển theo được: ${parts}. Phần này vẫn được giữ ở chỗ cũ trong dữ liệu của ACVX.`, true);
+        const parts = (moved.left ?? []).map((l) => serverText(l.name)).join(', ');
+        // what the project cannot be at its new folder without is still to come: that is not "moved"
+        if (moved.left?.some((l) => l.keep)) toast(tf`Chưa đổi xong thư mục của dự án, còn: ${parts}. ACVX sẽ làm tiếp khi bạn thử lại hoặc mở lại ACVX.`, true);
+        else {
+          toast(tf`Đã đổi thư mục của dự án, ${moved.chats} chat đi theo`);
+          if (moved.left?.length) toast(moved.goesOn ? tf`Dự án đã ở thư mục mới, nhưng còn phần chưa chuyển xong: ${parts}. ACVX sẽ làm tiếp khi mở lại.` : tf`Không chuyển theo được: ${parts}. Phần này vẫn được giữ ở chỗ cũ trong dữ liệu của ACVX.`, true);
         }
-        if (moved.undo === false) toast(tr('Mốc hoàn tác cũ không theo được, vì thư mục mới đã có mốc riêng.'));
+        // only when they stayed behind for that reason; when they could not be written yet, they are among what is left above
+        if (moved.parts ? moved.parts.undo === 'kept' : moved.undo === false) toast(tr('Mốc hoàn tác cũ không theo được, vì thư mục mới đã có mốc riêng.'));
         await alsoMoved(moved.others);
       } else close();
       await app.loadChats();

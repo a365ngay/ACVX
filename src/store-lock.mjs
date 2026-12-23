@@ -8,21 +8,22 @@
  *
  * What a dead holder can leave is its git, still at work without it. The note next to the lock says that somebody
  * was at it; when it is found with the lock free, that one died, and the store is used again only once no git works
- * there any more. If that cannot be told, only what adds to the store may go on, never what clears it.
+ * there any more. If that cannot be told, only what adds to the store may go on, never what clears it, and what that
+ * git holds stays held. Nobody is ever ended here: which program a number is for cannot be proven.
  */
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { uptime } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { ensureDir, writeJsonAtomic } from './fsx.mjs';
+import { ensureDir, sameFile, writeJsonAtomic } from './fsx.mjs';
 
 const BUSY = 5; // SQLITE_BUSY
 const POLL_MS = 60;
 const WANTED_MS = 5000; // a request to make way counts for as long as somebody keeps asking
-const ORPHAN_MS = 2000; // a git that works on without its ACVX may finish in this time
-const UNDO_MS = 30_000;
+const ORPHAN_MS = 30_000; // a git that works on without its ACVX may finish in this time
 const LIST_MS = 20_000;
 
 /** Beside the stores: the same file by whatever path the data folder is reached. */
@@ -31,13 +32,42 @@ const lockFile = (gitDir) => join(ensureDir(join(dirname(gitDir), 'locks')), `${
 export const isBusy = (e) => e?.code === 'STORE_BUSY';
 const busy = (text = 'Kho hoàn tác đang được một ACVX khác dùng') => Object.assign(new Error(text), { code: 'STORE_BUSY' });
 
-/** The lock (a connection that holds it), null when another has it. Throws when locks do not work in that folder. */
+/** Why there is no lock to be had, told apart from 'another has it': { code: 'STORE_LOCK', why }. */
+function noLock(file, e) {
+  const sql = e.errcode ?? 0;
+  const denied = (x) => ['EACCES', 'EPERM', 'EROFS'].includes(x);
+  let code = e.code;
+  if ((sql & 0xff) === 14) try { canWrite(existsSync(file) ? file : dirname(file)); } catch (x) { code = x.code; } // SQLite only says that it cannot open it
+  const why = denied(code) || [3, 8, 23].includes(sql & 0xff) ? 'denied'
+    : ['ENOSPC', 'EDQUOT'].includes(code) || (sql & 0xff) === 13 ? 'full'
+      : [15, 22].includes(sql & 0xff) || [2058, 2314, 3594, 3850].includes(sql) || ['ENOLCK', 'ENOTSUP', 'EOPNOTSUPP'].includes(code) ? 'unsupported' : 'io';
+  const text = {
+    denied: `ACVX không có quyền ghi tệp khoá ${file}`,
+    full: 'Ổ đĩa chứa thư mục dữ liệu của ACVX đã đầy',
+    unsupported: 'Ổ đĩa chứa thư mục dữ liệu của ACVX không hỗ trợ khoá tệp',
+    io: `Không mở được tệp khoá ${file} (${denied(code) || !code || sql ? e.message : code})`,
+  }[why];
+  return Object.assign(new Error(text, { cause: e }), { code: 'STORE_LOCK', why });
+}
+
+/** Throws when it cannot be written. Elsewhere than on Windows a file is not opened for it: closing it would let go of the locks this process has on it. */
+function canWrite(path) {
+  if (process.platform === 'win32' && statSync(path).isFile()) closeSync(openSync(path, 'r+'));
+  else accessSync(path, constants.W_OK);
+}
+
+/** The lock (a connection that holds it), null when another has it. Throws noLock() when locks do not work in that folder. */
 function take(file) {
-  const db = new DatabaseSync(file);
-  try { db.exec('BEGIN EXCLUSIVE'); return db; } catch (e) {
-    db.close();
+  let db = null;
+  try {
+    db = new DatabaseSync(file);
+    canWrite(file); // SQLite takes a file it may only read for one nobody writes, and says 'exclusive' to everybody
+    db.exec('BEGIN EXCLUSIVE');
+    return db;
+  } catch (e) {
+    db?.close();
     if ((e.errcode & 0xff) === BUSY) return null;
-    throw e;
+    throw noLock(file, e);
   }
 }
 
@@ -61,13 +91,24 @@ export async function aloneIn(file, job, { wait = 0, text } = {}) {
   try { return await job(); } finally { db.close(); }
 }
 
+/** Does this argument of a git name that very store? One of a store with a similar name, or of the same name elsewhere, does not. */
+const names = (arg, gitDir) => basename(arg.replaceAll('\\', '/')).toLowerCase() === basename(gitDir).toLowerCase() && (arg === gitDir || sameFile(arg, gitDir));
+
+/** The same for a whole command line, where a path is in quotes or ends at a blank (Windows, macOS). */
+export function namesStore(line, gitDir) {
+  const name = basename(gitDir).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return [...line.matchAll(new RegExp(`(?:^|[\\s"])--git-dir=(.*?[\\\\/]${name})(?=["\\s]|$)`, 'gi'))].some((m) => names(m[1], gitDir));
+}
+
 /** The gits at work in this store, by their command line: [pid]. null: the system would not tell. */
 export async function gitsIn(gitDir) {
-  const mine = (line) => line.replaceAll('\\', '/').toLowerCase().includes(`--git-dir=${gitDir.replaceAll('\\', '/').toLowerCase()}`);
   if (process.platform === 'linux') {
     try {
       return readdirSync('/proc').filter((n) => /^\d+$/.test(n)).filter((n) => {
-        try { const args = readFileSync(`/proc/${n}/cmdline`, 'utf8').split('\0'); return /(^|\/)git$/.test(args[0]) && mine(args.join(' ')); } catch { return false; }
+        try {
+          const args = readFileSync(`/proc/${n}/cmdline`, 'utf8').split('\0');
+          return /(^|\/)git$/.test(args[0]) && args.some((a) => a.startsWith('--git-dir=') && names(a.slice(10), gitDir));
+        } catch { return false; }
       }).map(Number);
     } catch { return null; }
   }
@@ -77,33 +118,29 @@ export async function gitsIn(gitDir) {
     : ['/bin/sh', ['-c', '/bin/ps -A -ww -o pid=,command= && echo end']];
   const text = await new Promise((ok) => { execFile(file, args, { windowsHide: true, timeout: LIST_MS, maxBuffer: 16e6 }, (e, out) => ok(e ? null : out)); });
   if (!text || !/(^|\n)end\s*$/.test(text)) return null;
-  return [...text.matchAll(/^\s*(\d+)\s+(\S+)(.*)$/gm)].filter((m) => /(^|\/)git$/.test(m[2]) && mine(m[3])).map((m) => Number(m[1]));
+  return [...text.matchAll(/^\s*(\d+)\s+(\S+)(.*)$/gm)].filter((m) => /(^|\/)git$/.test(m[2]) && namesStore(m[3], gitDir)).map((m) => Number(m[1]));
 }
 
 /**
  * The one who held this lock before died at it. `clears`: the caller will remove things from the store, so it must be
- * sure; for one who only adds and reads, it is enough that nothing removes them meanwhile.
- * 'unknown': no note says who it was. It may be an ACVX up to 2.0.0, which takes no lock, still alive and in the
- * middle of an undo: its git is waited for, never ended, and what it holds is not cleared away unless it is old.
+ * sure; for one who only adds and reads, it is enough that nothing removes them meanwhile. `locked`: git's own locks are there.
+ * `what` 'unknown': no note says who it was. It may be an ACVX up to 2.0.0, which takes no lock, still alive.
+ * Its git is waited for, never ended. True: it is over, so what it left half done may be cleared away; false: that
+ * cannot be told, and the caller may go on beside it.
  */
-async function afterDead(gitDir, left, clears, list, signal) {
-  const files = left.what === 'undo' || left.what === 'unknown'; // its git may be writing your files
-  const until = Date.now() + (files ? UNDO_MS : ORPHAN_MS);
+async function afterDead(gitDir, left, clears, locked, list, signal) {
+  const until = Date.now() + ORPHAN_MS;
   for (;;) {
     if (signal?.aborted) throw new Error('đã dừng');
     const at = await list(gitDir);
     if (at === null) {
-      // it cannot be told. What a snapshot's git still does only adds; a tidying's may remove, so that waits for long
-      if (!clears && (!['tidy', 'unknown'].includes(left.what) || Date.now() - left.at > 2 * 3_600_000)) return;
-      throw busy('Chưa rõ tiến trình git của lần trước đã dừng chưa, nên chưa dùng kho hoàn tác này');
+      if (left.at + 60_000 < Date.now() - uptime() * 1000) return true; // the computer was started since: no program of then is there
+      // what a snapshot's git still does only adds; a tidying's may remove, so that waits for long
+      if (!clears && !locked && (left.what !== 'tidy' || Date.now() - left.at > 2 * 3_600_000)) return false;
+      throw busy('Chưa rõ tiến trình git của lần trước đã dừng chưa, nên chưa dùng kho hoàn tác này. Khởi động lại máy rồi thử lại.');
     }
-    if (!at.length) return;
-    if (Date.now() > until) {
-      // an undo's git writes your files: it is left to finish them, never ended
-      if (clears || files) throw busy('Tiến trình git của lần trước còn chạy trong kho hoàn tác này');
-      // ACVX's own (it names this very store, and its ACVX is dead): the store loses nothing when it is ended
-      for (const pid of at) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
-    }
+    if (!at.length) return true;
+    if (Date.now() > until) throw busy('Tiến trình git của lần trước còn chạy trong kho hoàn tác này');
     await sleep(200);
   }
 }
@@ -114,9 +151,9 @@ async function afterDead(gitDir, left, clears, list, signal) {
  * `yields`: called once when another process wants the store (a turn is about to start there).
  * `doubt()`: since when the store looks as if somebody is, or ended, halfway in it without a note of that (a power
  * cut, an older ACVX); 0 when it does not.
- * `left`: the one before died at it: what it left half done may be cleared away.
- * Rejects with isBusy() when the store cannot be had, and with any other error when locks do not work there:
- * `unlocked` then lets one who only adds go on without, as ACVX did before it had them.
+ * `left`: the one before died at it, and nothing of it runs any more: what it left half done may be cleared away.
+ * Rejects with isBusy() when the store cannot be had, and with the reason (noLock) when locks do not work there:
+ * `unlocked` then lets one who only adds go on without (`alone` false), as ACVX did before it had them.
  */
 export async function inStore(gitDir, what, job, { wait = 0, clears = false, signal = null, yields = null, unlocked = false, doubt = () => 0, list = gitsIn } = {}) {
   const file = lockFile(gitDir);
@@ -141,14 +178,18 @@ export async function inStore(gitDir, what, job, { wait = 0, clears = false, sig
   }
   let watch = null;
   let mine = false; // the note there is this one's: the one of somebody who died stays until what they left is dealt with
+  let before = null; // somebody died here and may have left a git at work: the next one has to know too
+  const done = () => { if (before) writeJsonAtomic(note, before, { flush: false }); else rmSync(note, { force: true }); };
   try {
     let left = null;
+    const held = doubt();
     if (existsSync(note)) {
       try { left = JSON.parse(readFileSync(note, 'utf8')); } catch { left = { what: 'tidy', at: statSync(note, { throwIfNoEntry: false })?.mtimeMs ?? Date.now() }; }
-    } else { const at = doubt(); if (at) left = { what: 'unknown', at }; }
-    if (left) await afterDead(gitDir, left, clears, list, signal);
+    } else if (held) left = { what: 'unknown', at: held };
+    const over = left ? await afterDead(gitDir, left, clears, held > 0, list, signal) : true;
+    if (!over) before = left;
     mine = true;
-    writeJsonAtomic(note, { id, pid: process.pid, what, at: Date.now() }, { flush: false });
+    writeJsonAtomic(note, { id, pid: process.pid, what: before?.what === 'tidy' ? 'tidy' : what, at: Date.now() }, { flush: false });
     if (yields) {
       watch = setInterval(() => {
         const st = statSync(want, { throwIfNoEntry: false });
@@ -156,12 +197,12 @@ export async function inStore(gitDir, what, job, { wait = 0, clears = false, sig
       }, 100);
       watch.unref();
     }
-    const out = await job({ left: Boolean(left), alone: true });
-    rmSync(note, { force: true });
+    const out = await job({ left: Boolean(left) && over, alone: true });
+    done();
     return out;
   } catch (e) {
     // over, though not well: every git of it has ended before it rejects, except one that would not end (`running`)
-    if (mine && !isBusy(e) && !e.running) try { rmSync(note, { force: true }); } catch { /* the next one looks for itself */ }
+    if (mine && !isBusy(e) && !e.running) try { done(); } catch { /* the next one looks for itself */ }
     throw e;
   } finally {
     clearInterval(watch);

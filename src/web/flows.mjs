@@ -77,11 +77,12 @@ export function createFlows({ cfg, running, start, resume, checks }) {
     const { cp, part } = run.results[base];
     const now = await checks.holds(chatId, cp).catch(() => null); // cannot be compared: it does not count
     checking.delete(chatId);
+    // what was looked at is this run's check before this step. Ended meanwhile, or another run began: the answer is
+    // for neither, and what is there now starts by its own rules (it could not while this look went on)
+    const at = read(chatId);
+    if (at?.id !== run.id || at.at !== run.at || at.state !== 'running') { kick(chatId); return; }
     if (now?.state === 'passed' || (now?.state === 'partial' && part)) { kick(chatId, true); return; }
-    try {
-      const at = read(chatId);
-      if (at?.id === run.id && at.at === run.at && at.state === 'running') save(chatId, backToCheck(at, base));
-    } catch { /* cannot be written, or the chat is gone: nothing starts */ }
+    try { save(chatId, backToCheck(at, base)); } catch { /* cannot be written, or the chat is gone: nothing starts */ }
   }
 
   async function check(chatId, run) {

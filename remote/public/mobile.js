@@ -219,7 +219,8 @@ function listen() {
     if (ack.op === 'diff') view.diffed(ack, data);
     if (ack.op === 'undo' && data.undo) {
       const kept = data.undo.conflicts.length;
-      notice(tf`Đã hoàn tác ${data.undo.files} tệp` + (kept ? tf`, giữ nguyên ${kept} tệp đã bị sửa tiếp: ${data.undo.conflicts.slice(0, 3).join(', ')}` : '.') + (data.undo.large ? ' ' + tf`${data.undo.large} tệp quá lớn được giữ nguyên.` : ''));
+      notice(tf`Đã hoàn tác ${data.undo.files} tệp` + (kept ? tf`, giữ nguyên ${kept} tệp đã bị sửa tiếp: ${data.undo.conflicts.slice(0, 3).join(', ')}` : '.') + (data.undo.large ? ' ' + tf`${data.undo.large} tệp quá lớn được giữ nguyên.` : '')
+        + (data.undo.held ? ' ' + tf`${data.undo.held} tệp đang được chương trình khác mở nên chưa đưa về. Đóng chương trình đó rồi hoàn tác lần nữa.` : ''));
     }
     if (ack.op === 'push' && !data.error) notice(data.subscribed ? tr('Đã bật thông báo.') : tr('Đã tắt thông báo.'));
     status(tr('Đã kết nối'), true);

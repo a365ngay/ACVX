@@ -9,7 +9,7 @@ import { extname } from 'node:path';
 import { desktopRemote } from '../../remote/desktop.mjs';
 import { createChat, loadChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
 import { loadState, resolveRunSettings } from '../config.mjs';
-import { normCwd } from '../projects.mjs';
+import { sameFolder } from '../projects.mjs';
 import { pickProfile } from '../orchestrator.mjs';
 import { listModels } from '../models.mjs';
 import { MAX_REMOTE_ATTACHMENT, attachmentPath, resolveAttachments, saveAttachment, startAttachment } from '../attachments.mjs';
@@ -304,14 +304,14 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
             diff: { checkpointId: cp.id, path: file.path, text: d.text.slice(0, 120000), cut: d.cut || d.text.length > 120000 } }));
         }
         // Same rules as the desktop: never while a turn runs; files edited again since are kept.
-        if (cp.undone || cp.concurrent || [...turns.values()].some(t => t.cwd === normCwd(chat.cwd))) throw Error();
+        if (cp.undone || cp.concurrent || [...turns.values()].some(t => sameFolder(t.cwd, chat.cwd))) throw Error();
         return cpUndo(c, chat.cwd, cp.pre, cp.post, { skip: cp.reverted }).then(r => {
           const fresh = loadChat(c, chat.id);
           const mine = (fresh.checkpoints ?? []).find(x => x.id === cp.id);
-          if (mine) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts, ...(r.large.length ? { large: r.large.length } : {}) };
+          if (mine && !r.held.length) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts, ...(r.large.length ? { large: r.large.length } : {}) };
           saveChat(c, fresh);
           learnUndone(c, fresh, mine);
-          return { undo: { files: r.restored.length + r.removed.length, ...(r.large.length ? { large: r.large.length } : {}), conflicts: r.conflicts.slice(0, 10).map(x => String(x).slice(-200)) } };
+          return { undo: { files: r.restored.length + r.removed.length, ...(r.large.length ? { large: r.large.length } : {}), ...(r.held.length ? { held: r.held.length } : {}), conflicts: r.conflicts.slice(0, 10).map(x => String(x).slice(-200)) } };
         });
       }
       const ids = request.attachments ?? [];

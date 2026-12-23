@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
-import { isReadStep, readOnlyCommand, resumeDecision, stepTracker } from '../src/step-ledger.mjs';
+import { isReadStep, readOnlyCommand, resumeDecision, stepNames, stepTracker } from '../src/step-ledger.mjs';
 import { codexStep, toolTracker } from '../src/tool-events.mjs';
 
 const LOOKS = ['git status', 'git diff --stat', 'git -C repo log --oneline -5', 'git branch --show-current', 'git remote -v',
@@ -79,6 +79,8 @@ const HIDDEN = [
   'git diff --outp=copy.txt HEAD', 'git log --outp=copy.txt', 'git diff --ext-dif', 'git diff --textcon', 'git grep -nO./run.sh one', 'git grep --open-files=./run.sh one', 'git grep --open one', 'git cat-file --filter HEAD:input.txt', 'git log $OPTS',
   "awk -ocopy.txt '{print}' input.txt", "awk -dcopy.txt '{print}' input.txt", "awk --dump-variables=copy.txt '{print}' input.txt", "awk --prof=copy.txt '{print}' input.txt", "awk 'BEGIN{f=\"system\"; @f(\"touch copy.txt\")}'", "awk --source 'BEGIN{}' input.txt",
   'find . -name input.txt -\\delete', "find . -name input.txt $'-delete'", 'find . $OPTS', 'find * -name x', 'file -bC', 'file --compil', 'tree -ao copy.txt', 'tree -R -L 1', 'tree --outp copy.txt', 'rg --pr\\e ./run.sh one', 'date --set=10:00',
+  // F01: $null is nothing in PowerShell only; to bash it is a variable, and here it names a file
+  'echo hello >$null', 'cat input.txt > $null', 'cat input.txt missing.txt 2>$null', 'cat input.txt missing.txt 2> $null',
   'cat ^"a|rm x^"', 'cat "a\u201d ; rm x ; "b"', 'cat \u201ca\u201d', 'cat \u00010\u0001 "x"', 'jq -i . a.json',
 ];
 const PLAIN = ['sed -n -e 1p input.txt', "sed -nE '/one/p' input.txt", "sed -ne '1,2p' input.txt", 'sed -n "1p;2p" input.txt', 'sort -t, -k2,2n input.txt', 'sort -rnu input.txt', 'sort --reverse input.txt', "awk -F, -v n=2 '{print $1}' input.txt",
@@ -120,44 +122,102 @@ test('A01-01: run for real: whatever writes a file is not read-only, whatever is
         writeFileSync(join(dir, 'run.sed'), 'w copy.txt\n');
         if (todo[i].startsWith('git')) { git(dir, 'init', '-q'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'a'); writeFileSync(join(dir, 'input.txt'), 'one\nthree\n'); }
         const before = look(dir);
-        await new Promise((ok) => execFile(sh, ['-c', `PATH=/usr/bin:$PATH; ${todo[i]}`], { cwd: dir, timeout: 20_000, windowsHide: true }, ok).stdin?.end());
+        await new Promise((ok) => execFile(sh, ['-c', `PATH=/usr/bin:$PATH; ${todo[i]}`], { cwd: dir, env: { ...process.env, null: 'copy.txt' }, timeout: 20_000, windowsHide: true }, ok).stdin?.end());
         if (look(dir) !== before) wrote.add(todo[i]);
       }
     }));
     for (const c of wrote) assert.equal(readOnlyCommand(c), false, `it wrote, so it is not read-only: ${c}`);
-    assert.ok(wrote.has(HIDDEN[0]), 'the reviewed command really writes its file here');
+    for (const c of [HIDDEN[0], 'echo hello >$null', 'cat input.txt missing.txt 2>$null']) assert.ok(wrote.has(c), `the reviewed command really writes its file here: ${c}`);
     t.diagnostic(`${todo.length} commands run, ${wrote.size} wrote: ${[...wrote].join(' | ')}`);
   } finally { rmSync(base, { recursive: true, force: true, maxRetries: 5 }); }
 });
 
-test('A01-03: a step that failed may have done half of it: asked about, unless the agent went on after it or it only tests', () => {
-  const follow = (...steps) => {
-    const t = stepTracker();
-    const tools = toolTracker((e) => t.event(e));
-    for (const [id, command, status] of steps) { tools.start(id, { name: 'Bash', command, detail: command }); if (status) tools.end(id, { status }); }
-    return { asks: resumeDecision({ open: t.open() }), names: t.open().length, done: t.done().map((s) => s.status) };
-  };
-  assert.equal(follow(['1', 'migrate --apply', 'error']).asks, 'step', 'it may have applied a part');
-  assert.equal(follow(['1', 'migrate --apply', 'error'], ['2', 'cat log.txt', 'ok']).asks, null, 'the agent saw it fail and went on');
-  assert.deepEqual(follow(['1', 'migrate --apply', 'error'], ['2', 'cat log.txt', 'ok']).done, ['error'], 'and whoever goes on hears that it failed');
-  assert.equal(follow(['1', 'npm test', 'error']).asks, null, 'a red test changes nothing');
-  assert.equal(follow(['1', 'cd api && npm test', 'error']).asks, null);
-  assert.equal(follow(['1', 'migrate --apply && npm test', 'error']).asks, 'step', 'the test is not all it ran');
-  for (const c of ['npm test & node deploy.js', 'node send.js & npm test', 'make test deploy', 'make check push-image', './gradlew test publish', './gradlew :app:test :app:publishToMavenLocal', 'mvn clean verify deploy', 'npm run build:deploy', 'npm run test-and-release',
-    'npm test $(node deploy.js)', 'npm test `node deploy.js`', 'cd $(node deploy.js) && npm test', 'pytest <(node deploy.js)', 'dotnet build -t:Publish']) assert.equal(follow(['1', c, 'error']).asks, 'step', c);
-  for (const c of ['npm run test:unit -- src/deploy.test.js', 'CI=1 npx jest deploy', 'make test V=1', 'make check', './gradlew clean test --info', 'mvn -q clean verify -DskipITs', 'pytest tests/test_release.py 2>&1', 'npm run build:prod', 'dotnet test -c Release', 'cd "$HOME/app" && npm test', "bash -lc 'cd app && npm test'"]) assert.equal(follow(['1', c, 'error']).asks, null, c);
-  assert.equal(follow(['1', 'git status', 'error']).asks, null, 'a look that failed is still a look');
-  assert.equal(follow(['1', 'npm publish', 'refused']).asks, null, 'it never ran');
-  // two steps at once: the second started before the first failed, so nobody has read the failure yet
+test('F01: output into $null is thrown away only where the CLI says it is PowerShell', () => {
+  const looks = (name, command, shell) => isReadStep(name, command, shell);
+  assert.equal(looks('PowerShell', 'Get-Content a.txt 2>$null'), true);
+  assert.equal(looks('PowerShell', 'Get-Content a.txt > $NULL'), true);
+  assert.equal(looks('PowerShell', 'Get-Content a.txt > $nul'), false);
+  for (const name of ['Bash', 'shell', 'run_shell_command', 'exec_command']) assert.equal(looks(name, 'Get-Content a.txt 2>$null'), false, `${name}: may be any shell`);
+  // Codex names the shell in the command itself
+  const seen = (command) => { const out = []; codexStep(toolTracker((e) => out.push(e)), { type: 'commandExecution', id: 'a', command }, false); return Boolean(out[0].look); };
+  assert.equal(seen('"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content a.txt 2>$null"'), true);
+  assert.equal(seen('bash -lc "cat a.txt 2>$null"'), false);
+  assert.equal(seen('cat a.txt 2>$null'), false);
+  assert.equal(seen('bash -lc "cat a.txt 2>/dev/null"'), true);
+});
+
+/** Steps as a CLI reports them: [id, name, command or file, status]; a step with no status goes on running. */
+function follow(steps, options) {
+  const t = stepTracker(options);
+  const tools = toolTracker((e) => t.event(e));
+  for (const [id, name, what, status, more] of steps) {
+    const shell = /^(Bash|PowerShell)$/.test(name);
+    tools.start(id, { name, detail: what, ...(shell ? { command: what } : {}), ...more });
+    if (status) tools.end(id, { status });
+  }
+  return { asks: resumeDecision({ open: t.open() }), open: t.open().map((s) => s.detail), done: t.done().map((s) => s.status) };
+}
+
+test('F03: a step that failed stays in doubt, whatever the agent does next, until something tells about that very step', () => {
+  assert.equal(follow([['1', 'Bash', 'migrate --apply', 'error']]).asks, 'step', 'it may have applied a part');
+  // the agent read a log and went on: that does not tell what the step did (this used to count as settled)
+  const read = follow([['1', 'Bash', 'migrate --apply', 'error'], ['2', 'Bash', 'cat log.txt', 'ok'], ['3', 'Read', 'log.txt', 'ok'], ['4', 'Bash', 'npm run build', 'ok']]);
+  assert.deepEqual([read.asks, read.open], ['step', ['migrate --apply']]);
+  assert.deepEqual(read.done, ['error', 'ok'], 'and whoever goes on hears what ended');
+  // the same command, started after it, went well: it is done now
+  assert.equal(follow([['1', 'Bash', 'migrate --apply', 'error'], ['2', 'Bash', 'migrate --apply 2>&1', 'ok']]).asks, null);
+  assert.equal(follow([['1', 'Bash', 'migrate --apply', 'error'], ['2', 'Bash', 'migrate --apply --dry-run', 'ok']]).asks, 'step', 'not the same command');
+  assert.equal(follow([['1', 'Bash', 'migrate --apply', 'error'], ['2', 'PowerShell', 'migrate --apply', 'ok']]).asks, 'step', 'not the same shell');
+  assert.equal(follow([['1', 'Bash', 'migrate --apply', 'error'], ['2', 'Bash', 'migrate --apply', 'error']]).open.length, 2, 'it failed again: two of them');
+  assert.equal(follow([['1', 'Bash', 'git status', 'error']]).asks, null, 'a look that failed is still a look');
+  assert.equal(follow([['1', 'Bash', 'npm publish', 'refused']]).asks, null, 'it never ran');
+  assert.deepEqual(follow([['1', 'Bash', 'npm publish', 'refused']]).done, ['refused']);
+});
+
+test('F03: two steps in doubt are two, one settled leaves the other; one that began before the failure tells nothing of it', () => {
+  const two = [['1', 'Bash', 'migrate --apply', 'error'], ['2', 'Bash', 'deploy --all', 'error']];
+  assert.deepEqual(follow(two).open, ['migrate --apply', 'deploy --all']);
+  assert.deepEqual(follow([...two, ['3', 'Bash', 'deploy --all', 'ok']]).open, ['migrate --apply']);
+  assert.deepEqual(stepNames([{ name: 'Bash' }, { name: 'Edit' }, { name: 'Bash' }]), ['Bash ×2', 'Edit'], 'the card tells how many');
+  assert.deepEqual(stepNames(stepNames([{ name: 'Bash' }, { name: 'Bash' }])), ['Bash ×2'], 'read back from disk');
   const t = stepTracker();
-  t.event({ type: 'tool', id: 'a', name: 'Bash' });
-  t.event({ type: 'tool', id: 'b', name: 'Bash' });
-  t.event({ type: 'tool-end', id: 'a', status: 'error' });
-  t.event({ type: 'tool-end', id: 'b', status: 'ok' });
-  assert.equal(t.open().length, 1);
-  // a helper agent starting something says nothing about a step of the main one
-  t.event({ type: 'tool', id: 'c', name: 'Read', sub: true });
-  assert.equal(t.open().length, 1);
-  t.event({ type: 'tool', id: 'd', name: 'Read' });
-  assert.equal(t.open().length, 0);
+  const tools = toolTracker((e) => t.event(e));
+  tools.start('a', { name: 'Bash', command: 'deploy --all' });
+  tools.start('b', { name: 'Bash', command: 'deploy --all' });
+  tools.end('a', { status: 'error' });
+  tools.end('b', { status: 'ok' });
+  assert.equal(t.open().length, 1, 'both ran at once');
+  // the same in another part of a team is another step
+  const team = stepTracker();
+  for (const [task, id, status] of [['t1', '1', 'error'], ['t2', '2', 'ok']]) { team.event({ type: 'tool', id, task, name: 'Bash', mark: 'm' }); team.event({ type: 'tool-end', id, task, status }); }
+  assert.equal(team.open().length, 1);
+});
+
+test('F03: an edit that failed is settled by reading or editing that file since, not by another file or a helper agent', () => {
+  const failed = ['1', 'Edit', 'src/a.js', 'error'];
+  assert.equal(follow([failed]).asks, 'step');
+  assert.equal(follow([failed, ['2', 'Read', 'src/a.js', 'ok']]).asks, null, 'the agent has seen what is in it');
+  assert.equal(follow([failed, ['2', 'Edit', 'src/a.js', 'ok']]).asks, null);
+  assert.equal(follow([failed, ['2', 'Read', 'src/a.js', 'error']]).asks, 'step', 'it could not be read');
+  assert.equal(follow([failed, ['2', 'Read', 'src/a.js']]).asks, 'step', 'not read yet');
+  assert.equal(follow([failed, ['2', 'Read', 'src/b.js', 'ok']]).asks, 'step');
+  assert.equal(follow([failed, ['2', 'Read', 'src/a.js', 'ok', { sub: true }]]).asks, 'step', 'a helper agent read it, not this one');
+  assert.equal(follow([['1', 'Bash', 'node fill.js src/a.js', 'error'], ['2', 'Read', 'src/a.js', 'ok']]).asks, 'step', 'a command may have done more than one file tells');
+});
+
+test('F02: the name of a test or a build says nothing about what it does; only a check you set to repeat may be run again', () => {
+  for (const c of ['npm test', 'node --test > result.txt', 'npm test > result.txt', 'cd . > result.txt', 'npm run build', 'pytest -q', 'cd api && npm test', 'npx tsc --noEmit', 'make test deploy']) {
+    assert.equal(follow([['1', 'Bash', c, 'error']]).asks, 'step', c);
+    assert.equal(follow([['1', 'Bash', c, 'error'], ['2', 'Bash', c, 'ok']]).asks, null, `${c}: went well since`);
+  }
+  // still told apart as a test or a build, for what is shown and judged
+  const kinds = []; const tools = toolTracker((e) => { if (e.type === 'tool') kinds.push(e.check?.kind ?? null); });
+  for (const c of ['npm test > result.txt', 'npm run build', 'deploy --all']) tools.start(c, { name: 'Bash', command: c });
+  assert.deepEqual(kinds, ['tests', 'build', null]);
+  // the command of the project's own check, set to run by itself after each turn
+  const again = { again: 'npm test' };
+  assert.equal(follow([['1', 'Bash', 'npm test', 'error']], again).asks, null);
+  assert.equal(follow([['1', 'Bash', 'npm test 2>&1', 'error']], again).asks, null);
+  assert.equal(follow([['1', 'Bash', 'npm test > result.txt', 'error']], again).asks, 'step', 'not that command');
+  assert.equal(follow([['1', 'Bash', 'npm test']], again).asks, 'step', 'no result: it may still be running');
 });

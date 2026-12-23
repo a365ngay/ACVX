@@ -4,9 +4,10 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { loadChat } from '../src/chats.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
@@ -44,6 +45,7 @@ test('new here: one agent for each message, and nothing that spends, listens or 
   assert.deepEqual([tunnel.enabled, tunnel.running, tunnel.starting], [false, false, false]);
   assert.equal(loadConfig(env).ui?.cliAutoUpdate, undefined);
   assert.equal((await api('storage')).auto, false);
+  assert.equal((await api('storage/copies')).on, false, 'copies of the chats take room on the disk: yours to switch on (F14)');
 
   const chat = await newChat();
   assert.deepEqual([chat.team.effective, chat.browser ?? null, chat.mobile ?? null, chat.flow ?? null], ['off', null, null, null]);
@@ -92,7 +94,15 @@ test('team and learning: on, then off again, and nothing of them goes on', async
 test('phone access: off ends its programs, and the next start does not bring them back', { timeout: 60_000 }, async (t) => {
   const dir = (await import('../remote/tunnel.mjs')).localTunnel({ env }).dir;
   mkdirSync(dir, { recursive: true });
-  const kids = [0, 1].map(() => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true }));
+  // Stand-ins for the two programs ACVX itself starts: a node that was given ACVX's relay.mjs, and the tunnel program
+  // in ACVX's own folder (a node under that name). Two programs that are nothing of the kind are no longer ended
+  // because a record names their numbers (F10; remote/remote.test.mjs has those cases).
+  const exe = join(dir, process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
+  copyFileSync(process.execPath, exe);
+  if (process.platform !== 'win32') chmodSync(exe, 0o755);
+  const idle = 'setInterval(() => {}, 1000)';
+  const kids = [[process.execPath, ['-e', idle, fileURLToPath(new URL('../remote/relay.mjs', import.meta.url))]], [exe, ['-e', idle, '--', 'tunnel', '--no-autoupdate']]]
+    .map(([file, args]) => spawn(file, args, { stdio: 'ignore', windowsHide: true }));
   t.after(() => kids.forEach((k) => k.kill()));
   const ended = kids.map((k) => new Promise((ok) => { k.once('exit', ok); }));
   writeFileSync(join(dir, 'relay-token.txt'), 'x'.repeat(43));
@@ -104,6 +114,24 @@ test('phone access: off ends its programs, and the next start does not bring the
   const again = (await import('../remote/tunnel.mjs')).localTunnel({ env });
   again.autostart();
   assert.equal(again.status().starting, false);
+});
+
+/*
+ * F18-04. The storage panel is drawn anew after every change and while it works. A keyboard user who had just switched
+ * something there was put back at the top of the page: seen in the real page, where it now stays on the control.
+ * The page cannot be run here, so this holds the two things that make it so.
+ */
+test('F18-04: the storage and chat-copy settings keep the keyboard where it was when they are drawn anew', () => {
+  const src = readFileSync(new URL('../src/web/public/storage.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /^\s*box\.replaceChildren\(/m, 'every redraw of a section goes through keepFocus');
+  assert.equal(src.match(/keepFocus\(box, \(\) => box\.replaceChildren\(/g)?.length, 2);
+  for (const key of ['storage-auto', 'storage-days', 'copies-on', 'copies-max']) assert.match(src, new RegExp(`'data-focus-key': '${key}'`), key);
+  // "Xem trước khi dọn" gives way to "Dừng" while it works (the section is drawn anew every second), then to "Huỷ" or
+  // "Đóng": one key for the three, so the keyboard stays on the button in that place and never lands on "Dọn những mục này"
+  assert.equal(src.match(/'data-focus-key': 'storage-act'/g)?.length, 3);
+  assert.equal(src.match(/'data-focus-key': 'storage-go'/g)?.length, 1);
+  const ui = readFileSync(new URL('../src/web/public/ui.js', import.meta.url), 'utf8');
+  assert.match(ui, /export function keepFocus\(box, render, fallback = null\)/);
 });
 
 test('a chat keeps its own choice while the default is one agent', async () => {

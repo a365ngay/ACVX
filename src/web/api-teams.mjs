@@ -4,7 +4,7 @@
 import { loadChat, readChatTranscript, saveChat } from '../chats.mjs';
 import { snapshot as cpSnapshot, snapshotAllowed, turnChanges } from '../checkpoint.mjs';
 import { saveConfig } from '../config.mjs';
-import { normCwd } from '../projects.mjs';
+import { normCwd, sameFolder } from '../projects.mjs';
 import { copyDiff, copyPath, deleteCopy, listCopies, restoreCopy, restorePlan } from '../team-copies.mjs';
 import { allExperiences, editExperience, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
 import { TEAM_MODES, deleteTeamPreset, saveTeamPreset, teamPresets, updateTeamPreset } from '../team.mjs';
@@ -64,7 +64,7 @@ export function apiTeams({ cfg, env, flows, overview, turns }) {
       if (c2 === 'restore' && method === 'POST') {
         const { files } = await readBody(req);
         const { project, chat: of } = await restorePlan(c, b, { env });
-        const free = () => { if ([...turns.values()].some((t) => t.cwd === normCwd(project))) throw new HttpError(409, 'Đang có lượt chạy trong thư mục dự án. Chờ xong rồi đưa vào.'); };
+        const free = () => { if ([...turns.values()].some((t) => sameFolder(t.cwd, project))) throw new HttpError(409, 'Đang có lượt chạy trong thư mục dự án. Chờ xong rồi đưa vào.'); };
         free();
         // a change like a turn's: shown in the chat it came from, and undone from there
         let owner = null;

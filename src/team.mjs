@@ -1,10 +1,11 @@
 import { learningTurn, ownMemory } from './learning/client.mjs';
 import { memoryNote } from './notes.mjs';
 import { chatPaths, keepChat, keepChatTranscript, loadChat, readChatTranscript, saveChat } from './chats.mjs';
-import { keepWithin, openState, profileState, resolveRunSettings } from './config.mjs';
+import { heldBack, keepWithin, openState, profileState, resolveRunSettings } from './config.mjs';
 import { saverNote } from './token-saver.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { earliestRecovery, fmtTime, handoffEntries, markLimited, missingNote, projectPool, unavailableReason, titleFrom, turnMarks, UI_PREVIEW_NOTE } from './orchestrator.mjs';
+import { repeatedCheck } from './projects.mjs';
 import { BACKENDS, PROVIDERS, kindOf } from './providers.mjs';
 import { runTurn as defaultRunTurn } from './runners.mjs';
 import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, lessonsFor, listExperiences, parseExperience, recordExperience, recordOutcome } from './team-experience.mjs';
@@ -363,6 +364,7 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
     const within = keepWithin(first, { provider: profile.provider, settings }, ctx.overrides()?.permission);
     settings = within.settings;
     if (within.kept) ui.warn?.(`${label}: ${profile.name} được đặt quyền rộng hơn tài khoản trước, vẫn giữ mức quyền cũ`);
+    if (!ctx.toldCeiling && heldBack(cfg, profile, ctx.overrides())) { ctx.toldCeiling = true; ui.warn?.(CEILING_NOTE); }
     const experience = learningTurn(cfg, chat, ctx.request, profile.name, ctx.learning && !ctx.attachments.length);
     ctx.experience ??= experience;
     const note = experience?.note ?? '';
@@ -384,7 +386,7 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
     busy.set(profile.name, (busy.get(profile.name) ?? 0) + 1);
     let res;
     const ranAt = Date.now();
-    const steps = stepTracker();
+    const steps = stepTracker({ again: repeatedCheck(cfg, chat.cwd) });
     const keep = (r) => { const a = attemptOf(r, { profile: profile.name, provider: profile.provider, what, ms: Date.now() - ranAt }); ctx.attempts.push(a); ctx.spend.used(a.tokens); };
     try {
       res = await runTurn({
@@ -416,7 +418,7 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
       tried.add(profile.name);
       const open = steps.open();
       if (open.length) {
-        // a step with no result: another account would do it again without knowing. This task stops.
+        // a step whose effect is not known: another account would do it again without knowing. This task stops.
         const message = `${label}: ${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'} khi bước ${stepNames(open).join(', ')} chưa rõ kết quả. Không chuyển tài khoản khác để tránh chạy lại bước này; kiểm tra rồi giao lại task.`;
         ui.warn?.(message);
         return { ok: false, uncertain: true, steps: stepNames(open), why: kind, profile: profile.name, text: res.text ?? '', error: { kind: 'uncertain', message } };
@@ -646,7 +648,7 @@ function runTasks(tasks, parallel, runOne, clash) {
 export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false, learning = true, permission = null } = {}) {
   const team = normalizeTeam(chat.team, cfg);
   const { state, refresh, save } = openState(env);
-  const ctx = { cfg, chat, overrides: () => (permission ? { ...chat.overrides, permission } : chat.overrides), state, refresh, save, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval, attempts: [], spend: spending(team.limits) };
+  const ctx = { cfg, chat, overrides: () => (permission ? { ...chat.overrides, permission, ceiling: undefined } : chat.overrides), state, refresh, save, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval, attempts: [], spend: spending(team.limits) };
   const emit = (ev) => ui.event?.({ type: 'team', ...ev });
   const checks = checkWatcher();
   const tagged = (task, lane = task) => (ev) => { checks.event(lane, ev); ui.event?.({ ...ev, task }); };

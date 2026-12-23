@@ -6,7 +6,7 @@ import { deleteChat, listChats, readChatTranscript } from './chats.mjs';
 import { checkedInputs } from './check-inputs.mjs';
 import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
 import { PERMISSION_MODES } from './config.mjs';
-import { readJsonOr, writeJsonAtomic } from './fsx.mjs';
+import { readJsonOr, sameFile, writeJsonAtomic } from './fsx.mjs';
 import { isExternal } from './history/sources.mjs';
 import { pathNow, remapPath } from './path-map.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
@@ -34,6 +34,9 @@ export function normCwd(p) {
   }
   return s.replace(/\/+$/, '').replace(/\/\.claude\/worktrees\/[^/]+(\/.*)?$/, '') || '/';
 }
+
+/** Do two paths lead to one folder? The same one however it is written, or one of them goes there by a link. */
+export const sameFolder = (a, b) => { const [x, y] = [normCwd(a), normCwd(b)]; return x === y || Boolean(x && y && sameFile(x, y)); };
 
 /** Group names live in the shared hub (projects.json: folder key -> { name }), so every account sees them. */
 function namesFile(cfg) {
@@ -205,6 +208,11 @@ export function projectCheck(cfg, cwd) {
   if (!x || typeof x.command !== 'string' || !x.command) return null;
   const inputs = Array.isArray(x.inputs) ? x.inputs.filter((s) => typeof s === 'string' && s) : [];
   return { command: x.command, auto: Boolean(x.auto), minutes: Number(x.minutes) || CHECK_MINUTES, ...(inputs.length ? { inputs } : {}) };
+}
+
+/** The check you set to be run by itself after each turn: a command you said may be repeated. Null: none. */
+export function repeatedCheck(cfg, cwd) {
+  try { const check = projectCheck(cfg, cwd); return check?.auto ? check.command : null; } catch { return null; }
 }
 
 export function setProjectCheck(cfg, cwd, check) {

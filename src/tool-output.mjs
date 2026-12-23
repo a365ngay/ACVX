@@ -71,12 +71,20 @@ export function keepChanges(changes, { diff: max = DIFF_MAX, files = FILES_MAX }
   });
 }
 
-/** Codex wraps each command in a shell ("…\powershell.exe" -Command '…', /bin/zsh -lc "…"): the command itself. */
-export function commandText(command) {
+const wrapped = (command) => {
   const s = String(Array.isArray(command) ? command.join(' ') : command ?? '').trim();
   const m = /^(?:"([^"]+)"|'([^']+)'|(\S+))\s+(?:-(?:NoProfile|NoLogo|NonInteractive)\s+)*-(?:Command|l?c)\s+([\s\S]+)$/i.exec(s);
   const shell = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').split(/[\\/]+/).pop();
-  if (!/^(powershell|pwsh|bash|zsh|sh|dash)(\.exe)?$/i.test(shell)) return s;
+  return { s, m, shell: /^(powershell|pwsh|bash|zsh|sh|dash)(\.exe)?$/i.test(shell) ? shell : null };
+};
+
+/** The shell Codex wraps a command in, when it says so. */
+export const commandShell = (command) => wrapped(command).shell;
+
+/** Codex wraps each command in a shell ("…\powershell.exe" -Command '…', /bin/zsh -lc "…"): the command itself. */
+export function commandText(command) {
+  const { s, m, shell } = wrapped(command);
+  if (!shell) return s;
   const inner = m[4].trim();
   if (/^'(?:[^']|''|'\\'')*'$/.test(inner)) return inner.slice(1, -1).replace(/'\\''|''/g, "'");
   if (/^"(?:[^"\\]|\\[\s\S])*"$/.test(inner)) return inner.slice(1, -1).replace(/\\(["\\$`])/g, '$1');

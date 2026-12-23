@@ -24,7 +24,7 @@ import { repoFor, whileUnused } from './checkpoint.mjs';
 import { copyOf, ensureDir, readJson, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { applyMoves, geminiFiles } from './history/indexer.mjs';
 import { learningRequest, root as learningRoot } from './learning/client.mjs';
-import { claudeDirName, claudePlace, cleanRoot, movesOf, movingFile, remapPath, within } from './path-map.mjs';
+import { claudeDirName, claudePlace, cleanRoot, movesOf, movingFile, remapPath, winLike, within } from './path-map.mjs';
 import { listProjects, moveProjectPaths, normCwd, readMeta } from './projects.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
 import { isBusy } from './store-lock.mjs';
@@ -64,14 +64,15 @@ function renamesInto(a, b, out, kept) {
 function claudePlan(cfg, pair) {
   const root = join(cfg.hub, 'claude', 'projects');
   const moves = movesOf(cfg.hub);
-  const head = claudeDirName(pair.from).toLowerCase();
+  const fold = (name) => (winLike(pair.from) ? name.toLowerCase() : name); // elsewhere 'App' and 'app' may be two projects
+  const head = fold(claudeDirName(pair.from));
   const plan = { dirs: [], renames: [], copies: [], kept: [] };
-  for (const name of existsSync(root) ? readdirSync(root).filter((n) => n.toLowerCase().startsWith(head) && isDir(join(root, n))) : []) {
+  for (const name of existsSync(root) ? readdirSync(root).filter((n) => fold(n).startsWith(head) && isDir(join(root, n))) : []) {
     const dir = join(root, name);
     const place = (cwd) => claudePlace(moves, name, cwd);
     const share = claudeShare(dir, (cwd) => within(place(cwd), pair.from));
     // a folder with only its memory says nothing: its name is all there is to go by
-    const was = share.cwd ? place(share.cwd) : !share.others && name.toLowerCase() === head ? pair.from : null;
+    const was = share.cwd ? place(share.cwd) : !share.others && fold(name) === head ? pair.from : null;
     const to = was && claudeDirName(remapPath(was, [pair]));
     if (!was || to === name) continue;
     plan.dirs.push([name, to]);
@@ -248,14 +249,18 @@ async function go(cfg, j, { env, at }) {
   const bad = (part) => left.some((l) => l.part === part);
   const state = (part, some, kept = false) => (bad(part) ? 'left' : kept ? 'kept' : some ? 'moved' : 'none');
   const stores = j.stores.filter((s) => !s.none);
+  const parts = {
+    chats: state('chats', j.chats.length), claude: state('claude', j.dirs.length, j.kept > 0), codex: indexed ? 'moved' : 'later', gemini: state('gemini', j.gemini.length),
+    undo: state('undo', stores.length, stores.some((s) => s.kept)), lessons: state('lessons', j.lessons), memory: state('learning', j.learning), team: state('team', j.notes.length), index: indexed ? 'moved' : 'later',
+  };
   return {
     key: normCwd(j.to), cwd: j.to, from: j.from,
     chats: j.chats.filter((id) => { try { return loadChat(cfg, id).moved?.some((m) => m.at === j.at); } catch { return false; } }).length,
-    undo: !stores.some((s) => s.kept),
-    parts: {
-      chats: state('chats', j.chats.length), claude: state('claude', j.dirs.length, j.kept > 0), codex: indexed ? 'moved' : 'later', gemini: state('gemini', j.gemini.length),
-      undo: state('undo', stores.length, stores.some((s) => s.kept)), lessons: state('lessons', j.lessons), memory: state('learning', j.learning), team: state('team', j.notes.length), index: indexed ? 'moved' : 'later',
-    },
+    // one answer, read off the parts: the undo points are at the new folder only when that part is done and none stayed behind
+    undo: parts.undo === 'moved' || parts.undo === 'none',
+    // 'done'; 'pending': ACVX goes on by itself with what is left; 'failed': it has given that up, and it stays at the old place
+    state: !left.length ? 'done' : on ? 'pending' : 'failed',
+    parts,
     ...(left.length ? { left, goesOn: on } : {}),
     others: movedAlong(cfg, j.from, j.to),
   };
@@ -328,7 +333,7 @@ async function relocate(cfg, from, to, { busy = () => false, env = process.env, 
   try { claude = claudePlan(cfg, pair); } catch (e) { throw claudeError(e); }
   // the new folder is in the old one, or the other way round, and both have something: whose is whose cannot be told once it is moved
   const folders = [...new Map([pair.from, ...chats.map((c) => c.cwd)].map((f) => [normCwd(f), f])).values()].map((f) => [f, remapPath(f, [pair])]);
-  const nested = folders.some(([, t]) => folders.some(([f]) => normCwd(f) === normCwd(t))) || claude.dirs.some(([, t]) => claude.dirs.some(([n]) => n.toLowerCase() === t.toLowerCase()));
+  const nested = folders.some(([, t]) => folders.some(([f]) => normCwd(f) === normCwd(t))) || claude.dirs.some(([, t]) => claude.dirs.some(([n]) => (winLike(pair.from) ? n.toLowerCase() === t.toLowerCase() : n === t)));
   if (nested) throw new Error('Thư mục cũ và thư mục mới nằm trong nhau, và cả hai đều đã có chat hoặc lịch sử, nên ACVX không tách được của bên nào. Chưa có gì thay đổi.');
   const stores = folders.map(([f, t]) => {
     const [a, b] = [repoFor(cfg, f), repoFor(cfg, t)];

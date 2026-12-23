@@ -7,6 +7,9 @@
  * or may not have done what it was for, so nothing goes on by itself after it: you are asked.
  * A step that ended is told to whoever goes on, so it is not done a second time without need.
  */
+import { createHash } from 'node:crypto';
+
+import { EDITS } from './team-evidence.mjs';
 
 /** Steps that only read: going on after one cut off in the middle cannot do anything twice. */
 export const READS = /^(read|grep|glob|ls|notebookread|todowrite|websearch|webfetch|read_file|read_many_files|list_directory|search_file_content|grep_search|view_file|list_dir|update_plan|(mcp_+)?acm_mobile(__|[._])(elements|screenshot|wait_for))$/i;
@@ -102,8 +105,10 @@ function lookOnly([cmd, ...args]) {
  * Whether a whole command line only reads, in bash, PowerShell and cmd alike. Give it the command as
  * the agent wrote it: shortened or put on one line, a second command can no longer be seen.
  * Unsure (too long, cut short, anything unusual) means no.
+ * `powershell`: it is sure to run there, where $null is nothing. To another shell it is a variable like any
+ * other, and `> $null` writes the file it names.
  */
-export function readOnlyCommand(command) {
+export function readOnlyCommand(command, { powershell = false } = {}) {
   let line = String(command ?? '').trim();
   if (!line || line.length > 2000 || /…$/.test(line)) return false;
   // a second line; a control character (some mark places below); a space only some shells split at
@@ -111,7 +116,7 @@ export function readOnlyCommand(command) {
   // where a quote ends differs between shells once one is escaped; PowerShell takes curly ones for quotes
   if (/[\\^]["']|[\u2018-\u201f]/.test(line)) return false;
   // output thrown away writes nothing
-  line = line.replace(/\s\d?>(?:&\d|\s*\/dev\/null|\s*\$null)(?=\s|$)/g, ' ');
+  line = line.replace(powershell ? /\s\d?>(?:&\d|\s*\/dev\/null|\s*\$null)(?=\s|$)/gi : /\s\d?>(?:&\d|\s*\/dev\/null)(?=\s|$)/g, ' ');
   // writes or runs something hidden: redirection, substitution, here-docs
   if (/[>`]|<\(|\$\(|<<|@\(/.test(line)) return false;
   const quoted = [];
@@ -131,8 +136,15 @@ export function readOnlyCommand(command) {
   return line.split(/\|\||&&|;|\|/).every((p) => p.trim() && lookOnly(p.trim().split(/\s+/).map(word)));
 }
 
-/** A step that cannot change anything: a read tool, or a command (whole, as written) that only reads. */
-export const isReadStep = (name, command = null) => READS.test(String(name ?? '')) || (SHELLS.test(String(name ?? '')) && command != null && readOnlyCommand(command));
+/** A step that cannot change anything: a read tool, or a command (whole, as written) that only reads. `shell`: the one it runs in, when the CLI says so. */
+export const isReadStep = (name, command = null, shell = name) => READS.test(String(name ?? ''))
+  || (SHELLS.test(String(name ?? '')) && command != null && readOnlyCommand(command, { powershell: /^(powershell|pwsh)(\.exe)?$/i.test(String(shell ?? '')) }));
+
+/** Tells the same command line again, without its text. Where its output goes on screen makes no difference. */
+export const commandMark = (command) => createHash('sha256').update(String(command ?? '').trim().replace(/\s+2>&1$/, '')).digest('hex').slice(0, 16);
+
+/** Tools that read one file, named in the step's detail. */
+const FILE_READS = /^(read|read_file|view_file)$/i;
 
 const SECRET = /(sk-[\w-]{8,}|gh[pousr]_[\w]{8,}|xox[abpr]-[\w-]{8,}|AKIA[\w]{12,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|\b(?:bearer|token|apikey|api_key|password|passwd|secret)\b\s*[:=]?\s*["']?[^\s"']{6,})/gi;
 
@@ -153,50 +165,64 @@ const RESULTS = new Set(['ok', 'error', 'refused']);
  * Follow the steps of one try: which ones that may change something ended, and which did not.
  * `cut`: the turn is being stopped, so a step that ends now (not with 'ok') may have been cut halfway.
  *
- * A step that failed may have done a part of what it was for. It stays in doubt until the agent takes
- * its next step: by then it has read the failure. Steps started before that, and those of a helper
- * agent (`sub`), say nothing about it. A failed test or build (`rerun`) leaves nothing half done.
+ * A step that failed may have done a part of what it was for, whatever its command is called: `npm test`
+ * runs what the project put there. That the agent went on, or looked at a log, does not tell what the step
+ * did, so it stays in doubt until something says it of that very step:
+ *   - the same command, started after the failure, ended well: it is done now;
+ *   - it was a tool that edits a file, and the agent read or edited that file since: what is in it is known;
+ *   - it is `again`, the command you set for the project to be run by itself after each turn: made to be repeated.
  */
-export function stepTracker() {
-  const open = new Map(); // key -> { name, detail }
-  const failed = new Map(); // key -> { name, detail, task }: failed, and the agent has done nothing since
+export function stepTracker({ again = null } = {}) {
+  const running = new Map(); // key -> { name, detail, acts, … }: started, no end
+  const failed = new Map(); // key -> the same: ended with an error, and nothing says yet what it did
   const done = [];
+  const repeats = again ? commandMark(again) : null;
+  let n = 0;
+  const fileOf = (step) => (step.file && !step.file.endsWith('…') ? step.file : null);
+  const settles = (step, was) => step.task === was.task && step.at > was.ended && (
+    (step.mark && step.mark === was.mark && step.name === was.name)
+    || (fileOf(step) && step.file === was.file && EDITS.test(was.name) && (EDITS.test(step.name) || FILE_READS.test(step.name)) && (!step.sub || was.sub)));
   return {
     event(ev, cut = false) {
       if (ev?.type === 'tool') {
-        const task = ev.task ?? '';
-        if (!ev.sub) for (const [key, step] of failed) if (step.task === task) failed.delete(key);
+        const name = String(ev.name ?? '').slice(0, 80);
         // `look`: the runner saw the whole command and it only reads (tool-events.mjs); `detail` is cut short
-        if (!ev.look && !isReadStep(ev.name)) open.set(`${task}/${ev.id}`, { name: String(ev.name ?? '').slice(0, 80), detail: stepDetail(ev.detail), ...(ev.rerun ? { rerun: true } : {}) });
+        running.set(`${ev.task ?? ''}/${ev.id}`, { name, detail: stepDetail(ev.detail), acts: !ev.look && !isReadStep(name), task: ev.task ?? '', at: n += 1, sub: Boolean(ev.sub), mark: ev.mark ?? null,
+          file: EDITS.test(name) || FILE_READS.test(name) ? String(ev.detail ?? '') : null });
       } else if (ev?.type === 'tool-end') {
         const key = `${ev.task ?? ''}/${ev.id}`;
-        const step = open.get(key);
+        const step = running.get(key);
         if (!step || !RESULTS.has(ev.status) || (cut && ev.status !== 'ok')) return;
-        open.delete(key);
-        const { rerun, ...told } = step;
-        done.push({ ...told, status: ev.status });
-        if (ev.status === 'error' && !rerun) failed.set(key, { ...told, task: ev.task ?? '' });
+        running.delete(key);
+        if (ev.status === 'ok') for (const [k, was] of failed) if (settles(step, was)) failed.delete(k);
+        if (!step.acts) return;
+        done.push({ name: step.name, detail: step.detail, status: ev.status });
+        if (ev.status === 'error' && !(repeats && step.mark === repeats)) failed.set(key, { ...step, ended: n });
       } else if (ev?.type === 'background') {
-        if (ev.tasks?.length) open.set('background', { name: 'background', detail: '' });
-        else open.delete('background');
+        if (ev.tasks?.length) running.set('background', { name: 'background', detail: '', acts: true });
+        else running.delete('background');
       }
     },
-    /** Steps that may change something and whose effect is not known: no end yet, or failed just now. */
-    open: () => [...open.values(), ...failed.values()].map(({ name, detail }) => ({ name, detail })),
+    /** Steps that may change something and whose effect is not known: no end yet, or failed. */
+    open: () => [...[...running.values()].filter((s) => s.acts), ...failed.values()].map(({ name, detail }) => ({ name, detail })),
     /** Steps that may change something and ended (ok or not), in order. */
     done: () => [...done],
   };
 }
 
 /** The names of steps with no result, for the chat card and for what is kept on disk (no detail). */
-export const stepNames = (steps) => [...new Set((steps ?? []).map((s) => String(s?.name ?? s ?? '').slice(0, 80)).filter(Boolean))].slice(0, 10);
+export function stepNames(steps) {
+  const count = new Map();
+  for (const s of steps ?? []) { const name = String(s?.name ?? s ?? '').slice(0, 80); if (name) count.set(name, (count.get(name) ?? 0) + 1); }
+  return [...count].slice(0, 10).map(([name, times]) => (times > 1 ? `${name} ×${times}` : name)); // each one counts, not each kind
+}
 
 /**
  * The one rule (restart, "Tiếp tục", another account): may the turn go on by itself?
  * null when it may; else why you are asked:
  *   'unknown' nothing on disk tells what the turn was doing (older data, a record that could not be written or read);
  *   'team'    a team turn would start again from its plan;
- *   'step'    a step that may change something has no result, or failed and may have done a part.
+ *   'step'    a step that may change something has no result, or failed and nothing tells what it did.
  */
 export function resumeDecision({ known = true, phase = 'run', team = false, open = [] } = {}) {
   if (!known) return 'unknown';

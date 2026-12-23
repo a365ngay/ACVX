@@ -3,19 +3,19 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
-import { GUARD, isolatedEnv, refusals, refusingClis } from '../tools/test-env.mjs';
+import { GUARD, homeAt, isolatedEnv, refusals, refusingClis, runFolder } from '../tools/test-env.mjs';
 
 // `node --test` started directly, not through tools/test-run.mjs: the same home of its own, and no way out
 if (!process.env.ACVX_TEST_DIR) {
-  const dir = mkdtempSync(join(tmpdir(), 'acm-test-env-'));
-  const env = isolatedEnv(dir);
+  const run = runFolder();
+  const env = isolatedEnv(run.dir);
   for (const k of Object.keys(process.env)) if (!Object.hasOwn(env, k)) delete process.env[k];
   Object.assign(process.env, env);
   createRequire(import.meta.url)(GUARD);
   process.on('exit', () => {
     const out = refusals(env.ACVX_TEST_GUARD_LOG);
     if (out.length) { console.error(`Attempts to leave this computer were refused. A test must use a stand-in:\n  ${out.join('\n  ')}`); process.exitCode ||= 1; }
-    try { rmSync(dir, { recursive: true, force: true }); } catch { /* a busy file: tools/test-run.mjs removes it later */ }
+    try { run.remove(); } catch { /* a busy file: tools/test-run.mjs removes it later */ }
   });
 }
 
@@ -82,6 +82,9 @@ export function makeSandbox() {
   ].join('\n'));
   const env = {
     ...process.env,
+    // a home of its own: what ACVX keeps for "this computer" (the locks of npm's folders in ~/.acm/npm) is not shared
+    // with the test files that run at the same time, to which this one would look like another ACVX at work (F16-01)
+    ...homeAt(root),
     ACM_HOME: join(root, 'acm'),
     ACM_CLAUDE_BASE: claudeBase,
     ACM_CODEX_BASE: codexBase,

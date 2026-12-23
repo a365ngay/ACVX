@@ -9,6 +9,7 @@ import { closeSync, fstatSync, openSync, readSync, readdirSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 import { chatPaths, listChats, loadChat, readQueue } from '../chats.mjs';
+import { sameFolder } from '../projects.mjs';
 import { EDITS } from '../team-evidence.mjs';
 import { fileLedger, followEdits, inProject } from '../team-files.mjs';
 
@@ -100,7 +101,7 @@ export function createBoard({ cfg, turns, approvals, checkOf, flowOf = () => nul
     for (const [id, t] of turns) {
       const x = byId.get(id);
       if (!x) continue;
-      const beside = [...turns].filter(([other, o]) => other !== id && o.cwd === t.cwd).map(([other]) => where(byId.get(other) ?? { id: other, cwd: x.cwd }));
+      const beside = [...turns].filter(([other, o]) => other !== id && sameFolder(o.cwd, t.cwd)).map(([other]) => where(byId.get(other) ?? { id: other, cwd: x.cwd }));
       running.push({ ...where(x), at: t.startedAt, account: x.current ?? null, ...(t.now ? { step: { ...t.now, detail: EDITS.test(t.now.name ?? '') || isAbsolute(t.now.detail) ? seenFrom(t.now.detail, x.cwd) : t.now.detail } } : {}), ...(t.todos ? { todos: t.todos } : {}), ...(beside.length ? { beside } : {}), ...(flows.get(id)?.state === 'running' ? { flow: stepOf(id) } : {}) });
     }
     const done = [];

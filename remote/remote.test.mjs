@@ -7,13 +7,15 @@ import test from 'node:test';
 import { makeSandbox, silent } from '../test/helpers.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { appendChatTranscript, createChat, loadChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../src/chats.mjs';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { createAcmServer } from '../src/web/server.mjs';
 import { desktopRemote } from './desktop.mjs';
 import { createRelay } from './relay.mjs';
 import { localTunnel } from './tunnel.mjs';
+import { identify } from '../src/proc-tree.mjs';
 import { remoteImage, subscriptionOf, webPush } from './capabilities.mjs';
 import { saveAttachment } from '../src/attachments.mjs';
 import { agree, endpoint, identity, importKey, inviteRoom, nonce, open, seal } from './public/wire.js';
@@ -60,32 +62,74 @@ test('built-in phone access reports, stops and remembers its switch without expo
   assert.ok(!JSON.stringify(state).includes(readFileSync(join(dir, 'relay-token.txt'), 'utf8')));
 });
 
-test('C01-02: switching phone access off ends its two programs, and never a program that got their number later', { timeout: 60_000 }, async t => {
+test('C01-02, F10-01, 02, 04: switching phone access off ends its two programs when they are proven to be the ones on record, and never another program', { timeout: 120_000 }, async t => {
   const { root, env } = makeSandbox();
   const dir = join(root, 'ACVX', 'relay');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'relay-token.txt'), randomBytes(32).toString('base64url'));
-  const kids = Array.from({ length: 4 }, () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true }));
-  t.after(() => kids.forEach(k => k.kill()));
-  const ended = kids.map(k => new Promise(ok => k.once('exit', () => ok('ended'))));
-  const record = (relay, tunnel, startedAt) => writeFileSync(join(dir, 'relay.json'), JSON.stringify({ enabled: true, url: 'https://demo.trycloudflare.com', port: 8787, relayPid: relay.pid, tunnelPid: tunnel.pid, startedAt }));
   const here = { ...env, LOCALAPPDATA: root };
-  const [a, b, other, another] = kids;
+  // stand-ins this test starts itself. The tunnel is the program in ACVX's own folder (a node under that name);
+  // the relay is a node that was given ACVX's relay.mjs; another program is a node that was given neither.
+  const exe = join(dir, process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
+  copyFileSync(process.execPath, exe); // a file of its own: a link would be the very same program as node
+  if (process.platform !== 'win32') chmodSync(exe, 0o755);
+  const RELAY = fileURLToPath(new URL('relay.mjs', import.meta.url));
+  const idle = 'setInterval(() => {}, 1000)';
+  const kids = [];
+  t.after(() => kids.forEach(k => k.kill()));
+  const start = (file, ...args) => { const k = spawn(file, ['-e', idle, ...args], { stdio: 'ignore', windowsHide: true }); kids.push(k); k.ended = new Promise(ok => k.once('exit', () => ok('ended'))); return k; };
+  const tunnel = () => start(exe, '--', 'tunnel', '--no-autoupdate');
+  const relay = () => start(process.execPath, RELAY);
+  const other = () => start(process.execPath);
+  const there = async (...list) => { await delay(300); return list.map(k => k.exitCode === null && k.signalCode === null); }; // one that was ended is told a moment later
+  const ids = async (...list) => { const now = await identify(list.map(k => k.pid)); return list.map(k => now.get(k.pid).id); };
+  // as ACVX writes it now (with the moment each began), and as ACVX up to 2.0 wrote it (without)
+  const record = (r, tn, more = {}) => writeFileSync(join(dir, 'relay.json'), JSON.stringify({ enabled: true, url: 'https://demo.trycloudflare.com', port: 8787, relayPid: r.pid, tunnelPid: tn.pid, startedAt: new Date().toISOString(), ...more }));
+  const stamped = async (r, tn, change = x => x) => { const [a, b] = await ids(r, tn); record(r, tn, { relay: { id: change(a), script: RELAY }, tunnel: { id: change(b) } }); };
+  const off = async (o = {}) => { const said = await localTunnel({ env: here, ...o }).stop(); return [said.enabled, said.running, said.error]; };
 
-  // whose they are cannot be told: nothing is ended, and it is shown as still on
-  record(a, b, new Date().toISOString());
-  const unsure = localTunnel({ env: here, starts: async () => { throw Error('no list'); } });
-  const said = await unsure.stop();
-  assert.match(said.error, /Chưa tắt được/);
-  assert.deepEqual([said.running, said.enabled, a.exitCode, b.exitCode], [true, true, null, null]);
+  // F10-01: the numbers and the moments are right, the programs are not what ACVX runs: never ended
+  const [o1, o2] = [other(), other()];
+  await stamped(o1, o2);
+  assert.deepEqual([...await off(), ...await there(o1, o2)], [false, false, null, true, true]);
+  // F10-02: a record of ACVX up to 2.0, and other programs that began in the minutes before it: the time alone proves nothing
+  record(o1, o2);
+  assert.deepEqual([...await off(), ...await there(o1, o2)], [false, false, null, true, true]);
 
-  // started by an ACVX that has been closed since: ended
-  assert.deepEqual([(await localTunnel({ env: here }).stop()).enabled, ...await Promise.all(ended.slice(0, 2))], [false, 'ended', 'ended']);
+  // which programs run cannot be read: nothing is ended, it says so, and it is shown as still on
+  const [r1, t1] = [relay(), tunnel()];
+  await stamped(r1, t1);
+  let [enabled, running, error] = await off({ who: async () => { throw Error('no list'); } });
+  assert.match(error, /^Không thể xác nhận tiến trình truy cập từ xa thuộc ACVX\. Tiến trình được giữ nguyên để tránh đóng nhầm chương trình\./);
+  assert.ok(error.includes(String(r1.pid)) && error.includes(String(t1.pid)), 'which ones, so that you can look yourself');
+  assert.deepEqual([enabled, running, ...await there(r1, t1)], [true, true, true, true]);
+  // what they run cannot be read (another user's, say): the same
+  const real = await identify([r1.pid, t1.pid]);
+  [enabled, running, error] = await off({ who: async () => new Map([...real].map(([pid, p]) => [pid, { ...p, exe: null, args: null, line: null }])) });
+  assert.match(error, /^Không thể xác nhận/);
+  assert.deepEqual([enabled, ...await there(r1, t1)], [true, true, true]);
 
-  // on record from yesterday, before the computer restarted: these two are somebody else's
-  record(other, another, new Date(Date.now() - 24 * 3600_000).toISOString());
-  assert.equal((await localTunnel({ env: here }).stop()).enabled, false);
-  assert.deepEqual([other, another].map(k => [k.exitCode, k.signalCode]), [[null, null], [null, null]]);
+  // F10-04: started by an ACVX that has been closed since, and on record with the moment they began: ended
+  assert.deepEqual([...await off(), await r1.ended, await t1.ended], [false, false, null, 'ended', 'ended']);
+  // the same for a record of ACVX up to 2.0: they run ACVX's programs and began right before it was written
+  const [r2, t2] = [relay(), tunnel()];
+  record(r2, t2);
+  assert.deepEqual([...await off(), await r2.ended, await t2.ended], [false, false, null, 'ended', 'ended']);
+
+  // the computer was restarted, and the same programs happen to have those numbers: they began at another moment
+  const [r3, t3] = [relay(), tunnel()];
+  await stamped(r3, t3, id => `${id}0`);
+  assert.deepEqual([...await off(), ...await there(r3, t3)], [false, false, null, true, true]);
+  // on record from yesterday, without the moment: these began long after it
+  record(r3, t3, { startedAt: new Date(Date.now() - 24 * 3600_000).toISOString() });
+  assert.deepEqual([...await off(), ...await there(r3, t3)], [false, false, null, true, true]);
+  // a relay.mjs somewhere else may be ACVX's from before it was moved: not known, so it is kept and said
+  const moved = start(process.execPath, join(root, 'older', 'relay.mjs'));
+  record(moved, t3);
+  [enabled, running, error] = await off();
+  assert.match(error, /^Không thể xác nhận/);
+  assert.ok(error.includes(String(moved.pid)) && !error.includes(String(t3.pid)));
+  assert.deepEqual([enabled, ...await there(moved, t3)], [true, true, true]);
 });
 
 test('own domain is optional, validated, keeps its token private and becomes the local relay origin', async t => {

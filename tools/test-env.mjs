@@ -3,8 +3,10 @@
  * of yours, no agent CLI of yours, and tools/test-guard.cjs in every Node process. tools/test-run.mjs
  * gives it to the whole run; test/helpers.mjs to a file started with `node --test` directly.
  */
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,6 +18,49 @@ const PRIVATE = /(KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|BEARER)|^(ANTHRO
 const PROXY = /^(https?|all|no|ftp)_proxy$/i;
 const HOME = /^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|XDG_(CONFIG|DATA|CACHE|STATE)_HOME|ONEDRIVE)$/i;
 const TEMP = /^(TEMP|TMP|TMPDIR)$/i;
+
+const ROOT = 'acvx-t'; // short: Windows paths under it hold node_modules of test projects
+const OWNER = '.acvx-test-run.json';
+const DAY = 24 * 3600_000;
+const real = (path) => { try { const st = lstatSync(path); return st.isDirectory() && (!process.getuid || st.uid === process.getuid()); } catch { return false; } }; // a link is not a folder
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const remove = (dir) => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); // links inside go, not what they lead to
+
+/**
+ * The folder of one test run, in <temp>/acvx-t, with a note of whose it is: { dir, keep(pid), remove() }.
+ * keep: one more process that works in it.
+ */
+export function runFolder(base = tmpdir()) {
+  const root = join(base, ROOT);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  if (!real(root)) throw new Error(`${root} is not a folder of yours: move it away, or set another TEMP`);
+  const dir = mkdtempSync(join(root, 'r-'));
+  const note = { v: 1, run: dir.slice(root.length + 1), id: randomUUID(), at: Date.now(), pids: [process.pid] };
+  const write = () => writeFileSync(join(dir, OWNER), JSON.stringify(note));
+  write();
+  return { dir, keep(pid) { if (pid) { note.pids.push(pid); write(); } }, remove: () => remove(dir) };
+}
+
+/**
+ * Clears what runs that ended a day ago could not remove. Only a folder directly in <temp>/acvx-t that has the note of
+ * the run that made it, and whose processes are gone. A name or a date says nothing about whose a folder is: anything
+ * else, there or elsewhere in the temp folder, stays. Returns the names of what went.
+ */
+export function clearEnded(base = tmpdir(), now = Date.now()) {
+  const root = join(base, ROOT);
+  if (!real(root)) return [];
+  return readdirSync(root).filter((name) => {
+    const dir = join(root, name);
+    if (!real(dir)) return false;
+    try {
+      const note = JSON.parse(readFileSync(join(dir, OWNER), 'utf8'));
+      if (note?.v !== 1 || note.run !== name || !note.id || !Number.isFinite(note.at) || !Array.isArray(note.pids)) return false;
+      if (now - note.at < DAY || note.pids.some((pid) => !Number.isInteger(pid) || pid <= 0 || alive(pid))) return false;
+      remove(dir);
+      return true;
+    } catch { return false; } // no note, or still held: the next run looks again
+  });
+}
 
 /** Stand-ins for the agent CLIs that say no, in front of the real ones on PATH. */
 export function refusingClis(root) {
@@ -31,21 +76,32 @@ export function refusingClis(root) {
 }
 
 /**
- * @param {string} dir the run's own temporary folder
- * @param {{ base?: object, log?: string, proxy?: string }} [options] log: where refusals are written; proxy: address of the one that refuses
+ * The home folders of a computer of its own in `dir`, made: the variables that say where "yours" is.
+ * The run has one, and so has every test file (test/helpers.mjs): what ACVX keeps for the whole computer, such as the
+ * locks of the folders npm installs into, would else be one file's doing in the eyes of another.
  */
-export function isolatedEnv(dir, { base = process.env, log = join(dir, 'guard.ndjson'), proxy = 'http://127.0.0.1:9' } = {}) {
+export function homeAt(dir, base = process.env) {
   const home = join(dir, 'home');
   const win = process.platform === 'win32';
   const at = {
     HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_CACHE_HOME: join(home, '.cache'), XDG_STATE_HOME: join(home, '.local', 'state'),
     ...(win ? { USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local') } : {}),
   };
-  for (const d of [...Object.values(at), join(dir, 'npm')]) mkdirSync(d, { recursive: true });
+  for (const d of Object.values(at)) mkdirSync(d, { recursive: true });
   // `security` on a Mac looks for its keychain in the home folder. Only a CI computer's is ever used (secret-store.test.mjs)
   if (process.platform === 'darwin' && base.CI && base.HOME) {
     for (const part of ['Keychains', 'Preferences']) { mkdirSync(join(home, 'Library'), { recursive: true }); try { symlinkSync(join(base.HOME, 'Library', part), join(home, 'Library', part)); } catch { /* there from an earlier call */ } }
   }
+  return at;
+}
+
+/**
+ * @param {string} dir the run's own temporary folder
+ * @param {{ base?: object, log?: string, proxy?: string }} [options] log: where refusals are written; proxy: address of the one that refuses
+ */
+export function isolatedEnv(dir, { base = process.env, log = join(dir, 'guard.ndjson'), proxy = 'http://127.0.0.1:9' } = {}) {
+  const at = homeAt(dir, base);
+  mkdirSync(join(dir, 'npm'), { recursive: true });
   for (const f of ['gitconfig', 'npmrc', 'npmrc-global']) writeFileSync(join(dir, f), '');
   const env = Object.fromEntries(Object.entries(base).filter(([k]) => !PRIVATE.test(k) && !PROXY.test(k) && !HOME.test(k) && !TEMP.test(k) && k !== 'NODE_OPTIONS'));
   const path = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';

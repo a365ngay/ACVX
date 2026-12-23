@@ -326,6 +326,31 @@ test('A05-01: over HTTP: no turn runs in a project that is halfway to its new fo
   server.close(); server.closeAllConnections();
 });
 
+test('F17-01, 02: the undo points could not follow: the result does not say they did, and what is still to come is told apart from what was given up', async () => {
+  const hold = (s) => { if (s === 'undo <') throw Object.assign(new Error('x'), { code: 'EACCES' }); }; // not a full disk: that is waited for without end
+  /** The same, once the folders are at their new place: before that the same step name stands for moving the stores themselves. */
+  const late = () => { let going = false; return (s) => { going ||= s === 'going >'; if (going) hold(s); }; };
+  const box = await computer(2, false);
+  let r = await relocateProject(box.cfg, box.from, box.to, { env: box.env, at: late() });
+  assert.deepEqual([r.undo, r.parts.undo, r.state, r.goesOn, r.left.map((l) => l.part)], [false, 'left', 'pending', true, ['undo']], 'not yet: ACVX goes on with it');
+  assert.deepEqual([r.parts.chats, r.chats], ['moved', 2], 'what is done says so');
+  for (let i = 0; i < 4; i += 1) r = await recoverMove(box.cfg, { env: box.env, at: hold });
+  assert.deepEqual([r.undo, r.parts.undo, r.state, r.goesOn, movingNow(box.cfg.hub)], [false, 'left', 'failed', false, null], 'given up: it stays at the old place');
+
+  // it can be written the next time: then, and only then, the answer is yes
+  const two = await computer(2, false);
+  r = await relocateProject(two.cfg, two.from, two.to, { env: two.env, at: late() });
+  assert.deepEqual([r.undo, r.state], [false, 'pending']);
+  r = await recoverMove(two.cfg, { env: two.env });
+  assert.deepEqual([r.undo, r.parts.undo, r.state, r.left, r.goesOn], [true, 'moved', 'done', undefined, undefined]);
+  assert.equal(folderOf(repoFor(two.cfg, two.to)), two.to);
+
+  // a part the project is not at its new folder without: never 'done' while it is left
+  const three = await computer(2, false);
+  r = await relocateProject(three.cfg, three.from, three.to, { env: three.env, at: (s) => { if (s === 'chat <') throw Object.assign(new Error('x'), { code: 'EIO' }); } });
+  assert.deepEqual([r.state, r.parts.chats, r.left.some((l) => l.keep), r.chats], ['pending', 'left', true, 0]);
+});
+
 test('refused before anything is touched: folders in one another that both have history', async () => {
   const box = await computer(5, false);
   const before = state(box);

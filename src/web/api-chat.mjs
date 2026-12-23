@@ -10,14 +10,14 @@ import { copyAttachments, linkAttachments, saveAttachmentStream, saveFolderFileS
 import { branchChat, chatPaths, deleteChat, loadChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
 import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, undo as cpUndo } from '../checkpoint.mjs';
 import { allBrowsers } from '../chrome.mjs';
-import { PERMISSION_MODES, loadState, narrower, widestMode } from '../config.mjs';
+import { PERMISSION_MODES, ceilingWith, loadState, narrower, widestMode } from '../config.mjs';
 import { isSending, isUnknown } from '../delivery.mjs';
 import { allLimits } from '../handoff.mjs';
 import { scanLibrary } from '../library.mjs';
 import { syncChatFromNative } from '../native-sync.mjs';
 import { readDocx, readPptx } from '../office.mjs';
 import { handoffEntries } from '../orchestrator.mjs';
-import { normCwd, setProjectPermission } from '../projects.mjs';
+import { normCwd, sameFolder, setProjectPermission } from '../projects.mjs';
 import { PROVIDERS, normalizeEffort } from '../providers.mjs';
 import { MAX_SCHEDULES, normalizeSchedule } from '../schedule.mjs';
 import { suggestAgent } from '../suggest.mjs';
@@ -73,6 +73,7 @@ export function apiChat({
         }
         if ('permission' in body) {
           if (PERMISSION_MODES[body.permission]) chat.overrides.permission = body.permission; else delete chat.overrides.permission;
+          delete chat.overrides.ceiling; // you chose it yourself: what a step of a workflow might do holds this chat no longer
           setProjectPermission(c, chat.cwd, chat.overrides.permission ?? null); // the project's next new chat starts with it
         }
         if ('browser' in body) {
@@ -134,9 +135,15 @@ export function apiChat({
         let upto = at;
         if (body.keep === 'reply') for (upto = at + 1; upto < entries.length && entries[upto].role !== 'user'; upto += 1) { /* through the reply */ }
         const branch = branchChat(c, chat, upto);
-        // Thử lại / Sửa tin of a workflow's step: the new chat may do what that step might, not more
-        const may = body.keep === 'reply' ? null : narrower(branch.overrides?.permission, e.step?.permission, widestMode(c, branch.overrides));
-        if (may && may !== branch.overrides?.permission) { branch.overrides = { ...branch.overrides, permission: may }; saveChat(c, branch); }
+        // Thử lại / Sửa tin of a workflow's step: the new chat may do what that step might, not more. Its mode goes by
+        // what your accounts are set to today; the ceiling is kept whatever they are, for they may be set to more tomorrow.
+        // Rẽ nhánh, which keeps the step's reply, is a chat of your own from there on: it has the old chat's settings.
+        const step = body.keep === 'reply' ? null : e.step?.permission;
+        if (PERMISSION_MODES[step]) {
+          const may = narrower(branch.overrides?.permission, step, widestMode(c, branch.overrides));
+          branch.overrides = { ...branch.overrides, ...(may ? { permission: may } : {}), ceiling: ceilingWith(branch.overrides, step) };
+          saveChat(c, branch);
+        }
         const ids = entries.slice(0, Math.max(upto, at + 1)).flatMap((x) => (Array.isArray(x.attachments) ? x.attachments.map((a) => a?.id) : []));
         copyAttachments(c, chat.id, branch.id, ids);
         return sendJson(res, 200, { chat: chatView(c, branch), message: { text: e.text, attachments: e.attachments ?? [] } });
@@ -329,14 +336,15 @@ export function apiChat({
           const single = parts[4] === 'undo-file';
           const onlyPath = single ? (await readBody(req))?.path : null;
           if (single && !await hasFile(onlyPath)) throw new HttpError(400, 'Invalid checkpoint file');
-          if (cp.live || cp.undone || cp.reverted?.includes(onlyPath) || cp.concurrent || [...turns.values()].some(t => t.cwd === normCwd(chat.cwd))) {
+          if (cp.live || cp.undone || cp.reverted?.includes(onlyPath) || cp.concurrent || [...turns.values()].some(t => sameFolder(t.cwd, chat.cwd))) {
             throw new HttpError(409, 'Mốc đã hoàn tác hoặc có lượt chạy cùng thư mục');
           }
           const r = await cpUndo(c, chat.cwd, cp.pre, cp.post, { onlyPath, skip: cp.reverted });
           const fresh = loadChat(c, chat.id);
           const mine = (fresh.checkpoints ?? []).find((x) => x.id === cp.id);
-          if (mine && single && !r.conflicts.length && !r.large.length) (mine.reverted ??= []).push(onlyPath);
-          if (mine && (!single || mine.reverted?.length === mine.files)) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts, ...(r.large.length ? { large: r.large.length } : {}) };
+          // one that another program holds open is not back yet: the turn can be undone again for it
+          if (mine && single && !r.conflicts.length && !r.large.length && !r.held.length) (mine.reverted ??= []).push(onlyPath);
+          if (mine && !r.held.length && (!single || mine.reverted?.length === mine.files)) mine.undone = { at: new Date().toISOString(), restored: r.restored.length + r.removed.length, conflicts: r.conflicts, ...(r.large.length ? { large: r.large.length } : {}) };
           saveChat(c, fresh);
           learnUndone(c, fresh, mine);
           return sendJson(res, 200, { ...r, chat: chatView(c, fresh) });
