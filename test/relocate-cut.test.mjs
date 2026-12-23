@@ -212,6 +212,27 @@ test('A05-01: 100 chats: every one goes along with all that was said in it, also
   assert.equal(loadChat(box.cfg, 'aaaa0001').updatedAt, then);
 });
 
+test('A05-01: the clock was set back after the lessons were written: they go along all the same, also after a cut-off; what the old folder gets since stays there', { timeout: 120_000 }, async () => {
+  const first = await computer(2, true);
+  const { steps } = (await run(first, { from: first.from, to: first.to })).out;
+  const want = state(first);
+  const lessons = (box, cwd) => listExperiences(box.cfg, cwd).map((e) => e.lesson);
+  const notes = (box, cwd) => ownMemory(box.cfg, { id: 'aaaa0000', cwd })?.project ?? [];
+  await each([null, 'going >', 'lessons <', 'lessons >', 'learning <', 'learning >'], async (end) => {
+    const box = await computer(2, true);
+    const why = `an hour back, ${end ? `ended at ${end}` : 'not cut off'}`;
+    const r = await run(box, { from: box.from, to: box.to, now: Date.now() - 3_600_000, ...(end ? { dieAt: steps.indexOf(end) + 1 } : {}) });
+    assert.equal(r.killed, Boolean(end), why);
+    if (!end) { assert.deepEqual([r.out.report.state, r.out.report.parts.lessons, r.out.report.parts.memory], ['done', 'moved', 'moved'], why); same(state(box), want, why); return; }
+    // another project is in the old folder before ACVX goes on
+    recordExperience(box.cfg, box.from, { lesson: 'Bài học của dự án mới ở thư mục cũ', triggers: ['giao diện'] }, {});
+    await learningRequest(box.cfg, 'remember', { text: 'Ghi nhớ của dự án mới ở thư mục cũ', scope: box.from });
+    assert.equal((await run(box, { recover: true })).out.report.state, 'done', why);
+    assert.deepEqual([lessons(box, box.from), notes(box, box.from)], [['Bài học của dự án mới ở thư mục cũ'], ['Ghi nhớ của dự án mới ở thư mục cũ']], why);
+    assert.deepEqual([lessons(box, box.to), notes(box, box.to)], [['Chạy kiểm tra trong thư mục con trước khi sửa', 'Bài học của nơi mới, phải còn nguyên'], ['Trả lời ngắn gọn ở dự án này']], why);
+  });
+});
+
 test('A05-02: A to B to C, and a new project in A and in B: each has its own chats, sessions, undo points, lessons and memory', { timeout: 120_000 }, async () => {
   const box = machine();
   const { cfg, env, folder } = box;
