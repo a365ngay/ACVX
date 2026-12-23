@@ -442,6 +442,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       kinds: agentKinds(c),
       // env / headers may hold secrets: never sent to the page
       mcp: Object.entries(c.mcp.servers).map(([name, s]) => ({ name, url: s.url, command: s.command, args: s.args, targets: s.targets, enabled: s.enabled, imported: !!s.imported, origin: s.origin })),
+      // the desktop presets drive Windows only (mcp.mjs): Settings offers them where they can run
+      desktopPreset: process.platform === 'win32',
       chrome: c.chrome,
       index: index ? { ...index, indexing: { ...indexing } } : { stats: [], indexing: { ...indexing } },
     };

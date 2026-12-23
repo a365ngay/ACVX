@@ -79,6 +79,23 @@ test('overview lists accounts, providers and pool', async () => {
   assert.equal(ov.pool.strategy, 'priority');
 });
 
+test('Settings can add desktop control where it runs; both presets are the one server', async () => {
+  const ov = (await call('GET', '/api/overview')).json();
+  assert.equal(ov.desktopPreset, process.platform === 'win32', 'the page offers the buttons on Windows only');
+  if (process.platform !== 'win32') return;
+  assert.equal(ov.mcp.some((s) => s.name === 'desktop'), false, 'not there until you ask for it');
+  const add = async (name) => (await call('POST', '/api/mcp/preset', { body: { name } })).json().mcp.filter((s) => s.name === 'desktop');
+  const view = await add('desktop-view');
+  assert.equal(view.length, 1);
+  assert.ok(view[0].args[0].endsWith('desktop-mcp.mjs'));
+  assert.deepEqual(view[0].targets, ['claude', 'codex']);
+  assert.equal(loadConfig().mcp.servers.desktop.env.ACM_DESKTOP_MODE, 'view');
+  assert.equal((await add('desktop')).length, 1, 'full control takes the place of view only');
+  assert.equal(loadConfig().mcp.servers.desktop.env, undefined);
+  const left = (await call('DELETE', '/api/mcp/desktop')).json();
+  assert.equal(left.mcp.some((s) => s.name === 'desktop'), false);
+});
+
 test('a new chat starts with the permission last picked in its project; other projects and chats keep theirs', async () => {
   const { root } = makeProjects();
   const open = async (dir) => (await call('POST', '/api/chats', { body: { cwd: join(root, dir) } })).json();
