@@ -374,12 +374,13 @@ async function heldBack(match, n, code, change, go) {
   assert.equal(seen, n, 'the attempts were made');
   return out;
 }
-/** A disk that has no hard links; `at(dest)` runs when one is asked for. */
+/** A disk that has no hard links; `at(dest)` runs right before a place is asked for: by a link, and by taking it (on Windows that alone). */
 async function noLinks(at, go) {
-  const orig = fsReview.linkSync;
+  const { linkSync, openSync } = fsReview;
   fsReview.linkSync = function (a, b) { at(b); throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); };
+  fsReview.openSync = function (f, flags, ...more) { if (flags === 'wx') at(f); return openSync(f, flags, ...more); };
   resyncReview();
-  try { return await go(); } finally { fsReview.linkSync = orig; resyncReview(); }
+  try { return await go(); } finally { Object.assign(fsReview, { linkSync, openSync }); resyncReview(); }
 }
 const take = (box, pack, more = {}) => importPack(box.cfg, pack, { map: [{ from: OLD, to: box.app }], env: box.env, ...more });
 const twinOf = (report, id) => report.twins.find((t) => t.of === id);
@@ -456,4 +457,66 @@ test('N02: on a disk without hard links a new chat is still made by one alone, a
     await take(box, pack);
     same(state(box), state(usual), 'as an import that was never cut off');
   });
+});
+
+// Windows keeps some of the files open that got their place by a hard link and lost their first name right after: 20 seconds
+// to over a minute, by the system itself (31 of 9,589 on a busy PC). Too seldom to wait for in a test, so here it keeps them all.
+test('F11-05: the system keeps a file open that was just put there: an import cut off then goes on at once all the same', { skip: process.platform !== 'win32' && 'only Windows keeps such a file', timeout: 180_000 }, async () => {
+  const first = computer();
+  const pack = await makePack(join(first.root, 'goi.acm.tar.gz'), false);
+  const o = (box) => ({ pack, map: [{ from: OLD, to: box.app }], keeps: join(box.root, 'kept-open.txt') });
+  const { steps, report } = (await run(first, o(first))).out;
+  const want = state(first);
+  const put = steps.map((s, i) => (/^(chat \w+ said|file \S+|session \S+) >$/.test(s) ? i + 1 : 0)).filter(Boolean);
+  assert.ok(put.length >= 10, steps.join());
+  await each(put, async (dieAt) => {
+    const box = computer();
+    const why = `ended at ${dieAt}: ${steps[dieAt - 1]}`;
+    assert.ok((await run(box, { ...o(box), dieAt })).killed, why);
+    const r = await run(box, { recover: true, keeps: o(box).keeps });
+    assert.ok(r.out, `${why}: going on ended with an error: ${r.err}`);
+    same(state(box), want, why);
+    assert.deepEqual([r.out.report.chats, r.out.report.twins, r.out.report.native.added], [report.chats, report.twins, report.native.added], why);
+    assert.deepEqual(leftOf(box), [], why);
+  });
+});
+
+test('F11-05: ended right where a place was taken and not filled yet: going on fills it, whatever file it is for; what a program wrote there meanwhile stays', { timeout: 300_000 }, async () => {
+  const first = computer();
+  const pack = await makePack(join(first.root, 'goi.acm.tar.gz'), false);
+  const o = (box) => ({ pack, map: [{ from: OLD, to: box.app }], noLinks: true });
+  const { places, report } = (await run(first, o(first))).out;
+  const want = state(first);
+  const empty = (box) => Object.entries(state(box)).filter(([, text]) => text === '').map(([rel]) => rel);
+  assert.deepEqual(empty(first), [], 'an import that is not cut off leaves none');
+  const kinds = new Set();
+  const theirs = say('của chương trình khác');
+  await each(Array.from({ length: places }, (_, i) => i + 1), async (dieInPlace) => {
+    const box = computer();
+    assert.ok((await run(box, { ...o(box), dieInPlace })).killed, String(dieInPlace));
+    const left = empty(box);
+    assert.equal(left.length, 1, `${dieInPlace}: ${left.join()}`);
+    const why = `ended at the place for ${left[0]}`;
+    kinds.add(left[0].split('/')[0]);
+    kept(box, why);
+    const r = await run(box, { recover: true, noLinks: true });
+    assert.ok(r.out, `${why}: going on ended with an error: ${r.err}`);
+    same(state(box), want, why);
+    const told = ({ chats, attachments, native: { added, updated, same: alike, keptAside }, twins, conflictsDir }) => ({ chats, attachments, native: { added, updated, alike, keptAside }, twins, aside: Boolean(conflictsDir) });
+    assert.deepEqual(told(r.out.report), told(report), `${why}: it tells the same`);
+    assert.deepEqual(leftOf(box), [], why);
+
+    // the same, and a program writes there before it goes on
+    const other = computer();
+    assert.ok((await run(other, { ...o(other), dieInPlace })).killed, why);
+    const file = left[0].startsWith('claude/') ? join(other.claudeBase, 'projects', claudeDirName(other.app), left[0].split('/').at(-1))
+      : left[0].startsWith('codex/') ? join(other.codexBase, 'sessions', ...left[0].split('/').slice(1)) : join(other.cfg.hub, ...left[0].split('/'));
+    assert.equal(statSync(file).size, 0, why);
+    appendFileSync(file, theirs);
+    const s = await run(other, { recover: true, noLinks: true });
+    assert.ok(s.out, `${why}, written there: going on ended with an error: ${s.err}`);
+    assert.equal(readFileSync(file, 'utf8'), theirs, `${why}: what the program wrote is there, and nothing else`);
+    kept(other, why);
+  });
+  assert.deepEqual([...kinds].sort(), ['attachments', 'chats', 'claude', 'codex', 'gemini'], 'every kind of file was tried');
 });
