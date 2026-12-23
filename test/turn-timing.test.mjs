@@ -1,12 +1,14 @@
 /* Where the time of a turn goes: measured on this machine, without anything of yours in it. */
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { addProfile, initAcm } from '../src/profiles.mjs';
 import { saveConfig } from '../src/config.mjs';
 import { closeWarmCodex } from '../src/codex-server.mjs';
+import { claudeGlobalConfigFile } from '../src/paths.mjs';
 import { closeWarmClaude, runTurn } from '../src/runners.mjs';
 import { createTiming, saveTiming, timingsFile, timingStats, withTiming } from '../src/turn-timing.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
@@ -69,6 +71,13 @@ test('a real run: why it had a kept process or not', async () => {
   const again = await turn(first.id);
   assert.equal(again.warm, 'hit');
   assert.ok(again.start < 50, `${again.start} ms`);
+  // desktop control turned on in Settings meanwhile: claude starts that server by itself, so the kept process lacks it
+  const file = claudeGlobalConfigFile(profile);
+  const json = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const desktop = { type: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('../src/desktop-mcp.mjs', import.meta.url))], env: {} };
+  writeFileSync(file, JSON.stringify({ ...json, mcpServers: { ...json.mcpServers, desktop } }));
+  assert.equal((await turn(first.id)).warm, 'changed', 'the next message gets the new tools');
+  assert.equal((await turn(first.id)).warm, 'hit', 'and the one after it a kept process again');
   assert.equal((await turn(first.id, ['--x'])).warm, 'changed');
   const other = await turn(null); // one is kept: the older goes
   assert.equal((await turn(first.id, ['--x'])).warm, 'limit');
