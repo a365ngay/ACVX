@@ -1,9 +1,9 @@
-import { blockSource, recordTurn } from './learning/client.mjs';
+import { blockSource, dropTurnsFrom, recordTurn } from './learning/client.mjs';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { copyOf, ensureDir, readJsonOr, writeJsonAtomic } from './fsx.mjs';
+import { copyOf, ensureDir, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { movesOf, remapPath } from './path-map.mjs';
 
 /**
@@ -17,7 +17,7 @@ export function chatsDir(cfg) {
 
 export function chatPaths(cfg, id) {
   const dir = chatsDir(cfg);
-  return { meta: join(dir, `${id}.json`), transcript: join(dir, `${id}.jsonl`), queue: join(dir, `${id}.queue`), run: join(dir, `${id}.run`), flow: join(dir, `${id}.flow`) };
+  return { meta: join(dir, `${id}.json`), transcript: join(dir, `${id}.jsonl`), queue: join(dir, `${id}.queue`), run: join(dir, `${id}.run`), flow: join(dir, `${id}.flow`), rewound: join(dir, `${id}.rewound`) };
 }
 
 /*
@@ -187,7 +187,7 @@ export function deleteChat(cfg, id) {
   const p = chatPaths(cfg, chat.id);
   if (isUnsaved(cfg, chat.id)) writeUnsaved(); // into the trash with the rest
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  for (const f of [p.meta, p.transcript]) {
+  for (const f of [p.meta, p.transcript, p.rewound]) { // what Thử lại / Sửa took out of it goes along
     if (existsSync(f)) renameSync(f, join(trash, `${stamp}-${f.split(/[\\/]/).pop()}`));
   }
   unsaved.delete(p.meta);
@@ -234,6 +234,7 @@ export function restoreChat(cfg, key) {
   if (existsSync(dst.meta)) throw new Error(`Đã có chat ${id}, không khôi phục đè lên được`);
   renameSync(src.meta, dst.meta);
   if (existsSync(src.transcript)) renameSync(src.transcript, dst.transcript);
+  try { renameSync(join(dir, `${key}.rewound`), dst.rewound); } catch { /* it has none, or it stays in the trash: the chat is back either way */ }
   rmSync(trashedMark(cfg, id), { force: true });
   const chat = loadChat(cfg, id);
   // its project got another folder while it lay in the trash
@@ -339,6 +340,64 @@ function readTail(file, synced) {
   }
   remember(file, stamp, total);
   return { entries, total };
+}
+
+/*
+ * Thử lại / Sửa (rewind.mjs): the history goes back to just before message number `at`. What came from there on is
+ * taken out and kept, in the order it was taken out, in a file beside the history (<id>.rewound, one line each time):
+ * it still counts in what was used (stats.mjs), and nothing you or an agent wrote is gone for good.
+ * The history becomes a new file with the same first bytes, never one written in the middle: its second copy
+ * (chat-copies.mjs) then begins a new generation and keeps the one before. `check(entry)` throws when that message is
+ * not the one that was meant; `more` is kept with what is taken out. Returns { removed }.
+ */
+export function cutChatTranscript(cfg, id, at, { check = () => {}, more = {} } = {}) {
+  const p = chatPaths(cfg, id);
+  if (unsaved.has(p.transcript)) writeUnsaved();
+  // part of it is only in memory: what is on the disk is not the history yet
+  if (unsaved.has(p.transcript)) throw Object.assign(new Error('The history of this chat is not on the disk yet'), { code: 'EUNSAVED' });
+  let data;
+  try { data = readFileSync(p.transcript); } catch (error) { if (error.code !== 'ENOENT') throw error; data = Buffer.alloc(0); }
+  const entries = [];
+  let cut = -1; // where message number `at` begins
+  for (let start = 0; start < data.length;) {
+    const newline = data.indexOf(10, start);
+    const end = newline < 0 ? data.length : newline;
+    if (end > start) {
+      // counted as readTail counts them: a line cut short is no message
+      let e;
+      try { e = JSON.parse(data.toString('utf8', start, end)); } catch { e = undefined; }
+      if (e !== undefined) {
+        if (entries.length === at) cut = start;
+        entries.push(e);
+      }
+    }
+    start = end + 1;
+  }
+  check(cut < 0 ? undefined : entries[at]);
+  if (cut < 0) throw new Error(`No message ${at} in chat ${id}`);
+  const removed = entries.slice(at);
+  const before = statSync(p.rewound, { throwIfNoEntry: false })?.size ?? 0;
+  appendFileSync(p.rewound, `${JSON.stringify({ at: new Date().toISOString(), from: at, entries: removed, ...more })}\n`, { flush: true });
+  try { writeFileAtomic(p.transcript, data.subarray(0, cut)); } catch (error) {
+    // the history is as it was: what was just kept of it would be there twice
+    try { truncateSync(p.rewound, before); } catch { /* counted twice at worst */ }
+    throw error;
+  }
+  cursors.delete(p.transcript);
+  dropTurnsFrom(cfg, id, cut); // what was still to be learned from the turns that left: their place is another's now
+  return { removed };
+}
+
+/** What Thử lại / Sửa took out of this chat, oldest first: [{ at, from, entries, … }]. A line cut short is left out. */
+export function readRewound(cfg, id) {
+  let text;
+  try { text = readFileSync(chatPaths(cfg, id).rewound, 'utf8'); } catch { return []; }
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try { const x = JSON.parse(line); if (Array.isArray(x?.entries)) out.push(x); } catch { /* cut short */ }
+  }
+  return out;
 }
 
 export function appendChatTranscript(cfg, id, entries, learning = null) {

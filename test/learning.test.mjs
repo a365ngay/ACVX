@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { makeSandbox, silent } from './helpers.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { appendChatTranscript, createChat, deleteChat, readChatTranscript } from '../src/chats.mjs';
+import { appendChatTranscript, createChat, cutChatTranscript, deleteChat, readChatTranscript } from '../src/chats.mjs';
 import { sendMessage } from '../src/orchestrator.mjs';
 import { runTeam } from '../src/team.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
@@ -57,6 +57,26 @@ test('a lesson you delete is gone with its evidence, and the same words learned 
   send('Từ nay trả lời ngắn gọn');
   f('tick');
   assert.equal(f().lessons.length,1);
+});
+
+test('Thử lại / Sửa: a turn that left the chat before it was looked at is not learned from, and is no turn that cannot be read',()=>{
+  const {cfg,f,a,send}=fixture();
+  send('Xin chào, bắt đầu nhé');
+  send('Từ nay trả lời ngắn gọn');
+  cutChatTranscript(cfg,a.id,2); // Sửa: another message is written where it was, a longer one
+  send('Hãy kể thật dài về lịch sử của dự án này, từng giai đoạn một');
+  for (let i=0;i<4;i++) f('tick');
+  assert.equal(f().lessons.length,0); // what you took back teaches nothing
+  assert.equal(f().settings.failed??0,0);
+  assert.equal(f().pending,0);
+  // Thử lại: the same message once more, byte for byte where the first was. It is one turn, and counts once
+  send('Từ nay trả lời ngắn gọn');
+  cutChatTranscript(cfg,a.id,4);
+  send('Từ nay trả lời ngắn gọn');
+  for (let i=0;i<4;i++) f('tick');
+  assert.equal(f().lessons.length,1);
+  assert.equal(f().lessons[0].signals,1);
+  assert.equal(f().settings.failed??0,0);
 });
 
 const feedback='Sai rồi, từ nay khi xuất báo cáo doanh thu hãy tách riêng cột tiền thuế và cột doanh thu thuần để kế toán đối chiếu.';

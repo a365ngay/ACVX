@@ -1,12 +1,13 @@
 /*
  * Usage stats from acm's own chat history: turns, time, tokens and cost, by day, account and project.
  * Only turns acm ran are counted (not history imported from, or mirrored back from, the native
- * apps). Cost is what the CLI reports: for Claude the API-equivalent price of the turn (a
- * subscription is not billed extra); Codex reports none, so its turns count with cost 0.
+ * apps); the turns that "Thử lại" / "Sửa" took out of a chat since are among them. Cost is what
+ * the CLI reports: for Claude the API-equivalent price of the turn (a subscription is not billed
+ * extra); Codex reports none, so its turns count with cost 0.
  * Tokens are what each CLI reports per turn (input, cache reads, output); turns recorded before
  * acm kept them count with 0 tokens.
  */
-import { listChats, readChatTranscript } from './chats.mjs';
+import { listChats, readChatTranscript, readRewound } from './chats.mjs';
 import { normCwd, projectNames } from './projects.mjs';
 import { teamOutcome } from './team.mjs';
 import { keptUsage, usageByAccount, usageTotal } from './usage.mjs';
@@ -81,11 +82,12 @@ export function usageStats(cfg, { days = 30, now = Date.now() } = {}) {
       for (const u of usageByAccount(list)) bump(byProfile, u.profile, { profile: u.profile, provider: cfg.profiles?.[u.profile]?.provider ?? null }, { turns: 0, cost: u.cost, ms: 0, tokens: tokensOf(u.tokens) });
     };
     for (const a of kept.get(chat.id) ?? []) more([a], dayOf(now));
-    for (const [i, e] of entries.entries()) {
-      if (e.role !== 'assistant' || e.imported || e.external || e.injected) continue;
+    // the turns Thử lại / Sửa took out of the chat were run all the same: they count as the ones still in it do
+    for (const list of [entries, ...readRewound(cfg, chat.id).map((r) => r.entries)]) for (const [i, e] of list.entries()) {
+      if (e?.role !== 'assistant' || e.imported || e.external || e.injected) continue;
       const t = new Date(e.ts).getTime();
       if (!(t >= since && t <= now)) continue;
-      const hint = hintUsed(e, entries[i + 1]);
+      const hint = hintUsed(e, list[i + 1]);
       if (hint !== null) { hints.shown += 1; if (hint) hints.used += 1; }
       if (e.provider === 'team' && e.team) {
         team.runs += 1;

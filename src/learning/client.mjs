@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, renameSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -114,6 +114,23 @@ export function recordTurn(cfg, turn, offset, bytes) {
     writeFileSync(path+'.tmp',JSON.stringify({ ...event, id, offset, bytes, at:Date.now() }),{flag:'wx'});
     renameSync(path+'.tmp',path);
   } catch { /* Disk pressure must not turn a successful agent reply into a failure. */ }
+}
+
+/**
+ * A chat's history was taken back to byte `from` ("Thử lại" / "Sửa": chats.mjs, cutChatTranscript). The turns that
+ * still wait here and reach past it are not looked at any more: where they were, the history holds other messages by
+ * now, or none, and reading that back would count as a turn that cannot be read.
+ */
+export function dropTurnsFrom(cfg, chat, from) {
+  const dir = join(root(cfg),'pending');
+  let names;
+  try { names = readdirSync(dir); } catch { return; } // nothing is learned here
+  for (const name of names) {
+    try {
+      const event = JSON.parse(readFileSync(join(dir,name),'utf8'));
+      if (event.chat === chat && event.offset + event.bytes > from) rmSync(join(dir,name),{force:true});
+    } catch { /* not a turn, or the worker has it at this moment: left as it is */ }
+  }
 }
 
 export function learningRequest(cfg, op, body = {}) {

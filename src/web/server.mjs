@@ -67,6 +67,8 @@ import { apiChat } from './api-chat.mjs';
 import { asked, createBoard } from './board.mjs';
 import { createLogins, defaultSpawnLogin } from './logins.mjs';
 import { createFlows } from './flows.mjs';
+import { isOpen } from '../workflow.mjs';
+import { rewindChat } from '../rewind.mjs';
 import { resolveInside, sendFile } from './files.mjs';
 import { BACKENDS, PROVIDERS, kindLabel, kindOf } from '../providers.mjs';
 import { importSession, indexPath, openHubIndex } from '../sessions.mjs';
@@ -783,6 +785,18 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     // the step of a workflow it belongs to, with what that step may do
     // a turn that cannot be recorded does not start: your message stays where it is
     const notWritten = (e) => `Chưa gửi được: không ghi được vào thư mục dữ liệu của ACVX (${e.code ?? e.message}). Kiểm tra dung lượng ổ đĩa rồi gửi lại.`;
+    // "Thử lại" / "Sửa" of one of your messages, as the Claude apps do it: in the chat itself. The chat goes back to just
+    // before that message, and this turn sends it again, as it was or as you changed it (rewind.mjs). Only now that
+    // nothing refuses the turn any more, and before anything of it is written.
+    let rewound = null;
+    if (body.rewind) {
+      // a workflow under way goes by the turns of this chat: they are not taken from under it
+      if (isOpen(flows.view(chat.id))) throw new HttpError(409, 'Chat này đang có một quy trình chưa xong');
+      try { rewound = rewindChat(c, chat, { at: body.rewind.at, ts: body.rewind.ts }); } catch (e) { throw new HttpError(e.status ?? 507, e.status ? e.message : notWritten(e)); }
+      // the card of a workflow that had ended, when its steps are among what left the chat
+      const ended = flows.view(chat.id);
+      if (ended && rewound.removed.some((e) => e.step?.run === ended.id)) try { flows.act(chat.id, 'close'); } catch { /* it stays: you can put it away */ }
+    }
     try { saveChat(c, chat); } catch (e) { throw new HttpError(507, notWritten(e)); }
     const flow = flows.turn(chat.id, req.flow ?? null, Boolean(res || req.queueIds));
     browserLog.flush(chat.id); // your browser steps so far go before this message
@@ -860,6 +874,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       try { const fresh = loadChat(c, chat.id); delete fresh.pendingTurn; keepChat(c, fresh); } catch { /* chat gone */ }
       throw e;
     }
+    // another page that shows this chat still has the messages that left it
+    if (rewound) emit({ type: 'rewound', at: body.rewind.at });
     if (req.lostFiles) emit({ type: 'warn', text: `${req.lostFiles} tệp đính kèm của tin chờ không còn nữa, nên tin đi mà không có chúng.` });
     if (req.acmResume) emit({ type: 'warn', text: 'ACVX tự tiếp tục lượt bị ngắt lần trước (ACVX đã tắt giữa chừng).' });
     if (flow) emit({ type: 'flow', flow: flows.view(chat.id) });

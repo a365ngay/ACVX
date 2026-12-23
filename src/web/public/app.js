@@ -15,11 +15,11 @@ import { approvalKeys } from './approval-focus.js';
 import { initBoard } from './board.js';
 import { initFlows } from './flows.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
-import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime, ago, baseName, askYes, askText } from './ui.js';
+import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime, ago, baseName, askYes, askText, askChoice } from './ui.js';
 import { normQuestions, extractAsk, answersFor, askCard } from './ask.js';
 import { leftOpen } from './todos.js';
 import { modePicker, saveChatSaver } from './saver.js';
-import { checkpointCard } from './checkpoints.js';
+import { checkpointCard, undoTurns } from './checkpoints.js';
 import { editProjectCheck } from './checks.js';
 import { drawTasks } from './tasks.js';
 import { money, tokNum, tok, tokTitle } from './stats.js';
@@ -800,8 +800,8 @@ function messageEl(e, { last = false, reply = null, todosOpen = false, at = null
       attachmentsEl(e.attachments),
       h('div', { class: 'msg-body' }, e.text),
       h('div', { class: 'msg-actions' }, h('span', { class: 'msg-time' }, fmtTime(e.ts)),
-        at === null || !e.ts ? null : act(tr('Rẽ nhánh từ đây'), 'branch', () => branchFrom(at, e, 'fork')),
-        at === null || !e.ts ? null : act(tr('Thử lại'), 'retry', () => branchFrom(at, e, 'retry')),
+        at === null || !e.ts ? null : act(tr('Rẽ nhánh từ đây'), 'branch', () => branchFrom(at, e)),
+        at === null || !e.ts ? null : act(tr('Thử lại'), 'retry', () => sendAgain(at, e)),
         at === null || !e.ts ? null : act(tr('Sửa'), 'pencil', () => editSent(el, at, e)),
         copyButton(() => e.text)));
     return el;
@@ -850,14 +850,14 @@ function messageEl(e, { last = false, reply = null, todosOpen = false, at = null
     h('div', { class: 'msg-actions' }, copyButton(() => parsed.clean), h('span', { class: 'msg-time' }, `${fmtTime(e.ts)}${e.ms ? ` · ${fmtDuration(e.ms)}` : ''}`)));
 }
 
-/** Edit one of your sent messages in place; saving sends it in a branch (see branchFrom). */
+/** Edit one of your sent messages in place; saving sends it from there, in this chat (see sendAgain). */
 function editSent(el, at, e) {
   if (el.querySelector('.msg-edit')) return;
   const body = el.querySelector('.msg-body');
   const box = h('textarea', { class: 'queue-edit', rows: Math.min(12, Math.max(2, e.text.split('\n').length)), 'aria-label': tr('Sửa tin') });
   box.value = e.text;
   const done = () => { form.remove(); body.hidden = false; };
-  const save = () => { const t = box.value.trim(); if (!t) return toast(tr('Tin nhắn trống'), true); if (t === e.text.trim()) return done(); branchFrom(at, e, 'edit', t); };
+  const save = () => { const t = box.value.trim(); if (!t) return toast(tr('Tin nhắn trống'), true); if (t === e.text.trim()) return done(); sendAgain(at, e, t); };
   box.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') { ev.preventDefault(); done(); }
     else if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); save(); }
@@ -872,24 +872,44 @@ function editSent(el, at, e) {
 }
 
 /**
- * Rẽ nhánh / Thử lại / Sửa: a new chat with the messages before this one (Rẽ nhánh: and its reply).
- * The chat you were in stays as it was. Thử lại and Sửa then send the message (as edited) there; the
- * agent starts a new session and is given the earlier messages, whichever agent it is.
+ * Thử lại / Sửa, as the Claude apps do it: in this chat. The chat goes back to just before that message of yours,
+ * and the message is sent again, as it was or as you changed it (`text`). What came after it leaves the chat; the
+ * agent's own session goes back with it, or the agent is given the messages that stay (rewind.mjs on the server).
+ * Files the turns that leave had changed are kept as they are, or put back first: you say which.
  */
-async function branchFrom(at, e, how, text = e.text) {
+async function sendAgain(at, e, text = e.text) {
+  if (S.streaming) return toast(tr('Đợi lượt đang chạy xong'), true);
+  const chat = S.chat;
+  if (!chat) return;
+  const after = S.transcript.length - at - 1; // its reply, and everything since
+  const later = S.transcript.slice(at + 1).some((x) => x.role === 'user' && !x.injected);
+  const turns = (chat.checkpoints ?? []).filter((cp) => cp.idx >= at && cp.files && !cp.undone && !cp.live && !cp.concurrent);
+  const leaves = later ? tf`Hội thoại quay về ngay trước tin này: ${after} tin sau nó sẽ rời khỏi chat.` : '';
+  let undo = false;
+  if (turns.length) {
+    const files = tf`Các lượt sau tin này đã đổi tệp trong thư mục dự án (${turns.length} lượt). Giữ nguyên các tệp ấy, hay hoàn tác về như trước các lượt đó?`;
+    const how = await askChoice(leaves ? `${leaves}\n\n${files}` : files, [['undo', tr('Hoàn tác tệp')], ['keep', tr('Giữ nguyên tệp')]]);
+    if (!how) return;
+    undo = how === 'undo';
+  } else if (later && !await askYes(leaves)) return;
+  if (S.chat?.id !== chat.id || S.streaming) return; // meanwhile
+  await guard(async () => {
+    if (undo && !await undoTurns(turns, chat.id)) return; // a file could not be put back: nothing leaves the chat yet
+    if (S.chat?.id !== chat.id) return;
+    await send({ again: { at, ts: e.ts, text, edited: text !== e.text, attachments: (e.attachments ?? []).filter((a) => a?.id).map((a) => ({ ...a })) } });
+  });
+}
+
+/** Rẽ nhánh từ đây: a new chat with the messages up to this one and its reply. The chat you were in stays as it was. */
+async function branchFrom(at, e) {
   if (S.streaming) return toast(tr('Đợi lượt đang chạy xong'), true);
   const from = S.chat?.id;
   if (!from) return;
   await guard(async () => {
-    const r = await api(`chats/${encodeURIComponent(from)}/branch`, { method: 'POST', body: { at, ts: e.ts, keep: how === 'fork' ? 'reply' : 'before' } });
+    const r = await api(`chats/${encodeURIComponent(from)}/branch`, { method: 'POST', body: { at, ts: e.ts, keep: 'reply' } });
     await openChat(r.chat.id);
     loadChats().catch(() => {});
-    if (how === 'fork') { toast(tr('Đã rẽ nhánh sang chat mới · chat cũ vẫn giữ nguyên')); return; }
-    if (S.chat?.id !== r.chat.id) return;
-    $('#input').value = text;
-    S.pending.set(r.chat.id, (r.message.attachments ?? []).filter((a) => a?.id).map((a) => ({ ...a })));
-    renderAttachments();
-    await send();
+    toast(tr('Đã rẽ nhánh sang chat mới · chat cũ vẫn giữ nguyên'));
   });
 }
 
@@ -1373,30 +1393,44 @@ function attachTurn(chatId) {
   send({ attach: true }).catch(() => {});
 }
 
-async function send({ answers = null, attach = false } = {}) {
+/**
+ * Send what is in the box, or follow the turn that runs (`attach`). `again`: one of your sent messages goes out again
+ * from where it stood, { at, ts, text, edited, attachments } (see sendAgain): the box and what waits in it are left alone.
+ */
+async function send({ answers = null, attach = false, again = null } = {}) {
   const input = $('#input');
   if (!attach && pendingOpen) return toast(tr('Đang mở cuộc trò chuyện, vui lòng đợi.'));
-  let text = attach ? '' : input.value.trim();
-  const files = attach ? [] : pendingOf();
+  const typed = !attach && !again; // from the box
+  let text = attach ? '' : again ? again.text.trim() : input.value.trim();
+  const files = attach ? [] : again ? again.attachments : pendingOf();
   if (files.some((a) => !a.id && !a.error)) { toast(tr('Đợi tải xong tệp đính kèm'), true); return; }
   const ready = files.filter((a) => a.id);
-  if (!attach && !answers && S.streaming && S.chat) { await queueMessage(); return; }
+  if (typed && !answers && S.streaming && S.chat) { await queueMessage(); return; }
   if ((!attach && !text && !ready.length) || S.streaming || !S.chat) return;
   if (!attach && !text) text = tr('Xem các tệp đính kèm.');
   if (!attach) askNotifyPermission();
   const chatId = S.chat.id;
   const sentAt = performance.now();
-  if (!attach && !answers) hintOutcome(text);
+  if (typed && !answers) hintOutcome(text);
   let turnId = null;
   let unseen = !attach; // the first words are not on screen yet: how long that took is measured (turn-timing.mjs)
   newChatRevisions.delete(chatId);
-  if (!attach) S.pending.delete(chatId);
+  if (typed) S.pending.delete(chatId);
   const here = () => S.chat?.id === chatId;
   const st = { nodes: [], hint: '' };
   const view = $('#messages');
-  if (!attach) {
+  if (typed) {
     input.value = '';
     autosize();
+  }
+  // Sent again from where it stood: the chat shows what stays, at once. `was` comes back if the server says no.
+  const was = again ? { transcript: S.transcript, checkpoints: S.chat.checkpoints } : null;
+  let accepted = false; // the server took the message: the turn is under way
+  if (again) {
+    S.transcript = S.transcript.slice(0, again.at);
+    if (S.chat.checkpoints) S.chat.checkpoints = S.chat.checkpoints.filter((cp) => !(cp.idx >= again.at));
+    renderTranscript();
+    renderTurnBar();
   }
   if (!attach && !S.chat.title) {
     // show a name right away; the server saves the same one when the turn starts
@@ -1411,7 +1445,8 @@ async function send({ answers = null, attach = false } = {}) {
     drop(el) { el?.replaceWith(); st.nodes = st.nodes.filter((n) => n !== el); },
   };
   const setHint = (t) => { st.hint = t; if (here()) $('#composer-hint').textContent = t; };
-  const mine = attach ? null : messageEl({ role: 'user', text, ts: new Date().toISOString(), attachments: ready });
+  // the message this turn began with, as shown until the turn is saved; a page that only follows the turn gets it below
+  let mine = attach ? null : messageEl({ role: 'user', text, ts: new Date().toISOString(), attachments: ready });
   if (mine) box.append(mine);
 
   let live = null; // current assistant bubble while streaming
@@ -1522,6 +1557,16 @@ async function send({ answers = null, attach = false } = {}) {
       return;
     }
     if (ev.type === 'idle') { idle = true; return; }
+    if (ev.type === 'rewound') {
+      // "Thử lại" / "Sửa" on another page took the chat back to before one of your messages: what left it goes here too
+      if (here() && S.transcript.length > ev.at) {
+        S.transcript = S.transcript.slice(0, ev.at);
+        if (S.chat.checkpoints) S.chat.checkpoints = S.chat.checkpoints.filter((cp) => !(cp.idx >= ev.at));
+        renderMessages();
+        renderTurnBar();
+      }
+      return;
+    }
     if (ev.type === 'queue') { if (here()) { S.chat.queued = ev.queued; renderQueue(); } return; }
     if (ev.type === 'inject') {
       // the agent took in a message you sent mid-turn: it shows here, the answer goes on below it
@@ -1538,7 +1583,8 @@ async function send({ answers = null, attach = false } = {}) {
       // the turn's own message: already on screen when this page sent it
       if (attach) {
         if (ev.ts) started = new Date(ev.ts).getTime();
-        box.append(messageEl({ role: 'user', text: ev.text, ts: ev.ts, attachments: ev.attachments }));
+        mine = messageEl({ role: 'user', text: ev.text, ts: ev.ts, attachments: ev.attachments });
+        box.append(mine);
         ensureLive(currentProfile);
       }
       return;
@@ -1688,14 +1734,15 @@ async function send({ answers = null, attach = false } = {}) {
       : await fetch(`/api/chats/${encodeURIComponent(chatId)}/send`, {
         method: 'POST',
         headers: { 'x-acm-token': TOKEN, 'content-type': 'application/json' },
-        body: JSON.stringify({ text, ...(answers ? { answers } : {}), ...(ready.length ? { attachments: ready.map((a) => a.id) } : {}) }),
+        body: JSON.stringify({ text, ...(answers ? { answers } : {}), ...(ready.length ? { attachments: ready.map((a) => a.id) } : {}), ...(again ? { rewind: { at: again.at, ts: again.ts } } : {}) }),
       });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       // refused, so it is in no chat: your words go back to the box
-      if (!attach && !answers && here() && !input.value.trim()) { input.value = text; autosize(); S.pending.set(chatId, ready); renderAttachments(); box.drop(mine); }
+      if (typed && !answers && here() && !input.value.trim()) { input.value = text; autosize(); S.pending.set(chatId, ready); renderAttachments(); box.drop(mine); }
       throw new Error(serverText(data.error) ?? `HTTP ${res.status}`);
     }
+    accepted = true;
     turnId = res.headers.get('x-acm-turn');
     await followTurn({
       first: res,
@@ -1707,7 +1754,13 @@ async function send({ answers = null, attach = false } = {}) {
   } catch (error) {
     stopActivity();
     if (live && !liveBody.children.length) box.drop(live);
-    box.append(h('div', { class: 'relay bad' }, error.message));
+    if (again && !accepted) {
+      // not sent again: the chat is as it was (drawn again below, from what the server has), and what you changed is not lost
+      box.drop(mine);
+      if (here()) { S.transcript = was.transcript; S.chat.checkpoints = was.checkpoints; renderMessages(); renderTurnBar(); }
+      if (again.edited && here() && !input.value.trim()) { input.value = again.text; autosize(); }
+      toast(error.message, true);
+    } else box.append(h('div', { class: 'relay bad' }, error.message));
   } finally {
     dropDraft();
     painter.flush();
@@ -1727,7 +1780,12 @@ async function send({ answers = null, attach = false } = {}) {
       S.chat = d.chat;
       S.transcript = d.transcript;
       syncNextHint();
-      if (idle) renderMessages(); // nothing was streamed here: show the saved turn
+      if (idle || (again && !accepted)) renderMessages(); // nothing was streamed here: show the saved turn
+      else {
+        // the message this turn began with is in the history now: it can be sent again or changed like the others
+        const at = turnId && mine?.isConnected ? d.transcript.findIndex((x) => x.role === 'user' && x.turn === turnId && !x.injected) : -1;
+        if (at >= 0) { const saved = messageEl(d.transcript[at], { at }); saved.dataset.at = at; mine.replaceWith(saved); }
+      }
       renderChatHead();
       renderChatSettings();
       renderQueue();
@@ -2739,7 +2797,8 @@ $('#chat-title').addEventListener('change', (e) => guard(async () => {
           S.chat = d.chat;
           renderChatHead();
           attachTurn(d.chat.id);
-        } else if (d.transcript.length !== S.transcript.length || Boolean(d.chat.external) !== Boolean(S.chat.external)) {
+        } else if (d.transcript.length !== S.transcript.length || d.transcript.at(-1)?.ts !== S.transcript.at(-1)?.ts || Boolean(d.chat.external) !== Boolean(S.chat.external)) {
+          // as long as before, with another last message: "Thử lại" / "Sửa" of the last one, done in another page
           const box = $('#messages');
           const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
           S.chat = d.chat;

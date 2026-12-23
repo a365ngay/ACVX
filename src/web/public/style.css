@@ -1212,6 +1212,7 @@ dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
 .dialog-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 18px 18px; overflow-wrap: anywhere; }
 .dialog-form .dialog-head { margin: 0 -18px; padding: 14px 18px 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.dialog-actions.choices { flex-wrap: wrap; } /* three answers: a long language puts them on two lines */
 
 /* toasts: above drawers, never over the composer */
 .toasts { top: 14px; bottom: auto; left: auto; right: 16px; transform: none; z-index: 60; width: min(380px, calc(100vw - 32px)); pointer-events: none; }

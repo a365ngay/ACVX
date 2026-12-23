@@ -65,6 +65,15 @@ function onStop(signal, abort) {
 /** You pressed Stop before the CLI was started: it is not started. */
 const stoppedFirst = ({ vendorSessionId = null }) => finish({ ok: false, text: '', vendorSessionId, aborted: true });
 
+/**
+ * Thử lại / Sửa took the chat back to an earlier message (rewind.mjs) and this session cannot follow: the agent was
+ * given nothing. The caller lets the session go and opens a new one with the messages the chat still holds.
+ */
+const cannotRewind = ({ vendorSessionId = null }) => ({ ok: false, text: '', vendorSessionId, cannotRewind: true, error: { kind: 'resume-missing', message: 'The session cannot be taken back to an earlier message' } });
+
+/** What a turn began with in its session (`mark`), and whether the session was taken back for it (`rewound`). */
+const withMark = (res, { mark = null, rewound = false } = {}) => ({ ...res, ...(mark ? { mark } : {}), ...(rewound ? { rewound: true } : {}) });
+
 function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, costEstimated, tokens, aborted, context }) {
   // a run that failed or was stopped was paid for too
   const used = { ...(Number.isFinite(cost) ? { cost, ...(costEstimated ? { costEstimated } : {}) } : {}), ...(tokens ? { tokens } : {}) };
@@ -270,6 +279,30 @@ function findTranscript(configDir, cwd, id) {
   return null;
 }
 
+/**
+ * The line of a Claude session that the line `uuid` follows (its parentUuid): where `--resume-session-at` takes the
+ * session back to, so that it holds everything before `uuid` and nothing from it on. null: the session has no such
+ * line, or it is the first one.
+ */
+export function claudeParent(file, uuid) {
+  if (!file || !UUID.test(String(uuid))) return null;
+  let data;
+  try { data = readFileSync(file); } catch { return null; }
+  const key = Buffer.from(`"uuid":"${uuid}"`);
+  for (let at = data.indexOf(key); at >= 0; at = data.indexOf(key, at + 1)) {
+    const start = data.lastIndexOf(10, at) + 1;
+    const newline = data.indexOf(10, at);
+    const end = newline < 0 ? data.length : newline;
+    try {
+      const line = JSON.parse(data.toString('utf8', start, end));
+      // its own id, not one quoted somewhere inside it
+      if (line?.uuid === uuid) return UUID.test(String(line.parentUuid)) ? line.parentUuid : null;
+    } catch { /* a line cut short */ }
+    at = end;
+  }
+  return null;
+}
+
 /** Size and time of the transcript: changed means someone else wrote the session. */
 function transcriptStamp(proc) {
   try {
@@ -365,9 +398,13 @@ export function backgroundTask(t) {
  * nothing you added is still waiting and no background work (a command or agent claude left running,
  * which wakes it again when done) is left: till then you can still add messages.
  */
-export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, approval, browser, mobile, plan: planOn = false, attachments = [], attachDir = null, inject = null }) {
+export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, approval, browser, mobile, plan: planOn = false, attachments = [], attachDir = null, inject = null, rewind = null }) {
   const isNew = !vendorSessionId;
   const sessionId = vendorSessionId ?? randomUUID();
+  // Thử lại / Sửa: the chat went back to before the turn that began with the message `rewind.before` of this session.
+  // The session is resumed at the line before it, so that it holds nothing from that turn on (rewind.mjs).
+  const backTo = rewind?.before && !isNew ? claudeParent(findTranscript(profileEnv(profile).CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), cwd, sessionId), rewind.before) : null;
+  if (rewind?.before && !backTo) return Promise.resolve(cannotRewind({ vendorSessionId }));
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages'];
   if (onPreview) args.push('--include-partial-messages');
   if (settings.model) args.push('--model', settings.model);
@@ -402,6 +439,8 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   })).digest('hex');
   const timing = turnTiming();
   if (isNew || !canWarm) timing.warm(canWarm ? 'new' : 'off');
+  // a process that is kept holds the session as it was: one that is taken back starts anew
+  if (backTo && warmPool.has(sessionId)) endWarm(warmPool.get(sessionId), 'changed');
   let proc = !isNew && canWarm ? takeWarm(sessionId, sig) : null;
 
   let text = '';
@@ -589,7 +628,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
     timing.mark('ready');
   } else {
     const ask = approvalArgs(servers);
-    const run = runJsonLines(bin, [...args, isNew ? '--session-id' : '--resume', sessionId, ...ask.args], {
+    const run = runJsonLines(bin, [...args, isNew ? '--session-id' : '--resume', sessionId, ...(backTo ? ['--resume-session-at', backTo] : []), ...ask.args], {
       env: { ...baseEnv, ...ask.env }, cwd, stdin: (planOn ? planHookLine() : '') + userLine(prompt, promptId), keepStdin: true,
       onLine: (ev) => {
         if (!isPlanMessage(ev) && ev.type !== 'control_response') timing.mark('ready');
@@ -641,7 +680,11 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
     tools.finish(failed || signal?.aborted ? 'stopped' : undefined);
     const errText = [result?.is_error ? result.result : '', result?.subtype !== 'success' ? result?.subtype : '', ...errorTexts, stderr]
       .filter(Boolean).join('\n');
-    return { ...(reminded ? { reminded } : {}), ...finish({
+    // claude has the message, which its session keeps under the id it was sent with: where a later Thử lại / Sửa of
+    // this turn takes the session back to. And from here on the session is the one that was taken back for this turn,
+    // whatever became of the turn.
+    const taken = replays > 0 || Boolean(result);
+    const out = withMark({ ...(reminded ? { reminded } : {}), ...finish({
       ok: !failed,
       text: text || result?.result || '',
       vendorSessionId: result?.session_id ?? sessionId,
@@ -652,7 +695,10 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
       tokens: turnTokens('claude', result?.usage),
       aborted: signal?.aborted,
       context: claudeContext(lastUsage, result),
-    }) };
+    }) }, { mark: taken ? promptId : null, rewound: Boolean(backTo) && taken });
+    // It never took the message in, and not because of the account or of you: this claude cannot take this session
+    // back there. Said so, instead of failing the same way at every turn from now on.
+    return backTo && !taken && !out.ok && !['quota', 'auth', 'aborted'].includes(out.error?.kind) ? cannotRewind({ vendorSessionId }) : out;
   });
 }
 
@@ -1249,8 +1295,12 @@ export function runZcliTurn({ cfg, profile, settings, vendorSessionId, prompt, c
 // for its exit, and resume the same native conversation inside the existing ACVX turn.
 export async function runInterruptible(run, opts) {
   const { inject, signal, onEvent } = opts;
-  let { vendorSessionId, prompt } = opts;
+  let { vendorSessionId, prompt, rewind = null } = opts;
   const pending = [];
+  // Thử lại / Sửa (rewind.mjs): the session is taken back once, by the first of these runs that gets that far; what
+  // the turn began with in the session is what the first run that reached it began with.
+  let began = null;
+  let rewound = false;
   for (;;) {
     const step = new AbortController();
     const combined = signal ? AbortSignal.any([signal, step.signal]) : step.signal;
@@ -1294,14 +1344,18 @@ export async function runInterruptible(run, opts) {
     };
     let result;
     try {
-      result = await run({ ...opts, vendorSessionId, prompt, signal: combined, live });
+      result = await run({ ...opts, vendorSessionId, prompt, rewind, signal: combined, live });
     } finally {
       inject.fn = null;
       await line;
       sent.clear();
     }
-    if (signal?.aborted) for (const { id } of pending.splice(0)) onEvent?.({ type: 'delivery', id, state: 'queued' }); // never handed over
-    if (!pending.length) return result;
+    // never handed over: you stopped the turn, or the agent was given nothing because its session cannot go back
+    if (signal?.aborted || result.cannotRewind) for (const { id } of pending.splice(0)) onEvent?.({ type: 'delivery', id, state: 'queued' });
+    if (result.cannotRewind) return result;
+    began ??= result.mark ?? null;
+    if (result.rewound) { rewound = true; rewind = null; }
+    if (!pending.length) return withMark(result, { mark: began, rewound });
     vendorSessionId = result.vendorSessionId || vendorSessionId;
     const batch = pending.splice(0);
     for (const item of batch) onEvent?.(injectEvent(item));
@@ -1314,6 +1368,8 @@ async function runCodexChat(opts) {
   const nobody = mustAsk(opts) && codexPolicy(opts) === 'never';
   const response = nobody ? null : await appServerTurn(opts);
   if (!response) {
+    // Thử lại / Sửa took the chat back, and only the app server can take a thread back with it: nothing was sent
+    if (opts.rewind) return cannotRewind(opts);
     // null: nothing was sent to Codex, and what is left (codex exec) cannot ask you
     if (mustAsk(opts)) {
       const why = nobody ? 'không có nơi để hỏi bạn' : opts.browser ? 'chat có trình duyệt' : opts.mobile ? 'chat có Android' : opts.settings.extraArgs?.length ? 'tài khoản có tham số dòng lệnh riêng' : 'phiên bản hoặc cấu hình Codex này không hỗ trợ';
@@ -1325,12 +1381,12 @@ async function runCodexChat(opts) {
     if (opts.signal?.aborted) return stoppedFirst(opts); // meanwhile
     return runCodexTurn(opts);
   }
-  const { usage, tokens, ...result } = response;
+  const { usage, tokens, mark, rewound, ...result } = response;
   const last = usage?.last;
-  return finish({ ...result,
+  return withMark(finish({ ...result,
     tokens: tokens ? turnTokens('codex', { input_tokens: tokens.inputTokens, cached_input_tokens: tokens.cachedInputTokens, output_tokens: tokens.outputTokens }) : null,
     context: last ? { used: last.totalTokens, window: usage.modelContextWindow ?? opts.cfg.providers.codex.contextWindow ?? 272000, approx: true } : null,
-  });
+  }), { mark, rewound });
 }
 
 export function runTurn(given) {
@@ -1341,5 +1397,8 @@ export function runTurn(given) {
   const opts = { ...given, ...noteFirsts(timing, given) };
   if (p === 'claude') return runClaudeTurn(opts);
   const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : p === 'zcli' ? runZcliTurn : opts.inject || opts.settings.approvals ? runCodexChat : runCodexTurn;
+  // Thử lại / Sửa took the chat back to an earlier message (rewind.mjs). Beside Claude only Codex, through its app
+  // server, can take its own session back too; the CLIs that are run once for each message have nothing for it.
+  if (opts.rewind && run !== runCodexChat) return Promise.resolve(cannotRewind(opts));
   return opts.inject ? runInterruptible(run, opts) : run(opts);
 }
