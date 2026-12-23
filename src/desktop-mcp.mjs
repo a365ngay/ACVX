@@ -16,9 +16,12 @@
  * Newline-delimited JSON-RPC 2.0 on stdin/stdout, like approve-mcp.mjs.
  */
 import { spawn } from 'node:child_process';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { configFile } from './paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_DENY = ['KeePass', 'KeePassXC', '1Password', 'Bitwarden', 'LastPass', 'Dashlane', 'consent', 'CredentialUIBroker'];
@@ -108,6 +111,22 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { seconds: { type: 'number' } }, required: ['seconds'] } },
 ];
 
+/** The tools that only look. Everything else moves the mouse, types, or brings a window to the front. */
+export const isViewTool = (name) => TOOLS.some((t) => t.name === name && t.view);
+
+/**
+ * What ACVX's settings grant at this moment, read before every step: 'control', 'view', 'none' (the server was removed
+ * or turned off: an agent that is still running stops here), or 'alone' (no ACVX settings on this computer: the server
+ * was started by hand, and its own mode is all there is). Settings that cannot be read grant nothing.
+ */
+export function grantNow(env = process.env) {
+  let cfg;
+  try { cfg = JSON.parse(readFileSync(configFile(env), 'utf8')); } catch (e) { return e.code === 'ENOENT' ? 'alone' : 'none'; }
+  const mine = Object.values(cfg?.mcp?.servers ?? {}).filter((s) => s && s.enabled !== false && [s.command, ...(Array.isArray(s.args) ? s.args : [])].some((a) => basename(String(a ?? '')) === 'desktop-mcp.mjs'));
+  if (!mine.length) return 'none';
+  return mine.every((s) => String(s.env?.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view') ? 'view' : 'control';
+}
+
 export function toolsFor(env = process.env) {
   const view = String(env.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view';
   return TOOLS.filter((t) => !view || t.view).map(({ view: _v, ...t }) => t);
@@ -167,7 +186,7 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000 } = {}) {
 
 /* ---------------- tool calls ---------------- */
 
-export function createDesktop({ host = createHost(), env = process.env } = {}) {
+export function createDesktop({ host = createHost(), env = process.env, grant = () => grantNow(env) } = {}) {
   const deny = denyList(env);
   const allowed = new Set(toolsFor(env).map((t) => t.name));
   let frame = null;
@@ -317,6 +336,13 @@ export function createDesktop({ host = createHost(), env = process.env } = {}) {
   return {
     async call(name, args = {}) {
       if (!allowed.has(name)) return { isError: true, ...text(`Tool "${name}" không có (chế độ ACM_DESKTOP_MODE=${env.ACM_DESKTOP_MODE ?? 'full'}).`) };
+      // what was granted when this server started may have been taken back since: asked again before every step
+      const now = grant();
+      if (name !== 'done' && (now === 'none' || (now === 'view' && !isViewTool(name)))) {
+        try { await host.call('release'); } catch { /* nothing was shown */ }
+        frame = null;
+        return { isError: true, ...text(now === 'none' ? 'Người dùng đã gỡ quyền desktop trong ACVX. Không thao tác hay chụp màn hình được nữa.' : `Người dùng đã đổi quyền desktop sang chỉ xem. Tool "${name}" không dùng được nữa.`) };
+      }
       try { return withNotice(await run[name](args ?? {})); } catch (e) { notice = ''; return { isError: true, ...text(e.message) }; }
     },
     stop: () => host.stop?.(),
