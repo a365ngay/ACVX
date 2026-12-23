@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.0.0](https://github.com/a365ngay/ACVX/releases/tag/v2.0.0)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.1.0](https://github.com/a365ngay/ACVX/releases/tag/v2.1.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -64,7 +64,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 - Accent-insensitive full-text search, live indexing, reopen sessions or transfer context to another agent. Native session resumption depends on provider support.
 - **Change a project's folder** after you moved or renamed it: chats, name, accounts, undo points, lessons and the Claude, Codex and Gemini history go along.
 - **Carry one project to another computer:** put its history into the project folder, copy the folder, add it there and take the history in; paths change by themselves. You can also export and import everything, never logins or API keys.
-- **Storage is cleared every day:** copies of large files leave the undo store; chats and the project's own files are never touched.
+- **Storage is cleared when you say so:** see what would leave the undo store, then agree, or turn on clearing every day. The three latest changes of each project always stay; chats and the project's own files are never touched.
 
 ### 👥 Agent teams
 
@@ -105,7 +105,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 - Tauri 2, bundled Node.js, 10 languages, 7 themes, appearance controls and signature-verified updates.
 - Local backend on `127.0.0.1`, per-run token and data in `~/.acm`. Content needed for inference is still sent to the selected provider.
-- **Data safety:** when the disk fills up or the data folder is locked during a turn, the reply is kept and written later. When a power cut damages a file, accounts, settings, projects and the chat list come back from their last copy and the other chats still open. The messages of a chat have no second copy.
+- **Data safety:** when the disk fills up or the data folder is locked during a turn, the reply is kept and written later. When a power cut damages a file, accounts, settings, projects and the chat list come back from their last copy and the other chats still open. The messages of a chat get a second copy once you turn on **Copy chats after each turn** in Settings → Data & migration: a chat whose file is damaged or gone is brought back from it as a new chat. The copy is on the same disk, so it does not replace a backup elsewhere, and it is off until you turn it on.
 - Optional OS secret storage (DPAPI, Keychain, Linux keyring), off by default; API keys are excluded from transfers.
 - Local diagnostics exclude chat content, keys, paths and account names.
 - The [support matrix](docs/acvx-support-matrix.vi.md) (in Vietnamese) lists what was tried on which system and CLI version. With real accounts: Claude, Codex and Antigravity on Windows. On macOS and Linux only the CLIs' options and protocol are checked, and turns use simulated agents. Not tried: Gemini with an API key, screen readers, sleep/wake. See [Releases](https://github.com/a365ngay/ACVX/releases) for version history.
@@ -350,11 +350,14 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   diff, and **Undo** restores a file to how it was before the turn; files edited again afterwards are kept and
   reported. A file over 50 MB is only marked as changed: its content is not copied, so it has no diff and no undo. The same
   goes for the largest files when one turn brings more than 512 MB of new content. Disable: `acm config set checkpoints.enabled false`.
-- **Storage**: the undo store is what takes most of ACVX's space. Once a day, while no turn runs, ACVX drops from it the copies of
-  files over 50 MB, and of the largest files when a project's store is over 1 GB. Those files can no longer be undone; code and
-  documents still can. Points older than 30 days (7 or 90 if you choose) go when that frees at least 50 MB, and a store unused for that
-  long goes whole. Chats, attachments and the project's own files are not touched. See the sizes, turn it off or clear now in
-  **Settings → Data & migration**. The history of Claude Code and Codex themselves (`~/.claude`, `~/.codex`) is not ACVX's and stays.
+- **Storage**: the undo store is what takes most of ACVX's space. Nothing leaves it unless you said so: in
+  **Settings → Data & migration** click **Preview clearing** to see what would go and then agree, or turn on **Clear automatically
+  every day**. ACVX 2.0 cleared every day unless you turned that off; from 2.1 on it is off until you turn it on. A round runs while
+  no turn does and drops the copies of files over 50 MB, and of the largest files when a project's store is over 1 GB. Those files
+  can no longer be undone; code and documents still can. Points older than 30 days (7 or 90 if you choose) go when that frees at
+  least 50 MB; the three latest changes of each project always stay. A store unused for that long is removed whole only when you
+  tick it and confirm, never by the daily round. Chats, attachments and the project's own files are not touched. The history of
+  Claude Code and Codex themselves (`~/.claude`, `~/.codex`) is not ACVX's and stays.
 - **Composer suggestions**: `@` inserts a project file path, `/` at the start picks a skill.
 - **To-dos**: the agent's task list (Codex plans, Gemini write_todos; Claude ticks its steps off with `update_plan`, a tool
   ACVX gives it; Antigravity and ZCode write the `acm-plan` block ACVX asks for) shows as a checklist with its summary line;
@@ -557,8 +560,12 @@ acm import D:\acm-export.acm.tar.gz --map "D:\Code=E:\Work;C:\Users\old=C:\Users
   names and need to sign in again.
 - Path mapping (`--map`, or the table in the app) rewrites paths in chats, project groups and native history; Claude
   history moves to the folder Claude uses for the new path. The old home folder maps to the new one automatically.
-- Import merges, never overwrites: chats keep the newer copy, native history the longer one; the other copy goes to
-  `~/.acm/shared/_conflicts/import-<time>/`. Importing the same file twice changes nothing.
+- Import adds, never overwrites. The whole file is read and checked before anything changes, and an import that was cut off
+  goes on at the next start. A chat that is on both sides is judged by what was said in it, not by its date: when one copy goes
+  on from the other, the rest is added; when each went its own way, both stay, as two chats. A file that differs otherwise is
+  not written over: the imported one goes to `~/.acm/shared/_conflicts/import-<time>/`. Importing the same file twice changes nothing.
+- An imported chat brings no permission: its permission mode, always-allow rules and browser or Android access are set on this
+  computer, and its schedules come switched off.
 - The file is a plain `.tar.gz`. Windows `tar` opens it but skips file names with Vietnamese diacritics (ACVX itself
   imports everything).
 
@@ -580,7 +587,9 @@ acm mcp add jira --command uvx --args "mcp-atlassian --env-file C:\x\jira.env"
 acm mcp list | sync | remove <name>
 ```
 
-**Desktop control** (`acm mcp preset desktop`, Windows only, nothing to install): `src/desktop-mcp.mjs` gives the
+**Desktop control** (Windows only, nothing to install; **off until you turn it on**, once on each machine: in the app
+open Settings → Advanced → Skill & MCP and click **+ Desktop control** or **+ Desktop view only**, or run
+`acm mcp preset desktop`. Until then the agent has no such tool and says so): `src/desktop-mcp.mjs` gives the
 agent `screenshot`, `list_windows`, `focus_window`, `click`, `move`, `drag`, `scroll`, `type` (Vietnamese works),
 `key` (e.g. `ctrl+s`, `win+r`), `wait` and `done` (finished, hand the machine back). Coordinates are pixels of the
 latest screenshot, so the agent screenshots before it clicks. Safety notes:

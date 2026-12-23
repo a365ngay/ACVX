@@ -1,6 +1,8 @@
 # ACVX chạy được ở đâu, đã thử đến mức nào
 
-Cập nhật 2026-12-22, cho ACVX 2.0.0. Bảng chỉ ghi những gì đã chạy thật. Chỗ nào chưa thử thì ghi "chưa thử", không suy ra từ hệ khác.
+Cập nhật 2026-12-23, cho ACVX 2.1.0. Bảng chỉ ghi những gì đã chạy thật. Chỗ nào chưa thử thì ghi "chưa thử", không suy ra từ hệ khác.
+
+**Riêng 2.1.0:** các cột "Tài khoản thật" và phần máy ảo Android bên dưới là kết quả của 2.0.0. Chúng **chưa được chạy lại với 2.1.0**: không tài khoản AI nào được dùng cho bản này. Với mã của 2.1.0 đã chạy: bộ thử tự động với agent giả trên Windows 11 và trên máy của GitHub, nâng cấp từ 2.0.0, 1.8.0, 1.7.2 và quay về, và bộ cài qua workflow bộ cài trước khi phát hành. Chi tiết ở mục 2.1.0 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 
 ## Hệ điều hành và bộ cài
 
@@ -52,6 +54,7 @@ Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu
 | Tình huống | Cách thử | Kết quả |
 |---|---|---|
 | Dữ liệu của bản cũ mở bằng 2.0, rồi mở lại bằng bản cũ | `tools/upgrade-check.mjs` với 19 bản: 1.4.14, 1.4.20, 1.4.25, 1.4.30, 1.4.33, 1.5.1, 1.6.0, 1.6.3 đến 1.6.7, 1.7.0 đến 1.7.2, 1.8.0, và ba mốc 1.8.1, 1.9.0, 1.9.1 không phát hành riêng | Đạt cả 19 bản: lịch sử, tên, quyền, lịch hẹn, tài khoản, tin chờ, hoàn tác |
+| Dữ liệu của 2.0.0, 1.8.0, 1.7.2 mở bằng 2.1, rồi mở lại bằng bản cũ; dữ liệu do 2.1 viết mở bằng 2.0.0 | `tools/upgrade-check.mjs v2.0.0 v1.8.0 v1.7.2`, `tools/rollback-check.mjs v2.0.0` | Đạt 9/9 bước. 2.0.0 mở được kho hoàn tác đã dọn, quy trình dừng giữa bước (không tự chạy, giữ quyền của bước), chat có bản sao, và hai dự án chỉ khác chữ hoa. 16 bản cũ hơn chưa chạy lại với 2.1 |
 | Bị tắt đột ngột | `tools/kill-soak.mjs`: giết tiến trình ở thời điểm ngẫu nhiên rồi mở lại | 170 lần tắt đột ngột trong 3 máy chủ thử, 2.964 tin đã nhận: không mất tin nào, không giao việc nào hai lần |
 | Ổ đĩa đầy hoặc tệp bị khoá | `test/full-disk.test.mjs` | Không mất tin; lượt đã trả lời được giữ và ghi sau |
 | Mất điện để lại tệp rỗng hoặc toàn số 0 | `test/damaged-files.test.mjs`, và làm hỏng lần lượt từng tệp dữ liệu | 22/22 ca vẫn mở, gửi và tạo chat được; cấu hình, chat, dự án lấy lại từ bản sao. Riêng tệp nội dung chat (`.jsonl`) không có bản sao: hỏng cả tệp thì mất nội dung hiển thị của chat đó, phiên gốc của agent vẫn còn |
@@ -59,6 +62,7 @@ Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu
 | Dự án đổi thư mục | `test/relocate.test.mjs`, và bốn dự án thật trên bản sao | Đạt: chat, mốc hoàn tác, bài học, phiên Claude, Codex, Gemini đi theo; dự án khác không đổi |
 | Lịch sử một dự án mang sang máy khác | `test/project-pack.test.mjs`, và bốn dự án thật trên bản sao, hai máy giả trên cùng một máy Windows | Đạt: đủ chat, tin và phiên; nhận hai lần không thêm gì; gói của người lạ không ghi được ra ngoài dự án. Chưa thử giữa hai máy thật hay giữa hai hệ điều hành |
 | Chạy lâu | `tools/server-soak.mjs`, agent giả | 30 phút, 3 chat song song: 3.535 lượt, 459 lần dừng, 553 tin chờ, 320 lần trang bị đóng giữa lượt; mỗi câu trả lời có đúng một lần; bộ nhớ dùng tăng 1,1 MB, tổng bộ nhớ của tiến trình giữ quanh 250 MB |
+| Chạy lâu, mã 2.1 | như trên | 3 phút với mã sau phần xử lý review: 170 lượt, 24 lần dừng, 28 tin chờ, bộ nhớ dùng không tăng. Lần chạy 8 giờ (7.123 lượt) là trên `95ae26b`, trước phần xử lý review, chưa chạy lại |
 
 Khi quay về bản cũ: nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước. Bản cũ không biết quy trình và sẽ tiếp tục bước đó với quyền của chat.
 
