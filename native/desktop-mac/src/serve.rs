@@ -80,7 +80,11 @@ fn answer(op: &str, a: &Value, hand: &mut reclaim::Hand) -> Res {
     }
     let (x, y) = (num(a, "x"), num(a, "y"));
     let done = match op {
-        "shot" => return shot::screens(num(a, "maxWidth"), num(a, "quality")),
+        "shot" => {
+            let picture = shot::screens(num(a, "maxWidth"), num(a, "quality"));
+            hand.seen();
+            return picture;
+        }
         "shotwin" => return shot::window(int(a, "hwnd") as u32, num(a, "maxWidth"), num(a, "quality")),
         "windows" => return Ok(windows::list()),
         "window" => return windows::info(int(a, "hwnd") as u32),

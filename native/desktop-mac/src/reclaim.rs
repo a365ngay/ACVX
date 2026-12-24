@@ -28,6 +28,17 @@ impl Hand {
         self.0 = Some(Left { when: Instant::now(), cursor: cursor(), window: windows::front(), pid: windows::front_pid() });
     }
 
+    /// The agent has just looked: what it saw in front is what it goes on with. An app it started comes up a moment
+    /// after its last step, and is not somebody taking over. Only while your hands were off.
+    pub fn seen(&mut self) {
+        if let Some(left) = &mut self.0 {
+            if idle() >= left.when.elapsed().as_secs_f64() {
+                left.window = windows::front();
+                left.pid = windows::front_pid();
+            }
+        }
+    }
+
     /// Before a step: did you use the mouse or keyboard, or switch window, since the last one? Then wait till your
     /// hands are off for idle_ms, put its window back in front and the mouse where it was, and say what happened.
     pub fn reclaim(&mut self, idle_ms: i64, max_wait_ms: i64) -> Res {

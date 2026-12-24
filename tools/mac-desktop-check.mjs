@@ -37,6 +37,9 @@ const pixel = (file, x, y) => {
 };
 const orange = ([r, g, b]) => Math.abs(r - 217) < 45 && Math.abs(g - 119) < 45 && Math.abs(b - 87) < 45;
 
+// a TextEdit you have open is yours: it is not ended, and the window of the check stays in it
+const mineToClose = spawnSync('pgrep', ['-x', 'TextEdit']).status !== 0;
+
 let stderr = '';
 const host = createHost({ platform: 'win32', spawnFn: () => { const c = spawn(bin, [], { stdio: ['pipe', 'pipe', 'pipe'] }); c.stderr.on('data', (d) => { stderr += d; }); return c; } });
 const env = { ACM_DESKTOP_IDLE_MS: '500' };
@@ -52,10 +55,12 @@ async function main() {
   const first = save(r, '1-screen');
   check(first && readFileSync(first).length > 5000, 'a picture of the screen', said(r));
 
-  const file = join(dir, 'acm-check.txt');
+  const name = `acm-check-${process.pid}`;
+  const file = join(dir, `${name}.txt`);
   writeFileSync(file, '');
-  spawnSync('open', ['-a', 'TextEdit', file]);
-  const win = await until(async () => (await host.call('windows')).find((w) => w.title.startsWith('acm-check')), 20_000);
+  // -F: without the windows TextEdit had open when it last ended
+  spawnSync('open', [...(mineToClose ? ['-F'] : []), '-a', 'TextEdit', file]);
+  const win = await until(async () => (await host.call('windows')).find((w) => w.title.startsWith(name)), 20_000);
   check(win, 'the TextEdit window is in the list, by its title', (await host.call('windows')).map((w) => `${w.process}: ${w.title}`));
   if (!win) return;
   check(win.names.includes('com.apple.TextEdit'), 'the app is known by its bundle id', win.names);
@@ -65,7 +70,7 @@ async function main() {
 
   spawnSync('open', ['-a', 'Finder']);
   await nap(700);
-  r = await desk.call('focus_window', { title: 'acm-check' });
+  r = await desk.call('focus_window', { title: name });
   const front = await host.call('foreground');
   check(front.hwnd === win.hwnd, 'focus_window brings it back to the front', [said(r), front]);
 
@@ -95,10 +100,12 @@ async function main() {
   r = await desk.call('type', { text });
   check(!r.isError, 'type', said(r));
   await desk.call('key', { keys: 'enter' });
-  await desk.call('type', { text: 'by key', method: 'keys' });
+  await desk.call('type', { text: '12 by key', method: 'keys' });
   r = await desk.call('key', { keys: 'cmd+s' });
-  const kept = await until(() => { const t = readFileSync(file, 'utf8'); return t.includes('by key') && t; }, 5000);
-  check(kept === `${text}\nby key`, 'typed, pasted and saved with cmd+s', [said(r), readFileSync(file, 'utf8')]);
+  const kept = await until(() => { const t = readFileSync(file, 'utf8'); return t.includes('12 by key') && t; }, 5000);
+  check(kept === `${text}\n12 by key`, 'typed, pasted and saved with cmd+s', [said(r), readFileSync(file, 'utf8')]);
+  const typed = await host.call('human');
+  check(typed.idle >= before.idle, 'nor are the keys it presses', [before, typed]);
   const clip = execFileSync('pbpaste', { encoding: 'utf8', env: { ...process.env, LANG: 'en_US.UTF-8' } });
   check(clip === 'của bạn', 'the clipboard is as it was', clip);
   await desk.call('key', { keys: 'cmd+a backspace' });
@@ -119,6 +126,13 @@ async function main() {
   r = await desk.call('key', { keys: 'right' });
   check(/giành focus/.test(said(r)) && (await host.call('foreground')).hwnd === win.hwnd, 'another app came to the front: noticed, and taken back', said(r));
 
+  spawnSync('open', ['-a', 'Finder']);
+  await nap(700);
+  await desk.call('screenshot', {});
+  r = await desk.call('key', { keys: 'right' });
+  check(!/giành/.test(said(r)), 'another app came to the front and the agent has seen it: no take-over', said(r));
+
+  await desk.call('focus_window', { title: name });
   const kept_away = createDesktop({ host, env: { ...env, ACM_DESKTOP_DENY: 'com.apple.TextEdit' }, platform: 'darwin', grant: () => 'control' });
   r = await kept_away.call('type', { text: 'x' });
   check(/danh sách chặn/.test(said(r)), 'nothing is typed into an app on the list', said(r));
@@ -134,7 +148,7 @@ function finish() {
   // what GitHub shows of a run without signing in
   if (process.env.GITHUB_ACTIONS) console.log(`::${bad ? 'error' : 'notice'} title=Mac desktop (${basename(resolve(bin, '..'))})::${lines.join('\n').replace(/%/g, '%25').replace(/\r?\n/g, '%0A').slice(0, 3800)}`);
   host.stop();
-  spawnSync('pkill', ['-x', 'TextEdit']);
+  if (mineToClose) spawnSync('pkill', ['-x', 'TextEdit']);
   process.exit(bad ? 1 : 0);
 }
 try { await main(); } catch (e) { check(false, 'the check itself', e.stack); }
