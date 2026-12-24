@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.1.0](https://github.com/a365ngay/ACVX/releases/tag/v2.1.0)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.1.1](https://github.com/a365ngay/ACVX/releases/tag/v2.1.1)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
