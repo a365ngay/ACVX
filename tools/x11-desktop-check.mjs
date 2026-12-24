@@ -4,12 +4,13 @@
  * types into a Mousepad and an xterm window of its own, and leaves the clipboard as it was. xdotool plays your hand. It
  * moves the mouse of the screen it runs on: for a test computer or a screen of its own, with a window manager:
  *   xvfb-run -a -s "-screen 0 1280x800x24" bash -c 'openbox & node tools/x11-desktop-check.mjs --shots shots'
- * Needs mousepad, xterm, xclip, xdotool and ImageMagick.
+ * Needs mousepad, xterm, xclip, xdotool, xrandr, xprop and ImageMagick.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 
 import { createDesktop, createHost, desktopMissing } from '../src/desktop-mcp.mjs';
 
@@ -42,8 +43,10 @@ const open = async (cmd, args, title) => { start(cmd, args); return until(async 
 
 async function main() {
   check(desktopMissing() === null, 'offered here', desktopMissing());
-  const wm = spawnSync('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'], { encoding: 'utf8' }).stdout.match(/0x[0-9a-f]+/)?.[0];
+  const wm = await until(() => spawnSync('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'], { encoding: 'utf8' }).stdout.match(/0x[0-9a-f]+/)?.[0], 10_000);
   label = wm ? (spawnSync('xprop', ['-id', wm, '_NET_WM_NAME'], { encoding: 'utf8' }).stdout.match(/"(.*)"/)?.[1] ?? 'a window manager') : 'no window manager';
+  const may = await host.call('access');
+  label += may.composited ? ', compositor' : '';
   note(`window manager: ${label}`);
   copy('của bạn');
   copy('bôi đen', 'primary');
@@ -62,6 +65,10 @@ async function main() {
   const log = join(dir, 'typed.txt');
   const term = await open('xterm', ['-u8', '-T', `${name}-term`, '-geometry', '60x10+700+500', '-e', 'bash', '-c', `IFS= read -r a; printf %s "$a" > ${log}; sleep 60`], `${name}-term`);
   check(term, 'a terminal beside it');
+  await desk.call('focus_window', { hwnd: win.hwnd });
+  r = await desk.call('screenshot', { hwnd: term.hwnd });
+  check(save(r, '2-window-behind'), 'a picture of a window that is not in front', said(r));
+  hand('windowactivate', '--sync', term.hwnd);
   r = await desk.call('focus_window', { title: `${name}.txt` });
   check((await host.call('foreground')).hwnd === win.hwnd, 'focus_window brings the editor back to the front', said(r));
   hand('windowminimize', win.hwnd);
@@ -83,7 +90,12 @@ async function main() {
   const shown = await host.call('overlay');
   check(shown.running && /ACVX đang điều khiển/.test(shown.says), 'the frame and the line of text are shown', shown);
   await nap(300);
-  const seen = pixel(screen('3-as-you-see-it'), 2, 400);
+  const all = screen('3-as-you-see-it');
+  const seen = pixel(all, 2, 400);
+  const tag = pixel(all, Math.round(mid.x) + 24, Math.round(mid.y) + 29);
+  check(orange(tag), 'and the agent\'s pointer', tag);
+  const row = Array.from({ length: 24 }, (_, i) => pixel(all, 400 + i * 20, 55).reduce((a, b) => a + b) / 3);
+  check(row.filter((v) => v < 60).length > 10, 'and the line of text at the top', row);
   const own = pixel(save(await desk.call('screenshot', { max_width: 2560 }), '4-as-the-agent-sees-it'), 2, 400);
   check(orange(seen), 'you see the frame', seen);
   check(!orange(own), 'the agent does not', own);
@@ -128,12 +140,16 @@ async function main() {
 
   hand('mousemove', 30, 300);
   r = await desk.call('key', { keys: 'right' });
+  check(!/giành/.test(said(r)), 'a program that puts the mouse elsewhere is not your hand', said(r));
+  hand('mousemove_relative', '--', -40, 30);
+  r = await desk.call('key', { keys: 'right' });
   check(/giành quyền \(di chuột\)/.test(said(r)), 'your hand on the mouse is noticed, though sent the way the agent sends its own', said(r));
-  const hold = setTimeout(() => hand('mousemove', 500, 60), 150);
   await desk.call('screenshot', { max_width: 1000 });
+  await desk.call('move', { x: 60, y: 60 });
+  start('sh', ['-c', 'sleep 0.25; xdotool mousemove_relative 60 60']);
   r = await desk.call('move', { x: 900, y: 500 });
-  clearTimeout(hold);
-  check(!r.isError, 'you take it half way: waits, then goes on', said(r));
+  const there = await host.call('human');
+  check(!r.isError && /giành/.test(said(r)) && Math.abs(there.x - 900 / k) < 3, 'you take it half way: waits, then goes on', [said(r), there]);
 
   await desk.call('focus_window', { hwnd: win.hwnd });
   const away = createDesktop({ host, env: { ...env, ACM_DESKTOP_DENY: 'mousepad' }, platform: 'linux', grant: () => 'control' });
@@ -144,9 +160,28 @@ async function main() {
   r = await away.call('click', { x: (at.left + 60) * k, y: (at.top + at.height - 40) * k });
   check(/danh sách chặn/.test(said(r)), 'nor clicked', said(r));
 
+  spawnSync('xrandr', ['--setmonitor', 'left', '640/170x800/210+0+0', 'none', '--setmonitor', 'right', '640/170x800/210+640+0', 'none']);
+  spawnSync('xrandr', ['--listmonitors']);
+  await desk.call('screenshot', { max_width: 1000 });
+  await desk.call('move', { x: 300, y: 300 });
+  await nap(200);
+  const two = pixel(screen('6-two-screens'), 637, 400);
+  check(orange(two), 'each of two screens has a frame', two);
+
   await desk.call('done');
   await nap(200);
-  check(!orange(pixel(screen('6-done'), 2, 400)), 'done takes the frame away');
+  check(!orange(pixel(screen('7-done'), 2, 400)), 'done takes the frame away');
+
+  // as an agent has it: the server started by itself, over its own pipes
+  const mcp = spawn(process.execPath, [new URL('../src/desktop-mcp.mjs', import.meta.url).pathname], { env: { ...process.env, ACM_HOME: join(dir, 'home'), ACM_DESKTOP_MODE: 'view' }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const answers = new Map();
+  createInterface({ input: mcp.stdout }).on('line', (l) => { const m = JSON.parse(l); answers.set(m.id, m.result ?? m.error); });
+  const ask = (id, method, params = {}) => { mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); return until(() => answers.get(id)); };
+  await ask(1, 'initialize');
+  const tools = (await ask(2, 'tools/list')).tools.map((t) => t.name);
+  const [pic, wins] = [await ask(3, 'tools/call', { name: 'screenshot', arguments: {} }), await ask(4, 'tools/call', { name: 'list_windows', arguments: {} })];
+  check(!tools.includes('click') && pic.content[0].type === 'image' && said(wins).includes(name), 'as an MCP server, looking only', [tools, said(pic), said(wins)]);
+  mcp.stdin.end();
 
   // what you had copied outlives the host, which ends once you copy something else
   const running = () => spawnSync('pgrep', ['-f', 'x11-host.mjs']).status === 0;
