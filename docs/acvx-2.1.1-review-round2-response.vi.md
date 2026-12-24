@@ -5,6 +5,8 @@ Tài liệu này để reviewer lần 3 kiểm. Không mục nào ở đây tự
 
 Chủ dự án đã cho push R1 tới R9 (`ac66b54`) lên `main` ngày 2026-12-23, rồi `61df018`, R10 và R11 (`6abd327`), rồi R12 và R13 (`0e6b964`) ngày 2026-12-24. Cả ba lần đều chạy CI (mục 7). Cùng ngày, chủ dự án chọn chờ review lần 3 rồi mới quyết về phát hành. Chưa làm và không tự làm: đổi số phiên bản, tag, phát hành, đổi Latest. `package.json` vẫn là `2.1.0`. R14 tới R16 chưa push khi viết dòng này.
 
+**Phạm vi đổi ngày 2026-12-24:** chủ dự án chọn đưa điều khiển desktop trên macOS và Linux vào 2.1.1. Vì vậy review lần 3 phải xem cả phần đó (cuối mục 1), không dừng ở `beaf185`.
+
 ## 1. SHA trước và sau từng nhóm
 
 Mã reviewer đã kiểm: tag `v2.1.0` = `7ce85e8c4b9d0594869d9ea58bb700a9caa4d9fe`. Đã đối chiếu trước khi làm.
@@ -35,6 +37,14 @@ Giữa R9 và R10 có `61df018` của một phiên làm việc khác: Thử lạ
 - Bản sao chat (R2): đã đo trên Windows. Sau mọi thứ tự lùi chat, viết tiếp, sao, hết chỗ, và lùi giữa lúc đang sao, bản sao luôn đúng bằng chat (bốn lượt ngẫu nhiên, 60 chat, 1.500 bước). Phép đo này chưa thành bài thử trong dự án.
 - Đổi thư mục dự án (R10): server từ chối lượt khi dự án đang được chuyển, trước khi lùi chat (đọc mã, `streamTurn` trong `src/web/server.mjs`).
 - Tìm thấy một giới hạn nhỏ trên Windows: mục 9.7. Phiên làm việc đó đã sửa nó ở `beaf185`, push ngày 2026-12-24, sau R16. Bản phát hành kế tiếp sẽ có commit này, nên **review lần 3 cần xem cả nó**.
+
+**Điều khiển desktop trên macOS và Linux X11** (`4a29d43`, gộp từ nhánh `mac-desktop`: `50edc85` tới `51d5a56`; thêm `99eef68`), do một phiên làm việc khác làm. Đây là tính năng, **chưa ai review độc lập**. So với `beaf185`: 47 tệp, +4.106 / −54 dòng. Windows vẫn dùng `host.cs` như cũ; phần chung là `src/desktop-mcp.mjs`. Nó đụng các tệp cũng mang R3 (`desktop-mcp.mjs`, `mcp.mjs`, `server.mjs`, `settings.js`). Phần hỏi lại quyền trước mỗi bước (`grantNow`) và việc điều khiển chỉ áp cho Claude giữ nguyên, nhưng nay có hiệu lực trên cả ba hệ. Các chỗ nên xem kỹ:
+
+- Danh sách chặn (`denyList`) và cách nhận ra ứng dụng dưới con trỏ hoặc đang nhận phím: `native/desktop-mac/src/windows.rs`, `src/desktop/x11-host.mjs`. Hộp hỏi mật khẩu do GNOME Shell hay Cinnamon tự vẽ không nhận ra được.
+- Clipboard: nội dung cũ được giữ trong bộ nhớ rồi trả lại (`paste.rs`, `x11-clip.mjs`). Trên Linux, tiến trình phụ có thể ở lại sau khi agent xong, chỉ để giữ nội dung đó tới khi người dùng chép thứ khác.
+- Phân biệt tay người và tay agent, và việc dừng giữa chừng: `reclaim.rs`, `x11-input.mjs`.
+- Từ chối Wayland ở hai nơi: `desktopMissing` và chính tiến trình phụ.
+- App macOS có thêm một tệp chạy, `acm-desktop`, cần ký và công chứng cùng app (`desktop/sign-local.ps1`, `desktop/release.py`).
 
 Tổng từ `9d6091e` tới `d67f854`: 35 tệp, +1.115 / −121 dòng.
 
@@ -342,6 +352,8 @@ Bản sao chat sai do 2.1.0 để lại: 2.0.0 không đọc nó, vì 2.0.0 khô
 - `61df018` (Thử lại và Sửa ngay trong chat): chưa được review độc lập. Commit đó tự ghi là chưa thử với CLI thật của Gemini, Antigravity, ZCode và các dịch vụ chạy qua Claude Code.
 - `beaf185` (sửa mục 9.7): chưa được review độc lập, và người viết báo cáo này chưa kiểm lại. CI ở đúng commit này, lượt [51511396228](https://github.com/a365ngay/ACVX/actions/runs/51511396228), lần chạy đầu: **11/14 phần đạt, không bài thử nào hỏng**. Đạt: Windows cả hai nửa (bốn bài thử mới đều chạy ở đó), Ubuntu cả bốn phần, macOS nửa 1/2. Nửa 2/2 và phần "Stop" trên macOS bị GitHub huỷ sau 15 phút vì không có máy Mac ("The job was not acquired by Runner of type hosted even after multiple attempts"), nên cổng "All tests" đỏ; chưa chạy lại. Nửa 2/2 có `test/web.test.mjs`, nên trên macOS bài thử duy nhất của bản sửa chạy được ở đó vẫn chưa chạy. Kết quả đọc ở mức từng phần, chưa đọc log từng bài.
 - Đồng hồ của máy CI bị chỉnh lùi: suy luận, chưa xem được log (mục 7).
+- Điều khiển desktop trên macOS và Linux: mới chạy trên máy của GitHub, ở nhánh riêng trước khi gộp: macOS 26.7.3 ([51503409646](https://github.com/a365ngay/ACVX/actions/runs/51503409646)), Ubuntu 22.04 và 24.04 ([51504428958](https://github.com/a365ngay/ACVX/actions/runs/51504428958)). Chưa thử: máy Mac thật, nhất là lúc macOS hỏi quyền lần đầu; ký và công chứng app có `acm-desktop`; bản `.deb` và bước kiểm mới của bộ cài; máy Linux thật (GNOME, KDE, Cinnamon); bộ gõ tiếng Việt đang bật; màn hình HiDPI; model thật.
+- Mã đã gộp (`4a29d43`), cả bộ trên Windows 11, ba phần chạy cùng lúc khi máy đang bận: 1.139 bài, 1.122 đạt, 6 bỏ qua, **11 không đạt** (6 hỏng, 5 quá giờ). Chín tệp có các bài đó chạy lại trên cùng mã, mỗi lúc ba tệp: 121/121 đạt, các bài ấy nhanh hơn khoảng 3 tới 20 lần. Kết luận là do máy quá tải; chưa có một lượt cả bộ nào đạt trọn trên mã đã gộp, và chưa có lượt `Tests` nào trên CI.
 - Chạy tải 8 giờ.
 - Agent thật và tài khoản thật (cố ý không dùng).
 - Điều khiển desktop Windows thật: các bài N04/N05 dùng MCP giả và agent giả, đúng yêu cầu. Lớp phủ và thao tác chuột thật không được chạy.
@@ -353,7 +365,7 @@ Bản sao chat sai do 2.1.0 để lại: 2.0.0 không đọc nó, vì 2.0.0 khô
 
 ## 11. Ghi chú phát hành (bản nháp, chưa công bố)
 
-Bản này có thêm một tính năng (`61df018`), nên chủ dự án cần chọn số phiên bản: 2.1.1 hay 2.2.0.
+Bản này có thêm hai tính năng (`61df018`, `4a29d43`). Chủ dự án đang gọi nó là 2.1.1; `package.json` vẫn là `2.1.0`.
 
 > **ACVX 2.1.1** sửa ba lỗi mà review độc lập lần 2 tái hiện được trên 2.1.0.
 > - Hoàn tác và nhập lịch sử xem lại tệp trước mỗi lần thử thay nó: nội dung bạn hoặc agent vừa lưu trong lúc ACVX thử lại không còn bị ghi đè.
@@ -364,14 +376,15 @@ Bản này có thêm một tính năng (`61df018`), nên chủ dự án cần ch
 > - Quay lại 2.0.0 giữa lúc đổi thư mục dự án rồi chuyển nó ở đó: khi về bản này, phiên Claude và mốc hoàn tác ở đúng nơi dự án đang ở.
 > - Claude chờ sẵn không còn bị mở lại khi danh sách MCP chỉ đổi thứ tự.
 > - Thử lại và Sửa chạy ngay trong chat đang mở, như ứng dụng Claude. Rẽ nhánh vẫn tạo chat mới.
+> - Điều khiển desktop nay có trên macOS 14 trở lên và trên Linux dùng phiên X11. Trên macOS, máy hỏi bạn quyền ghi màn hình và Accessibility. Phiên Wayland chưa dùng được. Mới thử trên máy của GitHub, chưa thử trên máy Mac và Linux của người dùng.
 > - Còn lại: xem "Giới hạn còn lại" trong tài liệu trả lời review.
 
 ## 12. Đề xuất
 
-**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có review độc lập lần 3, và chủ dự án đã chọn chờ nó; R14 chưa chạy trên CI (commit trước nó, `0e6b964`, đã xanh trên cả ba hệ); quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
+**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có review độc lập lần 3, và chủ dự án đã chọn chờ nó; R14 chưa chạy trên CI (commit trước nó, `0e6b964`, đã xanh trên cả ba hệ); phần điều khiển desktop mới gộp (`4a29d43`) chưa chạy trên CI cùng cả bộ, và app macOS có `acm-desktop` chưa được ký và công chứng thử; quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
 
 Lần đề xuất trước còn một lý do nữa là bài thử lúc đỏ lúc xanh trên Windows. Nay đã rõ nguyên nhân và đã sửa (mục 7).
 
-Điều kiện để xét GO: (1) CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`, và xem các thay đổi chưa ai review: `61df018`, `beaf185`, R8, R10 và R14; (3) chủ dự án quyết về Codex và điều khiển desktop, và về số phiên bản.
+Điều kiện để xét GO: (1) CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`, và xem các thay đổi chưa ai review: `61df018`, `beaf185`, R8, R10, R14 và phần điều khiển desktop ở `4a29d43`; (3) chủ dự án quyết về Codex và điều khiển desktop, và về số phiên bản; (4) app macOS kèm `acm-desktop` ký và công chứng được, và bộ cài qua đủ các bài ở `desktop.yml`.
 
 Giữ 2.1.0 là Latest trong lúc chờ, như reviewer đề nghị. Tôi dừng ở đây và chờ review lần 3.
