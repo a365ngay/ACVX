@@ -591,7 +591,7 @@ Bảy lỗi trên đều có bài test đỏ khi chạy với mã trước khi s
 
 ## Sau review độc lập lần 2 — chưa phải bản phát hành
 
-Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử lại, nhập lịch sử mất tin khi thử lại, bản sao chat sai mà báo đúng) và nêu N01 đến N07. Phần sửa nằm ở chín commit `8ae0b21`, `9518ffa`, `3ada390`, `1c0973b`, `19b95d8`, `d67f854`, `f7c61b8`, `f74e94f`, `8146288`. Tám commit đầu đã ở trên `main` của GitHub (`0e6b964`), cùng với `61df018` (Thử lại và Sửa ngay trong chat) của một phiên làm việc khác; commit cuối chưa push khi viết dòng này. Chi tiết, bằng chứng và phần chưa kiểm: [acvx-2.1.1-review-round2-response.vi.md](acvx-2.1.1-review-round2-response.vi.md).
+Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử lại, nhập lịch sử mất tin khi thử lại, bản sao chat sai mà báo đúng) và nêu N01 đến N07. Phần sửa nằm ở chín commit `8ae0b21`, `9518ffa`, `3ada390`, `1c0973b`, `19b95d8`, `d67f854`, `f7c61b8`, `f74e94f`, `8146288`. Tất cả đã ở trên `main` của GitHub (`4f9fbe5`), cùng với `61df018` (Thử lại và Sửa ngay trong chat) của một phiên làm việc khác. Chi tiết, bằng chứng và phần chưa kiểm: [acvx-2.1.1-review-round2-response.vi.md](acvx-2.1.1-review-round2-response.vi.md).
 
 | Mục | Nội dung |
 |---|---|
@@ -599,6 +599,7 @@ Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử l
 | CI lượt 1 (`ac66b54`), [51370485463](https://github.com/a365ngay/ACVX/actions/runs/51370485463) | Đỏ. Ubuntu đạt cả; Windows Server hỏng một bài (A05-01); macOS chưa chạy vì GitHub hết máy Mac |
 | CI lượt 2 (`6abd327`), [51474145120](https://github.com/a365ngay/ACVX/actions/runs/51474145120) | Đỏ. Ubuntu đạt cả; A05-01 nay đạt trên Windows Server, nhưng một bài khác đỏ ở đó vì giới hạn thời gian của chính bài thử (đã sửa ở `111260a`); macOS đạt nửa 2/2, nửa còn lại và "Stop" chưa chạy vì GitHub hết máy Mac |
 | CI lượt 3 (`0e6b964`), [51493833690](https://github.com/a365ngay/ACVX/actions/runs/51493833690) | Xanh 14/14 ở lần chạy thứ hai, lượt đầu tiên của đợt này đạt trên cả ba hệ. Lần đầu nửa 1/2 trên macOS bị huỷ vì GitHub hết máy Mac; không bài nào hỏng |
+| CI lượt 4 (`4f9fbe5`), [51509733840](https://github.com/a365ngay/ACVX/actions/runs/51509733840) | Xanh 14/14 ngay lần chạy đầu, trên cả ba hệ, gồm bài mới của `8146288` |
 | Workflow `CLI probe` (`ac66b54`), [51370485561](https://github.com/a365ngay/ACVX/actions/runs/51370485561) | Đạt cả sáu job trên Windows, Ubuntu và macOS, gồm cả việc ACVX tự cập nhật ba CLI thật |
 | A05-01, có từ 2.1.0 | Đổi thư mục dự án khi đồng hồ đã bị chỉnh lùi: kinh nghiệm và ghi nhớ ở lại thư mục cũ mà ACVX báo đã chuyển. Đã sửa ở `f74e94f`. Bài mới đạt trên Ubuntu và Windows Server ở CI lượt 2, trên cả ba hệ ở lượt 3 |
 | Đổi thư mục bị cắt giữa chừng rồi quay về 2.0.0, có từ 2.1.0 | 2.0.0 tự chuyển dự án tới cùng chỗ, rồi mở lại bản này: phiên Claude và kho hoàn tác bị trả về tên thư mục cũ mà không báo. Không xoá gì. Đã sửa ở `8146288` |

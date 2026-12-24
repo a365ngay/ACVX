@@ -3,7 +3,7 @@
 Ngày: 2026-12-23, cập nhật 2026-12-24. Người làm: Claude (theo prompt "ACVX 2.1.1 — Independent Review Round 2 Remediation").
 Tài liệu này để reviewer lần 3 kiểm. Không mục nào ở đây tự nhận `VERIFIED_FIXED`: cột trạng thái chỉ ghi việc đã làm và bằng chứng đã có.
 
-Chủ dự án đã cho push R1 tới R9 (`ac66b54`) lên `main` ngày 2026-12-23, rồi `61df018`, R10 và R11 (`6abd327`), rồi R12 và R13 (`0e6b964`) ngày 2026-12-24. Cả ba lần đều chạy CI (mục 7). Cùng ngày, chủ dự án chọn chờ review lần 3 rồi mới quyết về phát hành. Chưa làm và không tự làm: đổi số phiên bản, tag, phát hành, đổi Latest. `package.json` vẫn là `2.1.0`. R14 tới R16 chưa push khi viết dòng này.
+Chủ dự án đã cho push R1 tới R9 (`ac66b54`) lên `main` ngày 2026-12-23, rồi `61df018`, R10 và R11 (`6abd327`), rồi R12 và R13 (`0e6b964`), rồi R14 tới R16 (`4f9fbe5`) ngày 2026-12-24. Cả bốn lần đều chạy CI (mục 7). Cùng ngày, chủ dự án chọn chờ review lần 3 rồi mới quyết về phát hành. Chưa làm và không tự làm: đổi số phiên bản, tag, phát hành, đổi Latest. `package.json` vẫn là `2.1.0`. R17 và phần điều khiển desktop chưa push khi viết dòng này.
 
 **Phạm vi đổi ngày 2026-12-24:** chủ dự án chọn đưa điều khiển desktop trên macOS và Linux vào 2.1.1. Vì vậy review lần 3 phải xem cả phần đó (cuối mục 1), không dừng ở `beaf185`.
 
@@ -30,7 +30,8 @@ Lúc bắt đầu, `main` ở `3542735`; một phiên làm việc khác trên c�
 | R13 | Báo cáo này, cập nhật theo CI lượt 2 và R12 | `111260a` | `0e6b964ecfa216d9fdea2453117d537d79e3e0ad` |
 | R14 | Đổi thư mục bị cắt giữa chừng, rồi 2.0.0 tự chuyển dự án tới cùng chỗ: lỗi tìm ra khi thử quay lui | `0e6b964` | `8146288e6eea38ca056371de73f48a33088c7c43` |
 | R15 | Công cụ quay lui thử cả các trường hợp trước đây chỉ ghi "chưa thử" | `8146288` | `7b89e536cd1444a1299a93fe5ce4749d99da8e7c` |
-| R16 | Báo cáo này, README và hai tài liệu trạng thái, cập nhật theo CI lượt 3, R14 và R15 | `7b89e53` | commit chứa lần sửa này |
+| R16 | Báo cáo này, README và hai tài liệu trạng thái, cập nhật theo CI lượt 3, R14 và R15 | `7b89e53` | `4f9fbe51b8f11b0185371bb5d7adf78c0528faea` |
+| R17 | Báo cáo này và tài liệu trạng thái, cập nhật theo CI lượt 4 | `17d88f9` | commit chứa lần sửa này |
 
 Giữa R9 và R10 có `61df018` của một phiên làm việc khác: Thử lại và Sửa ngay trong chat. Đó là tính năng, không thuộc đợt sửa này, và không đụng tệp nào của R10. Chủ dự án chọn push nó cùng bản sửa, nên bản phát hành kế tiếp sẽ có nó và **review lần 3 cần xem cả commit này**. Tôi chưa review nó toàn bộ, chỉ xem chỗ nó gặp đợt sửa này:
 
@@ -304,6 +305,8 @@ R12 chỉ đổi một tệp bài thử, nên cả bộ không chạy lại; t�
 
 Đây là lượt đầu tiên của đợt này xanh trên cả ba hệ. Nửa 1/2 trên macOS cũng chạy lần đầu, trong đó có `relocate-cut` (bài của R10), `take-in`, `checkpoint`, `turn-timing`, `step-ledger`, `storage`, `isolation`, `team-experience`, `rewind`, `workflow` và `secret-store`. Lượt này không có R14.
 
+**CI, lượt 4:** [51509733840](https://github.com/a365ngay/ACVX/actions/runs/51509733840), commit `4f9fbe5` (thêm R14, R15 và R16), kết quả **xanh, 14/14 phần, ngay lần chạy đầu**: cả bộ thử trên Ubuntu 24.04 (Node 24 và Node 22.16), Windows Server và macOS; "Stop" trên cả ba hệ; truy cập từ điện thoại; kho khoá Linux. Bài của R14 không có `skip`, nên nó đã đạt trên cả ba hệ. CI không chạy công cụ quay lui của R15.
+
 **Workflow `CLI probe`** (CLI thật, không đăng nhập, không gọi model): [51370485561](https://github.com/a365ngay/ACVX/actions/runs/51370485561), commit `ac66b54`, đạt cả sáu job trên Windows, Ubuntu và macOS. Nó kiểm việc nhận ra phiên bản, các tham số ACVX dùng và giao thức của Codex, rồi để ACVX tự cập nhật ba CLI (mã của R5). Bản trước của báo cáo này viết hai job Windows của nó "đang đỏ": điều đó đã cũ. Chúng đỏ ở lượt của `df7c4db`; từ `e1f9195` thì không còn. Ba lượt đỏ khác tôi xem được (`d3762bf`, `fef9405`, `e1f9195`) chỉ vì GitHub không cấp được máy Mac.
 
 ## 8. Dữ liệu cũ của 2.1.0 và quay lui
@@ -347,8 +350,8 @@ Bản sao chat sai do 2.1.0 để lại: 2.0.0 không đọc nó, vì 2.0.0 khô
 
 ## 10. Chưa kiểm chứng
 
-- macOS: cả bộ thử và "Stop" đạt trên máy của GitHub, ở commit `0e6b964` (mục 7). Chưa có gì trên máy Mac thật.
-- CI cho R14 tới R16: chưa push. Bài của R14 và công cụ quay lui của R15 mới chạy trên Windows 11. CI chạy bài của R14 khi được push, nhưng không chạy công cụ quay lui.
+- macOS: cả bộ thử và "Stop" đạt trên máy của GitHub, ở commit `4f9fbe5` (mục 7). Chưa có gì trên máy Mac thật.
+- Công cụ quay lui của R15 mới chạy trên Windows 11, và không nằm trong CI.
 - `61df018` (Thử lại và Sửa ngay trong chat): chưa được review độc lập. Commit đó tự ghi là chưa thử với CLI thật của Gemini, Antigravity, ZCode và các dịch vụ chạy qua Claude Code.
 - `beaf185` (sửa mục 9.7): chưa được review độc lập, và người viết báo cáo này chưa kiểm lại. CI ở đúng commit này, lượt [51511396228](https://github.com/a365ngay/ACVX/actions/runs/51511396228), lần chạy đầu: **11/14 phần đạt, không bài thử nào hỏng**. Đạt: Windows cả hai nửa (bốn bài thử mới đều chạy ở đó), Ubuntu cả bốn phần, macOS nửa 1/2. Nửa 2/2 và phần "Stop" trên macOS bị GitHub huỷ sau 15 phút vì không có máy Mac ("The job was not acquired by Runner of type hosted even after multiple attempts"), nên cổng "All tests" đỏ; chưa chạy lại. Nửa 2/2 có `test/web.test.mjs`, nên trên macOS bài thử duy nhất của bản sửa chạy được ở đó vẫn chưa chạy. Kết quả đọc ở mức từng phần, chưa đọc log từng bài.
 - Đồng hồ của máy CI bị chỉnh lùi: suy luận, chưa xem được log (mục 7).
@@ -381,7 +384,7 @@ Bản này có thêm hai tính năng (`61df018`, `4a29d43`). Chủ dự án đan
 
 ## 12. Đề xuất
 
-**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có review độc lập lần 3, và chủ dự án đã chọn chờ nó; R14 chưa chạy trên CI (commit trước nó, `0e6b964`, đã xanh trên cả ba hệ); phần điều khiển desktop mới gộp (`4a29d43`) chưa chạy trên CI cùng cả bộ, và app macOS có `acm-desktop` chưa được ký và công chứng thử; quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
+**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có review độc lập lần 3, và chủ dự án đã chọn chờ nó; chưa có lượt CI xanh ở đúng commit cuối (lượt xanh gần nhất là ở `4f9fbe5`, gồm cả R14, trên cả ba hệ); phần điều khiển desktop mới gộp (`4a29d43`) chưa chạy trên CI cùng cả bộ, và app macOS có `acm-desktop` chưa được ký và công chứng thử; quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
 
 Lần đề xuất trước còn một lý do nữa là bài thử lúc đỏ lúc xanh trên Windows. Nay đã rõ nguyên nhân và đã sửa (mục 7).
 
