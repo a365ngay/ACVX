@@ -171,6 +171,29 @@ test('checkpoint: a large file an older ACVX recorded whole stays as it is until
   assert.equal(readFileSync(join(dir, 'old.bin'), 'utf8'), 'o'.repeat(5000), 'its content was recorded: undone');
 });
 
+test('checkpoint: a large file whose folder went into .gitignore later does not stop the snapshot', async () => {
+  const dir = project();
+  mkdirSync(join(dir, 'output', 'sub'), { recursive: true });
+  writeFileSync(join(dir, 'output', 'film.webm'), 'f'.repeat(5000));
+  writeFileSync(join(dir, 'output', 'sub', 'log.txt'), 'một\n');
+  await snapshot(cfg, dir, 'before', small);
+  writeFileSync(join(dir, '.gitignore'), '/output/\n');
+  const pre = await snapshot(cfg, dir, 'pre', small);
+  assert.equal(await snapshot(cfg, dir, 'again', small), pre, 'nothing changed: the same snapshot');
+  writeFileSync(join(dir, 'a.txt'), 'agent sửa\n');
+  writeFileSync(join(dir, 'new.txt'), 'của lượt\n');
+  rmSync(join(dir, 'gone.txt'));
+  writeFileSync(join(dir, 'output', 'film.webm'), 'g'.repeat(6000));
+  writeFileSync(join(dir, 'output', 'sub', 'log.txt'), 'hai\n');
+  writeFileSync(join(dir, 'output', 'unseen.txt'), 'bị bỏ qua\n');
+  const post = await snapshot(cfg, dir, 'post', small);
+  assert.deepEqual(shown(await changes(cfg, dir, pre, post)), ['A new.txt', 'D gone.txt', 'M a.txt', 'M output/film.webm (large)', 'M output/sub/log.txt']);
+  const r = await undo(cfg, dir, pre, post);
+  assert.deepEqual([r.restored.sort(), r.removed, r.conflicts, r.large], [['a.txt', 'gone.txt', 'output/sub/log.txt'], ['new.txt'], [], ['output/film.webm']]);
+  assert.equal(readFileSync(join(dir, 'output', 'film.webm'), 'utf8'), 'g'.repeat(6000));
+  assert.equal(readFileSync(join(dir, 'output', 'unseen.txt'), 'utf8'), 'bị bỏ qua\n');
+});
+
 test('checkpoint: a git that takes too long is ended for real, and the next snapshot works', async () => {
   const dir = project();
   writeFileSync(join(dir, 'huge.bin'), '');
