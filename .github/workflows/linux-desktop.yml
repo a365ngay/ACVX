@@ -1,0 +1,51 @@
+# Desktop control on Linux with X11: tried on an X server on GitHub's Linux, without and with a compositor
+name: Linux desktop control
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, mac-desktop]
+    paths: [src/desktop/*.mjs, src/desktop-mcp.mjs, src/mcp.mjs, tools/x11-desktop-check.mjs, .github/workflows/linux-desktop.yml]
+permissions:
+  contents: read
+concurrency:
+  group: linux-desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  x11:
+    name: ${{ matrix.os }} · ${{ matrix.wm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, node: 24, wm: openbox }
+          - { os: ubuntu-24.04, node: 24, wm: xfwm4 --compositor=on }
+          # an older X server, and the oldest Node.js package.json allows
+          - { os: ubuntu-22.04, node: '22.16', wm: openbox }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb xauth x11-utils x11-xserver-utils dbus-x11 openbox xfwm4 mousepad xterm xclip xdotool imagemagick fonts-dejavu-core
+      - name: On the screen
+        env:
+          LANG: C.UTF-8
+          WM: ${{ matrix.wm }}
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
+            xsetroot -solid "#3a6ea5"
+            $WM > wm.log 2>&1 & sleep 2
+            node tools/x11-desktop-check.mjs --shots shots'
+      - run: node tools/test-run.mjs test/desktop.test.mjs test/desktop-grant.test.mjs test/x11.test.mjs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-desktop-${{ strategy.job-index }}
+          path: |
+            shots
+            wm.log
+          if-no-files-found: ignore

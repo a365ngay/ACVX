@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
-import { createDesktop, createHost, denyList, desktopSupported, macHost, parseKeys, toScreen, toolsFor, typeMethod } from '../src/desktop-mcp.mjs';
+import { createDesktop, createHost, denyList, desktopMissing, desktopSupported, macHost, parseKeys, toScreen, toolsFor, typeMethod } from '../src/desktop-mcp.mjs';
 import { presetServer } from '../src/mcp.mjs';
 
 const SERVER = fileURLToPath(new URL('../src/desktop-mcp.mjs', import.meta.url));
@@ -201,9 +201,9 @@ test('desktop on a Mac: a kept-away app is known by any of its names, also when 
 });
 
 test('desktop on a Mac: offered only where there is a host; one that macOS has to let look again is started anew', async () => {
-  assert.deepEqual([desktopSupported('win32', () => false), desktopSupported('darwin', () => false), desktopSupported('darwin', () => true), desktopSupported('linux', () => true)], [true, false, true, false]);
+  assert.deepEqual([desktopSupported('win32', () => false), desktopSupported('darwin', () => false), desktopSupported('darwin', () => true), desktopSupported('freebsd', () => true)], [true, false, true, false]);
   assert.match(macHost(() => true), /src.desktop.acm-desktop$/, 'the one the app carries comes first');
-  await assert.rejects(createHost({ platform: 'linux' }).call('ping'), /chỉ chạy trên Windows và macOS/);
+  await assert.rejects(createHost({ platform: 'freebsd' }).call('ping'), /chỉ chạy trên Windows, macOS và Linux X11/);
 
   // a stand-in for the host: the first one started is refused the screen, the next one is not
   const { EventEmitter } = await import('node:events');
@@ -227,4 +227,26 @@ test('desktop on a Mac: offered only where there is a host; one that macOS has t
   assert.equal(await host.call('ping'), 'ping');
   assert.equal(started, 2);
   host.stop();
+});
+
+/* ---------------- Linux ---------------- */
+
+test('desktop on Linux: on an X11 session only; under Wayland it says what to do', () => {
+  const why = (env) => desktopMissing('linux', undefined, env);
+  assert.equal(why({ DISPLAY: ':0', XDG_SESSION_TYPE: 'x11' }), null);
+  assert.equal(why({ DISPLAY: ':1' }), null);
+  // the X server Wayland has for old programs shows neither the other windows nor the screen
+  assert.match(why({ DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' }), /chọn phiên Xorg\/X11/);
+  assert.match(why({ DISPLAY: ':0', XDG_SESSION_TYPE: 'wayland' }), /Wayland/);
+  for (const env of [{}, { DISPLAY: '' }, { DISPLAY: 'localhost:10.0' }]) assert.match(why(env), /không thấy màn hình X11/);
+});
+
+test('desktop on Linux: keys by their X names, all text pasted, password prompts and screen locks kept away from', () => {
+  assert.deepEqual(parseKeys('ctrl+shift+Left enter', 'linux'), [[{ mod: 'ctrl' }, { mod: 'shift' }, { sym: 0xff51 }], [{ sym: 0xff0d }]]);
+  assert.deepEqual(parseKeys('win+A super f5 ctrl++', 'linux'), [[{ mod: 'super' }, { char: 'a' }], [{ mod: 'super' }], [{ sym: 0xffc2 }], [{ mod: 'ctrl' }, { char: '+' }]]);
+  assert.throws(() => parseKeys('ctrl+ấ', 'linux'), /Không biết phím/);
+  assert.deepEqual([typeMethod('as', 'auto', 'linux'), typeMethod('as', 'keys', 'linux')], ['paste', 'type']);
+  assert.ok(['keepassxc', '1password', 'pinentry-gtk-2', 'gcr-prompter', 'i3lock'].every((n) => denyList({}, 'linux').includes(n)));
+  assert.ok(!denyList({}, 'win32').includes('i3lock'));
+  assert.match(toolsFor({}, 'linux').find((t) => t.name === 'key').description, /máy Linux/);
 });

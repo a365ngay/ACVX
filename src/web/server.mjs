@@ -45,7 +45,7 @@ import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
 import { chatForSession, dropDuplicateChats, originalOf, normCwd, projectAccounts, projectCheck, projectPermission, repeatedCheck, sameFolder } from '../projects.mjs';
 import { addPreset, DESKTOP, desktopMode, removeServer, syncAll } from '../mcp.mjs';
-import { desktopSupported, isViewTool } from '../desktop-mcp.mjs';
+import { desktopMissing, isViewTool } from '../desktop-mcp.mjs';
 import { earliestRecovery, pickProfile, poolProfiles, refreshQuotas, sendMessage, titleFrom, unavailableReason } from '../orchestrator.mjs';
 import { accountIdentity, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, sealsKeys, securePrivateFiles, usesApiKey } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
@@ -447,8 +447,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       kinds: agentKinds(c),
       // env / headers may hold secrets: never sent to the page
       mcp: Object.entries(c.mcp.servers).map(([name, s]) => ({ name, url: s.url, command: s.command, args: s.args, targets: s.targets, enabled: s.enabled, imported: !!s.imported, origin: s.origin })),
-      // Settings offers the desktop presets where they can run (desktop-mcp.mjs), and says on a Mac what macOS will ask
-      desktopPreset: desktopSupported(),
+      // Settings offers the desktop presets where they can run (desktop-mcp.mjs), else says why not; on a Mac what macOS will ask
+      desktopPreset: !desktopMissing(),
+      desktopMissing: desktopMissing(),
       mac: process.platform === 'darwin',
       chrome: c.chrome,
       index: index ? { ...index, indexing: { ...indexing } } : { stats: [], indexing: { ...indexing } },

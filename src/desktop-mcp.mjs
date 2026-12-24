@@ -5,7 +5,9 @@
  *   Windows  a hidden Windows PowerShell compiles src/desktop/host.cs once and does the Win32 calls
  *   macOS    acm-desktop, built from native/desktop-mac (the ACVX app carries it). macOS itself asks you for two
  *            permissions, Screen Recording and Accessibility
- * Both take the same requests and give the same answers, so all below is one for the two, but for the keys.
+ *   Linux    src/desktop/x11-host.mjs, which talks to the X server itself. X11 only: under Wayland a program can neither
+ *            see nor touch the windows of others
+ * They take the same requests and give the same answers, so all below is one for the three, but for the keys.
  *
  * Coordinates are pixels of the last screenshot; acm maps them back to the screen, so take a
  * screenshot first and again after anything that moves windows.
@@ -24,20 +26,38 @@ import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { x11KeyOf } from './desktop/x11-input.mjs';
+import { displayNumber } from './desktop/x11.mjs';
 import { configFile } from './paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_DENY = ['KeePass', 'KeePassXC', '1Password', 'Bitwarden', 'LastPass', 'Dashlane', 'consent', 'CredentialUIBroker'];
 // the names of the program files and what macOS puts up itself: a password, a fingerprint, a permission
 const DENY_MAC = ['Passwords', 'Keychain Access', 'SecurityAgent', 'coreautha', 'UserNotificationCenter', 'universalAccessAuthWarn', 'Strongbox', 'MacPass', 'Enpass', 'Proton Pass', 'NordPass'];
+// Linux: other builds and names of the same, the keyrings, and the programs that ask for a password or lock the screen
+const DENY_LINUX = ['keepass2', 'KeePassDX', 'bitwarden-app', 'bitwarden-desktop', 'Enpass', 'NordPass', 'Proton Pass', 'proton-pass', 'seahorse', 'org.gnome.seahorse.Application', 'org.gnome.World.Secrets',
+  'kwalletmanager', 'kwalletmanager5', 'kwalletd5', 'kwalletd6', 'gcr-prompter', 'gcr4-ssh-askpass', 'pinentry', 'pinentry-gnome3', 'pinentry-gtk', 'pinentry-gtk-2', 'pinentry-qt', 'pinentry-qt4', 'pinentry-qt5', 'pinentry-x11',
+  'ssh-askpass', 'x11-ssh-askpass', 'gnome-ssh-askpass', 'ksshaskpass', 'lxqt-openssh-askpass', 'polkit-gnome-authentication-agent-1', 'polkit-kde-authentication-agent-1', 'polkit-mate-authentication-agent-1', 'lxqt-policykit-agent', 'lxpolkit',
+  'xfce-polkit', 'gksudo', 'gksu', 'kdesu', 'kdesudo', 'lxqt-sudo', 'i3lock', 'slock', 'xsecurelock', 'xscreensaver', 'xscreensaver-auth', 'xfce4-screensaver', 'xfce4-screensaver-dialog', 'mate-screensaver', 'mate-screensaver-dialog',
+  'cinnamon-screensaver', 'light-locker', 'kscreenlocker_greet'];
 const MAX_TEXT = 5000;
 
 /** The macOS host: the one the app carries, else one built here (native/README.md). null: there is none. */
 export function macHost(has = existsSync) {
   return [join(HERE, 'desktop', 'acm-desktop'), join(HERE, '..', 'native', 'desktop-mac', 'target', 'release', 'acm-desktop')].find((p) => has(p)) ?? null;
 }
+/** What the X11 host has to be told about the session. Codex gives a server only the variables that are named to it. */
+export const X11_ENV = ['DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY', 'XDG_SESSION_TYPE', 'XDG_SESSION_ID'];
+/** Why this computer has no desktop control; null: it has. */
+export function desktopMissing(platform = process.platform, has = existsSync, env = process.env) {
+  if (platform === 'win32') return null;
+  if (platform === 'darwin') return macHost(has) ? null : 'Bản ACVX này không có phần điều khiển desktop cho macOS (acm-desktop).';
+  if (platform !== 'linux') return 'Điều khiển desktop chỉ chạy trên Windows, macOS và Linux X11.';
+  if (env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === 'wayland') return 'Điều khiển desktop trên Linux cần phiên X11. Phiên này chạy Wayland: chọn phiên Xorg/X11 ở màn hình đăng nhập rồi mở lại ACVX.';
+  return displayNumber(env.DISPLAY) === null ? 'Điều khiển desktop trên Linux cần phiên X11. ACVX không thấy màn hình X11 nào (biến DISPLAY).' : null;
+}
 /** Whether this computer can have desktop control: Settings and the command line offer it only then. */
-export const desktopSupported = (platform = process.platform, has = existsSync) => platform === 'win32' || (platform === 'darwin' && !!macHost(has));
+export const desktopSupported = (platform, has, env) => desktopMissing(platform, has, env) === null;
 
 /* ---------------- keys ---------------- */
 
@@ -85,13 +105,13 @@ function macKeyOf(name) {
 
 /**
  * "ctrl+shift+s enter" -> [[[0x11,0],[0x10,0],[0x53,0]], [[0x0d,0]]]: combos pressed one after another.
- * On macOS "cmd+s" -> [[{mod:'cmd'},{char:'s'}]].
+ * On macOS "cmd+s" -> [[{mod:'cmd'},{char:'s'}]], on Linux "enter" -> [[{sym:0xff0d}]].
  */
 export function parseKeys(spec, platform = 'win32') {
   const combos = String(spec ?? '').trim().split(/\s+/).filter(Boolean);
   if (!combos.length) throw new Error('Cần ít nhất một phím, ví dụ "ctrl+s" hoặc "enter"');
   if (combos.length > 20) throw new Error('Tối đa 20 tổ hợp phím một lần');
-  if (platform === 'darwin') return combos.map((c) => c.split(/\+(?!$)/).map(macKeyOf));
+  if (platform !== 'win32') return combos.map((c) => c.split(/\+(?!$)/).map(platform === 'darwin' ? macKeyOf : x11KeyOf));
   return combos.map((c) => c.split(/\+(?!$)/).map((n) => { const vk = vkOf(n); return [vk, EXTENDED.has(vk) ? 1 : 0]; }));
 }
 
@@ -107,18 +127,18 @@ export function toScreen(frame, x, y) {
 }
 
 /**
- * How to put text in: Vietnamese input methods (UniKey…) rewrite typed keys, so non-ASCII text is pasted. On macOS they
- * rewrite plain letters the agent types as well ("as" becomes "á"), so all text is.
+ * How to put text in: Vietnamese input methods (UniKey…) rewrite typed keys, so non-ASCII text is pasted. On macOS and
+ * Linux they rewrite plain letters the agent types as well ("as" becomes "á"), so all text is.
  */
 export function typeMethod(t, method = 'auto', platform = 'win32') {
   if (method === 'paste') return 'paste';
   if (method === 'keys') return 'type';
-  return platform === 'darwin' || /[^\x00-\x7f]/.test(t) ? 'paste' : 'type';
+  return platform !== 'win32' || /[^\x00-\x7f]/.test(t) ? 'paste' : 'type';
 }
 
 export function denyList(env = process.env, platform = process.platform) {
   const v = env.ACM_DESKTOP_DENY;
-  if (v === undefined || v === '') return [...DEFAULT_DENY, ...(platform === 'darwin' ? DENY_MAC : [])].map((s) => s.toLowerCase());
+  if (v === undefined || v === '') return [...DEFAULT_DENY, ...({ darwin: DENY_MAC, linux: DENY_LINUX }[platform] ?? [])].map((s) => s.toLowerCase());
   if (v.trim().toLowerCase() === 'none') return [];
   return v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
@@ -167,14 +187,20 @@ export function grantNow(env = process.env) {
   return mine.every((s) => String(s.env?.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view') ? 'view' : 'control';
 }
 
-// what is said otherwise on macOS
+// what is said otherwise on macOS and Linux
+const PASTED = 'Gõ chữ (Unicode, có tiếng Việt) vào cửa sổ đang ở trước. Mặc định dán qua clipboard (bộ gõ tiếng Việt làm sai chữ khi gõ phím), clipboard của người dùng được trả lại ngay. method="keys" để gõ từng phím (ô không cho dán).';
+const ON_LINUX = {
+  type: PASTED,
+  key: 'Bấm phím hoặc tổ hợp phím vào cửa sổ đang ở trước, cách nhau bằng dấu cách. Đây là máy Linux: "ctrl+s", "alt+tab", "ctrl+a backspace", "enter", "super". Trong terminal, chép là "ctrl+shift+c".',
+};
 const ON_MAC = {
-  type: 'Gõ chữ (Unicode, có tiếng Việt) vào cửa sổ đang ở trước. Mặc định dán qua clipboard (bộ gõ tiếng Việt làm sai chữ khi gõ phím), clipboard của người dùng được trả lại ngay. method="keys" để gõ từng phím (ô không cho dán).',
+  type: PASTED,
   key: 'Bấm phím hoặc tổ hợp phím vào cửa sổ đang ở trước, cách nhau bằng dấu cách. Đây là máy Mac, phím tắt dùng cmd: "cmd+s", "cmd+tab", "cmd+a backspace", "enter", "cmd+space".',
 };
 export function toolsFor(env = process.env, platform = process.platform) {
   const view = String(env.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view';
-  return TOOLS.filter((t) => !view || t.view).map(({ view: _v, ...t }) => (platform === 'darwin' && ON_MAC[t.name] ? { ...t, description: ON_MAC[t.name] } : t));
+  const here = { darwin: ON_MAC, linux: ON_LINUX }[platform] ?? {};
+  return TOOLS.filter((t) => !view || t.view).map(({ view: _v, ...t }) => (here[t.name] ? { ...t, description: here[t.name] } : t));
 }
 
 /* ---------------- host process ---------------- */
@@ -183,9 +209,9 @@ const asciiJson = (o) => JSON.stringify(o).replace(/[\u007f-￿]/g, (c) => `\\u$
 
 function hostCommand(platform) {
   if (platform === 'win32') return ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(HERE, 'desktop', 'host.ps1'), '-Source', join(HERE, 'desktop', 'host.cs')]];
-  const mac = platform === 'darwin' ? macHost() : null;
-  if (mac) return [mac, []];
-  throw new Error(platform === 'darwin' ? 'Bản ACVX này không có phần điều khiển desktop cho macOS (acm-desktop).' : 'Điều khiển desktop chỉ chạy trên Windows và macOS.');
+  const missing = desktopMissing(platform);
+  if (missing) throw new Error(missing);
+  return platform === 'darwin' ? [macHost(), []] : [process.execPath, [join(HERE, 'desktop', 'x11-host.mjs')]];
 }
 
 export function createHost({ spawnFn = spawn, timeoutMs = 30_000, platform = process.platform } = {}) {
@@ -226,7 +252,12 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000, platform = pro
     return ready;
   }
 
-  const stop = () => { const c = child; child = null; ready = null; fail(new Error('Phần điều khiển desktop đã dừng')); try { c?.stdin.end(); c?.kill(); } catch { /* gone */ } };
+  const stop = () => {
+    const c = child; child = null; ready = null;
+    fail(new Error('Phần điều khiển desktop đã dừng'));
+    // on X11 it still holds what you had copied, and ends by itself once that is handed over (x11-clip.mjs leave)
+    try { c?.stdin.end(); if (platform !== 'linux') c?.kill(); } catch { /* gone */ }
+  };
 
   async function call(op, args = {}, ms = timeoutMs) {
     try { return await ask(op, args, ms); } catch (e) {
@@ -254,7 +285,7 @@ export function createDesktop({ platform = process.platform, host = createHost({
   const allowed = new Set(toolsFor(env, platform).map((t) => t.name));
   let frame = null;
 
-  // `names` (macOS): every name of the app, and of what else would get the click or the keys there
+  // `names` (macOS, Linux): every name of the app, and of what else would get the click or the keys there
   const blocked = (win) => win && [win.process, ...(win.names ?? [])].some((n) => deny.includes(String(n ?? '').toLowerCase()));
   const guard = (win, what) => {
     if (blocked(win)) throw new Error(`Không ${what} vào cửa sổ của ${win.process} (nằm trong danh sách chặn ACM_DESKTOP_DENY).`);
@@ -333,7 +364,7 @@ export function createDesktop({ platform = process.platform, host = createHost({
       }
       guard(await host.call('window', { hwnd }), 'đưa lên');
       const w = await host.call('focus', { hwnd });
-      return text(w.foreground ? `Đã đưa "${w.title}" lên trước. Chụp lại màn hình trước khi bấm.` : `${platform === 'darwin' ? 'macOS' : 'Windows'} không cho đưa "${w.title}" lên trước; thử bấm vào cửa sổ đó.`);
+      return text(w.foreground ? `Đã đưa "${w.title}" lên trước. Chụp lại màn hình trước khi bấm.` : `${{ darwin: 'macOS', linux: 'Trình quản lý cửa sổ' }[platform] ?? 'Windows'} không cho đưa "${w.title}" lên trước; thử bấm vào cửa sổ đó.`);
     },
     async click(a) {
       toScreen(frame, a.x, a.y);
@@ -417,7 +448,7 @@ export function createDesktop({ platform = process.platform, host = createHost({
 
 function serve() {
   const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
-  if (!desktopSupported()) process.stderr.write('acm desktop: chỉ chạy trên Windows và macOS\n');
+  if (desktopMissing()) process.stderr.write(`acm desktop: ${desktopMissing()}\n`);
   const desk = createDesktop();
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('close', () => { desk.stop(); process.exit(0); });

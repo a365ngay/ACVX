@@ -504,6 +504,7 @@ function settingsLibrary(body) {
           h('td', {}, (s.targets ?? []).join(', '), s.imported ? h('span', { class: 'hint' }, tf` (lấy từ ${s.origin})`) : null, s.enabled === false ? h('span', { class: 'hint' }, tr(' · tắt')) : null),
           h('td', {}, h('button', { class: 'btn small ghost', onclick: async () => { if (await askYes(tf`Gỡ MCP ${s.name} khỏi mọi tài khoản?`)) guard(async () => { S.ov = await api(`mcp/${encodeURIComponent(s.name)}`, { method: 'DELETE' }); renderSettings(); }); } }, tr('Gỡ'))))))
       : h('p', { class: 'hint' }, tr('Chưa có MCP nào do ACVX quản lý. MCP bạn tự cài vẫn giữ nguyên.')),
+    ov.desktopMissing ? h('p', { class: 'hint' }, serverText(ov.desktopMissing)) : null,
     h('div', { class: 'acct-actions', style: 'margin-top:8px' },
       ...presets.filter(([n]) => !added(n)).map(([n, l, ask]) =>
         h('button', { class: 'btn small', onclick: () => guard(async () => { if (ask && !await askYes(ask)) return; S.ov = await api('mcp/preset', { method: 'POST', body: { name: n, ...(ask ? { confirm: n } : {}) } }); toast(tf`Đã thêm ${l}`); renderSettings(); }) }, `+ ${l}`)),
