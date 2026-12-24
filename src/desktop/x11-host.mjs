@@ -10,6 +10,7 @@ import { readFileSync, readlinkSync } from 'node:fs';
 import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 
+import { leave } from '../leave.mjs';
 import { jpeg, toRgb } from './jpeg.mjs';
 import { Clip } from './x11-clip.mjs';
 import { Input, nap } from './x11-input.mjs';
@@ -285,7 +286,7 @@ async function forOldPrograms() {
 
 async function main() {
   x = await X11.open();
-  x.onEnd = (e) => { process.stderr.write(`${e.message}\n`); process.exit(1); };
+  x.onEnd = (e) => { process.stderr.write(`${e.message}\n`); leave(1); };
   [randr, res] = [await x.extension('RANDR'), await x.extension('X-Resource')];
   if (randr) { const v = await x.ask(randr.op, 0, pack('II', 1, 5)); if (v.readUInt32LE(8) === 1 && v.readUInt32LE(12) < 5) randr = null; }
   if (res) { const v = await x.ask(res.op, 0, pack('BBxx', 1, 2)); if (v.readUInt16LE(8) === 1 && v.readUInt16LE(10) < 2) res = null; }
@@ -307,9 +308,9 @@ async function main() {
   });
   lines.on('close', () => {
     input.stopped = true; // you stopped the agent: what it is in the middle of ends here too
-    last.then(async () => { overlay.hide(); await x.sync(); process.stdout.destroy(); await clip.leave(); process.exit(0); });
+    last.then(async () => { overlay.hide(); await x.sync(); process.stdout.destroy(); await clip.leave(); leave(0); });
   });
   say({ ready: true });
 }
 
-if (process.argv[1] && basename(process.argv[1]) === 'x11-host.mjs') main().catch((e) => { process.stderr.write(`${e.message}\n`); process.exitCode = 1; x?.close(); process.exit(1); });
+if (process.argv[1] && basename(process.argv[1]) === 'x11-host.mjs') main().catch((e) => { process.stderr.write(`${e.message}\n`); process.exitCode = 1; x?.close(); leave(1); });

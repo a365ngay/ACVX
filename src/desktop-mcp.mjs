@@ -30,6 +30,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { x11KeyOf } from './desktop/x11-input.mjs';
 import { displayNumber } from './desktop/x11.mjs';
+import { leave } from './leave.mjs';
 import { configFile } from './paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -512,7 +513,7 @@ function serve() {
   if (desktopMissing()) process.stderr.write(`acm desktop: ${desktopMissing()}\n`);
   const desk = createDesktop();
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  rl.on('close', () => { desk.stop(); process.exit(0); });
+  rl.on('close', () => { desk.stop(); leave(0); });
   rl.on('line', async (line) => {
     let msg;
     try { msg = JSON.parse(line); } catch { return; }
