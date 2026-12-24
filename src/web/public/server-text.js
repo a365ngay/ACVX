@@ -217,6 +217,7 @@ const TEXTS = [
     'This turn could not be written to the ACVX data folder yet (the disk is full or a file is locked). ACVX keeps it in memory and writes it as soon as it can. Free some space, and do not close ACVX now.'],
   ['Chưa tiếp tục được: không ghi được vào thư mục dữ liệu của ACVX. Kiểm tra dung lượng ổ đĩa rồi bấm lại.', 'Not resumed: the ACVX data folder cannot be written to. Check the free disk space, then press it again.'],
   ['Chưa gửi được: không ghi được vào thư mục dữ liệu của ACVX ({}). Kiểm tra dung lượng ổ đĩa rồi gửi lại.', 'Not sent: the ACVX data folder cannot be written to ({}). Check the free disk space, then send it again.'],
+  ['Chưa gửi lại được: tệp lịch sử của chat này đang được mở ở nơi khác nên chưa thay được ({}). Chờ vài giây rồi bấm lại.', 'Not sent again: the history file of this chat is open somewhere else and could not be replaced yet ({}). Wait a few seconds, then press it again.'],
   ['Tệp của chat bị hỏng: {}', 'The file of this chat is damaged: {}'],
   ['Không ghi được thay đổi của lượt này: {}', 'Could not record what this turn changed: {}'],
   ['Không chụp được trạng thái thư mục (sẽ không hoàn tác được lượt này): {}', 'Could not record the folder (this turn cannot be undone): {}'],

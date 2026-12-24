@@ -10,7 +10,7 @@ import { anyUnsaved, chatsDir, createChat, isUnsaved, keepChat, keepChatTranscri
 import { BROWSER_MCP_NAME, setExtBrowsers, allBrowsers, browserMcp, browserPoint, profileContext, routeViaExtension, startBrowser, debugEndpoint } from '../chrome.mjs';
 import { copyConfig, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees, ceilingOf, heldBack } from '../config.mjs';
 import { followPage, holdsBack } from './follower.mjs';
-import { ensureDir } from '../fsx.mjs';
+import { HELD, ensureDir } from '../fsx.mjs';
 import { TURN_BYTES_MAX, createTurnLog } from './turn-log.mjs';
 import { HttpError, readBody, sendJson, str } from './http.mjs';
 import { RESUME_SHOWN, followRun, recordCutChanges, recoverInterrupted, requestOf } from './recover.mjs';
@@ -98,7 +98,7 @@ const APP_MANIFEST = {
 };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000, mobileProc, fetchImpl } = {}) {
+export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000, mobileProc, fetchImpl, heldWaits = [50, 150, 400, 900, 1800] } = {}) {
   const updateAbort = new Error("ACVX update");
   const running = new Map(); // chat id -> AbortController
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
@@ -792,7 +792,20 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (body.rewind) {
       // a workflow under way goes by the turns of this chat: they are not taken from under it
       if (isOpen(flows.view(chat.id))) throw new HttpError(409, 'Chat này đang có một quy trình chưa xong');
-      try { rewound = rewindChat(c, chat, { at: body.rewind.at, ts: body.rewind.ts }); } catch (e) { throw new HttpError(e.status ?? 507, e.status ? e.message : notWritten(e)); }
+      try { rewound = rewindChat(c, chat, { at: body.rewind.at, ts: body.rewind.ts }); } catch (e) {
+        if (e.status) throw new HttpError(e.status, e.message);
+        if (process.platform !== 'win32' || !HELD.includes(e.code)) throw new HttpError(507, notWritten(e));
+        // Windows: the history is open somewhere, and a file that is open cannot be given its new file. Most often the
+        // reader is ACVX's own second copy of this chat (chat-copies.mjs), begun when the last turn ended: it reads bit
+        // by bit and lets go within a moment, but only while nothing here keeps it from going on. So this waits where
+        // the rest can go on, `heldWaits` ms before each further attempt, and then begins again from the start:
+        // whatever was asked of this chat meanwhile is seen (another turn has it, its project is being moved), and the
+        // chat is read anew. Nothing of this turn was written yet, and the attempt changed nothing.
+        const tried = req.acmHeld ?? 0;
+        if (tried >= heldWaits.length) throw new HttpError(409, `Chưa gửi lại được: tệp lịch sử của chat này đang được mở ở nơi khác nên chưa thay được (${e.code}). Chờ vài giây rồi bấm lại.`);
+        await new Promise((ok) => { setTimeout(ok, heldWaits[tried]); });
+        return streamTurn(Object.assign(req, { acmBody: body, acmHeld: tried + 1 }), res, c, loadChat(c, chat.id));
+      }
       // the card of a workflow that had ended, when its steps are among what left the chat
       const ended = flows.view(chat.id);
       if (ended && rewound.removed.some((e) => e.step?.run === ended.id)) try { flows.act(chat.id, 'close'); } catch { /* it stays: you can put it away */ }

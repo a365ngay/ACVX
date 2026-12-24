@@ -50,9 +50,9 @@ export function makePrivate(path) {
  * Write via temp file + rename so a crash never leaves a half-written file. The new file keeps the
  * old one's permissions unless `mode` sets them, and is never readable by more people on the way.
  * `flush`: it is on the disk itself before it takes the old one's place, else a power cut can leave
- * neither. `copy`: keep a second one, for what ACVX cannot make again (readJsonOr).
+ * neither. `copy`: keep a second one, for what ACVX cannot make again (readJsonOr). `tries`: see renameOver.
  */
-export function writeFileAtomic(path, content, { mode, flush = true, copy = false } = {}) {
+export function writeFileAtomic(path, content, { mode, flush = true, copy = false, tries } = {}) {
   ensureDir(dirname(path));
   const tmp = `${path}.acm-tmp-${process.pid}-${Date.now()}`;
   const keep = mode ?? (process.platform === 'win32' ? undefined : statSync(path, { throwIfNoEntry: false })?.mode);
@@ -61,7 +61,7 @@ export function writeFileAtomic(path, content, { mode, flush = true, copy = fals
     writeFileSync(tmp, content, { mode: PRIVATE, flush });
     if ((keep & 0o777) !== PRIVATE) chmodSync(tmp, keep & 0o777);
   }
-  try { renameOver(tmp, path); } catch (error) {
+  try { renameOver(tmp, path, { tries }); } catch (error) {
     try { unlinkSync(tmp); } catch { /* ignore */ }
     throw error;
   }
@@ -75,16 +75,22 @@ export function writeFileAtomic(path, content, { mode, flush = true, copy = fals
  * the attempts are up to 600 ms apart, and whoever writes there meanwhile is not written over. False:
  * nothing is done, and false is returned; `from` is left for the caller. Between the last look and the
  * rename itself no system gives a way to hold the file: that gap (a few system calls) stays.
+ * `tries`: how many attempts. The waits between them hold up this whole program: a file that this program
+ * itself has open somewhere (read bit by bit, between other work) is not let go of while it waits here. Who
+ * may meet such a file asks for one attempt and waits where the rest can go on (HELD, below).
  */
-export function renameOver(from, to, { still = null } = {}) {
+export function renameOver(from, to, { still = null, tries = 6 } = {}) {
   for (let attempt = 0; ; attempt += 1) {
     if (still && !still()) return false;
     try { renameSync(from, to); return true; } catch (error) {
-      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+      if (attempt >= tries - 1 || !HELD.includes(error.code)) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40 * (attempt + 1));
     }
   }
 }
+
+/** What Windows answers when a file that is open somewhere is to be given another file's place. */
+export const HELD = ['EPERM', 'EBUSY', 'EACCES'];
 
 export function writeJsonAtomic(path, value, options) {
   writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`, options);
