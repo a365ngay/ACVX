@@ -1,0 +1,31 @@
+[package]
+name = "acm-desktop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+base64 = "0.22"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
+  "NSApplication", "NSBitmapImageRep", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSImageRep", "NSPasteboard", "NSPasteboardItem",
+  "NSResponder", "NSRunningApplication", "NSScreen", "NSTextField", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+  "std", "CFArray", "CFBase", "CFCGTypes", "CFDate", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+  "std", "libc", "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage",
+  "CGPath", "CGRemoteOperation", "CGSession", "CGWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std", "block2", "objc2-core-foundation", "NSArray", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSObject",
+  "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSValue"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+  "std", "objc2-core-foundation", "objc2-core-graphics", "CALayer", "CAShapeLayer", "CATransaction"] }
+
+[profile.release]
+opt-level = "s"
+strip = true

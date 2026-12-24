@@ -22,7 +22,7 @@ def package(app, modes, out):
     files = {p.relative_to(app.parent).as_posix(): p for p in app.rglob("*") if p.is_file()}
     if modes.keys() - files.keys():
         raise ValueError("Incomplete signed bundle")
-    for name in ("MacOS/acvx", "Resources/runtime/node"):
+    for name in ("MacOS/acvx", "Resources/runtime/node", "Resources/runtime/src/desktop/acm-desktop"):
         if not modes[f"ACVX.app/Contents/{name}"] & 0o111:
             raise ValueError(f"Missing execute permission for {name}")
     with zipfile.ZipFile(out / f"ACVX_{VERSION}_aarch64.zip", "x") as manual, \

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 
 import { makeIco } from '../src/app.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
+import { desktopSupported } from '../src/desktop-mcp.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { loadChat, readRewound } from '../src/chats.mjs';
 import { createAcmServer, recoverInterrupted } from '../src/web/server.mjs';
@@ -82,8 +83,8 @@ test('overview lists accounts, providers and pool', async () => {
 
 test('Settings can add desktop control where it runs; both presets are the one server', async () => {
   const ov = (await call('GET', '/api/overview')).json();
-  assert.equal(ov.desktopPreset, process.platform === 'win32', 'the page offers the buttons on Windows only');
-  if (process.platform !== 'win32') return;
+  assert.deepEqual([ov.desktopPreset, ov.mac], [desktopSupported(), process.platform === 'darwin'], 'the page offers the buttons where there is a host for them');
+  if (!ov.desktopPreset) return;
   assert.equal(ov.mcp.some((s) => s.name === 'desktop'), false, 'not there until you ask for it');
   assert.equal((await call('POST', '/api/mcp/preset', { body: { name: 'desktop-view' } })).status, 409, 'not without the word of what was confirmed (test/desktop-grant.test.mjs)');
   const add = async (name) => (await call('POST', '/api/mcp/preset', { body: { name, confirm: name } })).json().mcp.filter((s) => s.name === 'desktop');

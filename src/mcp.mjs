@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { dropAllowRules } from './chats.mjs';
 import { listProfiles, saveConfig } from './config.mjs';
+import { desktopSupported } from './desktop-mcp.mjs';
 import { PRIVATE, readJson, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { claudeGlobalConfigFile } from './paths.mjs';
 import { syncCopiedFiles } from './profiles.mjs';
@@ -89,8 +90,8 @@ export function presetServer(name, cfg) {
     }
     case 'desktop':
     case 'desktop-view': {
-      // see and drive the Windows desktop (src/desktop-mcp.mjs); desktop-view: screenshots and window list only
-      if (process.platform !== 'win32') throw new Error('Preset desktop chỉ chạy trên Windows');
+      // see and drive the desktop (src/desktop-mcp.mjs); desktop-view: screenshots and window list only
+      if (!desktopSupported()) throw new Error(process.platform === 'darwin' ? 'Bản ACVX này không có phần điều khiển desktop cho macOS' : 'Preset desktop chỉ chạy trên Windows và macOS');
       const server = join(dirname(fileURLToPath(import.meta.url)), 'desktop-mcp.mjs');
       // control goes to Claude alone, where every step is asked; Codex only by name (addPreset, desktop+codex)
       return name === 'desktop-view'

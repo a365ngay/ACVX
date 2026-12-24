@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 /*
- * acm desktop MCP: lets Claude / Codex (run by acm) see and drive the Windows desktop:
- * screenshots, window list and focus, mouse, keyboard. Windows only, no dependencies:
- * a hidden Windows PowerShell compiles src/desktop/host.cs once and does the Win32 calls.
+ * acm desktop MCP: lets Claude / Codex (run by acm) see and drive the desktop:
+ * screenshots, window list and focus, mouse, keyboard. What does it is a host process of the system's own:
+ *   Windows  a hidden Windows PowerShell compiles src/desktop/host.cs once and does the Win32 calls
+ *   macOS    acm-desktop, built from native/desktop-mac (the ACVX app carries it). macOS itself asks you for two
+ *            permissions, Screen Recording and Accessibility
+ * Both take the same requests and give the same answers, so all below is one for the two, but for the keys.
  *
  * Coordinates are pixels of the last screenshot; acm maps them back to the screen, so take a
  * screenshot first and again after anything that moves windows.
@@ -16,7 +19,7 @@
  * Newline-delimited JSON-RPC 2.0 on stdin/stdout, like approve-mcp.mjs.
  */
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,7 +28,16 @@ import { configFile } from './paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_DENY = ['KeePass', 'KeePassXC', '1Password', 'Bitwarden', 'LastPass', 'Dashlane', 'consent', 'CredentialUIBroker'];
+// the names of the program files and what macOS puts up itself: a password, a fingerprint, a permission
+const DENY_MAC = ['Passwords', 'Keychain Access', 'SecurityAgent', 'coreautha', 'UserNotificationCenter', 'universalAccessAuthWarn', 'Strongbox', 'MacPass', 'Enpass', 'Proton Pass', 'NordPass'];
 const MAX_TEXT = 5000;
+
+/** The macOS host: the one the app carries, else one built here (native/README.md). null: there is none. */
+export function macHost(has = existsSync) {
+  return [join(HERE, 'desktop', 'acm-desktop'), join(HERE, '..', 'native', 'desktop-mac', 'target', 'release', 'acm-desktop')].find((p) => has(p)) ?? null;
+}
+/** Whether this computer can have desktop control: Settings and the command line offer it only then. */
+export const desktopSupported = (platform = process.platform, has = existsSync) => platform === 'win32' || (platform === 'darwin' && !!macHost(has));
 
 /* ---------------- keys ---------------- */
 
@@ -50,11 +62,36 @@ function vkOf(name) {
   throw new Error(`Không biết phím "${name}"`);
 }
 
-/** "ctrl+shift+s enter" -> [[[0x11,0],[0x10,0],[0x53,0]], [[0x0d,0]]]: combos pressed one after another. */
-export function parseKeys(spec) {
+/*
+ * macOS: the keys that are the same on every keyboard by their number, the others by their character, which the host
+ * looks up in the layout in use. Ctrl is Ctrl there; "win" and "meta" are Command.
+ */
+const MAC_MOD = { cmd: 'cmd', command: 'cmd', win: 'cmd', windows: 'cmd', meta: 'cmd', ctrl: 'ctrl', control: 'ctrl', shift: 'shift', alt: 'alt', option: 'alt', opt: 'alt' };
+const MAC_KEY = {
+  enter: 36, return: 36, tab: 48, space: 49, backspace: 51, delete: 117, del: 117, esc: 53, escape: 53, home: 115, end: 119,
+  pageup: 116, pgup: 116, pagedown: 121, pgdn: 121, left: 123, right: 124, down: 125, up: 126, capslock: 57, insert: 114, ins: 114,
+  f1: 122, f2: 120, f3: 99, f4: 118, f5: 96, f6: 97, f7: 98, f8: 100, f9: 101, f10: 109, f11: 103, f12: 111,
+  f13: 105, f14: 107, f15: 113, f16: 106, f17: 64, f18: 79, f19: 80, f20: 90,
+};
+function macKeyOf(name) {
+  const k = name.toLowerCase();
+  if (k in MAC_MOD) return { mod: MAC_MOD[k] };
+  if (k in MAC_KEY) return { key: MAC_KEY[k] };
+  if (k === 'plus') return { char: '+' };
+  if (k === 'minus') return { char: '-' };
+  if (/^[\x21-\x7e]$/.test(k)) return { char: k };
+  throw new Error(`Không biết phím "${name}"`);
+}
+
+/**
+ * "ctrl+shift+s enter" -> [[[0x11,0],[0x10,0],[0x53,0]], [[0x0d,0]]]: combos pressed one after another.
+ * On macOS "cmd+s" -> [[{mod:'cmd'},{char:'s'}]].
+ */
+export function parseKeys(spec, platform = 'win32') {
   const combos = String(spec ?? '').trim().split(/\s+/).filter(Boolean);
   if (!combos.length) throw new Error('Cần ít nhất một phím, ví dụ "ctrl+s" hoặc "enter"');
   if (combos.length > 20) throw new Error('Tối đa 20 tổ hợp phím một lần');
+  if (platform === 'darwin') return combos.map((c) => c.split(/\+(?!$)/).map(macKeyOf));
   return combos.map((c) => c.split(/\+(?!$)/).map((n) => { const vk = vkOf(n); return [vk, EXTENDED.has(vk) ? 1 : 0]; }));
 }
 
@@ -69,16 +106,19 @@ export function toScreen(frame, x, y) {
   return { x: Math.round(frame.left + nx / frame.scale), y: Math.round(frame.top + ny / frame.scale) };
 }
 
-/** How to put text in: Vietnamese input methods (UniKey…) rewrite typed keys, so non-ASCII text is pasted. */
-export function typeMethod(t, method = 'auto') {
+/**
+ * How to put text in: Vietnamese input methods (UniKey…) rewrite typed keys, so non-ASCII text is pasted. On macOS they
+ * rewrite plain letters the agent types as well ("as" becomes "á"), so all text is.
+ */
+export function typeMethod(t, method = 'auto', platform = 'win32') {
   if (method === 'paste') return 'paste';
   if (method === 'keys') return 'type';
-  return /[^\x00-\x7f]/.test(t) ? 'paste' : 'type';
+  return platform === 'darwin' || /[^\x00-\x7f]/.test(t) ? 'paste' : 'type';
 }
 
-export function denyList(env = process.env) {
+export function denyList(env = process.env, platform = process.platform) {
   const v = env.ACM_DESKTOP_DENY;
-  if (v === undefined || v === '') return DEFAULT_DENY.map((s) => s.toLowerCase());
+  if (v === undefined || v === '') return [...DEFAULT_DENY, ...(platform === 'darwin' ? DENY_MAC : [])].map((s) => s.toLowerCase());
   if (v.trim().toLowerCase() === 'none') return [];
   return v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
@@ -127,16 +167,28 @@ export function grantNow(env = process.env) {
   return mine.every((s) => String(s.env?.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view') ? 'view' : 'control';
 }
 
-export function toolsFor(env = process.env) {
+// what is said otherwise on macOS
+const ON_MAC = {
+  type: 'Gõ chữ (Unicode, có tiếng Việt) vào cửa sổ đang ở trước. Mặc định dán qua clipboard (bộ gõ tiếng Việt làm sai chữ khi gõ phím), clipboard của người dùng được trả lại ngay. method="keys" để gõ từng phím (ô không cho dán).',
+  key: 'Bấm phím hoặc tổ hợp phím vào cửa sổ đang ở trước, cách nhau bằng dấu cách. Đây là máy Mac, phím tắt dùng cmd: "cmd+s", "cmd+tab", "cmd+a backspace", "enter", "cmd+space".',
+};
+export function toolsFor(env = process.env, platform = process.platform) {
   const view = String(env.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view';
-  return TOOLS.filter((t) => !view || t.view).map(({ view: _v, ...t }) => t);
+  return TOOLS.filter((t) => !view || t.view).map(({ view: _v, ...t }) => (platform === 'darwin' && ON_MAC[t.name] ? { ...t, description: ON_MAC[t.name] } : t));
 }
 
 /* ---------------- host process ---------------- */
 
 const asciiJson = (o) => JSON.stringify(o).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-export function createHost({ spawnFn = spawn, timeoutMs = 30_000 } = {}) {
+function hostCommand(platform) {
+  if (platform === 'win32') return ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(HERE, 'desktop', 'host.ps1'), '-Source', join(HERE, 'desktop', 'host.cs')]];
+  const mac = platform === 'darwin' ? macHost() : null;
+  if (mac) return [mac, []];
+  throw new Error(platform === 'darwin' ? 'Bản ACVX này không có phần điều khiển desktop cho macOS (acm-desktop).' : 'Điều khiển desktop chỉ chạy trên Windows và macOS.');
+}
+
+export function createHost({ spawnFn = spawn, timeoutMs = 30_000, platform = process.platform } = {}) {
   let child = null;
   let ready = null;
   let seq = 0;
@@ -145,9 +197,10 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000 } = {}) {
 
   function start() {
     if (ready) return ready;
+    const [command, args] = hostCommand(platform);
     ready = new Promise((resolve, reject) => {
-      child = spawnFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
-        join(HERE, 'desktop', 'host.ps1'), '-Source', join(HERE, 'desktop', 'host.cs')], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      const mine = spawnFn(command, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = mine;
       let err = '';
       child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
       const startTimer = setTimeout(() => reject(new Error('Không khởi động được phần điều khiển desktop (quá 60 giây)')), 60_000);
@@ -158,12 +211,14 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000 } = {}) {
         const p = pending.get(msg.id);
         if (!p) return;
         pending.delete(msg.id);
-        if (msg.error) p.reject(Object.assign(new Error(msg.error), msg.detail ? { detail: msg.detail } : {})); else p.resolve(msg.result);
+        if (msg.error) p.reject(Object.assign(new Error(msg.error), msg.detail ? { detail: msg.detail } : {}, msg.code ? { code: msg.code } : {})); else p.resolve(msg.result);
       });
       const gone = (why) => {
         clearTimeout(startTimer);
         const e = new Error(`Phần điều khiển desktop đã dừng${why}${err ? `: ${err.trim().split('\n').slice(-3).join(' ')}` : ''}`);
-        reject(e); fail(e); ready = null; child = null;
+        reject(e);
+        if (child !== mine) return; // stopped on purpose: another may have taken its place
+        fail(e); ready = null; child = null;
       };
       child.on('error', (e) => gone(` (${e.message})`));
       child.on('exit', (code) => gone(code ? ` (mã ${code})` : ''));
@@ -171,7 +226,15 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000 } = {}) {
     return ready;
   }
 
+  const stop = () => { const c = child; child = null; ready = null; fail(new Error('Phần điều khiển desktop đã dừng')); try { c?.stdin.end(); c?.kill(); } catch { /* gone */ } };
+
   async function call(op, args = {}, ms = timeoutMs) {
+    try { return await ask(op, args, ms); } catch (e) {
+      if (e.code === 'RESTART') stop(); // macOS lets a process know of a permission given meanwhile only when it starts
+      throw e;
+    }
+  }
+  async function ask(op, args, ms) {
     await start();
     const id = ++seq;
     return new Promise((resolve, reject) => {
@@ -181,17 +244,18 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000 } = {}) {
     });
   }
 
-  return { call, stop: () => { try { child?.stdin.end(); child?.kill(); } catch { /* gone */ } } };
+  return { call, stop };
 }
 
 /* ---------------- tool calls ---------------- */
 
-export function createDesktop({ host = createHost(), env = process.env, grant = () => grantNow(env) } = {}) {
-  const deny = denyList(env);
-  const allowed = new Set(toolsFor(env).map((t) => t.name));
+export function createDesktop({ platform = process.platform, host = createHost({ platform }), env = process.env, grant = () => grantNow(env) } = {}) {
+  const deny = denyList(env, platform);
+  const allowed = new Set(toolsFor(env, platform).map((t) => t.name));
   let frame = null;
 
-  const blocked = (win) => win && deny.includes(String(win.process ?? '').toLowerCase());
+  // `names` (macOS): every name of the app, and of what else would get the click or the keys there
+  const blocked = (win) => win && [win.process, ...(win.names ?? [])].some((n) => deny.includes(String(n ?? '').toLowerCase()));
   const guard = (win, what) => {
     if (blocked(win)) throw new Error(`Không ${what} vào cửa sổ của ${win.process} (nằm trong danh sách chặn ACM_DESKTOP_DENY).`);
   };
@@ -269,7 +333,7 @@ export function createDesktop({ host = createHost(), env = process.env, grant = 
       }
       guard(await host.call('window', { hwnd }), 'đưa lên');
       const w = await host.call('focus', { hwnd });
-      return text(w.foreground ? `Đã đưa "${w.title}" lên trước. Chụp lại màn hình trước khi bấm.` : `Windows không cho đưa "${w.title}" lên trước; thử bấm vào cửa sổ đó.`);
+      return text(w.foreground ? `Đã đưa "${w.title}" lên trước. Chụp lại màn hình trước khi bấm.` : `${platform === 'darwin' ? 'macOS' : 'Windows'} không cho đưa "${w.title}" lên trước; thử bấm vào cửa sổ đó.`);
     },
     async click(a) {
       toScreen(frame, a.x, a.y);
@@ -309,13 +373,13 @@ export function createDesktop({ host = createHost(), env = process.env, grant = 
       if (t.length > MAX_TEXT) throw new Error(`Tối đa ${MAX_TEXT} ký tự một lần`);
       await reclaim({ usesPoint: false });
       await guardForeground('gõ');
-      const how = typeMethod(t, a.method);
+      const how = typeMethod(t, a.method, platform);
       const r = await host.call(how, { text: t });
       if (how !== 'paste') return text(`Đã gõ ${t.length} ký tự.`);
       return text(`Đã gõ ${t.length} ký tự (dán qua clipboard${r === 'ok' ? ', clipboard cũ đã được trả lại' : `; lưu ý: ${r}`}).`);
     },
     async key(a) {
-      const combos = parseKeys(a.keys);
+      const combos = parseKeys(a.keys, platform);
       await reclaim({ usesPoint: false });
       await guardForeground('bấm phím');
       for (const keys of combos) { await host.call('keys', { keys }); await new Promise((r) => setTimeout(r, 60)); }
@@ -353,7 +417,7 @@ export function createDesktop({ host = createHost(), env = process.env, grant = 
 
 function serve() {
   const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
-  if (process.platform !== 'win32') process.stderr.write('acm desktop: chỉ chạy trên Windows\n');
+  if (!desktopSupported()) process.stderr.write('acm desktop: chỉ chạy trên Windows và macOS\n');
   const desk = createDesktop();
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('close', () => { desk.stop(); process.exit(0); });
