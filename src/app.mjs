@@ -7,6 +7,7 @@ import { findChrome } from './chrome.mjs';
 import { loadConfig } from './config.mjs';
 import { ensureDir } from './fsx.mjs';
 import { makeIco } from './icon.mjs';
+import { leave } from './leave.mjs';
 import { ownBuildId } from './build-id.mjs';
 import { acmHome } from './paths.mjs';
 import { initAcm } from './profiles.mjs';
@@ -200,7 +201,7 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     dropControl(env);
     server.close();
     await Promise.all([stopAll(undefined, { forUpdate }).catch(() => {}), new Promise((ok) => setTimeout(ok, 150))]); // who asked gets the answer first
-    process.exit(0);
+    leave(0);
   };
   // notification-area icon: shows acm is running, opens the window, quits it
   if (!desktopHost) try {

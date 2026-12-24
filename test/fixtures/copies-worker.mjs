@@ -2,6 +2,7 @@
 import { copyChat, createCopies } from '../../src/chat-copies.mjs';
 import { appendChatTranscript } from '../../src/chats.mjs';
 import { loadConfig } from '../../src/config.mjs';
+import { leave } from '../../src/leave.mjs';
 
 const [id, end] = [process.argv[2], Number(process.argv[3] ?? 0)];
 if (id === 'both') { // one of two that add to the same chats and copy them: `both <id,id,…>`
@@ -12,7 +13,7 @@ if (id === 'both') { // one of two that add to the same chats and copy them: `bo
     await copies.touched(one);
   }
   await copies.close();
-  process.exit(0);
+  leave(0);
 }
 let n = 0;
 await copyChat(loadConfig(), id, { at: () => { n += 1; if (n === end) process.kill(process.pid, 'SIGKILL'); } });
