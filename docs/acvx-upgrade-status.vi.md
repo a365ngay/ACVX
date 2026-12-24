@@ -589,13 +589,13 @@ Bảy lỗi trên đều có bài test đỏ khi chạy với mã trước khi s
 | Quay lui | 2.0.0 đọc được toàn bộ dữ liệu của 2.1.0. Trước khi về 2.0.0, kiểm `storage.auto` là `false`: nếu `true`, 2.0.0 lại tự dọn và xoá nguyên kho lâu không dùng. Hai dự án chỉ khác chữ hoa (trên ổ phân biệt hoa thường) có kho hoàn tác riêng ở 2.1; 2.0.0 dùng chung một kho và báo mốc của dự án kia là đã dọn. Thư mục `chat-copies` xoá lúc nào cũng được |
 | Kết luận | Phát hành theo yêu cầu của chủ dự án ngày 2026-12-23, khi phần "Chưa xác minh" ở trên còn mở. Công bố làm Latest lúc 2026-12-23T07:56:24Z: chủ dự án chọn Latest khi được đề nghị ra bản thử trước. Bộ cài chỉ được dựng từ commit mà workflow Tests đạt trên cả ba hệ |
 
-## Sau review độc lập lần 2 — chưa phải bản phát hành
+## 2.1.1 — sau review độc lập lần 2; phát hành theo yêu cầu của chủ dự án
 
 Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử lại, nhập lịch sử mất tin khi thử lại, bản sao chat sai mà báo đúng) và nêu N01 đến N07. Phần sửa nằm ở chín commit `8ae0b21`, `9518ffa`, `3ada390`, `1c0973b`, `19b95d8`, `d67f854`, `f7c61b8`, `f74e94f`, `8146288`. Tất cả đã ở trên `main` của GitHub (`4f9fbe5`), cùng với `61df018` (Thử lại và Sửa ngay trong chat) của một phiên làm việc khác. Chi tiết, bằng chứng và phần chưa kiểm: [acvx-2.1.1-review-round2-response.vi.md](acvx-2.1.1-review-round2-response.vi.md).
 
 | Mục | Nội dung |
 |---|---|
-| Phiên bản | Vẫn 2.1.0. Chưa đổi số, chưa tag, chưa phát hành |
+| Phiên bản | 2.1.1, mã của `d76a629`; commit phiên bản chỉ đổi số, tài liệu, "Có gì mới" và một bước của bài kiểm bộ cài |
 | CI lượt 1 (`ac66b54`), [51370485463](https://github.com/a365ngay/ACVX/actions/runs/51370485463) | Đỏ. Ubuntu đạt cả; Windows Server hỏng một bài (A05-01); macOS chưa chạy vì GitHub hết máy Mac |
 | CI lượt 2 (`6abd327`), [51474145120](https://github.com/a365ngay/ACVX/actions/runs/51474145120) | Đỏ. Ubuntu đạt cả; A05-01 nay đạt trên Windows Server, nhưng một bài khác đỏ ở đó vì giới hạn thời gian của chính bài thử (đã sửa ở `111260a`); macOS đạt nửa 2/2, nửa còn lại và "Stop" chưa chạy vì GitHub hết máy Mac |
 | CI lượt 3 (`0e6b964`), [51493833690](https://github.com/a365ngay/ACVX/actions/runs/51493833690) | Xanh 14/14 ở lần chạy thứ hai, lượt đầu tiên của đợt này đạt trên cả ba hệ. Lần đầu nửa 1/2 trên macOS bị huỷ vì GitHub hết máy Mac; không bài nào hỏng |
@@ -606,6 +606,20 @@ Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử l
 | Cả bộ trên Windows 11, Node 24.19.0, mã của `8146288` | 1.121 bài: 1.112 đạt, 9 bỏ qua. Lần chạy đầu có năm bài hỏng vì máy quá tải; chạy lại trên cùng mã thì đạt. Trong chín bài bỏ qua, sáu bài chỉ có nghĩa trên macOS và Linux; ba bài cần chương trình biên dịch sẵn, đã chạy riêng và đạt trên mã của `f74e94f` |
 | Bài nhập lịch sử lúc đỏ lúc xanh (F11-05, A03-02), có từ 2.1.0 | Windows giữ một số tệp vừa đặt vào chỗ bằng hard link thêm khoảng 20 giây tới hơn một phút, nên lần nhập bị cắt rồi làm tiếp ngay có lúc dừng với `EPERM`. Đã sửa: trên Windows không đặt tệp bằng hard link nữa |
 | Quay về 2.0.0 | `tools/rollback-check.mjs` nay nêu riêng từng phần, và thử thêm: tự dọn bật hoặc chưa ghi, nhập lịch sử, đổi thư mục và cập nhật CLI bị cắt giữa chừng, hai bản cùng làm việc. Dữ liệu còn nguyên, trừ một điều: đang bật tự dọn thì 2.0.0 xoá cả kho hoàn tác của dự án lâu không dùng. Chức năng suy giảm (hai dự án chỉ khác chữ hoa); quyền không giữ được (trần "plan" không có hiệu lực ở 2.0.0) |
-| Đổi hành vi chờ chủ dự án duyệt | "Điều khiển desktop" chỉ áp cho Claude; Codex chỉ được xem trừ khi nêu rõ ở dòng lệnh. Máy đã bật từ 2.1.0 không bị đổi |
+| Đổi hành vi (chủ dự án chưa duyệt riêng) | "Điều khiển desktop" chỉ áp cho Claude; Codex chỉ được xem trừ khi nêu rõ ở dòng lệnh. Máy đã bật từ 2.1.0 không bị đổi |
 | Điều khiển desktop trên macOS và Linux X11 (`4a29d43`) | Chủ dự án chọn đưa vào 2.1.1 ngày 2026-12-24. Đạt trên máy của GitHub: macOS 26.7.3 ([51503409646](https://github.com/a365ngay/ACVX/actions/runs/51503409646)), Ubuntu 22.04 và 24.04 ([51504428958](https://github.com/a365ngay/ACVX/actions/runs/51504428958)). Chưa thử trên máy Mac và Linux thật, chưa ký và công chứng app Mac kèm nó |
-| Kết luận | Chưa phát hành: ngày 2026-12-24 chủ dự án chọn chờ review độc lập lần 3 (gồm cả `61df018`, `8146288`, `beaf185` và `4a29d43`). Còn lại: CI cho commit cuối, và quyết định của chủ dự án về Codex và điều khiển desktop |
+| Nâng cấp và quay về (mã của `d76a629`, Windows 11) | `tools/upgrade-check.mjs v2.1.0 v2.0.0 v1.8.0`: 9/9 bước. `tools/rollback-check.mjs v2.0.0`: đạt, với các giới hạn ở dòng "Quay về 2.0.0" |
+| Kết luận | Phát hành theo yêu cầu của chủ dự án ngày 2026-12-24, dù review độc lập lần 3 kết luận NO-GO |
+
+### Lỗi đã biết khi phát hành 2.1.1
+
+Review độc lập lần 3 kết luận NO-GO trên `d76a629`. Chủ dự án được nêu các lỗi dưới đây và chọn phát hành ngay ngày 2026-12-24. Phần sửa đi vào bản sau.
+
+| Lỗi | Kiểm chứng |
+|---|---|
+| Thử lại / Sửa đúng lúc một tiến trình khác ghi vào cùng chat: dòng vừa ghi mất hẳn, không có trong lịch sử lẫn phần đã cắt (`src/chats.mjs`, `cutChatTranscript`). Mới ở 2.1.1 | Tái hiện được bằng cách ép thứ tự; chưa đo khả năng tự xảy ra |
+| Phím vẫn được gửi khi không hỏi được cửa sổ nào ở trước, và trong một chuỗi phím chỉ tổ hợp đầu được kiểm: phím có thể vào cửa sổ trong danh sách chặn (`src/desktop-mcp.mjs`). Phần không hỏi được cửa sổ có từ 2.1.0 | Tái hiện được với host giả |
+| Quy tắc "Luôn cho phép" điều khiển desktop đã gỡ có thể trở lại, khi một tiến trình đã nạp chat trước đó lưu lại nó | Reviewer tái hiện trên đĩa |
+| Mất tệp cài đặt `acm.json` lúc agent đang chạy: bước điều khiển kế tiếp vẫn được làm | Reviewer tái hiện |
+| macOS, Linux: không đọc được clipboard cũ thì vẫn dán, nội dung cũ mất | Reviewer đọc mã, chưa chạy |
+| Dự án có tệp trên 50 MB mà thư mục của nó về sau vào `.gitignore`: các lượt không có mốc hoàn tác. Có từ 2.0.0 | Tìm ra ở một phiên khác; không mất tệp nào |

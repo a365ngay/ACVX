@@ -384,6 +384,8 @@ Bản này có thêm hai tính năng (`61df018`, `4a29d43`). Chủ dự án đan
 
 ## 12. Đề xuất
 
+> **Sau khi viết mục này:** review lần 3 kết luận NO-GO, và ngày 2026-12-24 chủ dự án chọn phát hành 2.1.1 ngay. Lỗi đã biết: mục 2.1.1 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md). Phần dưới giữ nguyên như lúc viết.
+
 **NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có review độc lập lần 3, và chủ dự án đã chọn chờ nó; chưa có lượt CI xanh ở đúng commit cuối (lượt xanh gần nhất là ở `4f9fbe5`, gồm cả R14, trên cả ba hệ); phần điều khiển desktop mới gộp (`4a29d43`) chưa chạy trên CI cùng cả bộ, và app macOS có `acm-desktop` chưa được ký và công chứng thử; quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
 
 Lần đề xuất trước còn một lý do nữa là bài thử lúc đỏ lúc xanh trên Windows. Nay đã rõ nguyên nhân và đã sửa (mục 7).

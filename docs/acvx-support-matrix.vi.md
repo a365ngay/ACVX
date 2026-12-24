@@ -1,6 +1,8 @@
 # ACVX chạy được ở đâu, đã thử đến mức nào
 
-Cập nhật 2026-12-23, cho ACVX 2.1.0. Bảng chỉ ghi những gì đã chạy thật. Chỗ nào chưa thử thì ghi "chưa thử", không suy ra từ hệ khác.
+Cập nhật 2026-12-24, cho ACVX 2.1.1. Bảng chỉ ghi những gì đã chạy thật. Chỗ nào chưa thử thì ghi "chưa thử", không suy ra từ hệ khác.
+
+**Riêng 2.1.1:** không tài khoản AI nào được dùng cho bản này; các cột "Tài khoản thật" và phần máy ảo Android bên dưới vẫn là kết quả của 2.0.0. Bản này phát hành theo yêu cầu của chủ dự án khi review độc lập lần 3 kết luận NO-GO; lỗi đã biết ở mục 2.1.1 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 
 **Riêng 2.1.0:** các cột "Tài khoản thật" và phần máy ảo Android bên dưới là kết quả của 2.0.0. Chúng **chưa được chạy lại với 2.1.0**: không tài khoản AI nào được dùng cho bản này. Với mã của 2.1.0 đã chạy: bộ thử tự động với agent giả trên Windows 11 và trên máy của GitHub, nâng cấp từ 2.0.0, 1.8.0, 1.7.2 và quay về, và bộ cài qua workflow bộ cài trước khi phát hành. Chi tiết ở mục 2.1.0 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 
@@ -55,7 +57,7 @@ Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu
 |---|---|---|
 | Dữ liệu của bản cũ mở bằng 2.0, rồi mở lại bằng bản cũ | `tools/upgrade-check.mjs` với 19 bản: 1.4.14, 1.4.20, 1.4.25, 1.4.30, 1.4.33, 1.5.1, 1.6.0, 1.6.3 đến 1.6.7, 1.7.0 đến 1.7.2, 1.8.0, và ba mốc 1.8.1, 1.9.0, 1.9.1 không phát hành riêng | Đạt cả 19 bản: lịch sử, tên, quyền, lịch hẹn, tài khoản, tin chờ, hoàn tác |
 | Dữ liệu của 2.0.0, 1.8.0, 1.7.2 mở bằng 2.1, rồi mở lại bằng bản cũ; dữ liệu do 2.1 viết mở bằng 2.0.0 | `tools/upgrade-check.mjs v2.0.0 v1.8.0 v1.7.2`, `tools/rollback-check.mjs v2.0.0` | Đạt 9/9 bước. 2.0.0 mở được kho hoàn tác đã dọn, quy trình dừng giữa bước (không tự chạy, giữ quyền của bước), chat có bản sao, và hai dự án chỉ khác chữ hoa. 16 bản cũ hơn chưa chạy lại với 2.1 |
-| Quay về 2.0.0 giữa lúc nhập lịch sử, đổi thư mục hoặc cập nhật CLI; tự dọn bật hoặc chưa ghi; hai bản cùng làm việc (mã sau 2.1.0, chưa phát hành) | `tools/rollback-check.mjs v2.0.0`, phần `tools/rollback-cases.mjs`: mã nguồn thật của 2.0.0, agent và npm giả, chỉ trên Windows 11 | Dữ liệu còn nguyên ở mọi trường hợp đã thử, trừ một điều: đang bật tự dọn thì 2.0.0 xoá cả kho hoàn tác của dự án lâu không dùng. Tìm ra và đã sửa một lỗi ở phần đổi thư mục (`8146288`). Hai bản cùng làm việc thì một số lượt không có mốc hoàn tác |
+| Quay về 2.0.0 giữa lúc nhập lịch sử, đổi thư mục hoặc cập nhật CLI; tự dọn bật hoặc chưa ghi; hai bản cùng làm việc (mã của 2.1.1) | `tools/rollback-check.mjs v2.0.0`, phần `tools/rollback-cases.mjs`: mã nguồn thật của 2.0.0, agent và npm giả, chỉ trên Windows 11 | Dữ liệu còn nguyên ở mọi trường hợp đã thử, trừ một điều: đang bật tự dọn thì 2.0.0 xoá cả kho hoàn tác của dự án lâu không dùng. Tìm ra và đã sửa một lỗi ở phần đổi thư mục (`8146288`). Hai bản cùng làm việc thì một số lượt không có mốc hoàn tác |
 | Bị tắt đột ngột | `tools/kill-soak.mjs`: giết tiến trình ở thời điểm ngẫu nhiên rồi mở lại | 170 lần tắt đột ngột trong 3 máy chủ thử, 2.964 tin đã nhận: không mất tin nào, không giao việc nào hai lần |
 | Ổ đĩa đầy hoặc tệp bị khoá | `test/full-disk.test.mjs` | Không mất tin; lượt đã trả lời được giữ và ghi sau |
 | Mất điện để lại tệp rỗng hoặc toàn số 0 | `test/damaged-files.test.mjs`, và làm hỏng lần lượt từng tệp dữ liệu | 22/22 ca vẫn mở, gửi và tạo chat được; cấu hình, chat, dự án lấy lại từ bản sao. Riêng tệp nội dung chat (`.jsonl`) không có bản sao: hỏng cả tệp thì mất nội dung hiển thị của chat đó, phiên gốc của agent vẫn còn |
@@ -90,7 +92,7 @@ Chạy ngày 2026-12-22 trên Windows 11 Pro, emulator 36.3.10, một máy ảo 
 
 ## Điều khiển desktop
 
-Phần macOS và Linux chạy ngày 2026-12-24 trên máy của GitHub, **chưa có trong bản phát hành nào** (dự kiến 2.1.1). Bài thử mở một trình soạn thảo thật rồi nhìn, bấm, gõ, kéo trên màn hình đó (`tools/mac-desktop-check.mjs`, `tools/x11-desktop-check.mjs`).
+Phần macOS và Linux chạy ngày 2026-12-24 trên máy của GitHub, có từ 2.1.1. Bài thử mở một trình soạn thảo thật rồi nhìn, bấm, gõ, kéo trên màn hình đó (`tools/mac-desktop-check.mjs`, `tools/x11-desktop-check.mjs`).
 
 | | macOS 26.7.3 (TextEdit) | Linux X11: Ubuntu 22.04 và 24.04 (Mousepad, xterm) |
 |---|---|---|
