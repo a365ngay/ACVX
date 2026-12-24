@@ -12,6 +12,7 @@
  * is to be done, before any of it is:
  *   trying  folders get their new names (Claude Code's history, the undo stores). A program that holds one of them open
  *           refuses that. Then, or when it was cut off here, they get their old names back and nothing has changed.
+ *           Only when an ACVX that knows no journal has moved the project meanwhile (movedMeanwhile) is it finished instead.
  *   going   the project is at its new place. What is left is written, and written again after a cut-off, until it is all
  *           there; each part can be done twice.
  * Nothing is ever put over what is in the new place already: what is in both stays where it is, and you are told.
@@ -136,6 +137,36 @@ async function putBack(cfg, j) {
   }
   for (const [, to] of j.dirs) dropEmpty(join(cfg.hub, 'claude', 'projects', to));
   noJournal(cfg);
+}
+
+/**
+ * ACVX 2.0 knows no journal. Opened in between, it may have moved the project to the same place by itself, because you
+ * asked it to: then the project is there, and what went back now would be missing in it. Returns when that was, or null.
+ * The moves since the journal tell where the project is by now. Where a clock was set back its chats do: none is changed
+ * here before all have their new names, so one that is at the new place was moved by another.
+ */
+function movedMeanwhile(cfg, j) {
+  const same = (a, b) => normCwd(a) === normCwd(b);
+  const moves = movesOf(cfg.hub);
+  const last = moves.filter((m) => same(m.from, j.from) && same(m.to, j.to)).at(-1);
+  if (!last) return null;
+  const place = moves.filter((m) => m.at > j.at).reduce((p, m) => remapPath(p, [m]), j.from);
+  const there = (id) => { const cwd = quiet(() => loadChat(cfg, id).cwd); return within(cwd, j.to) && !within(cwd, j.from); };
+  return same(place, j.to) || j.chats.some(there) ? last.at : null;
+}
+/** What that one did not take along gets its new name too. What is at the old place under another number is a later project's. */
+async function bringAfter(cfg, j) {
+  for (const { a, b, id } of j.renames) {
+    const [was, now] = [a, b].map((p) => join(cfg.hub, p));
+    if (idOf(was) !== id) continue;
+    if (existsSync(now)) { // made there meanwhile: both stay, and the report says so
+      const store = j.stores.find((s) => s.b === basename(b));
+      if (store) store.kept = true; else j.kept += 1;
+      continue;
+    }
+    ensureDir(dirname(now));
+    await rename(was, now);
+  }
 }
 
 /** Removes folders with nothing in them. */
@@ -283,8 +314,12 @@ async function finish(cfg, { env, at }) {
   const j = readJsonOr(movingFile(cfg.hub), null);
   if (!j?.at) throw new Error(`Không đọc được phần đổi thư mục đang dở (${movingFile(cfg.hub)}). ACVX chưa đổi gì thêm.`);
   if (j.state === 'going') return go(cfg, j, { env, at });
-  await inStores(storeLocks(cfg, j), () => putBack(cfg, j));
-  return null;
+  const since = movedMeanwhile(cfg, j);
+  await inStores(storeLocks(cfg, j), () => (since ? bringAfter(cfg, j) : putBack(cfg, j)));
+  if (!since) return null;
+  const going = { ...j, state: 'going', at: since }; // that move is this one now; each part looks what is done already
+  saveJournal(cfg, going);
+  return go(cfg, going, { env, at });
 }
 
 /** When it moved: later than the moves of the same folders before, whatever the clock says, and no other move has the same. */
