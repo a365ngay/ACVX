@@ -1,9 +1,9 @@
 # ACVX 2.1.1 — Trả lời review độc lập lần 2
 
-Ngày: 2026-12-23. Người làm: Claude (theo prompt "ACVX 2.1.1 — Independent Review Round 2 Remediation").
+Ngày: 2026-12-23, cập nhật 2026-12-24. Người làm: Claude (theo prompt "ACVX 2.1.1 — Independent Review Round 2 Remediation").
 Tài liệu này để reviewer lần 3 kiểm. Không mục nào ở đây tự nhận `VERIFIED_FIXED`: cột trạng thái chỉ ghi việc đã làm và bằng chứng đã có.
 
-Chủ dự án đã cho push R1 tới R9 (`ac66b54`) lên `main` ngày 2026-12-23, rồi `61df018`, R10 và R11 (`6abd327`) ngày 2026-12-24. Cả hai lần đều chạy CI (mục 7). Chưa làm và không tự làm: đổi số phiên bản, tag, phát hành, đổi Latest. `package.json` vẫn là `2.1.0`. R12 và R13 chưa push khi viết dòng này.
+Chủ dự án đã cho push R1 tới R9 (`ac66b54`) lên `main` ngày 2026-12-23, rồi `61df018`, R10 và R11 (`6abd327`), rồi R12 và R13 (`0e6b964`) ngày 2026-12-24. Cả ba lần đều chạy CI (mục 7). Cùng ngày, chủ dự án chọn chờ review lần 3 rồi mới quyết về phát hành. Chưa làm và không tự làm: đổi số phiên bản, tag, phát hành, đổi Latest. `package.json` vẫn là `2.1.0`. R14 tới R16 chưa push khi viết dòng này.
 
 ## 1. SHA trước và sau từng nhóm
 
@@ -25,7 +25,10 @@ Lúc bắt đầu, `main` ở `3542735`; một phiên làm việc khác trên c�
 | R10 | CI tìm ra: đổi thư mục dự án có lúc để lại kinh nghiệm và ghi nhớ | `61df018` | `f74e94fbf2714175280e141bebc52c3c8a4ee35e` |
 | R11 | Báo cáo này, cập nhật theo CI và R10 | `f74e94f` | `6abd327a352baf3f061b448e26880335e53d0dd8` |
 | R12 | Bài thử kho khoá: giới hạn 1,5 giây chỉ còn cho bước cố tình treo | `6abd327` | `111260ab39ae97ece7b3281c993a1bde82da48a1` |
-| R13 | Báo cáo này, cập nhật theo CI lượt 2 và R12 | `111260a` | commit chứa lần sửa này |
+| R13 | Báo cáo này, cập nhật theo CI lượt 2 và R12 | `111260a` | `0e6b964ecfa216d9fdea2453117d537d79e3e0ad` |
+| R14 | Đổi thư mục bị cắt giữa chừng, rồi 2.0.0 tự chuyển dự án tới cùng chỗ: lỗi tìm ra khi thử quay lui | `0e6b964` | `8146288e6eea38ca056371de73f48a33088c7c43` |
+| R15 | Công cụ quay lui thử cả các trường hợp trước đây chỉ ghi "chưa thử" | `8146288` | `7b89e536cd1444a1299a93fe5ce4749d99da8e7c` |
+| R16 | Báo cáo này, README và hai tài liệu trạng thái, cập nhật theo CI lượt 3, R14 và R15 | `7b89e53` | commit chứa lần sửa này |
 
 Giữa R9 và R10 có `61df018` của một phiên làm việc khác: Thử lại và Sửa ngay trong chat. Đó là tính năng, không thuộc đợt sửa này, và không đụng tệp nào của R10. Chủ dự án chọn push nó cùng bản sửa, nên bản phát hành kế tiếp sẽ có nó và **review lần 3 cần xem cả commit này**. Tôi chưa review nó toàn bộ, chỉ xem chỗ nó gặp đợt sửa này:
 
@@ -97,6 +100,7 @@ Thêm trong R4 và R5, ngoài danh sách N:
 
 - **R8, lỗi có từ 2.1.0, tìm ra nhờ bài thử lúc đỏ lúc xanh:** trên Windows, một lần nhập lịch sử bị cắt rồi làm tiếp ngay có lúc dừng với `EPERM`. Nguyên nhân, số đo và cách sửa ở mục 7.
 - **R10, lỗi có từ 2.1.0, do CI tìm ra:** đổi thư mục dự án khi đồng hồ máy đã bị chỉnh lùi thì kinh nghiệm của nhóm và ghi nhớ của dự án ở lại thư mục cũ, còn ACVX vẫn báo đã chuyển. Chi tiết ở mục 7.
+- **R14, lỗi có từ 2.1.0, tìm ra khi thử quay lui:** một lần đổi thư mục dự án bị cắt đúng lúc các thư mục đang đổi tên; người dùng quay về 2.0.0 và tự chuyển dự án tới cùng chỗ ở đó; rồi mở lại mã này. ACVX coi lần chuyển là chưa xảy ra và trả phiên Claude cùng kho hoàn tác về tên của thư mục cũ, không báo gì, trong khi dự án đã ở thư mục mới. Không xoá gì, nhưng ở thư mục mới hoàn tác bị từ chối và không tìm thấy phiên Claude. Nay ACVX xem dự án đang ở đâu, theo các lần chuyển ghi sau nhật ký, và theo chat nếu đồng hồ đã bị chỉnh lùi. Đang ở chỗ mới thì nó làm nốt; đã chuyển đi rồi chuyển về, hoặc chưa ai chuyển, thì vẫn trả lại như trước (`movedMeanwhile`, `bringAfter`, `src/relocate.mjs`).
 
 ## 5. Tệp đã đổi
 
@@ -112,6 +116,8 @@ Thêm trong R4 và R5, ngoài danh sách N:
 | `f7c61b8` | `src/take-in.mjs`, `test/take-in-cut.test.mjs`, `test/fixtures/import-worker.mjs` |
 | `f74e94f` | `src/relocate.mjs`, `src/learning/store.mjs`, `src/team-experience.mjs`, `test/relocate-cut.test.mjs`, `test/fixtures/move-worker.mjs` |
 | `111260a` | `test/secret-store.test.mjs` (chỉ bài thử) |
+| `8146288` | `src/relocate.mjs` (+37), `test/relocate-cut.test.mjs` (+79) |
+| `7b89e53` | `tools/rollback-cases.mjs` (mới), `tools/rollback-check.mjs` (chỉ công cụ) |
 
 Xem từng dòng: `git show <sha>`.
 
@@ -130,12 +136,13 @@ Xem từng dòng: `git show <sha>`.
 | R8 | Bài "the system keeps a file open that was just put there…" đỏ trên `v2.1.0` và trên `a95718f`, đúng lỗi `EPERM` đã gặp. Bài "ended right where a place was taken and not filled yet…" đỏ trên `a95718f` | `take-in-cut` 35/35; `take-in` + `relocate-cut` + `chat-copies` 55/55 |
 | R10 | Bài "the clock was set back after the lessons were written…" đỏ trên `ac66b54`, khác đúng bốn mục như lỗi trên CI | Bài mới xanh; `relocate` + `learning` + `learning-pilot` + `team-experience` 60/60 |
 | R12 | Bài "a new key goes straight into the store…", 12 bản cùng lúc trên một nhân CPU: 11 đỏ, 7 với đúng câu báo của CI | Cùng điều kiện: 12/12 đạt. `secret-store` + `diagnostics` 14/14 |
+| R14 | Bài "review 2, R5: cut off, then ACVX 2.0 moves the project to the same place by itself…" trên `0e6b964`: đỏ cả 13 trường hợp (tám điểm cắt lúc đang đổi tên thư mục; thêm 2.0.0 cũng bị cắt, đồng hồ bị chỉnh lùi, thư mục mới đã có kho riêng). Phần "chuyển đi rồi chuyển về" đỏ khi thử một điều kiện lỏng hơn | Mọi trường hợp đạt. Với bản 2.0.0 thật: mục 8 |
 
 Cả bộ trên mã cuối: xem mục 7.
 
 ## 7. Bài thử đã đổi, đã bỏ qua; kết quả cả bộ; CI
 
-**Không bài nào bị xoá, bị thêm `skip` hay bị giảm kiểm tra.** Một tệp được nới thời gian, `test/secret-store.test.mjs` (R12): lý do ở bảng dưới, số đo ở phần CI lượt 2. Bốn bài của reviewer được áp nguyên văn, không sửa kỳ vọng.
+**Không bài nào bị xoá, bị thêm `skip` hay bị giảm kiểm tra.** Một tệp được nới thời gian, `test/secret-store.test.mjs` (R12): lý do ở bảng dưới, số đo ở phần CI lượt 2. Bốn bài của reviewer được áp nguyên văn, không sửa kỳ vọng. Khác duy nhất: một dòng import trong `test/store-lock.test.mjs` có thêm tên `utimesSync as utimesReview`, dùng cho bài mới bên cạnh.
 
 Bài cũ có đổi kỳ vọng, và lý do:
 
@@ -218,6 +225,18 @@ fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 
 Chín bài bị bỏ qua trên mỗi cây: sáu bài chỉ có nghĩa trên macOS và Linux; ba bài cần chương trình biên dịch sẵn mà bản sao sạch không có (`native-history` hai bài, `lazy-mcp` một bài). Ba bài đó đã chạy trong thư mục dự án trên mã R10 và đạt.
 
+**Cả bộ trên mã R14** (`8146288`, bản sao sạch của commit, Windows 11, Node 24.19.0, bốn phần chạy cùng lúc, `--test-concurrency=2 --test-timeout=180000`):
+
+| Phần | Bài | Đạt | Lỗi | Bỏ qua | Mã thoát |
+|---|---:|---:|---:|---:|---:|
+| 1/4, chạy lần hai | 282 | 282 | 0 | 0 | 0 |
+| 2/4 | 294 | 290 | 0 | 4 | 0 |
+| 3/4, chạy lần hai | 186 | 182 | 0 | 4 | 0 |
+| 4/4 | 359 | 356 | 2 quá giờ | 1 | 1 |
+| Cả tệp `checkpoint-tidy` (nơi có hai bài quá giờ), chạy riêng | 11 | 11 | 0 | 0 | 0 |
+
+Ở lần chạy đầu, máy đang build một dự án khác và năm bài hỏng. Cả năm là bài có giới hạn thời gian: ba bài quá 180 giây (hai ở `checkpoint-tidy`, một ở `storage`), một bài đòi npm giả kết thúc trong 20 giây (`cli-update`), một bài chỉ chờ 500 ms cho một mốc được ghi (`verify`). Không bài nào thuộc phần đổi thư mục. Chạy lại trên cùng commit, không đổi bài nào: cả năm đạt. Tổng 1.121 bài: 1.112 đạt, 9 bỏ qua như ở R10.
+
 **CI, lượt 1:** [51370485463](https://github.com/a365ngay/ACVX/actions/runs/51370485463), commit `ac66b54` (R1 tới R9), kết quả **đỏ**.
 
 | Phần | Kết quả |
@@ -253,13 +272,27 @@ Vậy lượt này **không có kết quả nào trên macOS**. Bài reviewer, b
 
 Bài mới của R10 (đồng hồ bị chỉnh lùi) đạt trên Ubuntu với cả hai bản Node và trên Windows Server.
 
-Nửa đã đạt trên macOS có `store-lock` và `take-in-cut` (R1, R8), `chat-copies` (R2), `desktop-grant`, `desktop`, `web` (R3), `lazy-mcp`, `safe-resume` (R4), `cli-update-lock`, `fresh-defaults` (R5), `relocate`, `learning` (R10) và `rewind-runners` (`61df018`). Bốn bài của reviewer nằm trong số đó. **Chưa chạy trên macOS** là nửa còn lại, trong đó có `relocate-cut` (bài của R10), `take-in`, `checkpoint`, `turn-timing`, `step-ledger`, `storage`, `isolation`, `team-experience`, `rewind`, `workflow`, `secret-store`, và "Stop".
+Nửa đã đạt trên macOS có `store-lock` và `take-in-cut` (R1, R8), `chat-copies` (R2), `desktop-grant`, `desktop`, `web` (R3), `lazy-mcp`, `safe-resume` (R4), `cli-update-lock`, `fresh-defaults` (R5), `relocate`, `learning` (R10) và `rewind-runners` (`61df018`). Bốn bài của reviewer nằm trong số đó. **Chưa chạy trên macOS ở lượt này** là nửa còn lại, trong đó có `relocate-cut` (bài của R10), `take-in`, `checkpoint`, `turn-timing`, `step-ledger`, `storage`, `isolation`, `team-experience`, `rewind`, `workflow`, `secret-store`, và "Stop".
 
 **Bài về kho khoá đỏ trên Windows Server: giới hạn của chính bài thử, không phải lỗi của sản phẩm.** Kho giả trong tệp này là một chương trình được khởi động lại ở mỗi bước, và mỗi bước chỉ có 1,5 giây để khởi động rồi trả lời. Con số đó dành cho các bước cố tình treo; sản phẩm cho kho thật 60 giây.
 
 *Bằng chứng.* Chạy bài này 12 bản cùng lúc trên một nhân CPU: 11 bản đỏ, 7 với đúng câu báo của CI ("không đọc lại được"), 4 với "quá lâu". Sau khi sửa (R12), cùng điều kiện: 12/12 đạt. Ngoài ra, khi lần lưu thứ hai hỏng thì tệp cũ không bao giờ kết thúc (đã thử, dừng ở 20 giây), tệp mới kết thúc sau 1 giây. Trước R12, tệp này và `src/secret-store.mjs` không đổi từ 2026-12-20; trong 15 lượt đỏ trước đó có nêu tên bài hỏng, không lượt nào nêu bài này. **Phần suy luận:** máy CI chậm tới mức đó vào lúc ấy. Log cần đăng nhập nên chưa xem.
 
 R12 chỉ đổi một tệp bài thử, nên cả bộ không chạy lại; tệp đó và `diagnostics` đã chạy lại: 14/14.
+
+**CI, lượt 3:** [51493833690](https://github.com/a365ngay/ACVX/actions/runs/51493833690), commit `0e6b964` (thêm R12 và R13), kết quả **xanh, 14/14 phần, ở lần chạy thứ hai**.
+
+| Phần | Kết quả |
+|---|---|
+| Ubuntu 24.04: Node 24 và Node 22.16, hai nửa mỗi bản | Đạt cả 4 |
+| Truy cập từ điện thoại, kho khoá Linux | Đạt cả 2 |
+| "Stop" trên Ubuntu, Windows và macOS | Đạt cả 3. Trên macOS là lần đầu trong đợt này |
+| Windows Server, hai nửa | **Đạt cả 2**: hai bài đỏ ở lượt 1 và lượt 2 nay đều đạt |
+| macOS, nửa 2/2 | Đạt |
+| macOS, nửa 1/2 | **Đạt ở lần chạy thứ hai.** Lần đầu GitHub không cấp được máy Mac và huỷ sau 15 phút; không có bài nào hỏng. Chủ dự án cho chạy lại đúng phần đó |
+| Phần tổng "All tests" | Đạt |
+
+Đây là lượt đầu tiên của đợt này xanh trên cả ba hệ. Nửa 1/2 trên macOS cũng chạy lần đầu, trong đó có `relocate-cut` (bài của R10), `take-in`, `checkpoint`, `turn-timing`, `step-ledger`, `storage`, `isolation`, `team-experience`, `rewind`, `workflow` và `secret-store`. Lượt này không có R14.
 
 **Workflow `CLI probe`** (CLI thật, không đăng nhập, không gọi model): [51370485561](https://github.com/a365ngay/ACVX/actions/runs/51370485561), commit `ac66b54`, đạt cả sáu job trên Windows, Ubuntu và macOS. Nó kiểm việc nhận ra phiên bản, các tham số ACVX dùng và giao thức của Codex, rồi để ACVX tự cập nhật ba CLI (mã của R5). Bản trước của báo cáo này viết hai job Windows của nó "đang đỏ": điều đó đã cũ. Chúng đỏ ở lượt của `df7c4db`; từ `e1f9195` thì không còn. Ba lượt đỏ khác tôi xem được (`d3762bf`, `fef9405`, `e1f9195`) chỉ vì GitHub không cấp được máy Mac.
 
@@ -269,10 +302,22 @@ R12 chỉ đổi một tệp bài thử, nên cả bộ không chạy lại; t�
 - Bản sao chat do 2.1.0 ghi: manifest không có `rule: 2` nên bị coi là chưa đối chiếu; lượt chép kế tiếp so toàn bộ và sửa. Bài `N03: a copy written by 2.1.0 that says it has seen the chat is compared whole once, and put right`.
 - Máy đã bật điều khiển desktop ở 2.1.0: cài đặt cũ **không bị đổi** (Codex vẫn có quyền điều khiển nếu trước đó có). Luật "luôn cho phép" cũ được nhớ theo cả server (`mcp:desktop`) không khớp khoá mới (`mcp:desktop:view`, `mcp:desktop:control`) nên người dùng được hỏi lại.
 - `node tools/rollback-check.mjs v2.0.0`: mã thoát 0, và nay nói rõ:
-  - `DATA_INTACT`: có, trong phạm vi đã thử (kho hoàn tác đã dọn, quy trình dừng giữa bước, bản sao chat).
-  - `FUNCTIONAL_COMPATIBILITY`: **DEGRADED**. Với hai dự án chỉ khác chữ hoa, ở 2.0.0 hoàn tác trong `app` bị từ chối; quay lại mã này thì hoàn tác trong `App` bị từ chối.
+  - `DATA_INTACT`: có, trong phạm vi đã thử, **trừ một điều**: khi `storage.auto` là `true` hoặc chưa được ghi, 2.0.0 xoá cả kho hoàn tác của dự án không dùng quá số ngày đã đặt (mặc định 30). Đó là cách 2.0.0 tự dọn. Mã này giữ kho đó, và ghi `storage.auto: false` nếu chưa có gì. README nay dặn tắt tự dọn trước khi quay lại 2.0.0.
+  - `FUNCTIONAL_COMPATIBILITY`: **DEGRADED**. Với hai dự án chỉ khác chữ hoa, ở 2.0.0 hoàn tác trong `app` bị từ chối; quay lại mã này thì hoàn tác trong `App` bị từ chối. Hai điều nữa, từ R15, ở bảng dưới: hai bản cùng làm việc, và cập nhật CLI đang chạy.
   - `PERMISSION_COMPATIBILITY`: **NO**. Chat bị giữ ở mức chỉ xem ("plan") chạy dưới 2.0.0 với đủ quyền của tài khoản. Giới hạn vẫn nằm trong chat và có hiệu lực lại ở mã này.
-  - `NOT_VERIFIED`: `storage.auto` là `true` hoặc chưa ghi được, rồi chạy 2.0.0; hai phiên bản cùng mở một dữ liệu; nhập lịch sử, đổi thư mục, cập nhật CLI bị cắt ở bản này và làm tiếp ở bản kia; bản sao sai do 2.1.0 để lại được 2.0.0 đọc; agent và tài khoản thật.
+  - `NOT_VERIFIED`: nhập lịch sử, đổi thư mục hay cập nhật CLI mà chính 2.0.0 đang làm dở (nó không có nhật ký cho hai việc đầu); lần chuyển bị cắt ở đây rồi chuyển tới một thư mục thứ ba ở 2.0.0 (mục 9.8); hai bản cùng làm việc trên thứ khác ngoài kho hoàn tác, một chat và lượt dọn hằng ngày; agent, tài khoản và npm thật.
+
+Review lần 2 đặt "Downgrade và mixed-version" là điều kiện của 2.1.1 và liệt kê mười tình huống; bản trước của báo cáo này còn ghi phần lớn là chưa thử. R15 thử chúng với mã nguồn thật của `v2.0.0`, trên máy giả, agent giả và npm giả (`tools/rollback-cases.mjs`). Trần quyền của chat, và chat được viết tiếp ở bản cũ rồi nâng cấp lại, đã có sẵn ở các bước A, B, C của công cụ.
+
+| Trường hợp | Kết quả |
+|---|---|
+| Tự dọn, một kho không ai dùng 40 ngày | `storage.auto` là `true` hoặc chưa ghi: 2.0.0 xoá cả kho; sau đó hoàn tác bị từ chối có lý do và tệp của bạn không bị đụng. Là `false`, kể cả khi đã đổi số ngày lưu thành 7: 2.0.0 giữ kho. Mã này giữ kho ở cả bốn |
+| Nhập lịch sử bị cắt ở đây, dùng ở 2.0.0, rồi làm tiếp ở đây | 14 điểm cắt. Lần nào 2.0.0 cũng mở được và gửi tin được ở cả hai chat; làm tiếp xong, không mất tin nào của gói, của máy hay của 2.0.0, và không còn gì dở |
+| Đổi thư mục bị cắt ở đây, dùng ở 2.0.0, rồi làm tiếp ở đây | 36 lần cắt; ở 17 lần trong số đó 2.0.0 còn tự chuyển dự án tới cùng chỗ. Chat, phiên Claude và kinh nghiệm luôn ở nơi dự án đang ở, dự án bên cạnh không đổi. **Trước R14 thì hỏng** khi bị cắt lúc đang đổi tên thư mục (mục 4). Ở 5 lần, hoàn tác một lượt cũ bị từ chối vì thư mục mới đã có kho riêng (mục 9.9) |
+| Cập nhật CLI: ACVX tắt khi npm đang thay chương trình | Chương trình bị thay dở: 2.0.0 đọc được ghi chú và tự sửa lại. Script cài đặt còn chạy: 2.0.0 chạy thêm một npm bên cạnh vì nó không biết khoá; chương trình sau đó vẫn chạy được |
+| Hai bản cùng làm việc 25 giây trên một dự án và một chat | Không mất tin nào, không mốc nào mất hay sai, không lần hoàn tác nào sai. Một số lượt không có mốc hoàn tác vì hai bản không có khoá chung: 6 trong 37 lượt khi máy rảnh; 0 trong 19 và 0 trong 18 khi máy bận |
+
+Bản sao chat sai do 2.1.0 để lại: 2.0.0 không đọc nó, vì 2.0.0 không có mã nào cho bản sao chat (`git grep chat-copies v2.0.0`: không có). Đây là kết luận từ đọc mã.
 
 ## 9. Giới hạn còn lại
 
@@ -283,11 +328,13 @@ R12 chỉ đổi một tệp bài thử, nên cả bộ không chạy lại; t�
 5. Quay lui về 2.0.0 mất trần quyền "plan" (mục 8). Không sửa được từ phía 2.1.x; chỉ ghi rõ.
 6. **Phiên riêng của Claude Code và Codex được ghi lúc đồng hồ chạy nhanh** vẫn nằm ở thư mục cũ trong danh sách sau khi đổi thư mục (đã thử với đồng hồ nhanh 1 giờ). Không mất gì, nhưng báo cáo chuyển vẫn ghi là đã chuyển. Có từ trước đợt này; chưa sửa.
 7. **Thử lại hoặc Sửa đúng lúc bản sao đang đọc chat đó, trên Windows** (`61df018`; chỉ khi đã bật bản sao chat): bị từ chối sau khoảng 0,7 giây, với câu "không ghi được vào thư mục dữ liệu của ACVX (EPERM). Kiểm tra dung lượng ổ đĩa…". Đã đo: không mất tin nào, không để lại tệp tạm, làm lại thì được. Câu báo nói sai lý do. Chưa sửa.
+8. **Đổi thư mục bị cắt giữa chừng, rồi ở 2.0.0 chuyển dự án tới một thư mục thứ ba** (không phải nơi đã chọn ở mã này): khi quay lại, phiên Claude và kho hoàn tác về tên của thư mục đầu tiên, còn dự án ở thư mục thứ ba. Không xoá gì. R14 không xử lý trường hợp này; đây là kết luận từ đọc mã, chưa có bài thử.
+9. **Câu báo sai lý do khi thư mục mới đã có kho hoàn tác riêng.** Nếu đã làm việc ở thư mục mới trước khi báo ACVX chuyển, hoàn tác một lượt cũ ở đó bị từ chối với câu "Mốc này đã được dọn để giảm dung lượng", trong khi mốc còn nguyên trong kho của thư mục cũ. Lúc chuyển, ACVX có báo rằng mốc cũ không theo được. Có từ trước đợt này; chưa sửa.
 
 ## 10. Chưa kiểm chứng
 
-- macOS: bộ thử mới đạt nửa 2/2, trên máy của GitHub (mục 7). Nửa 1/2, trong đó có bài của R10, và "Stop" chưa chạy. Chưa có gì trên máy Mac thật.
-- CI cho R12 và R13: chưa push.
+- macOS: cả bộ thử và "Stop" đạt trên máy của GitHub, ở commit `0e6b964` (mục 7). Chưa có gì trên máy Mac thật.
+- CI cho R14 tới R16: chưa push. Bài của R14 và công cụ quay lui của R15 mới chạy trên Windows 11. CI chạy bài của R14 khi được push, nhưng không chạy công cụ quay lui.
 - `61df018` (Thử lại và Sửa ngay trong chat): chưa được review độc lập. Commit đó tự ghi là chưa thử với CLI thật của Gemini, Antigravity, ZCode và các dịch vụ chạy qua Claude Code.
 - Đồng hồ của máy CI bị chỉnh lùi: suy luận, chưa xem được log (mục 7).
 - Chạy tải 8 giờ.
@@ -309,16 +356,17 @@ Bản này có thêm một tính năng (`61df018`), nên chủ dự án cần ch
 > - Bật điều khiển desktop phải xác nhận ở mọi đường; quyền xem và quyền điều khiển được nhớ riêng; gỡ là hết hiệu lực ngay. Điều khiển chỉ áp cho Claude, Codex chỉ được xem trừ khi bạn nêu rõ.
 > - Trên Windows, nhập lịch sử bị cắt rồi làm tiếp ngay không còn dừng vì hệ thống đang giữ tệp vừa tạo.
 > - Đổi thư mục dự án: kinh nghiệm của nhóm và ghi nhớ luôn đi theo, cả khi đồng hồ máy vừa bị chỉnh lùi.
+> - Quay lại 2.0.0 giữa lúc đổi thư mục dự án rồi chuyển nó ở đó: khi về bản này, phiên Claude và mốc hoàn tác ở đúng nơi dự án đang ở.
 > - Claude chờ sẵn không còn bị mở lại khi danh sách MCP chỉ đổi thứ tự.
 > - Thử lại và Sửa chạy ngay trong chat đang mở, như ứng dụng Claude. Rẽ nhánh vẫn tạo chat mới.
 > - Còn lại: xem "Giới hạn còn lại" trong tài liệu trả lời review.
 
 ## 12. Đề xuất
 
-**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có lượt CI nào xanh trọn vẹn, vì lượt 2 còn một bài đỏ do giới hạn thời gian của bài thử (đã sửa ở R12, chưa chạy trên CI) và trên macOS mới đạt một nửa bộ thử; chưa có review độc lập lần 3; quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
+**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có review độc lập lần 3, và chủ dự án đã chọn chờ nó; R14 chưa chạy trên CI (commit trước nó, `0e6b964`, đã xanh trên cả ba hệ); quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
 
 Lần đề xuất trước còn một lý do nữa là bài thử lúc đỏ lúc xanh trên Windows. Nay đã rõ nguyên nhân và đã sửa (mục 7).
 
-Điều kiện để xét GO: (1) CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`, và xem `61df018`; (3) chủ dự án quyết về Codex và điều khiển desktop, và về số phiên bản.
+Điều kiện để xét GO: (1) CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`, và xem các thay đổi chưa ai review: `61df018`, R8, R10 và R14; (3) chủ dự án quyết về Codex và điều khiển desktop, và về số phiên bản.
 
 Giữ 2.1.0 là Latest trong lúc chờ, như reviewer đề nghị. Tôi dừng ở đây và chờ review lần 3.

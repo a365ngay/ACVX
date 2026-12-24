@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -15,16 +15,17 @@ import { fileURLToPath } from 'node:url';
 import { chatPaths, createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
 import { changes, folderOf, repoFor, snapshot, undo } from '../src/checkpoint.mjs';
 import { learningRequest, ownMemory, project } from '../src/learning/client.mjs';
+import { writeJsonAtomic } from '../src/fsx.mjs';
 import { claudeDirName, movesOf, movingNow } from '../src/path-map.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { addProject, listProjects, normCwd, projectItems, readMeta, setProjectName } from '../src/projects.mjs';
+import { addProject, listProjects, moveProjectPaths, normCwd, projectItems, readMeta, setProjectName } from '../src/projects.mjs';
 import { recoverMove, relocateProject } from '../src/relocate.mjs';
 import { openHubIndex } from '../src/sessions.mjs';
 import { indexAll } from '../src/history/indexer.mjs';
 import { inStore } from '../src/store-lock.mjs';
 import { importPack } from '../src/take-in.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
-import { listExperiences, recordExperience } from '../src/team-experience.mjs';
+import { listExperiences, moveExperience, recordExperience } from '../src/team-experience.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
@@ -231,6 +232,81 @@ test('A05-01: the clock was set back after the lessons were written: they go alo
     assert.deepEqual([lessons(box, box.from), notes(box, box.from)], [['Bài học của dự án mới ở thư mục cũ'], ['Ghi nhớ của dự án mới ở thư mục cũ']], why);
     assert.deepEqual([lessons(box, box.to), notes(box, box.to)], [['Chạy kiểm tra trong thư mục con trước khi sửa', 'Bài học của nơi mới, phải còn nguyên'], ['Trả lời ngắn gọn ở dự án này']], why);
   });
+});
+
+/**
+ * An ACVX 2.0 is asked for the same move after this one was cut off. It knows no journal and takes along what it still
+ * finds at the old place, in its order (tools/rollback-cases.mjs has the real one do it). `ends`: before the chats it is ended too.
+ * `own`: somebody worked in the new folder before, so that one has undo points of its own.
+ */
+async function olderMoves(box, { at = new Date().toISOString(), ends = false, own = false } = {}) {
+  const { cfg, from, to } = box;
+  if (own) box.store(to, 'kho nơi mới');
+  const pairs = [[from, to], [join(from, 'con'), join(to, 'con')]];
+  const projects = join(cfg.hub, 'claude', 'projects');
+  for (const [[a, b], ids] of [[pairs[0], [1, 2]], [pairs[1], [3]]]) for (const n of ids.flatMap((id) => [uuid(id), `${uuid(id)}.jsonl`])) {
+    const [was, now] = [a, b].map((d) => join(projects, claudeDirName(d), n));
+    if (existsSync(was) && !existsSync(now)) { mkdirSync(join(now, '..'), { recursive: true }); renameSync(was, now); }
+  }
+  moveProjectPaths(cfg, { from, to, at });
+  if (ends) return;
+  for (const n of readdirSync(join(cfg.hub, 'chats')).filter((x) => /^aaaa.*\.json$/.test(x))) {
+    const chat = JSON.parse(readFileSync(join(cfg.hub, 'chats', n), 'utf8'));
+    const cwd = chat.cwd.replace(from, to);
+    writeJsonAtomic(join(cfg.hub, 'chats', n), { ...chat, cwd, moved: [{ from: chat.cwd, to: cwd, at }], vendors: { claude: { ...chat.vendors.claude, from: chat.cwd } } });
+  }
+  for (const [a, b] of pairs) {
+    const [was, now] = [a, b].map((d) => repoFor(cfg, d));
+    if (existsSync(was) && !existsSync(now)) { renameSync(was, now); writeFileSync(join(now, 'acvx-folder'), b); }
+    moveExperience(cfg, a, b);
+  }
+  await learningRequest(cfg, 'move', { pairs: pairs.map(([a, b]) => ({ from: a, to: b })) });
+  const root = join(cfg.hub, 'gemini', 'tmp', 'mot', '.project_root');
+  writeFileSync(root, readFileSync(root, 'utf8').replace(from, to));
+}
+
+test('review 2, R5: cut off, then ACVX 2.0 moves the project to the same place by itself: it stays there whole, and nothing goes back to the old folder', { timeout: 600_000 }, async () => {
+  const first = await computer(3, false);
+  const before = state(first);
+  const { steps } = (await run(first, { from: first.from, to: first.to })).out;
+  const want = state(first);
+  const key = (what) => Object.keys({ ...before, ...want }).find((k) => what.test(k));
+  want[key(/^lessons of .*my app$/)] = 'Bài học của dự án mới ở thư mục cũ'; // somebody uses the old folder again, see below
+  const [oldStore, newStore] = [key(/^store of .*my app$/), key(/^store of .*tên khác$/)];
+  /** As after a move nobody cut off. Only the list of moves is not compared word for word: the older one writes its own line there. */
+  const whole = (box, why, own) => {
+    const [got, all] = [state(box), { ...want, ...(own ? { [oldStore]: before[oldStore], [newStore]: want[newStore].replace('kho chính', 'kho nơi mới') } : {}) }];
+    delete got['projects.json']; delete all['projects.json'];
+    same(got, all, why);
+    const [meta, ref] = [box, first].map((b) => { const m = readMeta(b.cfg); return { moves: m.moved.length, names: Object.entries(m.groups).map(([k, g]) => [k.slice(b.root.length), g.name ?? null]).sort() }; });
+    assert.deepEqual(meta, ref, why);
+  };
+  const cuts = steps.slice(0, steps.indexOf('going >')).flatMap((s, i) => (s.endsWith(' <') && i ? [i + 1] : []));
+  assert.ok(cuts.length >= 5, 'before each of the renames, and before it is written down that they are done');
+  const jobs = [...cuts.map((dieAt) => ({ dieAt })), ...[cuts[0], cuts.at(-1)].flatMap((dieAt) => [{ dieAt, ends: true }, { dieAt, at: new Date(Date.now() - 3_600_000).toISOString() }]), { dieAt: cuts[0], own: true }];
+  await each(jobs, async ({ dieAt, ...how }) => {
+    const box = await computer(3, false);
+    const why = `ended at ${dieAt} (${steps[dieAt - 1]})${how.ends ? ', and the older one ended too' : ''}${how.at ? ', the clock set back since' : ''}${how.own ? ', the new folder has undo points of its own' : ''}`;
+    assert.ok((await run(box, { from: box.from, to: box.to, dieAt })).killed, why);
+    await olderMoves(box, how);
+    // the old folder is somebody's again before this ACVX comes back
+    recordExperience(box.cfg, box.from, { lesson: 'Bài học của dự án mới ở thư mục cũ', triggers: ['giao diện'] }, {});
+    if (dieAt === cuts[1]) await run(box, { recover: true, dieAt: 4 }); // and it is cut off once more
+    const { report } = (await run(box, { recover: true })).out;
+    assert.deepEqual([report?.state, report?.chats, report?.parts.undo, movingNow(box.cfg.hub)], ['done', 3, how.own ? 'kept' : 'moved', null], why);
+    whole(box, why, how.own);
+    assert.equal((await run(box, { recover: true })).out.report, null, why);
+  });
+  // moved there and back again, or another project moved: this one is at the old place, so all of it goes back to that, as when nobody moved anything
+  for (const moves of [(b) => [[b.from, b.to], [b.to, b.from]], (b) => [[b.near, b.folder('bên khác')]]]) {
+    const box = await computer(3, false);
+    assert.ok((await run(box, { from: box.from, to: box.to, dieAt: cuts.at(-1) })).killed);
+    moves(box).forEach(([from, to], i) => moveProjectPaths(box.cfg, { from, to, at: new Date(Date.now() + i).toISOString() }));
+    assert.equal((await run(box, { recover: true })).out.report, null);
+    const got = state(box);
+    delete got['projects.json'];
+    same(got, Object.fromEntries(Object.entries(before).filter(([k]) => k !== 'projects.json')), String(moves));
+  }
 });
 
 test('A05-02: A to B to C, and a new project in A and in B: each has its own chats, sessions, undo points, lessons and memory', { timeout: 120_000 }, async () => {

@@ -8,6 +8,8 @@
  *   C  this code again:   what B added is there, the copies are whole, the limit and the question are still there.
  * Then `App` and `app`, two folders where the disk tells them apart: a store of undo points each under this code, one
  * for both under the older one. Nothing of either may be lost on the way there and back.
+ * And what is not an ordinary day, in tools/rollback-cases.mjs: the tidy setting on or not written, an import, a move and
+ * an update cut off here and gone on with there, the two at work at the same time.
  *
  * What it tells at the end are four different things, never one "passed" (review 2, N07):
  *   DATA_INTACT               nothing that was written is lost or changed. The only one a failure of ends the run with 1.
@@ -223,8 +225,8 @@ const cwd = join(root, 'du-an');
 mkdirSync(old); mkdirSync(cwd);
 execFileSync('tar', ['-xf', '-', '-C', '.'], { cwd: old, input: execFileSync('git', ['archive', tag], { cwd: here, maxBuffer: 1e9 }) });
 const state = join(root, 'state.json');
-const run = (args) => new Promise((done) => {
-  const p = spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], { env: { ...env, LOCALAPPDATA: join(root, 'local'), ROLLBACK_STATE: state }, timeout: 120_000 });
+const run = (args, file = fileURLToPath(import.meta.url), timeout = 120_000) => new Promise((done) => {
+  const p = spawn(process.execPath, ['--no-warnings', file, ...args], { env: { ...env, LOCALAPPDATA: join(root, 'local'), ROLLBACK_STATE: state }, timeout });
   let o = ''; let e = '';
   p.stdout.on('data', (d) => { o += d; });
   p.stderr.on('data', (d) => { e += d; });
@@ -246,6 +248,17 @@ for (const [name, src] of [['A', here], ['B', old], ['C', here]]) {
 }
 const both = said(`${tag} App/app`, await run(['--case', old, root]));
 got.case = both ? JSON.parse(both) : null;
+// two at a time: each of them is many short processes
+const more = ['tidy', 'import', 'move', 'update', 'both'];
+await Promise.all([0, 1].map(async () => {
+  while (more.length) {
+    const name = more.shift();
+    const at = join(root, `case-${name}`);
+    mkdirSync(at);
+    const out = said(`${tag} ${name}`, await run([name, old, at], join(here, 'tools', 'rollback-cases.mjs'), 600_000));
+    got[name] = out ? JSON.parse(out) : null;
+  }
+}));
 rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 
 // four answers, each by what was measured above
@@ -254,14 +267,17 @@ if (got.case && !got.case.skipped) {
   if (got.case.olderUndo.app !== 'done') works.push(`under ${tag}, undo in "app" is refused: its points are in a store the older one does not look in`);
   if (got.case.undoAgainHere.App !== 'done') works.push('back on this code, undo in "App" is refused: the older one wrote points of "app" into its store');
 }
+if (got.update?.stillAtWork.twoAtOnce) works.push(`${tag}, started while an npm of this code is still at work, starts its own beside it (it knows no lock); the program afterwards says: ${got.update.stillAtWork.programAfter}`);
+const refused = got.both ? got.both.thisCode.pointsRefused + got.both.older.pointsRefused : 0;
+if (refused) works.push(`both at work in one project at the same time: ${refused} of ${got.both.chat.written} turns got no undo point, because the two have no lock in common; no point was wrong or lost`);
 const held = got.B ? got.B.heldPermission : undefined;
-console.log(`\nDATA_INTACT: ${failed ? 'NO (see FAILED above)' : 'yes, in what was tried'}`);
+const cleared = Object.entries(got.tidy ?? {}).filter(([k, v]) => k.endsWith(', older') && v.startsWith('store cleared')).map(([k]) => k.slice(0, -7));
+console.log(`\nDATA_INTACT: ${failed ? 'NO (see FAILED above)' : cleared.length ? `yes, in what was tried, but for this:\n  - with storage.${cleared.join(' or storage.auto ')}, ${tag} clears the whole store of undo points of a project nobody used for the days of the setting. That is how it tidies. This code keeps such a store until you say so, and writes storage.auto: false down where nothing is written.` : 'yes, in what was tried'}`);
 console.log(`FUNCTIONAL_COMPATIBILITY: ${failed ? 'not judged' : works.length ? `DEGRADED\n  - ${works.join('\n  - ')}` : got.case?.skipped ? `yes for one project; App/app not tried (${got.case.skipped})` : 'yes, in what was tried'}`);
 console.log(`PERMISSION_COMPATIBILITY: ${held === undefined ? 'not judged' : held === 'plan' ? 'yes' : `NO: a chat this code holds to looking ("plan") runs under ${tag} with what its accounts have (the older one shows "${held}"); the limit is still written in the chat and holds again on this code`}`);
 console.log(`NOT_VERIFIED (not tried by this tool):
-  - storage.auto set to true, or not written (the first write failed), with a store nobody used for long: what ${tag} clears
-  - both versions open on the same data at the same time
-  - an import, a move of a project's folder, or an update of an agent's program cut off under one version and gone on with under the other
-  - a chat's copy that 2.1.0 left wrong (review 2, N03), read by ${tag}
-  - a real agent, a real account`);
+  - an import, a move or an update that ${tag} itself was in when it ended: it keeps no journal of the first two
+  - a move cut off here within its renames and then made to a third folder under ${tag}
+  - both at work at the same time on anything but undo points, one chat and the daily round
+  - a real agent, a real account, the real npm`);
 process.exitCode = failed ? 1 : 0;
