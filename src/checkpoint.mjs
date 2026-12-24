@@ -66,7 +66,12 @@ export function git(args, { gitDir, cwd, input = null, timeout = TIMEOUT, env = 
       over();
       if (late) fail(Object.assign(late, { ended: true }));
       else if (code === 0) done(Buffer.concat(out));
-      else fail(new Error(Buffer.concat(err).toString('utf8').trim().split('\n').pop() || `git thoát mã ${code}`));
+      else {
+        const said = Buffer.concat(err).toString('utf8').trim();
+        // its hints come last and say nothing of what went wrong
+        const why = said.split('\n').filter((line) => !line.startsWith('hint:')).pop();
+        fail(Object.assign(new Error(why || `git thoát mã ${code}`), { stderr: said }));
+      }
     });
     if (input != null) child.stdin.end(input); else child.stdin.end();
   });
@@ -283,9 +288,14 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only }) {
   const add = [...(first ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
   const but = large.map((f) => `:(top,exclude,literal)${f.path}\0`).join('');
   let missed = false;
-  await (but ? run([...add, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: `.\0${but}` }) : run([...add, '.'])).catch((e) => {
+  // in English whatever the language here: what it says is read below
+  const how = { env: { ...env, LC_ALL: 'C' } };
+  await (but ? run([...add, '--pathspec-from-file=-', '--pathspec-file-nul'], { ...how, input: `.\0${but}` }) : run([...add, '.'], how)).catch((e) => {
+    // A large file recorded before its folder went into .gitignore: git complains that it is named here, even to leave it
+    // out, but has added all the rest. `unread` below finds what it may not have.
+    const ignored = /ignored by one of your \.gitignore files/.test(e.stderr) && !/^fatal:/m.test(e.stderr);
     // a file locked by another program: record the rest
-    if (!/unable to index|failed to insert|Permission denied|adding files failed|updating files failed/i.test(e.message)) throw e;
+    if (!ignored && !/unable to index|failed to insert|Permission denied|adding files failed|updating files failed/i.test(e.message)) throw e;
     missed = true;
   });
   // What could not be read is noted as such: with its older content in its place, undoing the turn would bring that back.
