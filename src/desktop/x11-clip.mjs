@@ -81,13 +81,15 @@ export class Clip {
 
   /* ---------- reading what another program holds ---------- */
 
+  /** false: its owner does not give it in this form, so nobody could have pasted it. null: it is there and was not read. */
   async #get(selection, target, ms) {
     const { x, a } = this, property = await x.atom(`ACM_CLIP_${this.#n = (this.#n + 1) % 8}`), end = Date.now() + ms;
     const told = this.#wait((k, m) => k === NOTIFY && m.readUInt32LE(12) === selection && m.readUInt32LE(16) === target, ms);
     x.tell(19, 0, pack('II', this.win, property));
     x.tell(24, 0, pack('IIIII', this.win, selection, target, property, 0));
     const m = await told;
-    if (!m || !m.readUInt32LE(20)) return null;
+    if (!m) return null;
+    if (!m.readUInt32LE(20)) return false;
     const next = () => this.#wait((k, e) => k === PROPERTY && e.readUInt32LE(8) === property && e[16] === 0, Math.max(1, end - Date.now()));
     let more = next(); // a long one comes in parts, each when the one before is taken away
     const p = await x.property(this.win, property, { take: true });
@@ -106,7 +108,11 @@ export class Clip {
     return null;
   }
 
-  /** What is there, in every form it is offered in. null: it could not be read. */
+  /**
+   * What is there, in every form it is offered in. null: something is there that could not be read, too long, too slow,
+   * or not given out: whoever takes its place would lose it. Pictures are offered in many forms of the same one, and
+   * so is plain text: one of them is enough.
+   */
   async #keep(selection, all) {
     const owner = await this.#owner(selection);
     if (!owner) return new Map();
@@ -116,19 +122,26 @@ export class Clip {
     const offered = list?.format === 32 ? Array.from({ length: list.data.length / 4 }, (_, i) => list.data.readUInt32LE(i * 4)) : [a.UTF8_STRING, a.STRING];
     const named = await Promise.all([...new Set(offered)].filter(Boolean).map(async (t) => [t, await this.x.atomName(t).catch(() => 'TARGETS')]));
     const rank = (n) => (n === 'UTF8_STRING' ? 0 : /^text\//.test(n) ? 1 : n === 'image/png' ? 2 : /^image\//.test(n) ? 4 : 3);
+    const kind = (n) => (/^(UTF8_STRING|STRING|TEXT|COMPOUND_TEXT|text\/plain.*)$/.test(n) ? 'text' : /^image\//.test(n) ? 'image' : n);
+    const content = named.filter(([, n]) => !ASIDE.has(n)), short = content.filter(([, n]) => /^(UTF8_STRING|STRING|TEXT)$/.test(n));
+    const kept = new Set(), lost = new Set();
     let left = MOST;
-    for (const [target, name] of named.filter(([, n]) => !ASIDE.has(n) && (all || /^(UTF8_STRING|STRING|TEXT)$/.test(n))).sort((p, q) => rank(p[1]) - rank(q[1]))) {
-      if (Date.now() > end) break; // the most useful ones are in
-      const f = await this.#get(selection, target, Math.max(100, end - Date.now()));
-      if (f && f.data.length <= Math.min(left, this.x.room)) { forms.set(target, f); left -= f.data.length; }
+    for (const [target, name] of (all || !short.length ? content : short).sort((p, q) => rank(p[1]) - rank(q[1]))) {
+      const f = Date.now() > end ? null : await this.#get(selection, target, Math.max(100, end - Date.now()));
+      if (f === false) continue;
+      if (f && f.data.length <= Math.min(left, this.x.room)) { forms.set(target, f); left -= f.data.length; kept.add(kind(name)); } else lost.add(kind(name));
     }
-    return forms.size ? forms : null;
+    // it said what it has, and gives none of it: nobody could have pasted that, so there is nothing to lose
+    if (!forms.size && !lost.size) return list ? forms : null;
+    return [...lost].every((k) => kept.has(k)) ? forms : null;
   }
 
   /** `press`: sends Shift+Insert. `focus`: the window with the keyboard. Resolves to "ok" or what you should know. */
   async paste(text, press, focus) {
     const { a, x } = this;
     const [old, picked] = [await this.#keep(a.CLIPBOARD, true), await this.#keep(a.PRIMARY, false)];
+    // it could not be given back: then it is not taken away
+    if (!old || !picked) throw new Error(`Chưa dán: không sao lưu được ${old ? 'phần đang bôi đen' : 'nội dung đang có trong clipboard'} của người dùng nên không thay nó. Thử method="keys", hoặc nhờ người dùng chép thứ khác rồi làm lại.`);
     const data = Buffer.from(text), utf8 = { type: a.UTF8_STRING, format: 8, data };
     const mine = new Map([[a.UTF8_STRING, utf8], [a['text/plain;charset=utf-8'], { ...utf8, type: a['text/plain;charset=utf-8'] }], [a.TEXT, utf8],
       ...(/[^\x00-\xff]/.test(text) ? [] : [[a.STRING, { type: a.STRING, format: 8, data: Buffer.from(text, 'latin1') }]]),
@@ -150,7 +163,7 @@ export class Clip {
       if (await this.#owner(a.PRIMARY) === this.win) await this.#hold(a.PRIMARY, picked);
     }
     if (!read) return 'cửa sổ đang ở trước chưa đọc clipboard, có thể chữ chưa vào; chụp màn hình để xem, nếu chưa vào thì thử method="keys"';
-    return old ? 'ok' : 'không đọc được clipboard cũ nên nội dung đó không giữ lại được';
+    return 'ok';
   }
 
   /** Before the host ends: what you had copied is still held here. A clipboard manager takes it over; without one this waits until you copy something else. */

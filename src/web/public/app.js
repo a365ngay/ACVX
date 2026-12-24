@@ -734,7 +734,7 @@ function closePermMenu() {
 }
 
 /** What ACVX's own MCP servers are called for you. */
-const ownServer = (rule) => ({ 'mcp:acm_browser': tr('trình duyệt'), 'mcp:acm_mobile': 'Android' })[rule];
+const ownServer = (rule) => ({ 'mcp:acm_browser': tr('trình duyệt'), 'mcp:acm_mobile': 'Android' })[rule] ?? /^mcp:(desktop:(?:view|control)):/.exec(rule)?.[1];
 
 /* Approval card: an agent wants to run a command / edit a file and this chat's mode asks first.
  * `on`: who moves the focus once it is answered, this chat or the board (board.js). */

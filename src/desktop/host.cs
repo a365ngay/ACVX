@@ -113,9 +113,9 @@ public static class AcmDesk {
       case "click": { var r = Click(Int(a, "x"), Int(a, "y"), Str(a, "button"), Math.Max(1, Int(a, "count"))); Mark(); return r; }
       case "drag": { var r = Drag(Int(a, "x"), Int(a, "y"), Int(a, "x2"), Int(a, "y2")); Mark(); return r; }
       case "scroll": { var r = Scroll(Int(a, "x"), Int(a, "y"), Int(a, "dx"), Int(a, "dy")); Mark(); return r; }
-      case "type": { var r = TypeText(Str(a, "text")); Mark(); return r; }
-      case "paste": { var r = PasteText(Str(a, "text")); Mark(); return r; }
-      case "keys": { var r = Keys((System.Collections.ArrayList)a["keys"]); Mark(); return r; }
+      case "type": { Still(a); var r = TypeText(Str(a, "text")); Mark(); return r; }
+      case "paste": { var r = PasteText(Str(a, "text"), a); Mark(); return r; }
+      case "keys": { Still(a); var r = Keys((System.Collections.ArrayList)a["keys"]); Mark(); return r; }
       default: throw new Exception("unknown op " + op);
     }
   }
@@ -415,19 +415,37 @@ public static class AcmDesk {
     }
   }
 
-  static object PasteText(string text) {
+  // what Windows makes itself out of the others, or what only says something about them
+  static readonly string[] Aside = { DataFormats.Locale, DataFormats.OemText, DataFormats.StringFormat, DataFormats.Dib, "Format17", "DataObject", "Ole Private Data",
+    "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" };
+
+  // right before the keys: is it still the window that was looked at (desktop-mcp.mjs, guardForeground)?
+  static void Still(Dictionary<string, object> a) {
+    object v;
+    var into = a.TryGetValue("into", out v) ? v as Dictionary<string, object> : null;
+    long h = into == null ? 0 : Long(into, "hwnd");
+    if (h != 0 && GetForegroundWindow().ToInt64() != h) throw new Exception("Chưa gửi phím: cửa sổ nhận bàn phím vừa đổi. Chụp lại màn hình rồi quyết định tiếp.");
+  }
+
+  static object PasteText(string text, Dictionary<string, object> a) {
     Exception err = null;
     string warn = null;
+    bool late = false;
     var th = new Thread(() => {
       try {
         DataObject saved = null;
         Retry(() => {
-          saved = null;
+          saved = null; warn = null;
           var cur = Clipboard.GetDataObject();
           if (cur == null) return;
           var keep = new DataObject();
           foreach (var f in Keep) if (cur.GetDataPresent(f, false)) { var v = cur.GetData(f, false); if (v != null) keep.SetData(f, false, v); }
+          var gone = new List<string>();
+          foreach (var f in cur.GetFormats(false)) if (!keep.GetDataPresent(f, false) && Array.IndexOf(Aside, f) < 0) gone.Add(f);
+          if (gone.Count > 0) warn = "clipboard cũ đã được trả lại nhưng thiếu các định dạng riêng của ứng dụng (" + string.Join(", ", gone.GetRange(0, Math.Min(4, gone.Count)).ToArray()) + (gone.Count > 4 ? "…" : "") + ")";
           if (keep.GetFormats(false).Length > 0) saved = keep;
+          // something is there that could not be given back: then it is not taken away
+          else if (cur.GetFormats(false).Length > 0) throw new InvalidOperationException("không sao lưu được nội dung đang có trong clipboard của người dùng nên không thay nó. Thử method=\"keys\", hoặc nhờ người dùng chép thứ khác rồi làm lại");
         });
         var mine = new DataObject();
         mine.SetData(DataFormats.UnicodeText, false, text);
@@ -435,16 +453,20 @@ public static class AcmDesk {
         mine.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[1]));
         mine.SetData("CanIncludeInClipboardHistory", false, new MemoryStream(BitConverter.GetBytes(0)));
         Retry(() => Clipboard.SetDataObject(mine, true));
-        Thread.Sleep(30);
-        Send(new List<INPUT> { Key(0x11, 0, 0), Key(0x56, 0, 0), Key(0x56, 0, KEYUP), Key(0x11, 0, KEYUP) });
-        Thread.Sleep(350); // the app reads the clipboard after the key
+        try {
+          Thread.Sleep(30);
+          if (Volatile.Read(ref late)) throw new Exception("quá lâu");
+          Still(a);
+          Send(new List<INPUT> { Key(0x11, 0, 0), Key(0x56, 0, 0), Key(0x56, 0, KEYUP), Key(0x11, 0, KEYUP) });
+          Thread.Sleep(350); // the app reads the clipboard after the key
+        } catch (Exception e) { err = e; }
         try { Retry(() => { if (saved != null) Clipboard.SetDataObject(saved, true); else Clipboard.Clear(); }); }
         catch (Exception e) { warn = "không trả lại được clipboard cũ (" + e.Message + ")"; }
       } catch (Exception e) { err = e; }
     });
     th.SetApartmentState(ApartmentState.STA);
     th.Start();
-    th.Join(15000);
+    if (!th.Join(20000)) { Volatile.Write(ref late, true); throw new Exception("Không dán được qua clipboard: quá 20 giây"); }
     if (err != null) throw new Exception("Không dán được qua clipboard: " + err.Message);
     return warn ?? "ok";
   }

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,7 +36,10 @@ const BLOCK_END = '# <<< acm managed mcp <<<';
  *   desktop+codex    control for Codex too, which acts without asking each step. Only by name, on the command line.
  *
  * What was allowed "always" in a chat is kept apart for looking and for control (web/server.mjs ruleKey), and is taken
- * away whenever the server is added, changed or removed: a yes to the one of before is not a yes to this one.
+ * away whenever the server is added, changed or removed: a yes to the one of before is not a yes to this one. Clearing
+ * the chats alone would not do: another process may hold one as it was, and write the old yes back when its turn ends.
+ * So each grant has an id of its own (ACM_DESKTOP_GRANT in the server's env), and every rule carries the id it was
+ * given under: a rule of an earlier grant allows nothing, wherever it turns up. Without an id nothing is remembered.
  * The server itself looks at what is written here before every step (desktop-mcp.mjs grantNow): removed, or made view
  * only, an agent that is still running cannot go on with what it had.
  */
@@ -45,6 +48,16 @@ export const isDesktopDef = (s) => [s?.command, ...(Array.isArray(s?.args) ? s.a
 const viewOnly = (s) => String(s?.env?.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view';
 /** What is granted now: 'view', 'control', or null. */
 export const desktopMode = (cfg) => { const s = cfg.mcp?.servers?.[DESKTOP]; return s && s.enabled !== false && isDesktopDef(s) ? (viewOnly(s) ? 'view' : 'control') : null; };
+/** The rule "always" is kept as for this kind of step ('view', 'control'); null: it can only be allowed once. */
+export const desktopRule = (cfg, kind) => { const id = cfg.mcp?.servers?.[DESKTOP]?.env?.ACM_DESKTOP_GRANT; return id ? `mcp:${DESKTOP}:${kind}:${id}` : null; };
+/** The server as a new grant: what was allowed under any other does not count for it. */
+const newGrant = (s) => ({ ...s, env: { ...s.env, ACM_DESKTOP_GRANT: randomBytes(8).toString('hex') } });
+/** At the start of ACVX: a desktop server that an ACVX without grant ids (2.1.0 and before) has added gets one. */
+export function nameDesktopGrant(cfg, env) {
+  if (!desktopMode(cfg) || cfg.mcp.servers[DESKTOP].env?.ACM_DESKTOP_GRANT) return;
+  cfg.mcp.servers[DESKTOP] = newGrant(cfg.mcp.servers[DESKTOP]);
+  saveConfig(cfg, env);
+}
 export const isDesktopRule = (rule) => rule === `mcp:${DESKTOP}` || String(rule).startsWith(`mcp:${DESKTOP}:`);
 /** The word that says which desktop permission was confirmed. */
 export const desktopConfirm = (def) => (viewOnly(def) ? 'desktop-view' : (def.targets ?? []).includes('codex') ? 'desktop+codex' : 'desktop');
@@ -61,12 +74,13 @@ export const desktopQuestion = (confirm) => QUESTION[confirm];
  */
 export function addPreset(cfg, name, { env, confirm = null, targets = null } = {}) {
   const s = presetServer(name, cfg);
-  const def = { ...s, ...(targets ? { targets } : {}) };
+  let def = { ...s, ...(targets ? { targets } : {}) };
   if (isDesktopDef(def)) {
     if (def.targets.some((t) => !['claude', 'codex'].includes(t))) throw new Error('Preset desktop chỉ dùng cho Claude và Codex');
     const want = desktopConfirm(def);
     if (confirm !== want) throw Object.assign(new Error(`Cần xác nhận quyền desktop trước khi thêm (confirm="${want}")`), { code: 'CONFIRM', confirm: want, status: 409 });
     dropAllowRules(cfg, isDesktopRule);
+    def = newGrant(def);
   }
   addServer(cfg, def, env, { desktop: true });
   return s;

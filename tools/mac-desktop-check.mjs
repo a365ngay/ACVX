@@ -108,6 +108,13 @@ async function main() {
   check(typed.idle >= before.idle, 'nor are the keys it presses', [before, typed]);
   const clip = execFileSync('pbpaste', { encoding: 'utf8', env: { ...process.env, LANG: 'en_US.UTF-8' } });
   check(clip === 'của bạn', 'the clipboard is as it was', clip);
+  const was = readFileSync(file, 'utf8');
+  r = await host.call('paste', { text: 'NHẦM', into: { hwnd: 1, names: [] } }).then(() => 'pasted', (e) => e.message);
+  await desk.call('key', { keys: 'cmd+s' });
+  await nap(700);
+  check(/vừa đổi/.test(r) && readFileSync(file, 'utf8') === was, 'a paste meant for another window than the one in front does not go in', [r, readFileSync(file, 'utf8')]);
+  const back = execFileSync('pbpaste', { encoding: 'utf8', env: { ...process.env, LANG: 'en_US.UTF-8' } });
+  check(back === 'của bạn', 'and what you had copied is back', back);
   await desk.call('key', { keys: 'cmd+a backspace' });
   await desk.call('type', { text: 'mới' });
   await desk.call('key', { keys: 'cmd+s' });
