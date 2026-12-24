@@ -427,6 +427,15 @@ public static class AcmDesk {
     if (h != 0 && GetForegroundWindow().ToInt64() != h) throw new Exception("Chưa gửi phím: cửa sổ nhận bàn phím vừa đổi. Chụp lại màn hình rồi quyết định tiếp.");
   }
 
+  // is what is there what PasteText put there, or nothing? Anything else is not taken away.
+  static bool Replaceable(string text) {
+    var cur = Clipboard.GetDataObject();
+    if (cur == null) return true;
+    if (cur.GetDataPresent(DataFormats.UnicodeText, false)) return (cur.GetData(DataFormats.UnicodeText, false) as string) == text;
+    foreach (var f in cur.GetFormats(false)) if (Array.IndexOf(Aside, f) < 0) return false;
+    return true;
+  }
+
   static object PasteText(string text, Dictionary<string, object> a) {
     Exception err = null;
     string warn = null;
@@ -452,22 +461,29 @@ public static class AcmDesk {
         // keep it out of Win+V clipboard history and cloud clipboard
         mine.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[1]));
         mine.SetData("CanIncludeInClipboardHistory", false, new MemoryStream(BitConverter.GetBytes(0)));
-        Retry(() => Clipboard.SetDataObject(mine, true));
+        if (Volatile.Read(ref late)) throw new Exception("quá lâu");
+        // this can fail after it has emptied the clipboard: what was there is put back then too
         try {
+          Retry(() => Clipboard.SetDataObject(mine, true, 0, 0));
           Thread.Sleep(30);
           if (Volatile.Read(ref late)) throw new Exception("quá lâu");
           Still(a);
           Send(new List<INPUT> { Key(0x11, 0, 0), Key(0x56, 0, 0), Key(0x56, 0, KEYUP), Key(0x11, 0, KEYUP) });
           Thread.Sleep(350); // the app reads the clipboard after the key
         } catch (Exception e) { err = e; }
-        try { Retry(() => { if (saved != null) Clipboard.SetDataObject(saved, true); else Clipboard.Clear(); }); }
-        catch (Exception e) { warn = "không trả lại được clipboard cũ (" + e.Message + ")"; }
-      } catch (Exception e) { err = e; }
+        try {
+          Retry(() => {
+            if (!Replaceable(text)) warn = null; // never taken away, or something copied meanwhile: it stays
+            else if (saved != null) Clipboard.SetDataObject(saved, true, 0, 0);
+            else Clipboard.Clear();
+          });
+        } catch (Exception e) { warn = "không trả lại được clipboard cũ (" + e.Message + ")"; }
+      } catch (Exception e) { err = e; warn = null; }
     });
     th.SetApartmentState(ApartmentState.STA);
     th.Start();
     if (!th.Join(20000)) { Volatile.Write(ref late, true); throw new Exception("Không dán được qua clipboard: quá 20 giây"); }
-    if (err != null) throw new Exception("Không dán được qua clipboard: " + err.Message);
+    if (err != null) throw new Exception("Không dán được qua clipboard: " + err.Message + (warn == null ? "" : "; " + warn));
     return warn ?? "ok";
   }
 
