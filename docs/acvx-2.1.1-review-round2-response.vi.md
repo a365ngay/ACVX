@@ -34,7 +34,7 @@ Giữa R9 và R10 có `61df018` của một phiên làm việc khác: Thử lạ
 
 - Bản sao chat (R2): đã đo trên Windows. Sau mọi thứ tự lùi chat, viết tiếp, sao, hết chỗ, và lùi giữa lúc đang sao, bản sao luôn đúng bằng chat (bốn lượt ngẫu nhiên, 60 chat, 1.500 bước). Phép đo này chưa thành bài thử trong dự án.
 - Đổi thư mục dự án (R10): server từ chối lượt khi dự án đang được chuyển, trước khi lùi chat (đọc mã, `streamTurn` trong `src/web/server.mjs`).
-- Tìm thấy một giới hạn nhỏ trên Windows: mục 9.7.
+- Tìm thấy một giới hạn nhỏ trên Windows: mục 9.7. Phiên làm việc đó đã sửa nó ở `beaf185`, push ngày 2026-12-24, sau R16. Bản phát hành kế tiếp sẽ có commit này, nên **review lần 3 cần xem cả nó**.
 
 Tổng từ `9d6091e` tới `d67f854`: 35 tệp, +1.115 / −121 dòng.
 
@@ -327,7 +327,11 @@ Bản sao chat sai do 2.1.0 để lại: 2.0.0 không đọc nó, vì 2.0.0 khô
 4. F01, F06, F10, F15, F18: không đổi trong đợt này.
 5. Quay lui về 2.0.0 mất trần quyền "plan" (mục 8). Không sửa được từ phía 2.1.x; chỉ ghi rõ.
 6. **Phiên riêng của Claude Code và Codex được ghi lúc đồng hồ chạy nhanh** vẫn nằm ở thư mục cũ trong danh sách sau khi đổi thư mục (đã thử với đồng hồ nhanh 1 giờ). Không mất gì, nhưng báo cáo chuyển vẫn ghi là đã chuyển. Có từ trước đợt này; chưa sửa.
-7. **Thử lại hoặc Sửa đúng lúc bản sao đang đọc chat đó, trên Windows** (`61df018`; chỉ khi đã bật bản sao chat): bị từ chối sau khoảng 0,7 giây, với câu "không ghi được vào thư mục dữ liệu của ACVX (EPERM). Kiểm tra dung lượng ổ đĩa…". Đã đo: không mất tin nào, không để lại tệp tạm, làm lại thì được. Câu báo nói sai lý do. Chưa sửa.
+7. **Thử lại hoặc Sửa đúng lúc bản sao đang đọc chat đó, trên Windows** (`61df018`; chỉ khi đã bật bản sao chat): bị từ chối sau khoảng 0,7 giây, với câu "không ghi được vào thư mục dữ liệu của ACVX (EPERM). Kiểm tra dung lượng ổ đĩa…". Đã đo: không mất tin nào, không để lại tệp tạm, làm lại thì được. Câu báo nói sai lý do. **Đã sửa ở `beaf185`** (`beaf185b0032e9daa7e2dadc1bdba36f3203d172`, đứng sau R16), do phiên đã làm `61df018` sửa theo yêu cầu của chủ dự án. Phần còn lại của mục này do phiên đó ghi; người viết báo cáo này chưa kiểm lại.
+   - *Nguyên nhân.* Windows không cho thay một tệp đang mở. Lần thử lại cũ chờ kiểu chặn cả chương trình (600 ms), nên bản sao, vốn chạy trong cùng tiến trình, không chạy tiếp được để nhả tệp.
+   - *Nay.* Tệp lịch sử chỉ được thay bằng một lần thử. Server chờ mà không chặn chương trình (50, 150, 400, 900, 1.800 ms) rồi xét lại yêu cầu từ đầu, nên chat đang chạy lượt khác, dự án đang chuyển, quy trình chưa xong hay tin đã đổi vẫn bị từ chối như thường.
+   - *Còn lại.* Nếu sau khoảng 3,3 giây tệp vẫn đang mở ở nơi khác thì yêu cầu vẫn bị từ chối, nay với mã 409 và câu "tệp lịch sử của chat này đang được mở ở nơi khác nên chưa thay được (EPERM). Chờ vài giây rồi bấm lại". Không tin nào rời khỏi chat, không để lại tệp tạm, bấm lại thì được.
+   - *Bằng chứng.* Bốn bài thử mới (`test/web.test.mjs`, `test/rewind.test.mjs`) đỏ khi chưa có bản sửa; ba trong số đó chỉ chạy trên Windows. Cả bộ thử trên Windows 11: 1.125 bài, 1.116 đạt, 0 hỏng, 9 bỏ qua. Với bản sao chat bật thật trong một server thử, bấm Thử lại ngay khi lượt vừa xong, 16 lần: trước khi sửa 6 lần bị từ chối, sau khi sửa 0 lần. Chưa review độc lập; CI: mục 10.
 8. **Đổi thư mục bị cắt giữa chừng, rồi ở 2.0.0 chuyển dự án tới một thư mục thứ ba** (không phải nơi đã chọn ở mã này): khi quay lại, phiên Claude và kho hoàn tác về tên của thư mục đầu tiên, còn dự án ở thư mục thứ ba. Không xoá gì. R14 không xử lý trường hợp này; đây là kết luận từ đọc mã, chưa có bài thử.
 9. **Câu báo sai lý do khi thư mục mới đã có kho hoàn tác riêng.** Nếu đã làm việc ở thư mục mới trước khi báo ACVX chuyển, hoàn tác một lượt cũ ở đó bị từ chối với câu "Mốc này đã được dọn để giảm dung lượng", trong khi mốc còn nguyên trong kho của thư mục cũ. Lúc chuyển, ACVX có báo rằng mốc cũ không theo được. Có từ trước đợt này; chưa sửa.
 
@@ -336,6 +340,7 @@ Bản sao chat sai do 2.1.0 để lại: 2.0.0 không đọc nó, vì 2.0.0 khô
 - macOS: cả bộ thử và "Stop" đạt trên máy của GitHub, ở commit `0e6b964` (mục 7). Chưa có gì trên máy Mac thật.
 - CI cho R14 tới R16: chưa push. Bài của R14 và công cụ quay lui của R15 mới chạy trên Windows 11. CI chạy bài của R14 khi được push, nhưng không chạy công cụ quay lui.
 - `61df018` (Thử lại và Sửa ngay trong chat): chưa được review độc lập. Commit đó tự ghi là chưa thử với CLI thật của Gemini, Antigravity, ZCode và các dịch vụ chạy qua Claude Code.
+- `beaf185` (sửa mục 9.7): chưa được review độc lập, và người viết báo cáo này chưa kiểm lại. CI ở đúng commit này, lượt [51511396228](https://github.com/a365ngay/ACVX/actions/runs/51511396228), lần chạy đầu: **11/14 phần đạt, không bài thử nào hỏng**. Đạt: Windows cả hai nửa (bốn bài thử mới đều chạy ở đó), Ubuntu cả bốn phần, macOS nửa 1/2. Nửa 2/2 và phần "Stop" trên macOS bị GitHub huỷ sau 15 phút vì không có máy Mac ("The job was not acquired by Runner of type hosted even after multiple attempts"), nên cổng "All tests" đỏ; chưa chạy lại. Nửa 2/2 có `test/web.test.mjs`, nên trên macOS bài thử duy nhất của bản sửa chạy được ở đó vẫn chưa chạy. Kết quả đọc ở mức từng phần, chưa đọc log từng bài.
 - Đồng hồ của máy CI bị chỉnh lùi: suy luận, chưa xem được log (mục 7).
 - Chạy tải 8 giờ.
 - Agent thật và tài khoản thật (cố ý không dùng).
@@ -367,6 +372,6 @@ Bản này có thêm một tính năng (`61df018`), nên chủ dự án cần ch
 
 Lần đề xuất trước còn một lý do nữa là bài thử lúc đỏ lúc xanh trên Windows. Nay đã rõ nguyên nhân và đã sửa (mục 7).
 
-Điều kiện để xét GO: (1) CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`, và xem các thay đổi chưa ai review: `61df018`, R8, R10 và R14; (3) chủ dự án quyết về Codex và điều khiển desktop, và về số phiên bản.
+Điều kiện để xét GO: (1) CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`, và xem các thay đổi chưa ai review: `61df018`, `beaf185`, R8, R10 và R14; (3) chủ dự án quyết về Codex và điều khiển desktop, và về số phiên bản.
 
 Giữ 2.1.0 là Latest trong lúc chờ, như reviewer đề nghị. Tôi dừng ở đây và chờ review lần 3.
