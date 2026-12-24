@@ -90,7 +90,7 @@ Chạy ngày 2026-12-22 trên Windows 11 Pro, emulator 36.3.10, một máy ảo 
 
 ## Điều khiển desktop
 
-Phần macOS và Linux chạy ngày 2026-12-24 trên máy của GitHub, nhánh `mac-desktop`, **chưa có trong bản phát hành nào**. Bài thử mở một trình soạn thảo thật rồi nhìn, bấm, gõ, kéo trên màn hình đó (`tools/mac-desktop-check.mjs`, `tools/x11-desktop-check.mjs`).
+Phần macOS và Linux chạy ngày 2026-12-24 trên máy của GitHub, **chưa có trong bản phát hành nào** (dự kiến 2.1.1). Bài thử mở một trình soạn thảo thật rồi nhìn, bấm, gõ, kéo trên màn hình đó (`tools/mac-desktop-check.mjs`, `tools/x11-desktop-check.mjs`).
 
 | | macOS 26.7.3 (TextEdit) | Linux X11: Ubuntu 22.04 và 24.04 (Mousepad, xterm) |
 |---|---|---|

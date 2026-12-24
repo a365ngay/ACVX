@@ -188,6 +188,15 @@ try {
   await step('Thoát: không còn tiến trình nào của ACVX', async () => { await quit(kid); });
   await step('Quay về bản cũ: vẫn đọc được dữ liệu', async () => { install(flag('old')); kid = await open(); await same('Chat tạo ở bản mới'); await quit(kid); return installed(); });
   await step('Lên lại bản mới', async () => { install(flag('new')); kid = await open(); await same('Chat tạo ở bản mới'); return installed(); });
+  await step('Phần điều khiển desktop nằm trong app và trả lời', async () => {
+    // by the app's own Node.js, from the app's own files, as an agent's server starts it; looks only
+    const ask = `const { createHost, desktopMissing } = await import(${JSON.stringify(pathToFileURL(join(RUNTIME, 'src', 'desktop-mcp.mjs')).href)});
+      if (desktopMissing()) throw new Error(desktopMissing());
+      const host = createHost(); console.log(await host.call('ping'), (await host.call('windows')).length); host.stop(); process.exit(0);`;
+    const said = execFileSync(join(RUNTIME, OS === 'win32' ? 'node.exe' : 'node'), ['--input-type=module', '-e', ask], { encoding: 'utf8', timeout: 90_000 }).trim();
+    assert.match(said, /^pong [1-9]/, said);
+    return `${said.split(' ')[1]} cửa sổ`;
+  });
   await step('Thêm tài khoản khi máy chưa có CLI: ACVX tự cài rồi lưu tài khoản', async () => {
     assert.ok(spawnSync(OS === 'win32' ? 'where' : 'which', ['codex'], { env }).status !== 0, 'máy này đã có codex');
     await Promise.race([api('profiles', { name: 'codex-moi', kind: 'codex' }), sleep(240_000).then(() => { throw new Error('treo quá 4 phút'); })]);
