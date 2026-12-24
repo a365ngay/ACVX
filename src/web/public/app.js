@@ -534,18 +534,20 @@ function renderBelow() {
   const was = [...box.querySelectorAll(':scope > .msg')];
   const y = box.getBoundingClientRect().top;
   const at = was.findIndex((m) => m.getBoundingClientRect().bottom > y);
-  // what was streamed here has no number yet: it is among those after the last one that has
-  const known = was.findLastIndex((m) => m.dataset.at);
+  // what was streamed here has no number yet: it is between the last one before it that has, and the next that has
+  // (your message gets its number when its turn is over, the reply below it does not)
+  const known = was.findLastIndex((m, i) => i <= at && m.dataset.at);
+  const next = was.findIndex((m, i) => i > at && m.dataset.at);
   const streamed = at > known;
   // the very paragraph: a reply that was streamed here is drawn shorter once it is read back (its steps are folded)
   const parts = (list) => list.flatMap((m) => [...m.querySelectorAll('p, li, pre, h1, h2, h3, h4, tr')]);
-  const all = parts(streamed ? was.slice(known + 1) : was.slice(at, at + 1));
+  const all = parts(streamed ? was.slice(known + 1, next < 0 ? undefined : next) : was.slice(at, at + 1));
   const line = all.find((e) => e.getBoundingClientRect().bottom > y);
   const same = (e) => e.tagName === line?.tagName && e.textContent === line.textContent;
   const nth = all.filter(same).indexOf(line);
   S.older = Math.max(0, S.transcript.length - LIMIT - (S.shownFrom ?? 0)); // the first one shown stays the first
   renderAround(line ?? was[at], (now) => {
-    const there = now.filter((m) => (streamed ? Number(m.dataset.at) > Number(was[known]?.dataset.at ?? -1) : m.dataset.at === was[at].dataset.at));
+    const there = now.filter((m) => (streamed ? Number(m.dataset.at) > Number(was[known]?.dataset.at ?? -1) && Number(m.dataset.at) < Number(was[next]?.dataset.at ?? Infinity) : m.dataset.at === was[at].dataset.at));
     return parts(there).filter(same)[nth] ?? there[streamed ? at - known - 1 : 0];
   });
 }
