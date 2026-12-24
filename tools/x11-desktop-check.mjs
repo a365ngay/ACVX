@@ -46,7 +46,7 @@ async function main() {
   const wm = await until(() => spawnSync('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'], { encoding: 'utf8' }).stdout.match(/0x[0-9a-f]+/)?.[0], 10_000);
   label = wm ? (spawnSync('xprop', ['-id', wm, '_NET_WM_NAME'], { encoding: 'utf8' }).stdout.match(/"(.*)"/)?.[1] ?? 'a window manager') : 'no window manager';
   const may = await host.call('access');
-  label += may.composited ? ', compositor' : '';
+  label += may.composited ? ' + compositor' : '';
   note(`window manager: ${label}`);
   copy('của bạn');
   copy('bôi đen', 'primary');
@@ -95,7 +95,7 @@ async function main() {
   const tag = pixel(all, Math.round(mid.x) + 24, Math.round(mid.y) + 29);
   check(orange(tag), 'and the agent\'s pointer', tag);
   const row = Array.from({ length: 24 }, (_, i) => pixel(all, 400 + i * 20, 55).reduce((a, b) => a + b) / 3);
-  check(row.filter((v) => v < 60).length > 10, 'and the line of text at the top', row);
+  check(row.filter((v) => v < 40).length >= 5 && row.filter((v) => v > 240).length >= 3, 'and the line of text at the top, white on dark', row);
   const own = pixel(save(await desk.call('screenshot', { max_width: 2560 }), '4-as-the-agent-sees-it'), 2, 400);
   check(orange(seen), 'you see the frame', seen);
   check(!orange(own), 'the agent does not', own);
