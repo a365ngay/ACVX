@@ -363,14 +363,21 @@ function readTail(file, synced) {
  * Another ACVX, or anything else, may write to that file meanwhile. Whoever writes here through ACVX waits for the
  * other (alone, below), and right before the new file takes its place the history is looked at once more: was anything
  * written since it was read, nothing is cut, and it throws with `status` 409. A message that was written stays.
+ * The same when another still has the history after the wait: two that cut at once would each keep what left in
+ * .rewound, and the one that is refused could not take its line back from behind the other's.
  */
 export function cutChatTranscript(cfg, id, at, { check = () => {}, more = {} } = {}) {
   const p = chatPaths(cfg, id);
   if (unsaved.has(p.transcript)) writeUnsaved();
   // part of it is only in memory: what is on the disk is not the history yet
   if (unsaved.has(p.transcript)) throw Object.assign(new Error('The history of this chat is not on the disk yet'), { code: 'EUNSAVED' });
-  return alone(p.transcript, () => cutNow(cfg, id, p, at, check, more));
+  return alone(p.transcript, (held) => {
+    if (held === false) throw changedElsewhere(); // null: no locks on that disk, the look before the rename has to do
+    return cutNow(cfg, id, p, at, check, more);
+  });
 }
+
+const changedElsewhere = () => Object.assign(new Error('Lịch sử chat này vừa được ghi thêm ở nơi khác nên chưa lùi lại. Mở lại chat rồi thử lại'), { status: 409 });
 
 /** One at a time at a chat's history, over all processes. The locks are a few for all chats, so none has to be cleared away. */
 const alone = (transcript, job) => aloneSync(join(dirname(dirname(transcript)), 'locks', `history-${basename(transcript)[0]}.lock`), job, { wait: 1000 });
@@ -408,7 +415,7 @@ function cutNow(cfg, id, p, at, check, more) {
     // the history is as it was: what was just kept of it would be there twice. Only that line goes, never another's
     if (!done) try { if (statSync(p.rewound).size === before + line.length) truncateSync(p.rewound, before); } catch { /* counted twice at worst */ }
   }
-  if (!done) throw Object.assign(new Error('Lịch sử chat này vừa được ghi thêm ở nơi khác nên chưa lùi lại. Mở lại chat rồi thử lại'), { status: 409 });
+  if (!done) throw changedElsewhere();
   cursors.delete(p.transcript);
   dropTurnsFrom(cfg, id, cut); // what was still to be learned from the turns that left: their place is another's now
   return { removed };

@@ -65,6 +65,18 @@ for (const [how, code] of [
   assert.deepEqual(readRewound(cfg, chat.id).flatMap((r) => r.entries.map((e) => e.text)), ['tin 2', 'của B']);
 });
 
+test('R3-01: two go back at once and one takes long: the other does not cut without the lock, and what leaves is kept once', () => {
+  const chat = chatOf3();
+  let ran = null;
+  atThePoint(() => { ran = spawnSync(process.execPath, child("try { cutChatTranscript(cfg, id, 1); console.log('cut'); } catch (e) { console.log(e.status); }", chat.id), { env, encoding: 'utf8' }); });
+  try { cutChatTranscript(cfg, chat.id, 2); } catch (e) { assert.equal(e.status, 409); }
+  assert.equal(ran?.status, 0, ran?.stderr);
+  const kept = [...readChatTranscript(cfg, chat.id), ...readRewound(cfg, chat.id).flatMap((r) => r.entries)].map((e) => e.text).sort();
+  assert.deepEqual(kept, ['tin 0', 'tin 1', 'tin 2'], 'each once');
+  assert.equal(ran.stdout.trim(), '409', 'nothing was changed, and who asked is told');
+  assert.deepEqual(readChatTranscript(cfg, chat.id).map((e) => e.text), ['tin 0', 'tin 1'], 'the one that has the lock did it');
+});
+
 test('R3-01: a process that dies in the middle of it leaves the history whole and no lock behind', () => {
   const chat = chatOf3();
   const was = readFileSync(chatPaths(cfg, chat.id).transcript);
