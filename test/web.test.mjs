@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { after, before, test } from 'node:test';
 
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { makeIco } from '../src/app.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { loadChat, readRewound } from '../src/chats.mjs';
+import { chatPaths, loadChat, readRewound } from '../src/chats.mjs';
 import { createAcmServer, recoverInterrupted } from '../src/web/server.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
@@ -39,7 +40,8 @@ const spawnLogin = (name, env, onExit) => { logins.push({ name, onExit }); };
 // the providers' quota pages, by a stand-in: this file once asked the real one (with the sandbox's made-up sign-in)
 const quotaAsked = [];
 const fetchImpl = async (url) => { quotaAsked.push(new URL(url).host); return { ok: true, status: 200, text: async () => JSON.stringify({ five_hour: { utilization: 12, resets_at: null } }) }; };
-const { server, token, status, stopAll } = createAcmServer({ runTurn, token: 'test-token', spawnLogin, fetchImpl, ensure: async (_, bin) => bin });
+// heldWaits: how long "Thử lại" / "Sửa" waits between its attempts for a history that is open elsewhere (0.6 s in all here)
+const { server, token, status, stopAll } = createAcmServer({ runTurn, token: 'test-token', spawnLogin, fetchImpl, ensure: async (_, bin) => bin, heldWaits: [40, 80, 160, 320] });
 let port;
 
 before(async () => {
@@ -711,6 +713,76 @@ test('Thử lại / Sửa is refused while the chat runs a turn, and nothing lea
   script.pop();
   open();
   await running;
+  assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp một', 'tin hai', 'đáp hai']);
+  assert.deepEqual(readRewound(loadConfig(), chat.id), []);
+});
+
+// On Windows a file that is open cannot be given another file's place, and "Thử lại" / "Sửa" gives the history a new
+// file. Who reads it at that moment is most often ACVX itself: the second copy of the chat, made right after a turn
+// (chat-copies.mjs). The readers of these tests are in this very program too, as that one is.
+const onlyWindows = { skip: process.platform !== 'win32' && 'here a file that is open is replaced all the same' };
+const leftovers = (chat) => readdirSync(dirname(chatPaths(loadConfig(), chat.id).transcript)).filter((f) => f.includes('.acm-tmp-'));
+
+test('Thử lại / Sửa while the history is still being read (its second copy, just after a turn): it is sent once the reader lets go', async () => {
+  const { chat, say, read } = await chatOf(THREE.slice(0, 2));
+  const was = await read();
+  const reader = await open(chatPaths(loadConfig(), chat.id).transcript, 'r');
+  const letGo = setTimeout(() => reader.close(), 250);
+  try {
+    const sent = await say('tin hai, đã sửa', 'đáp mới', { rewind: { at: 2, ts: was[2].ts } });
+    assert.equal(sent.status, 200, sent.text.slice(0, 300));
+  } finally {
+    clearTimeout(letGo);
+    await reader.close();
+  }
+  assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp một', 'tin hai, đã sửa', 'đáp mới']);
+  // what left the chat is kept once, however many attempts it took, and no attempt left a file
+  assert.deepEqual(readRewound(loadConfig(), chat.id).map((r) => r.entries.map((e) => e.text)), [['tin hai', 'đáp hai']]);
+  assert.deepEqual(leftovers(chat), []);
+});
+
+test('Thử lại / Sửa while a reader keeps the history open: refused with what is the matter, nothing leaves the chat, and it works once the reader is gone', onlyWindows, async () => {
+  const { chat, say, read } = await chatOf(THREE.slice(0, 2));
+  const was = await read();
+  const reader = await open(chatPaths(loadConfig(), chat.id).transcript, 'r');
+  try {
+    const refused = await say('tin hai, đã sửa', 'không', { rewind: { at: 2, ts: was[2].ts } });
+    script.pop();
+    assert.equal(refused.status, 409, refused.text.slice(0, 300));
+    // not "check the free disk space": the disk is not what is the matter
+    assert.match(refused.json().error, /^Chưa gửi lại được: tệp lịch sử của chat này đang được mở ở nơi khác nên chưa thay được \(E[A-Z]+\)/);
+    assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp một', 'tin hai', 'đáp hai']);
+    assert.deepEqual(readRewound(loadConfig(), chat.id), []);
+    assert.deepEqual(leftovers(chat), []);
+  } finally {
+    await reader.close();
+  }
+  assert.equal((await say('tin hai, đã sửa', 'đáp mới', { rewind: { at: 2, ts: was[2].ts } })).status, 200);
+  assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp một', 'tin hai, đã sửa', 'đáp mới']);
+  assert.equal(readRewound(loadConfig(), chat.id).length, 1);
+});
+
+test('Thử lại / Sửa that waits for a reader, and another turn takes the chat meanwhile: refused like any message to a chat that runs', onlyWindows, async () => {
+  const { chat, read } = await chatOf(THREE.slice(0, 1));
+  const [first] = await read();
+  const reader = await open(chatPaths(loadConfig(), chat.id).transcript, 'r');
+  let go;
+  const called = Promise.withResolvers();
+  script.push({ text: 'đáp hai', onRun: () => called.resolve(), gate: new Promise((ok) => { go = ok; }) });
+  try {
+    const waiting = call('POST', `/api/chats/${chat.id}/send`, { body: { text: 'tin một', rewind: { at: 0, ts: first.ts } } });
+    await new Promise((ok) => setTimeout(ok, 60)); // it has tried and waits for the reader
+    const running = call('POST', `/api/chats/${chat.id}/send`, { body: { text: 'tin hai' } });
+    await called.promise;
+    const refused = await waiting;
+    assert.equal(refused.status, 409, refused.text.slice(0, 300));
+    assert.match(refused.json().error, /đang chạy một lượt khác/);
+    go();
+    await running;
+  } finally {
+    go();
+    await reader.close();
+  }
   assert.deepEqual((await read()).map((e) => e.text), ['tin một', 'đáp một', 'tin hai', 'đáp hai']);
   assert.deepEqual(readRewound(loadConfig(), chat.id), []);
 });

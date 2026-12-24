@@ -349,6 +349,10 @@ function readTail(file, synced) {
  * The history becomes a new file with the same first bytes, never one written in the middle: its second copy
  * (chat-copies.mjs) then begins a new generation and keeps the one before. `check(entry)` throws when that message is
  * not the one that was meant; `more` is kept with what is taken out. Returns { removed }.
+ * Windows: a history that is open somewhere cannot be given its new file (EPERM and the like, fsx.mjs HELD). That is
+ * tried once, not over and over: the reader is most often this very program (the second copy, read bit by bit right
+ * after a turn), and it lets go only when it can go on. Nothing is changed then, and who asked waits and asks again
+ * (web/server.mjs, streamTurn).
  */
 export function cutChatTranscript(cfg, id, at, { check = () => {}, more = {} } = {}) {
   const p = chatPaths(cfg, id);
@@ -378,7 +382,7 @@ export function cutChatTranscript(cfg, id, at, { check = () => {}, more = {} } =
   const removed = entries.slice(at);
   const before = statSync(p.rewound, { throwIfNoEntry: false })?.size ?? 0;
   appendFileSync(p.rewound, `${JSON.stringify({ at: new Date().toISOString(), from: at, entries: removed, ...more })}\n`, { flush: true });
-  try { writeFileAtomic(p.transcript, data.subarray(0, cut)); } catch (error) {
+  try { writeFileAtomic(p.transcript, data.subarray(0, cut), { tries: 1 }); } catch (error) {
     // the history is as it was: what was just kept of it would be there twice
     try { truncateSync(p.rewound, before); } catch { /* counted twice at worst */ }
     throw error;

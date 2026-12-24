@@ -5,11 +5,13 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { open } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { appendChatTranscript, chatPaths, createChat, cutChatTranscript, deleteChat, listTrash, loadChat, readChatTranscript, readRewound, restoreChat, saveChat } from '../src/chats.mjs';
 import { loadConfig } from '../src/config.mjs';
+import { HELD } from '../src/fsx.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { rewindChat, rewoundVendors } from '../src/rewind.mjs';
 import { claudeParent } from '../src/runners.mjs';
@@ -58,6 +60,27 @@ test('the history goes back to before the message: a new file with the same firs
   cutChatTranscript(cfg, chat.id, 0);
   assert.deepEqual(readChatTranscript(cfg, chat.id), []);
   assert.deepEqual(readRewound(cfg, chat.id).map((r) => [r.from, r.entries.length]), [[2, 4], [0, 4]]);
+});
+
+test('a history that is open somewhere cannot be given its new file (Windows): tried once, nothing changed, and done once it is let go', { skip: process.platform !== 'win32' && 'here a file that is open is replaced all the same' }, async () => {
+  const chat = chatWith();
+  const p = chatPaths(cfg, chat.id);
+  const was = readFileSync(p.transcript);
+  // as the second copy of a chat reads it (chat-copies.mjs): in this very program, between other work
+  const reader = await open(p.transcript, 'r');
+  try {
+    const began = performance.now();
+    assert.throws(() => cutChatTranscript(cfg, chat.id, 2), (e) => HELD.includes(e.code));
+    // the attempts of a rename that waits (0.6 s in all) hold up this program, the reader too: it could not let go meanwhile
+    assert.ok(performance.now() - began < 500, `one attempt and no waiting: ${Math.round(performance.now() - began)} ms`);
+    assert.deepEqual(readFileSync(p.transcript), was);
+    assert.deepEqual(readRewound(cfg, chat.id), [], 'what would have left is not kept: it is all still in the chat');
+    assert.deepEqual(readdirSync(dirname(p.transcript)).filter((f) => f.includes('.acm-tmp-')), []);
+  } finally {
+    await reader.close();
+  }
+  assert.equal(cutChatTranscript(cfg, chat.id, 2).removed.length, 4);
+  assert.deepEqual(readRewound(cfg, chat.id).map((r) => [r.from, r.entries.length]), [[2, 4]]);
 });
 
 test('the turns that left the chat no longer wait to be learned from: where they were, the history holds other messages', () => {
