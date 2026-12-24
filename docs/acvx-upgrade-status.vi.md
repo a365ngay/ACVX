@@ -614,7 +614,7 @@ Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử l
 
 ### Lỗi đã biết khi phát hành 2.1.1
 
-Review độc lập lần 3 kết luận NO-GO trên `d76a629`. Chủ dự án được nêu các lỗi dưới đây và chọn phát hành ngay ngày 2026-12-24. Phần sửa đi vào bản sau.
+Review độc lập lần 3 kết luận NO-GO trên `d76a629`. Chủ dự án được nêu các lỗi dưới đây và chọn phát hành ngay ngày 2026-12-24. Phần sửa đi vào bản sau. **Đã sửa ở 2.1.2**, xem mục dưới.
 
 | Lỗi | Kiểm chứng |
 |---|---|
@@ -624,3 +624,34 @@ Review độc lập lần 3 kết luận NO-GO trên `d76a629`. Chủ dự án �
 | Mất tệp cài đặt `acm.json` lúc agent đang chạy: bước điều khiển kế tiếp vẫn được làm | Reviewer tái hiện |
 | macOS, Linux: không đọc được clipboard cũ thì vẫn dán, nội dung cũ mất | Reviewer đọc mã, chưa chạy |
 | Dự án có tệp trên 50 MB mà thư mục của nó về sau vào `.gitignore`: các lượt không có mốc hoàn tác. Có từ 2.0.0 | Tìm ra ở một phiên khác; không mất tệp nào |
+
+## 2.1.2 — sửa các lỗi của review độc lập lần 3
+
+Bản sửa lỗi, không có tính năng mới. Gồm `2e6e89c` (năm lỗi R3-01 đến R3-05), `d66eaae` (mốc hoàn tác khi có tệp lớn), `5a5df8b` (clipboard trên Windows) và `1e2707c` (chỉ một bài thử).
+
+| Lỗi đã biết ở 2.1.1 | Từ 2.1.2 |
+|---|---|
+| Thử lại / Sửa làm mất dòng vừa được tiến trình khác ghi vào cùng chat | Cắt và ghi thêm chờ nhau qua một khoá; ngay trước khi thay tệp, lịch sử được xem lại, có gì mới thì không cắt và báo 409. Đo với hai tiến trình thật, một ghi một cắt liên tục trong 20 giây: 2.1.1 mất 243 trên 1.171 tin, mã mới mất 0 trên 736 |
+| Phím vẫn được gửi khi không hỏi được cửa sổ ở trước; chỉ tổ hợp đầu được kiểm | Hỏi trước từng tổ hợp và mỗi 50 ký tự, host hỏi thêm một lần ngay trước khi gửi; không xác định được thì không gõ |
+| Quy tắc "Luôn cho phép" đã gỡ có thể trở lại | Mỗi lần bật có một mã riêng, quy tắc chỉ đúng với mã đó |
+| Mất `acm.json` lúc agent đang chạy: bước điều khiển kế tiếp vẫn được làm | Bị từ chối |
+| Không đọc được clipboard cũ thì vẫn dán, nội dung cũ mất | Không dán, giữ nguyên thứ bạn đã chép |
+| Windows, thấy sau khi phát hành 2.1.1: đặt chữ của agent vào clipboard hỏng giữa chừng thì nội dung cũ mất mà agent không được báo | Nội dung cũ được trả lại, hoặc agent được báo là đã mất. Thử bằng cách ép lỗi trên một clipboard riêng, không phải dán thật |
+| Tệp trên 50 MB trong thư mục về sau vào `.gitignore`: không có mốc hoàn tác | Có mốc hoàn tác; tệp lớn đó vẫn không được sao chép, như trước |
+
+| Mục | Nội dung |
+|---|---|
+| Thay đổi bạn sẽ thấy | "Luôn cho phép" điều khiển desktop đã chọn ở 2.1.1 trở về trước được hỏi lại một lần sau khi cập nhật |
+| Điều khiển desktop trên màn hình của GitHub (`2e6e89c`) | Đạt: macOS ([51547480520](https://github.com/a365ngay/ACVX/actions/runs/51547480520)), Linux X11 ba cấu hình ([51547480488](https://github.com/a365ngay/ACVX/actions/runs/51547480488)): gõ, dán, trả lại chữ đã chép, từ chối dán vào cửa sổ khác |
+| CI cả bộ (`2e6e89c`), [51549510564](https://github.com/a365ngay/ACVX/actions/runs/51549510564) | Đỏ sau ba lần chạy, chỉ vì nửa 1/2 trên macOS: hai lần GitHub hết máy Mac, một lần có máy thì hỏng 1 trong 589 bài (`lesson-compare`). Rất có thể do bài thử chia chat ngẫu nhiên, vì chia lệch 9/31 cho đúng lỗi đó; log không ghi cách chia nên chưa chắc chắn. Bài thử đã sửa ở `1e2707c`. Các phần khác đạt |
+| CI cả bộ (`1e2707c`), [51564326172](https://github.com/a365ngay/ACVX/actions/runs/51564326172) | Đỏ ở lần chạy đầu, chỉ vì nửa 1/2 trên macOS không có máy. Các phần khác đạt |
+| Review | Bản sửa được hai phiên làm việc khác của cùng dự án đọc lại. Chưa có review độc lập từ bên ngoài |
+
+### Giới hạn và phần chưa thử của 2.1.2
+
+- Windows: chưa lần nào gõ hoặc dán thật trên màn hình bằng phần điều khiển mới. Mới thử biên dịch, khởi động và một lần gõ phím bị từ chối đúng.
+- macOS: chưa thử clipboard mà hệ điều hành không cho đọc, clipboard có ảnh hoặc tệp, và máy Mac thật của người dùng.
+- Linux: chưa thử trên màn hình thật việc từ chối khi chương trình giữ clipboard trả lời chậm, im lặng hoặc giữ trên 32 MB; chưa thử GNOME, KDE, Cinnamon. Chương trình đưa nội dung chậm hơn 2,5 giây bị từ chối.
+- Cửa sổ khác lên trước đúng khoảnh khắc sau lần hỏi cuối, hoặc trong vòng 50 ký tự, thì không chặn được.
+- Đừng chạy hai phiên bản ACVX cùng lúc trên cùng dữ liệu. Khoá lịch sử chỉ có tác dụng giữa các chương trình ACVX từ 2.1.2. Chương trình ghi thẳng vào tệp mà không qua khoá (gồm cả 2.1.1 đang chạy bên cạnh) vẫn có thể mất tin, trong khoảnh khắc giữa lần xem cuối và lúc thay tệp: đo được khoảng 18 trên 1.250 tin, ở 2.1.1 là 351.
+- Không tài khoản AI thật nào được dùng cho bản này.

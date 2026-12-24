@@ -1,6 +1,8 @@
 # ACVX chạy được ở đâu, đã thử đến mức nào
 
-Cập nhật 2026-12-24, cho ACVX 2.1.1. Bảng chỉ ghi những gì đã chạy thật. Chỗ nào chưa thử thì ghi "chưa thử", không suy ra từ hệ khác.
+Cập nhật 2026-12-24, cho ACVX 2.1.2. Bảng chỉ ghi những gì đã chạy thật. Chỗ nào chưa thử thì ghi "chưa thử", không suy ra từ hệ khác.
+
+**Riêng 2.1.2:** không tài khoản AI nào được dùng cho bản này. Đã chạy: bộ thử tự động với agent giả, và phần điều khiển desktop trên màn hình máy macOS và Linux X11 của GitHub. **Chưa thử trên Windows với màn hình thật:** gõ và dán bằng phần điều khiển mới (chỉ mới biên dịch, khởi động và một lần gõ phím bị từ chối đúng). Chi tiết ở mục 2.1.2 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 
 **Riêng 2.1.1:** không tài khoản AI nào được dùng cho bản này; các cột "Tài khoản thật" và phần máy ảo Android bên dưới vẫn là kết quả của 2.0.0. Bản này phát hành theo yêu cầu của chủ dự án khi review độc lập lần 3 kết luận NO-GO; lỗi đã biết ở mục 2.1.1 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 
@@ -104,10 +106,11 @@ Phần macOS và Linux chạy ngày 2026-12-24 trên máy của GitHub, có từ
 | Cửa sổ khác giành lên trước: nhận ra và lấy lại | Đạt | Đạt |
 | Bạn giành chuột, kể cả giữa lúc agent đang di | Chưa thử được (máy GitHub không có chuột thật) | Đạt, với `xdotool` đóng vai tay bạn |
 | Ứng dụng trong danh sách chặn | Đạt | Đạt |
+| Lệnh dán dành cho cửa sổ khác với cửa sổ đang ở trước (từ 2.1.2) | Bị từ chối, clipboard được trả lại | Bị từ chối, clipboard và phần bôi đen được trả lại |
 | Wayland | | Bị từ chối, với Weston và Xwayland thật |
 | Host nằm trong tệp của app | Đạt, chưa ký và công chứng thử | Đạt, chưa thử cài từ `.deb` |
 
-**Chưa thử:** máy Mac thật của người dùng (kể cả lần đầu macOS hỏi quyền), máy Linux thật, GNOME, KDE, Cinnamon, bộ gõ tiếng Việt đang bật (ibus, fcitx), màn hình mật độ cao, lượt chạy với model thật.
+**Chưa thử:** máy Mac thật của người dùng (kể cả lần đầu macOS hỏi quyền), máy Linux thật, GNOME, KDE, Cinnamon, bộ gõ tiếng Việt đang bật (ibus, fcitx), màn hình mật độ cao, lượt chạy với model thật, clipboard không sao lưu được (trên màn hình thật), cửa sổ khác lên trước giữa lúc gõ một đoạn dài (chỉ thử với host giả).
 
 ## Giới hạn đã biết
 
