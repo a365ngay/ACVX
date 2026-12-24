@@ -595,7 +595,8 @@ Review lần 2 tái hiện ba lỗi trên 2.1.0 (hoàn tác ghi đè khi thử l
 
 | Mục | Nội dung |
 |---|---|
-| Phiên bản | 2.1.1, mã của `d76a629`; commit phiên bản chỉ đổi số, tài liệu, "Có gì mới" và một bước của bài kiểm bộ cài |
+| Phiên bản | 2.1.1, mã của `d76a629`; commit phiên bản chỉ đổi số, tài liệu, "Có gì mới" và một bước của bài kiểm bộ cài. Thêm một bản sửa sau đó: dòng dưới |
+| Lỗi tìm ra khi kiểm bộ cài ([51535224844](https://github.com/a365ngay/ACVX/actions/runs/51535224844)) | Đang đọc ở phía trên một câu trả lời vừa chạy trong cửa sổ này mà chat nhận tin từ ứng dụng khác: màn hình nhảy xuống cuối. Do `61df018`, không có ở 2.1.0. Đỏ giống nhau trên Windows và Ubuntu; đã sửa ở `renderBelow` (`src/web/public/app.js`), `tools/ui-check.mjs` đỏ trước và xanh sau khi sửa trên Windows 11 |
 | CI lượt 1 (`ac66b54`), [51370485463](https://github.com/a365ngay/ACVX/actions/runs/51370485463) | Đỏ. Ubuntu đạt cả; Windows Server hỏng một bài (A05-01); macOS chưa chạy vì GitHub hết máy Mac |
 | CI lượt 2 (`6abd327`), [51474145120](https://github.com/a365ngay/ACVX/actions/runs/51474145120) | Đỏ. Ubuntu đạt cả; A05-01 nay đạt trên Windows Server, nhưng một bài khác đỏ ở đó vì giới hạn thời gian của chính bài thử (đã sửa ở `111260a`); macOS đạt nửa 2/2, nửa còn lại và "Stop" chưa chạy vì GitHub hết máy Mac |
 | CI lượt 3 (`0e6b964`), [51493833690](https://github.com/a365ngay/ACVX/actions/runs/51493833690) | Xanh 14/14 ở lần chạy thứ hai, lượt đầu tiên của đợt này đạt trên cả ba hệ. Lần đầu nửa 1/2 trên macOS bị huỷ vì GitHub hết máy Mac; không bài nào hỏng |
