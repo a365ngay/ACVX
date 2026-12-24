@@ -35,23 +35,27 @@ const MOUSE: [CGEventType; 8] = [
     CGEventType::MouseMoved, CGEventType::LeftMouseDown, CGEventType::RightMouseDown, CGEventType::OtherMouseDown,
     CGEventType::LeftMouseDragged, CGEventType::RightMouseDragged, CGEventType::OtherMouseDragged, CGEventType::ScrollWheel,
 ];
-const ANY: CGEventType = CGEventType(u32::MAX);
+// not "any event": that one is also set back by what the agent posts (seen on macOS 26.7), these kinds are not
+const KEYS: [CGEventType; 3] = [CGEventType::KeyDown, CGEventType::KeyUp, CGEventType::FlagsChanged];
 
 fn since(state: CGEventSourceStateID, kind: CGEventType) -> f64 {
     let s = CGEventSource::seconds_since_last_event_type(state, kind);
     if s.is_finite() && s >= 0.0 { s } else { f64::MAX }
 }
+fn least(kinds: &[CGEventType]) -> f64 {
+    kinds.iter().map(|k| since(CGEventSourceStateID::HIDSystemState, *k)).fold(f64::MAX, f64::min)
+}
 /// Seconds since a real mouse did something.
 pub fn mouse_idle() -> f64 {
-    MOUSE.iter().map(|k| since(CGEventSourceStateID::HIDSystemState, *k)).fold(f64::MAX, f64::min)
+    least(&MOUSE)
 }
 /// Seconds since a real mouse or keyboard did something.
 pub fn idle() -> f64 {
-    since(CGEventSourceStateID::HIDSystemState, ANY)
+    mouse_idle().min(least(&KEYS))
 }
 pub fn human_state() -> Value {
     let at = cursor();
-    json!({ "idle": idle().min(1e9), "mouse": mouse_idle().min(1e9), "session": since(CGEventSourceStateID::CombinedSessionState, ANY).min(1e9), "x": at.x, "y": at.y })
+    json!({ "idle": idle().min(1e9), "mouse": mouse_idle().min(1e9), "keys": least(&KEYS).min(1e9), "x": at.x, "y": at.y })
 }
 
 /* ---------- the mouse ---------- */
