@@ -137,7 +137,9 @@ if (verb === 'open') process.stdout.write(how === 'opens wrong' ? 'bm8=' : all[i
 if (verb === 'forget') { delete all[id]; writeFileSync(${JSON.stringify(vault)}, JSON.stringify(all)); }
 `);
 const b64 = (s) => Buffer.from(s).toString('base64');
-const step = (verb, id, more = {}) => ({ cmd: process.execPath, args: [program, verb, id], timeoutMs: 1500, ...more });
+const told = () => (existsSync(trouble) ? readFileSync(trouble, 'utf8') : '');
+/** Only the step that is to hang is given up on soon. The others have the time the app gives a store: on a busy computer a program can need more than 1.5 s only to start. */
+const step = (verb, id, more = {}) => ({ cmd: process.execPath, args: [program, verb, id], ...(told() === `hang ${verb}` ? { timeoutMs: 1500 } : {}), ...more });
 const fakeStore = {
   by: 'fake',
   seal: (secret, id) => step('seal', id, { input: b64(secret), read: () => ({ by: 'fake', id }) }),
@@ -160,8 +162,7 @@ test('a new key goes straight into the store: no file ever holds it', () => with
   const look = () => { for (const n of readdirSync(glm.home)) { try { seen.add(readFileSync(join(glm.home, n), 'utf8')); } catch { /* a folder, or gone */ } } };
   const watcher = watch(glm.home, look);
   const timer = setInterval(look, 1);
-  await saveApiKey(glm, 'canary-key-2', OS);
-  look(); clearInterval(timer); watcher.close();
+  try { await saveApiKey(glm, 'canary-key-2', OS); look(); } finally { clearInterval(timer); watcher.close(); } // left running, they would keep this file from ever ending
   assert.ok(seen.size > 1);
   for (const text of seen) assert.ok(!text.includes('canary-key-2') && !text.includes(b64('canary-key-2')));
   forgetOpened();
