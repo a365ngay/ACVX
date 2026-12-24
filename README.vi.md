@@ -649,7 +649,7 @@ giữa các lượt), `providers.codex.appServer false`, "thử hai cách làm" 
 dừng đo thời gian (số đo chỉ lưu trên máy 30 ngày, không kèm nội dung).
 
 **Nâng cấp và quay lại bản cũ.** Đóng ACVX, chép `~/.acm` ra chỗ an toàn rồi cài bản mới. Muốn quay lại thì cài đè bản cũ:
-chat, dự án và tài khoản vẫn đọc được, trường mà bản cũ không biết thì nó bỏ qua. Bản cũ cũng bỏ qua giới hạn mà nó không biết: chat mà bản này chỉ cho xem ("plan") chạy ở 2.0.0 với đủ quyền của tài khoản. Hai dự án chỉ khác chữ hoa (trên ổ phân biệt hoa thường) thì ở 2.0.0 một bên không hoàn tác được. `node tools/rollback-check.mjs v2.0.0` (chạy từ mã nguồn) nêu riêng từng phần: dữ liệu, chức năng, quyền và phần chưa thử. Nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước:
+chat, dự án và tài khoản vẫn đọc được, trường mà bản cũ không biết thì nó bỏ qua. Bản cũ cũng bỏ qua giới hạn mà nó không biết: chat mà bản này chỉ cho xem ("plan") chạy ở 2.0.0 với đủ quyền của tài khoản. Hai dự án chỉ khác chữ hoa (trên ổ phân biệt hoa thường) thì ở 2.0.0 một bên không hoàn tác được. Nếu bạn bật **Tự dọn mỗi ngày**, hãy tắt nó trước khi quay lại 2.0.0: bản đó xoá luôn cả kho hoàn tác của dự án không dùng trong số ngày bạn đặt (mặc định 30). Một lần nhập, đổi thư mục hay cập nhật CLI đang dở thì để bản này làm xong đã. `node tools/rollback-check.mjs v2.0.0` (chạy từ mã nguồn) nêu riêng từng phần: dữ liệu, chức năng, quyền và phần chưa thử. Nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước:
 bản trước 1.9 không biết quy trình. Key đã chuyển vào kho bí mật phải nhập
 lại nếu bản cũ chưa có kho này.
 
