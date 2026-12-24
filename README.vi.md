@@ -99,7 +99,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - Điều khiển trình duyệt qua profile riêng, remote debugging hoặc extension.
 - Điều khiển Android: chat dùng ngay máy ảo có sẵn trên máy bạn, với app và tài khoản đã đăng nhập trong đó; bạn xem và chạm ngay trong ACVX.
-- Điều khiển desktop Windows qua MCP với lớp phủ và tạm dừng khi người dùng thao tác.
+- Điều khiển desktop Windows, macOS và Linux (X11) qua MCP với lớp phủ và tạm dừng khi người dùng thao tác.
 - [ACVX Remote](remote/README.md) (thử nghiệm): ghép nối điện thoại, theo dõi chat, gửi tin/ảnh, dừng và duyệt công cụ theo quyền được cấp; Cloudflare tunnel hoặc relay riêng, thông báo đẩy tùy chọn.
 
 ### 🔐 Local-first, bảo mật và trải nghiệm
@@ -579,13 +579,13 @@ acm mcp preset chrome             # chrome-devtools-mcp gắn vào Chrome đó (
 acm mcp preset playwright         # hoặc Playwright MCP gắn vào cùng Chrome
 acm mcp preset codex-agent        # Claude gọi được Codex như một tool
 acm mcp preset claude-agent       # Codex gọi được Claude như một tool
-acm mcp preset desktop            # agent nhìn và điều khiển desktop Windows (chuột, bàn phím, cửa sổ)
+acm mcp preset desktop            # agent nhìn và điều khiển desktop Windows, macOS hoặc Linux X11 (chuột, bàn phím, cửa sổ)
 acm mcp preset desktop-view       # hoặc chỉ cho xem: chụp màn hình + danh sách cửa sổ
 acm mcp add jira --command uvx --args "mcp-atlassian --env-file C:\x\jira.env"
 acm mcp list | sync | remove <tên>
 ```
 
-**Điều khiển desktop** (chỉ Windows, không cài gì thêm; **tắt cho tới khi bạn bật**, mỗi máy bật một lần: trong app vào
+**Điều khiển desktop** (Windows, [macOS](#điều-khiển-desktop-trên-máy-mac) và [Linux X11](#điều-khiển-desktop-trên-linux); không cài gì thêm; **tắt cho tới khi bạn bật**, mỗi máy bật một lần: trong app vào
 Cài đặt → Nâng cao → Skill & MCP rồi bấm **+ Điều khiển desktop** hoặc **+ Chỉ xem desktop**, hoặc chạy
 `acm mcp preset desktop`. Bật ở đâu cũng phải xác nhận: app hỏi lại, dòng lệnh hỏi hoặc cần `--yes`. Chưa bật thì agent không có công cụ này và sẽ báo như vậy): server `src/desktop-mcp.mjs`
 cho agent các tool `screenshot`, `list_windows`, `focus_window`, `click`, `move`, `drag`, `scroll`, `type`
@@ -619,6 +619,35 @@ chụp trước rồi mới bấm. Lưu ý an toàn:
   (KeePass, 1Password, Bitwarden…). Đổi danh sách: thêm `ACM_DESKTOP_DENY=a,b` vào `env` của server `desktop`.
 - Không điều khiển được cửa sổ chạy quyền Administrator, màn hình khoá hay UAC (Windows chặn).
 - Gỡ: `acm mcp remove desktop`.
+
+#### Điều khiển desktop trên máy Mac
+
+Mọi điều ở trên cũng đúng với macOS 14 trở lên, trừ những điểm sau:
+
+- **macOS hỏi bạn hai quyền** ở lần đầu agent dùng, ACVX không tự cấp được: *Screen & System Audio Recording* để xem,
+  *Accessibility* để dùng chuột và bàn phím. Bật cho ACVX trong System Settings → Privacy & Security (hoặc cho terminal, nếu bạn
+  chạy `acm` từ đó). Chưa bật thì agent được báo là đang thiếu quyền nào.
+- Phím tắt dùng `cmd` (`cmd+s`). Chữ cái được tra theo bố cục bàn phím đang dùng, nên `cmd+a` vẫn đúng trên bàn phím Pháp.
+- **Mọi** đoạn chữ đều được dán, không riêng chữ có dấu: bộ gõ tiếng Việt sửa cả chữ thường. Clipboard được trả lại; nếu macOS
+  không cho ACVX đọc clipboard thì agent được báo là nội dung cũ đã mất.
+- macOS tự bỏ lớp phủ ra khỏi ảnh chụp của agent, nên người xem từ xa vẫn thấy lớp phủ.
+- Tránh thêm Passwords, Keychain Access và các hộp thoại mật khẩu, cấp quyền của macOS.
+- Phần điều khiển nằm ở `native/desktop-mac`. App ACVX có sẵn; chạy từ mã nguồn thì dựng một lần (`native/README.md`).
+
+#### Điều khiển desktop trên Linux
+
+Mọi điều ở trên cũng đúng với phiên **X11**, trừ những điểm sau:
+
+- **Không chạy trên Wayland.** Ở đó các ứng dụng không được nhìn hay chạm vào cửa sổ của nhau, nên ACVX không cho bật và phần Cài đặt
+  nói rõ lý do. Chọn phiên Xorg/X11 ở màn hình đăng nhập rồi mở lại ACVX.
+- **Mọi** đoạn chữ đều được dán, không riêng chữ có dấu: bộ gõ tiếng Việt sửa cả chữ thường. ACVX dán bằng `Shift+Insert`, terminal
+  cũng nhận. Clipboard và phần đang bôi đen (dán bằng chuột giữa) được trả lại; thứ bạn đã chép vẫn dán được sau khi agent xong việc.
+- Viền và thanh báo tắt đi trong chốc lát mỗi khi agent chụp màn hình, vì X11 không bỏ riêng một cửa sổ ra khỏi ảnh được.
+  `ACM_DESKTOP_OVERLAY` ở đây chỉ nhận `off`.
+- Tay bạn và tay agent được phân biệt theo thiết bị gửi tới, kể cả khi bạn làm việc qua VNC.
+- Tránh thêm Seahorse, KWallet, hộp hỏi mật khẩu của polkit, pinentry, ssh và màn hình khoá. Hộp hỏi mật khẩu do chính môi trường desktop
+  vẽ (GNOME Shell, Cinnamon) thì không phân biệt được với desktop.
+- Phần điều khiển là `src/desktop/x11-host.mjs`, tự nói chuyện với máy chủ X: không phải dựng hay cài gì.
 
 acm chỉ thêm/gỡ server do nó quản lý (`.acm-mcp.json` trong từng home, khối `# >>> acm managed mcp` trong
 `config.toml`), không đụng tới server bạn tự khai báo.
@@ -696,7 +725,7 @@ src/projects.mjs       nhóm chat + phiên mọi tài khoản theo thư mục d�
 src/models.mjs         danh sách model Claude/Codex và mức effort theo model
 src/mcp.mjs            registry MCP chung, đồng bộ vào từng tài khoản
 src/chrome.mjs         Chrome có cổng debug cho MCP
-src/desktop-mcp.mjs    MCP điều khiển desktop Windows (+ src/desktop/host.cs, host.ps1: Win32 qua PowerShell)
+src/desktop-mcp.mjs    MCP điều khiển desktop (+ src/desktop/host.cs, host.ps1: Win32 qua PowerShell; native/desktop-mac: macOS; src/desktop/x11-host.mjs: Linux X11)
 test/                  npm test (dùng thư mục giả, không đụng dữ liệu thật)
 ```
 

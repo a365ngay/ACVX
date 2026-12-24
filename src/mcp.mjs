@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { dropAllowRules } from './chats.mjs';
 import { listProfiles, saveConfig } from './config.mjs';
+import { desktopMissing, X11_ENV } from './desktop-mcp.mjs';
 import { PRIVATE, readJson, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { claudeGlobalConfigFile } from './paths.mjs';
 import { syncCopiedFiles } from './profiles.mjs';
@@ -89,13 +90,15 @@ export function presetServer(name, cfg) {
     }
     case 'desktop':
     case 'desktop-view': {
-      // see and drive the Windows desktop (src/desktop-mcp.mjs); desktop-view: screenshots and window list only
-      if (process.platform !== 'win32') throw new Error('Preset desktop chỉ chạy trên Windows');
+      // see and drive the desktop (src/desktop-mcp.mjs); desktop-view: screenshots and window list only
+      const missing = desktopMissing();
+      if (missing) throw new Error(missing);
       const server = join(dirname(fileURLToPath(import.meta.url)), 'desktop-mcp.mjs');
+      const session = process.platform === 'linux' ? { codex: { env_vars: X11_ENV } } : {}; // which screen it is on
       // control goes to Claude alone, where every step is asked; Codex only by name (addPreset, desktop+codex)
       return name === 'desktop-view'
-        ? { name: DESKTOP, command: process.execPath, args: [server], env: { ACM_DESKTOP_MODE: 'view' }, targets: ['claude', 'codex'] }
-        : { name: DESKTOP, command: process.execPath, args: [server], targets: ['claude'] };
+        ? { name: DESKTOP, command: process.execPath, args: [server], env: { ACM_DESKTOP_MODE: 'view' }, targets: ['claude', 'codex'], ...session }
+        : { name: DESKTOP, command: process.execPath, args: [server], targets: ['claude'], ...session };
     }
     default:
       throw new Error(`Không có preset "${name}". Có: chrome, playwright, codex-agent, claude-agent, desktop, desktop-view`);

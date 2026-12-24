@@ -88,6 +88,25 @@ Chạy ngày 2026-12-22 trên Windows 11 Pro, emulator 36.3.10, một máy ảo 
 
 **Chưa thử:** lượt chạy với model thật, macOS và Linux, máy ảo do chính Android Studio mở, app Flutter. Điện thoại thật và iPhone chưa được hỗ trợ.
 
+## Điều khiển desktop
+
+Phần macOS và Linux chạy ngày 2026-12-24 trên máy của GitHub, nhánh `mac-desktop`, **chưa có trong bản phát hành nào**. Bài thử mở một trình soạn thảo thật rồi nhìn, bấm, gõ, kéo trên màn hình đó (`tools/mac-desktop-check.mjs`, `tools/x11-desktop-check.mjs`).
+
+| | macOS 26.7.3 (TextEdit) | Linux X11: Ubuntu 22.04 và 24.04 (Mousepad, xterm) |
+|---|---|---|
+| Chạy trên | Màn hình của máy Mac GitHub | Xvfb với Openbox, và Xfwm4 có bật hiệu ứng (24.04) |
+| Ảnh màn hình, ảnh một cửa sổ, danh sách cửa sổ, đưa lên trước | Đạt | Đạt, kể cả cửa sổ đang thu nhỏ hoặc ở phía sau |
+| Bấm đúng chỗ trên ảnh, kéo, cuộn, phím tắt | Đạt | Đạt |
+| Gõ tiếng Việt, clipboard được trả lại | Đạt | Đạt, cả trong terminal; thứ đã chép còn dán được sau khi agent tắt |
+| Lớp phủ hiện cho bạn, không vào ảnh của agent | Đạt | Đạt, cả với hai màn hình (chia từ một) |
+| Cửa sổ khác giành lên trước: nhận ra và lấy lại | Đạt | Đạt |
+| Bạn giành chuột, kể cả giữa lúc agent đang di | Chưa thử được (máy GitHub không có chuột thật) | Đạt, với `xdotool` đóng vai tay bạn |
+| Ứng dụng trong danh sách chặn | Đạt | Đạt |
+| Wayland | | Bị từ chối, với Weston và Xwayland thật |
+| Host nằm trong tệp của app | Đạt, chưa ký và công chứng thử | Đạt, chưa thử cài từ `.deb` |
+
+**Chưa thử:** máy Mac thật của người dùng (kể cả lần đầu macOS hỏi quyền), máy Linux thật, GNOME, KDE, Cinnamon, bộ gõ tiếng Việt đang bật (ibus, fcitx), màn hình mật độ cao, lượt chạy với model thật.
+
 ## Giới hạn đã biết
 
 - Chế độ "Toàn quyền" để CLI tự chạy, không qua thẻ duyệt của ACVX.

@@ -1,0 +1,52 @@
+# Desktop control on a Mac: built, then tried on the screen, mouse and keyboard of GitHub's Mac
+name: Mac desktop control
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, mac-desktop]
+    paths: [native/desktop-mac/**, src/desktop-mcp.mjs, src/mcp.mjs, tools/mac-desktop-check.mjs, desktop/prepare.mjs, .github/workflows/mac-desktop.yml]
+permissions:
+  contents: read
+concurrency:
+  group: mac-desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      # the debug build checks every call into macOS against the types macOS says it has
+      - name: Build
+        working-directory: native/desktop-mac
+        run: |
+          cargo build --locked & debug=$!
+          cargo build --release --locked --target-dir target
+          wait $debug
+      - run: node tools/test-run.mjs test/desktop.test.mjs test/desktop-grant.test.mjs
+      - name: On the screen (debug build)
+        run: node tools/mac-desktop-check.mjs --host native/desktop-mac/target/debug/acm-desktop --shots shots/debug
+      - name: On the screen (release build)
+        if: always()
+        run: node tools/mac-desktop-check.mjs --shots shots/release
+      # what the app will carry: the host at its place in the app's own files, started by the app's own Node.js
+      - name: In the app's files
+        run: |
+          npm run desktop:prepare
+          src-tauri/runtime/node --input-type=module -e "
+            const { macHost, createHost, desktopSupported } = await import(process.cwd() + '/src-tauri/runtime/src/desktop-mcp.mjs');
+            const host = createHost();
+            console.log('::notice title=In the app::' + [desktopSupported(), macHost().split('/').slice(-4).join('/'), await host.call('ping')].join(' '));
+            host.stop();"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-desktop
+          path: shots
+          if-no-files-found: ignore
