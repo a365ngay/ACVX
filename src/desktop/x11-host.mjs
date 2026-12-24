@@ -245,7 +245,7 @@ const LOOKS = { windows: list, window: async (a) => describe(a.hwnd, await front
 
 async function answer(op, a) {
   if (op === 'ping') return 'pong';
-  if (op === 'access') return { screen: true, control: true };
+  if (op === 'access') return { screen: true, control: true, composited: await composited() };
   if (op === 'overlay') return { running: overlay.shown, says: overlay.says, windows: [...overlay.own] };
   if (op === 'human') return input.state();
   if (op === 'release') { overlay.hide(); await x.sync(); left = null; return 'ok'; }
