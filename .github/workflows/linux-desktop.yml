@@ -1,0 +1,72 @@
+# Desktop control on Linux with X11: tried on an X server on GitHub's Linux, without and with a compositor
+name: Linux desktop control
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, mac-desktop]
+    paths: [src/desktop/*.mjs, src/desktop-mcp.mjs, src/mcp.mjs, tools/x11-desktop-check.mjs, desktop/prepare.mjs, .github/workflows/linux-desktop.yml]
+permissions:
+  contents: read
+concurrency:
+  group: linux-desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  x11:
+    name: ${{ matrix.os }} · ${{ matrix.wm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, node: 24, wm: openbox }
+          - { os: ubuntu-24.04, node: 24, wm: xfwm4 --compositor=on }
+          # an older X server, and the oldest Node.js package.json allows
+          - { os: ubuntu-22.04, node: '22.16', wm: openbox }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb xauth x11-utils x11-xserver-utils dbus-x11 openbox xfwm4 mousepad xterm xclip xdotool imagemagick fonts-dejavu-core weston xwayland
+      - name: On the screen
+        env:
+          LANG: C.UTF-8
+          WM: ${{ matrix.wm }}
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
+            xsetroot -solid "#3a6ea5"
+            $WM > wm.log 2>&1 & sleep 2
+            node tools/x11-desktop-check.mjs --shots shots'
+      # the X server Wayland has for old programs, with nothing in the environment that says so
+      - name: Refused under Wayland
+        if: always()
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d); chmod 700 $XDG_RUNTIME_DIR
+          weston --backend=headless-backend.so --xwayland --socket=acm > weston.log 2>&1 &
+          for i in $(seq 40); do d=$(grep -oE 'listening on display :[0-9]+' weston.log | grep -oE ':[0-9]+$') && break; sleep 0.25; done
+          said=$(env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE DISPLAY=$d timeout 20 node src/desktop/x11-host.mjs < /dev/null 2>&1) && code=0 || code=$?
+          kill %1
+          echo "::notice title=Wayland::display $d, exit $code: $said"
+          [ $code = 1 ] && grep -q 'chạy Wayland' <<< "$said"
+      - run: node tools/test-run.mjs test/desktop.test.mjs test/desktop-grant.test.mjs test/x11.test.mjs
+      # what the app will carry, started by the app's own Node.js
+      - name: In the app's files
+        run: |
+          npm run desktop:prepare
+          xvfb-run -a src-tauri/runtime/node --input-type=module -e "
+            const { createHost, desktopSupported } = await import(process.cwd() + '/src-tauri/runtime/src/desktop-mcp.mjs');
+            const host = createHost();
+            console.log('::notice title=In the app::' + [desktopSupported(), await host.call('ping'), (await host.call('shot', { maxWidth: 640, quality: 70 })).width].join(' '));
+            host.stop();"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-desktop-${{ strategy.job-index }}
+          path: |
+            shots
+            wm.log
+            weston.log
+          if-no-files-found: ignore

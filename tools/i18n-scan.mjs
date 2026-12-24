@@ -64,7 +64,7 @@ export function untranslated(dir = new URL('../src/web/public/', import.meta.url
 }
 
 // what only an agent, the terminal or the log reads
-const NOT_SHOWN = /^(app|chat|cli|desktop-mcp|approve-mcp|cdp-relay|browser-overlay|library)\.mjs$/;
+const NOT_SHOWN = /^((app|chat|cli|desktop-mcp|approve-mcp|cdp-relay|browser-overlay|library)\.mjs$|desktop\/)/;
 
 /** The errors and notices the server can send to a page. */
 export function serverSays(dir = new URL('../src/', import.meta.url)) {

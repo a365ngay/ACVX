@@ -99,7 +99,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 - Browser control via a separate profile, remote debugging or extension.
 - Android control: a chat works in the emulator you already have, with your own apps and sign-ins in it, and you watch and touch it in ACVX.
-- Windows desktop control through MCP with a visible overlay and pausing when the user takes over.
+- Desktop control on Windows, macOS and Linux (X11) through MCP with a visible overlay and pausing when the user takes over.
 - [ACVX Remote](remote/README.md) (experimental): pair a phone, follow chats, send messages/images, stop turns and approve tools with separate grants; Cloudflare tunnel or dedicated relay, optional push notifications.
 
 ### 🔐 Local-first, security and experience
@@ -583,13 +583,13 @@ acm mcp preset chrome             # chrome-devtools-mcp attached to that Chrome 
 acm mcp preset playwright         # or Playwright MCP attached to the same Chrome
 acm mcp preset codex-agent        # Claude can call Codex as a tool
 acm mcp preset claude-agent       # Codex can call Claude as a tool
-acm mcp preset desktop            # the agent sees and drives the Windows desktop (mouse, keyboard, windows)
+acm mcp preset desktop            # the agent sees and drives the desktop of Windows, macOS or Linux X11 (mouse, keyboard, windows)
 acm mcp preset desktop-view       # or view only: screenshots + window list
 acm mcp add jira --command uvx --args "mcp-atlassian --env-file C:\x\jira.env"
 acm mcp list | sync | remove <name>
 ```
 
-**Desktop control** (Windows only, nothing to install; **off until you turn it on**, once on each machine: in the app
+**Desktop control** (Windows, [macOS](#desktop-control-on-a-mac) and [Linux with X11](#desktop-control-on-linux); nothing to install; **off until you turn it on**, once on each machine: in the app
 open Settings → Advanced → Skill & MCP and click **+ Desktop control** or **+ Desktop view only**, or run
 `acm mcp preset desktop`. Either way you confirm: the app asks again, the command line asks or needs `--yes`. Until then the agent has no such tool and says so): `src/desktop-mcp.mjs` gives the
 agent `screenshot`, `list_windows`, `focus_window`, `click`, `move`, `drag`, `scroll`, `type` (Vietnamese works),
@@ -623,6 +623,36 @@ latest screenshot, so the agent screenshots before it clicks. Safety notes:
   Extend the list with `ACM_DESKTOP_DENY=a,b` in the `desktop` server's `env`.
 - Windows blocks control of elevated (Administrator) windows, the lock screen and UAC.
 - Remove: `acm mcp remove desktop`.
+
+#### Desktop control on a Mac
+
+Everything above holds on macOS 14 and later too, with these differences:
+
+- **macOS asks you for two permissions** the first time the agent uses it, and ACVX cannot give them to itself: *Screen & System
+  Audio Recording* to look, *Accessibility* to use the mouse and keyboard. Turn them on for ACVX in System Settings → Privacy &
+  Security (for your terminal, if you run `acm` from there). Until then the agent is told what is missing.
+- Shortcuts use `cmd` (`cmd+s`). Letters are looked up in the keyboard layout you use, so `cmd+a` is right on a French keyboard too.
+- **All** text is pasted, not only accented text: a Vietnamese input method rewrites plain letters as well. The clipboard is put
+  back; where macOS does not let ACVX read it, the agent is told that the old content is lost.
+- The overlay is left out of the agent's screenshots by macOS itself, so it stays visible to somebody watching remotely.
+- It also keeps away from Passwords, Keychain Access, and macOS's own password and permission dialogs.
+- The host is `native/desktop-mac`. The ACVX app carries it; from a source checkout build it once (`native/README.md`).
+
+#### Desktop control on Linux
+
+Everything above holds on an **X11** session too, with these differences:
+
+- **Not under Wayland.** Programs there may neither see nor touch one another's windows, so ACVX does not offer it, and Settings says
+  why. Choose the Xorg/X11 session on the login screen, then open ACVX again.
+- **All** text is pasted, not only accented text: a Vietnamese input method rewrites plain letters as well. It goes in with
+  `Shift+Insert`, which terminals take too. The clipboard and the selection of the middle button are put back; what you had copied
+  stays available after the agent is done.
+- The frame and the line of text go away for a moment while the agent takes a picture: X11 cannot leave a window out of one.
+  `ACM_DESKTOP_OVERLAY` knows only `off` here.
+- Your hand is told from the agent's by the device it comes from, also when you work through VNC.
+- It also keeps away from Seahorse, KWallet, the password prompts of polkit, pinentry and ssh, and screen locks. A password prompt that
+  the desktop shell draws itself (GNOME Shell, Cinnamon) cannot be told from the desktop.
+- The host is `src/desktop/x11-host.mjs`. It talks to the X server itself: nothing to build or install.
 
 ACVX only adds/removes the servers it manages (`.acm-mcp.json` in each home, a `# >>> acm managed mcp` block in
 `config.toml`) and never touches servers you declared yourself.
@@ -703,7 +733,7 @@ src/projects.mjs       chats + every account's sessions grouped by project folde
 src/models.mjs         Claude/Codex model lists and per-model effort levels
 src/mcp.mjs            shared MCP registry, synced into each account
 src/chrome.mjs         Chrome with a debug port for MCP
-src/desktop-mcp.mjs    Windows desktop-control MCP (+ src/desktop/host.cs, host.ps1: Win32 via PowerShell)
+src/desktop-mcp.mjs    desktop-control MCP (+ src/desktop/host.cs, host.ps1: Win32 via PowerShell; native/desktop-mac: macOS; src/desktop/x11-host.mjs: Linux X11)
 test/                  npm test (throw-away folders, never touches real data)
 ```
 
