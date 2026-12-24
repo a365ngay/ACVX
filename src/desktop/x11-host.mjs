@@ -120,6 +120,13 @@ async function foreground() {
   return { ...(win ?? { hwnd: f, title: '', process: [...names][0] ?? '', pid: 0, foreground: true }), names: [...names] };
 }
 
+/** Right before the keys: is it still the window that was looked at (desktop-mcp.mjs, guardForeground), with nobody new at the keyboard? */
+async function still(into) {
+  if (!into) return;
+  const now = await foreground().catch(() => null);
+  if (now?.hwnd !== into.hwnd || now.names.some((n) => !into.names.includes(n))) throw new Error('Chưa gửi phím: cửa sổ nhận bàn phím vừa đổi. Chụp lại màn hình rồi quyết định tiếp.');
+}
+
 async function focus(id) {
   await describe(id, 0);
   const managed = (await x.numbers(x.root, '_NET_SUPPORTING_WM_CHECK')).length > 0;
@@ -238,9 +245,9 @@ const STEPS = {
   click: (a) => input.click(a.x, a.y, a.button, a.count),
   drag: (a) => input.drag(a.x, a.y, a.x2, a.y2),
   scroll: (a) => input.scroll(a.x, a.y, a.dx || 0, a.dy || 0),
-  type: (a) => input.type(String(a.text)),
-  paste: async (a) => clip.paste(String(a.text), () => input.press(SHIFT_INSERT), await focused() || await frontId()),
-  keys: (a) => input.press(a.keys ?? []),
+  type: async (a) => { await still(a.into); return input.type(String(a.text)); },
+  paste: async (a) => clip.paste(String(a.text), async () => { await still(a.into); await input.press(SHIFT_INSERT); }, await focused() || await frontId()),
+  keys: async (a) => { await still(a.into); return input.press(a.keys ?? []); },
 };
 const LOOKS = { windows: list, window: async (a) => describe(a.hwnd, await frontId()), foreground, at: (a) => at(a.x, a.y), reclaim };
 

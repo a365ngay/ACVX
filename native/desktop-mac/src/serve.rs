@@ -96,9 +96,9 @@ fn answer(op: &str, a: &Value, hand: &mut reclaim::Hand) -> Res {
         "click" => input::click(x, y, text(a, "button"), int(a, "count").clamp(1, 3)),
         "drag" => input::drag(x, y, num(a, "x2"), num(a, "y2")),
         "scroll" => input::scroll(x, y, int(a, "dx") as i32, int(a, "dy") as i32),
-        "type" => input::type_text(text(a, "text")),
-        "paste" => paste::paste(text(a, "text")),
-        "keys" => keys::press(a.get("keys").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])),
+        "type" => windows::still(&a["into"]).and_then(|_| input::type_text(text(a, "text"))),
+        "paste" => paste::paste(text(a, "text"), &a["into"]),
+        "keys" => windows::still(&a["into"]).and_then(|_| keys::press(a.get("keys").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]))),
         _ => return Err(format!("unknown op {op}").into()),
     };
     // where the agent left things, also after a step that failed half way: the next one compares with it

@@ -91,6 +91,20 @@ export async function aloneIn(file, job, { wait = 0, text } = {}) {
   try { return await job(); } finally { db.close(); }
 }
 
+/**
+ * The same for a short job that does not wait for anything itself, and holds up this program meanwhile. `job(held)`:
+ * false when another still has the lock after `wait` ms, or when locks do not work there. It is run either way: who
+ * calls decides what may be done without.
+ */
+export function aloneSync(file, job, { wait = 0 } = {}) {
+  let db = null;
+  try {
+    ensureDir(dirname(file));
+    for (const until = Date.now() + wait; !(db = take(file)) && Date.now() < until;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  } catch { /* no lock to be had there */ }
+  try { return job(Boolean(db)); } finally { db?.close(); }
+}
+
 /** Does this argument of a git name that very store? One of a store with a similar name, or of the same name elsewhere, does not. */
 const names = (arg, gitDir) => basename(arg.replaceAll('\\', '/')).toLowerCase() === basename(gitDir).toLowerCase() && (arg === gitDir || sameFile(arg, gitDir));
 

@@ -97,7 +97,7 @@ test('Settings can add desktop control where it runs; both presets are the one s
   assert.deepEqual(view[0].targets, ['claude', 'codex']);
   assert.equal(loadConfig().mcp.servers.desktop.env.ACM_DESKTOP_MODE, 'view');
   assert.equal((await add('desktop')).length, 1, 'full control takes the place of view only');
-  assert.equal(loadConfig().mcp.servers.desktop.env, undefined);
+  assert.deepEqual(Object.keys(loadConfig().mcp.servers.desktop.env), ['ACM_DESKTOP_GRANT'], 'nothing is left of view only: just which grant this is');
   const left = (await call('DELETE', '/api/mcp/desktop')).json();
   assert.equal(left.mcp.some((s) => s.name === 'desktop'), false);
 });

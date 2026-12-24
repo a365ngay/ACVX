@@ -607,16 +607,23 @@ chụp trước rồi mới bấm. Lưu ý an toàn:
   chỗ cũ và báo cho agent để nó báo bạn. Cửa sổ bị đổi vị trí/đóng thì agent phải chụp lại trước khi bấm tiếp;
   bạn dùng máy quá 30 giây thì agent dừng và hỏi bạn.
 - Chữ có dấu được **dán qua clipboard** (bộ gõ như UniKey làm sai dấu khi giả lập phím); clipboard cũ được trả lại
-  ngay và chữ dán không vào lịch sử Win+V.
+  ngay và chữ dán không vào lịch sử Win+V. Nếu không sao lưu được thứ bạn đã chép thì ACVX không dán, giữ nguyên nó và báo cho agent.
+  Chữ, chữ có định dạng, HTML, tệp và ảnh được trả lại; định dạng riêng của một ứng dụng (như ô Excel) thì không, và agent được báo là mất gì.
+  Phần điều khiển bị buộc tắt đúng lúc đang dán thì nội dung cũ mất.
 - Claude ở chế độ `acceptEdits` (mặc định) hỏi bạn từng thao tác qua thẻ **Cho phép/Từ chối** trong app;
   `acm ask` ở terminal không có chỗ hỏi nên thao tác bị từ chối. Chọn **Luôn cho phép** ở thẻ đó thì quyền xem và quyền điều khiển
-  được nhớ riêng: cho phép chụp màn hình không cho phép bấm hay gõ. Gỡ hoặc đổi kiểu bật thì các quyền đã nhớ này bị xoá.
+  được nhớ riêng: cho phép chụp màn hình không cho phép bấm hay gõ. Quyền đã nhớ chỉ đúng cho lần bật đó:
+  gỡ hoặc đổi kiểu bật thì bạn được hỏi lại.
 - Codex (`codex exec`) gọi tool MCP mà không hỏi từng bước, nên **Điều khiển desktop** chỉ áp cho Claude; Codex chỉ được
   xem (`desktop-view`). Muốn Codex điều khiển thì phải nêu rõ ở dòng lệnh: `acm mcp preset desktop --targets claude,codex`.
   Máy đã bật từ 2.1.0 giữ nguyên cài đặt cũ, tức Codex vẫn điều khiển được: bật lại để theo cách mới.
 - Gỡ trong lúc agent đang chạy: server đọc lại cài đặt trước mỗi thao tác, nên thao tác kế tiếp bị từ chối và lớp phủ tắt.
 - Không bao giờ gõ hay bấm vào cửa sổ của trình quản lý mật khẩu và hộp thoại đăng nhập Windows
   (KeePass, 1Password, Bitwarden…). Đổi danh sách: thêm `ACM_DESKTOP_DENY=a,b` vào `env` của server `desktop`.
+  ACVX hỏi cửa sổ nào đang nhận bàn phím trước từng tổ hợp phím, trước mỗi 50 ký tự khi gõ từng phím một đoạn dài, và thêm một lần ngay trước
+  khi gửi phím; không xác định được thì không gõ. Đang gõ đoạn dài mà cửa sổ khác lên trước thì dừng. Cửa sổ nhảy lên đúng khoảnh khắc sau
+  lần hỏi cuối, hoặc trong 50 ký tự đó, thì không chặn được. Danh sách này chặn bấm và gõ,
+  **không chặn nhìn**: nội dung cửa sổ đó vẫn có trong ảnh chụp màn hình.
 - Không điều khiển được cửa sổ chạy quyền Administrator, màn hình khoá hay UAC (Windows chặn).
 - Gỡ: `acm mcp remove desktop`.
 
@@ -629,7 +636,7 @@ Mọi điều ở trên cũng đúng với macOS 14 trở lên, trừ những đ
   chạy `acm` từ đó). Chưa bật thì agent được báo là đang thiếu quyền nào.
 - Phím tắt dùng `cmd` (`cmd+s`). Chữ cái được tra theo bố cục bàn phím đang dùng, nên `cmd+a` vẫn đúng trên bàn phím Pháp.
 - **Mọi** đoạn chữ đều được dán, không riêng chữ có dấu: bộ gõ tiếng Việt sửa cả chữ thường. Clipboard được trả lại; nếu macOS
-  không cho ACVX đọc clipboard thì agent được báo là nội dung cũ đã mất.
+  không cho ACVX đọc clipboard thì ACVX không dán và để nguyên nội dung đó.
 - macOS tự bỏ lớp phủ ra khỏi ảnh chụp của agent, nên người xem từ xa vẫn thấy lớp phủ.
 - Tránh thêm Passwords, Keychain Access và các hộp thoại mật khẩu, cấp quyền của macOS.
 - Phần điều khiển nằm ở `native/desktop-mac`. App ACVX có sẵn; chạy từ mã nguồn thì dựng một lần (`native/README.md`).
@@ -642,11 +649,13 @@ Mọi điều ở trên cũng đúng với phiên **X11**, trừ những điểm
   nói rõ lý do. Chọn phiên Xorg/X11 ở màn hình đăng nhập rồi mở lại ACVX.
 - **Mọi** đoạn chữ đều được dán, không riêng chữ có dấu: bộ gõ tiếng Việt sửa cả chữ thường. ACVX dán bằng `Shift+Insert`, terminal
   cũng nhận. Clipboard và phần đang bôi đen (dán bằng chuột giữa) được trả lại; thứ bạn đã chép vẫn dán được sau khi agent xong việc.
+  Nếu không sao lưu được một trong hai (trên 32 MB, hoặc chương trình giữ nó không trả lời) thì ACVX không dán và để nguyên.
+  Ảnh được chép ở nhiều định dạng thì giữ lại ít nhất một.
 - Viền và thanh báo tắt đi trong chốc lát mỗi khi agent chụp màn hình, vì X11 không bỏ riêng một cửa sổ ra khỏi ảnh được.
   `ACM_DESKTOP_OVERLAY` ở đây chỉ nhận `off`.
 - Tay bạn và tay agent được phân biệt theo thiết bị gửi tới, kể cả khi bạn làm việc qua VNC.
 - Tránh thêm Seahorse, KWallet, hộp hỏi mật khẩu của polkit, pinentry, ssh và màn hình khoá. Hộp hỏi mật khẩu do chính môi trường desktop
-  vẽ (GNOME Shell, Cinnamon) thì không phân biệt được với desktop.
+  vẽ (GNOME Shell, Cinnamon) thì không phân biệt được với desktop. Cửa sổ không cho biết của chương trình nào thì ACVX không gõ vào.
 - Phần điều khiển là `src/desktop/x11-host.mjs`, tự nói chuyện với máy chủ X: không phải dựng hay cài gì.
 
 acm chỉ thêm/gỡ server do nó quản lý (`.acm-mcp.json` trong từng home, khối `# >>> acm managed mcp` trong
@@ -678,7 +687,7 @@ giữa các lượt), `providers.codex.appServer false`, "thử hai cách làm" 
 dừng đo thời gian (số đo chỉ lưu trên máy 30 ngày, không kèm nội dung).
 
 **Nâng cấp và quay lại bản cũ.** Đóng ACVX, chép `~/.acm` ra chỗ an toàn rồi cài bản mới. Muốn quay lại thì cài đè bản cũ:
-chat, dự án và tài khoản vẫn đọc được, trường mà bản cũ không biết thì nó bỏ qua. Bản cũ cũng bỏ qua giới hạn mà nó không biết: chat mà bản này chỉ cho xem ("plan") chạy ở 2.0.0 với đủ quyền của tài khoản. Hai dự án chỉ khác chữ hoa (trên ổ phân biệt hoa thường) thì ở 2.0.0 một bên không hoàn tác được. Nếu bạn bật **Tự dọn mỗi ngày**, hãy tắt nó trước khi quay lại 2.0.0: bản đó xoá luôn cả kho hoàn tác của dự án không dùng trong số ngày bạn đặt (mặc định 30). Một lần nhập, đổi thư mục hay cập nhật CLI đang dở thì để bản này làm xong đã. `node tools/rollback-check.mjs v2.0.0` (chạy từ mã nguồn) nêu riêng từng phần: dữ liệu, chức năng, quyền và phần chưa thử. Nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước:
+chat, dự án và tài khoản vẫn đọc được, trường mà bản cũ không biết thì nó bỏ qua. Bản cũ cũng bỏ qua giới hạn mà nó không biết: chat mà bản này chỉ cho xem ("plan") chạy ở 2.0.0 với đủ quyền của tài khoản. Hai dự án chỉ khác chữ hoa (trên ổ phân biệt hoa thường) thì ở 2.0.0 một bên không hoàn tác được. Trước khi quay lại 2.0.0, hãy tắt **Tự dọn mỗi ngày** và xem `~/.acm/acm.json` có ghi `"storage": { "auto": false }` chưa: 2.0.0 tự dọn cả khi chỗ đó chưa ghi gì, và xoá luôn cả kho hoàn tác của dự án không dùng trong số ngày đã đặt (mặc định 30). Một lần nhập, đổi thư mục hay cập nhật CLI đang dở thì để bản này làm xong đã. `node tools/rollback-check.mjs v2.0.0` (chạy từ mã nguồn) nêu riêng từng phần: dữ liệu, chức năng, quyền và phần chưa thử; thêm `--strict` thì nó báo lỗi khi cả ba phần chưa đạt trọn vẹn. Nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước:
 bản trước 1.9 không biết quy trình. Key đã chuyển vào kho bí mật phải nhập
 lại nếu bản cũ chưa có kho này.
 

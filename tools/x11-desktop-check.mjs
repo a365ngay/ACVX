@@ -113,6 +113,12 @@ async function main() {
   check((await host.call('human')).idle >= before.idle, 'nor are the keys it presses');
   check(copied() === 'của bạn', 'the clipboard is as it was', copied());
   check(copied('primary') === 'bôi đen', 'and what was selected', copied('primary'));
+  const was = text(file);
+  r = await host.call('paste', { text: 'NHẦM', into: { hwnd: term.hwnd, names: [] } }).then(() => 'pasted', (e) => e.message);
+  await desk.call('key', { keys: 'ctrl+s' });
+  await nap(700);
+  check(/vừa đổi/.test(r) && text(file) === was, 'a paste meant for another window than the one in front does not go in', [r, text(file)]);
+  check(copied() === 'của bạn' && copied('primary') === 'bôi đen', 'and what you had copied is back', [copied(), copied('primary')]);
   await desk.call('key', { keys: 'ctrl+a backspace' });
   await desk.call('type', { text: 'mới' });
   await desk.call('key', { keys: 'ctrl+s' });

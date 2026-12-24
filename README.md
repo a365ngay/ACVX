@@ -611,16 +611,23 @@ latest screenshot, so the agent screenshots before it clicks. Safety notes:
   you. If windows moved or closed, the agent must screenshot again first; after 30 s of you using the machine it
   stops and asks.
 - Accented text is **pasted through the clipboard** (input methods like UniKey garble simulated keys); the previous
-  clipboard is restored at once and the paste stays out of Win+V history.
+  clipboard is restored at once and the paste stays out of Win+V history. If what you had copied cannot be saved first, nothing is
+  pasted and it stays where it is; the agent is told. Text, formatted text, HTML, files and pictures are given back; formats of one
+  program only (Excel's own cells, for example) are not, and the agent is told which. If the desktop host is ended by force in the middle of a paste, the old content is lost.
 - Claude in `acceptEdits` mode (default) asks for each action through an **Allow / Deny** card in the app; `acm ask`
   in a terminal has nowhere to ask, so actions are denied. **Always allow** on that card is remembered separately for looking and for
-  controlling: allowing screenshots does not allow clicks or typing. Removing the server or turning it on another way clears what was remembered.
+  controlling: allowing screenshots does not allow clicks or typing. It holds for this grant only: after you remove the server or turn it on
+  another way, you are asked again.
 - Codex (`codex exec`) calls MCP tools without asking for each step, so **Desktop control** applies to Claude only; Codex gets
   the view (`desktop-view`). To let Codex control, say so on the command line: `acm mcp preset desktop --targets claude,codex`.
   A machine that turned it on under 2.1.0 keeps its setting, so Codex can still control there: turn it on again to follow the new rule.
 - Removed while an agent runs: the server reads the setting again before every action, so the next one is refused and the overlay goes away.
 - It never types into or clicks password managers or the Windows sign-in dialog (KeePass, 1Password, Bitwarden…).
-  Extend the list with `ACM_DESKTOP_DENY=a,b` in the `desktop` server's `env`.
+  Extend the list with `ACM_DESKTOP_DENY=a,b` in the `desktop` server's `env`. ACVX asks which window has the keyboard before every key
+  combination, and before every 50 characters of a long text typed key by key, and once more right before the keys go out; when that cannot be told, nothing
+  is typed. A long text stops when another window comes to the front. What comes to the front in the instant after the last look, or within
+  those 50 characters, is not covered. The list stops clicks and typing, **not looking**:
+  what such a window shows is in a screenshot of the screen.
 - Windows blocks control of elevated (Administrator) windows, the lock screen and UAC.
 - Remove: `acm mcp remove desktop`.
 
@@ -633,7 +640,7 @@ Everything above holds on macOS 14 and later too, with these differences:
   Security (for your terminal, if you run `acm` from there). Until then the agent is told what is missing.
 - Shortcuts use `cmd` (`cmd+s`). Letters are looked up in the keyboard layout you use, so `cmd+a` is right on a French keyboard too.
 - **All** text is pasted, not only accented text: a Vietnamese input method rewrites plain letters as well. The clipboard is put
-  back; where macOS does not let ACVX read it, the agent is told that the old content is lost.
+  back; where macOS does not let ACVX read it, nothing is pasted and it stays as it is.
 - The overlay is left out of the agent's screenshots by macOS itself, so it stays visible to somebody watching remotely.
 - It also keeps away from Passwords, Keychain Access, and macOS's own password and permission dialogs.
 - The host is `native/desktop-mac`. The ACVX app carries it; from a source checkout build it once (`native/README.md`).
@@ -645,13 +652,14 @@ Everything above holds on an **X11** session too, with these differences:
 - **Not under Wayland.** Programs there may neither see nor touch one another's windows, so ACVX does not offer it, and Settings says
   why. Choose the Xorg/X11 session on the login screen, then open ACVX again.
 - **All** text is pasted, not only accented text: a Vietnamese input method rewrites plain letters as well. It goes in with
-  `Shift+Insert`, which terminals take too. The clipboard and the selection of the middle button are put back; what you had copied
-  stays available after the agent is done.
+  `Shift+Insert`, which terminals take too. The clipboard and the selection of the middle button are put back, and what you had copied
+  stays available after the agent is done. When either cannot be saved first (over 32 MB, or its program does not answer), nothing is pasted
+  and it stays as it is. Of a picture offered in several formats, at least one is kept.
 - The frame and the line of text go away for a moment while the agent takes a picture: X11 cannot leave a window out of one.
   `ACM_DESKTOP_OVERLAY` knows only `off` here.
 - Your hand is told from the agent's by the device it comes from, also when you work through VNC.
 - It also keeps away from Seahorse, KWallet, the password prompts of polkit, pinentry and ssh, and screen locks. A password prompt that
-  the desktop shell draws itself (GNOME Shell, Cinnamon) cannot be told from the desktop.
+  the desktop shell draws itself (GNOME Shell, Cinnamon) cannot be told from the desktop. Into a window that names no program, nothing is typed.
 - The host is `src/desktop/x11-host.mjs`. It talks to the X server itself: nothing to build or install.
 
 ACVX only adds/removes the servers it manages (`.acm-mcp.json` in each home, a `# >>> acm managed mcp` block in
@@ -684,7 +692,7 @@ stops the time measurements (kept on this computer for 30 days, without content)
 
 **Updating and going back.** Close ACVX, copy `~/.acm` somewhere safe, then install the new version. To go back, install
 the older version over it: chats, projects and accounts stay readable, and fields the older version does not know are
-ignored. So are limits it does not know: a chat this version holds to looking ("plan") runs under 2.0.0 with all its account allows. Of two projects whose folders differ only in letter case (on a disk that tells them apart), one cannot be undone under 2.0.0. If you turned on **Clear automatically every day**, turn it off before you go back to 2.0.0: that version also removes the whole undo store of a project nobody used for the days you set (30 by default). Let an import, a folder change or a CLI update that was cut off finish here first. `node tools/rollback-check.mjs v2.0.0` (from source) reports data, function, permissions and what it did not try, each on its own. End a workflow that waits in the middle of a step first: versions before 1.9 do not know workflows. A key that was moved into the key store has to be entered again in versions that have no key store.
+ignored. So are limits it does not know: a chat this version holds to looking ("plan") runs under 2.0.0 with all its account allows. Of two projects whose folders differ only in letter case (on a disk that tells them apart), one cannot be undone under 2.0.0. Before you go back to 2.0.0, turn **Clear automatically every day** off, and check that `~/.acm/acm.json` says `"storage": { "auto": false }`: 2.0.0 clears daily also when nothing is written there, and then removes the whole undo store of a project nobody used for the days set (30 by default). Let an import, a folder change or a CLI update that was cut off finish here first. `node tools/rollback-check.mjs v2.0.0` (from source) reports data, function, permissions and what it did not try, each on its own; with `--strict` it fails unless all three are a plain yes. End a workflow that waits in the middle of a step first: versions before 1.9 do not know workflows. A key that was moved into the key store has to be entered again in versions that have no key store.
 
 **Checking the CLIs.** `node tools/cli-matrix.mjs --probe` (from source) checks that the installed Claude, Codex, Gemini and
 Antigravity still speak the way ACVX expects. It calls no model and uses no login.

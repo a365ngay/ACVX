@@ -149,6 +149,18 @@ pub fn foreground() -> Value {
     json!({ "hwnd": 0, "title": "", "process": all.last().cloned().unwrap_or_default(), "names": all, "foreground": true })
 }
 
+/// Right before the keys: is it still the window that was looked at (desktop-mcp.mjs, guardForeground), with nobody new
+/// at the keyboard?
+pub fn still(into: &Value) -> Result<(), crate::serve::Fail> {
+    if into.is_null() {
+        return Ok(());
+    }
+    let now = foreground();
+    let old = into["names"].as_array().cloned().unwrap_or_default();
+    let same = now["hwnd"] == into["hwnd"] && now["names"].as_array().is_none_or(|all| all.iter().all(|n| old.contains(n)));
+    if same { Ok(()) } else { Err("Chưa gửi phím: cửa sổ nhận bàn phím vừa đổi. Chụp lại màn hình rồi quyết định tiếp.".into()) }
+}
+
 /// What a click at this point meets. Everything drawn over the first ordinary window is named with it: which of them
 /// takes the click is up to them, so one of a kept-away app is enough to stay away.
 pub fn at(x: f64, y: f64) -> Value {

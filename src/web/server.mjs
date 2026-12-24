@@ -44,7 +44,7 @@ import { sessionIdFromFile } from '../history/parse.mjs';
 import { claudeAppTitles } from '../claude-app.mjs';
 import { applyLibrary, autoLibrary, scanLibrary, setLibraryAuto, undoLibrary, unignoreMcp } from '../library.mjs';
 import { chatForSession, dropDuplicateChats, originalOf, normCwd, projectAccounts, projectCheck, projectPermission, repeatedCheck, sameFolder } from '../projects.mjs';
-import { addPreset, DESKTOP, desktopMode, removeServer, syncAll } from '../mcp.mjs';
+import { addPreset, DESKTOP, desktopMode, desktopRule, nameDesktopGrant, removeServer, syncAll } from '../mcp.mjs';
 import { desktopMissing, isViewTool } from '../desktop-mcp.mjs';
 import { earliestRecovery, pickProfile, poolProfiles, refreshQuotas, sendMessage, titleFrom, unavailableReason } from '../orchestrator.mjs';
 import { accountIdentity, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, sealsKeys, securePrivateFiles, usesApiKey } from '../profiles.mjs';
@@ -226,8 +226,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const ruleKey = (tool, input) => {
     // MCP tools: one rule per server (all tools of the chat's browser, say)
     const mcp = /^mcp__(.+?)__(.*)$/.exec(tool);
-    // the desktop: looking and control are allowed apart, so that "always" for a screenshot is no "always" for the mouse
-    if (mcp?.[1] === DESKTOP && desktopMode(cfg())) return `mcp:${DESKTOP}:${isViewTool(mcp[2]) ? 'view' : 'control'}`;
+    // the desktop: looking and control are allowed apart, so that "always" for a screenshot is no "always" for the mouse,
+    // and each for this grant only
+    if (mcp?.[1] === DESKTOP && desktopMode(cfg())) return desktopRule(cfg(), isViewTool(mcp[2]) ? 'view' : 'control');
     if (mcp) return `mcp:${mcp[1]}`;
     if (/^(Bash|PowerShell)$/.test(tool)) {
       const first = String(input?.command ?? '').trim().split(/\s+/)[0]?.replace(/^["']|["']$/g, '').split(/[\\/]/).pop()?.replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
@@ -1445,6 +1446,7 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
     const c = loadConfig(env);
     if (c) {
       try { copyConfig(env); } catch { /* with the next change of a setting */ }
+      try { nameDesktopGrant(c, env); } catch { /* until then every step on the desktop is asked */ }
       toResume = await recoverInterrupted(c);
       try { await recoverMove(c, { env }); } catch { /* tried again when you send there, or change a folder */ }
       cutShown = recordCutChanges(c).catch(() => {}); // a big folder takes a while: the window does not wait for it

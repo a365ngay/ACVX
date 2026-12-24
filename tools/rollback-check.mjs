@@ -17,7 +17,8 @@
  *                             does not work either.
  *   PERMISSION_COMPATIBILITY  whether the older ACVX holds a chat to what this code held it to.
  *   NOT_VERIFIED              what this tool does not try. Nobody may read a pass here as a word about those.
- *   node tools/rollback-check.mjs [v2.0.0]
+ *   node tools/rollback-check.mjs [v2.0.0] [--strict]
+ * --strict: for a decision to release. Anything but a plain yes to data, function and permissions ends the run with 1.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -217,7 +218,8 @@ if (process.argv[2] === '--case') {
   process.exit(0);
 }
 
-const tag = process.argv[2] ?? 'v2.0.0';
+const strict = process.argv.includes('--strict');
+const tag = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'v2.0.0';
 const { makeSandbox } = await import('../test/helpers.mjs');
 const { root, env } = makeSandbox();
 const old = join(root, 'old');
@@ -272,7 +274,7 @@ const refused = got.both ? got.both.thisCode.pointsRefused + got.both.older.poin
 if (refused) works.push(`both at work in one project at the same time: ${refused} of ${got.both.chat.written} turns got no undo point, because the two have no lock in common; no point was wrong or lost`);
 const held = got.B ? got.B.heldPermission : undefined;
 const cleared = Object.entries(got.tidy ?? {}).filter(([k, v]) => k.endsWith(', older') && v.startsWith('store cleared')).map(([k]) => k.slice(0, -7));
-console.log(`\nDATA_INTACT: ${failed ? 'NO (see FAILED above)' : cleared.length ? `yes, in what was tried, but for this:\n  - with storage.${cleared.join(' or storage.auto ')}, ${tag} clears the whole store of undo points of a project nobody used for the days of the setting. That is how it tidies. This code keeps such a store until you say so, and writes storage.auto: false down where nothing is written.` : 'yes, in what was tried'}`);
+console.log(`\nDATA_INTACT: ${failed ? 'NO (see FAILED above)' : cleared.length ? `AT RISK: what was tried can be read again, but undo points can be lost:\n  - with storage.${cleared.join(' or storage.auto ')}, ${tag} clears the whole store of undo points of a project nobody used for the days of the setting. That is how it tidies. This code keeps such a store until you say so, and writes storage.auto: false down where nothing is written.` : 'yes, in what was tried'}`);
 console.log(`FUNCTIONAL_COMPATIBILITY: ${failed ? 'not judged' : works.length ? `DEGRADED\n  - ${works.join('\n  - ')}` : got.case?.skipped ? `yes for one project; App/app not tried (${got.case.skipped})` : 'yes, in what was tried'}`);
 console.log(`PERMISSION_COMPATIBILITY: ${held === undefined ? 'not judged' : held === 'plan' ? 'yes' : `NO: a chat this code holds to looking ("plan") runs under ${tag} with what its accounts have (the older one shows "${held}"); the limit is still written in the chat and holds again on this code`}`);
 console.log(`NOT_VERIFIED (not tried by this tool):
@@ -280,4 +282,6 @@ console.log(`NOT_VERIFIED (not tried by this tool):
   - a move cut off here within its renames and then made to a third folder under ${tag}
   - both at work at the same time on anything but undo points, one chat and the daily round
   - a real agent, a real account, the real npm`);
-process.exitCode = failed ? 1 : 0;
+const short = [failed || cleared.length ? 'data' : null, failed || works.length || !got.case || got.case.skipped ? 'function' : null, held !== 'plan' ? 'permissions' : null].filter(Boolean);
+console.log(`READABLE_AGAIN: ${failed ? 'NO' : 'yes'}\nSAFE_WAY_BACK: ${short.length ? `NO (${short.join(', ')})` : 'yes, in what was tried'}`);
+process.exitCode = failed || (strict && short.length) ? 1 : 0;

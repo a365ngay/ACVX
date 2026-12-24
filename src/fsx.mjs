@@ -50,9 +50,10 @@ export function makePrivate(path) {
  * Write via temp file + rename so a crash never leaves a half-written file. The new file keeps the
  * old one's permissions unless `mode` sets them, and is never readable by more people on the way.
  * `flush`: it is on the disk itself before it takes the old one's place, else a power cut can leave
- * neither. `copy`: keep a second one, for what ACVX cannot make again (readJsonOr). `tries`: see renameOver.
+ * neither. `copy`: keep a second one, for what ACVX cannot make again (readJsonOr). `tries`, `still`: see renameOver.
+ * Returns false when `still()` said no: the file at `path` is as it was.
  */
-export function writeFileAtomic(path, content, { mode, flush = true, copy = false, tries } = {}) {
+export function writeFileAtomic(path, content, { mode, flush = true, copy = false, tries, still } = {}) {
   ensureDir(dirname(path));
   const tmp = `${path}.acm-tmp-${process.pid}-${Date.now()}`;
   const keep = mode ?? (process.platform === 'win32' ? undefined : statSync(path, { throwIfNoEntry: false })?.mode);
@@ -61,11 +62,12 @@ export function writeFileAtomic(path, content, { mode, flush = true, copy = fals
     writeFileSync(tmp, content, { mode: PRIVATE, flush });
     if ((keep & 0o777) !== PRIVATE) chmodSync(tmp, keep & 0o777);
   }
-  try { renameOver(tmp, path, { tries }); } catch (error) {
-    try { unlinkSync(tmp); } catch { /* ignore */ }
-    throw error;
+  let done = false;
+  try { done = renameOver(tmp, path, { tries, still }); } finally {
+    if (!done) try { unlinkSync(tmp); } catch { /* ignore */ }
   }
-  if (copy) try { copyFileSync(path, copyOf(path)); } catch { /* the file itself is written */ }
+  if (done && copy) try { copyFileSync(path, copyOf(path)); } catch { /* the file itself is written */ }
+  return done;
 }
 
 /**

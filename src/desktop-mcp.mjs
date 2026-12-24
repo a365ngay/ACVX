@@ -18,6 +18,8 @@
  *  ACM_DESKTOP_MODE  full (default) | view: view only offers screenshot / list_windows
  *  ACM_DESKTOP_DENY  comma list of process names acm never types or clicks into
  *                    (default: common password managers); "none" turns it off
+ *  ACM_DESKTOP_GRANT which grant of ACVX this server was started under (mcp.mjs addPreset). With it, or once ACVX's
+ *                    settings were seen, a server without those settings may do nothing
  * Newline-delimited JSON-RPC 2.0 on stdin/stdout, like approve-mcp.mjs.
  */
 import { spawn } from 'node:child_process';
@@ -176,8 +178,9 @@ export const isViewTool = (name) => TOOLS.some((t) => t.name === name && t.view)
 
 /**
  * What ACVX's settings grant at this moment, read before every step: 'control', 'view', 'none' (the server was removed
- * or turned off: an agent that is still running stops here), or 'alone' (no ACVX settings on this computer: the server
- * was started by hand, and its own mode is all there is). Settings that cannot be read grant nothing.
+ * or turned off: an agent that is still running stops here), or 'alone' (no ACVX settings on this computer). 'alone'
+ * lets only a server go on that was started by hand, where its own mode is all there is: createDesktop tells the two
+ * apart. Settings that cannot be read grant nothing.
  */
 export function grantNow(env = process.env) {
   let cfg;
@@ -214,14 +217,18 @@ function hostCommand(platform) {
   return platform === 'darwin' ? [macHost(), []] : [process.execPath, [join(HERE, 'desktop', 'x11-host.mjs')]];
 }
 
+const STOPPED = 'Phần điều khiển desktop đã dừng';
+
 export function createHost({ spawnFn = spawn, timeoutMs = 30_000, platform = process.platform } = {}) {
   let child = null;
   let ready = null;
   let seq = 0;
+  let over = false; // stopped for good: a step that is still under way does not start another host
   const pending = new Map();
   const fail = (err) => { for (const p of pending.values()) p.reject(err); pending.clear(); };
 
   function start() {
+    if (over) return Promise.reject(new Error(STOPPED));
     if (ready) return ready;
     const [command, args] = hostCommand(platform);
     ready = new Promise((resolve, reject) => {
@@ -252,21 +259,22 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000, platform = pro
     return ready;
   }
 
-  const stop = () => {
+  const end = () => {
     const c = child; child = null; ready = null;
-    fail(new Error('Phần điều khiển desktop đã dừng'));
+    fail(new Error(STOPPED));
     // on X11 it still holds what you had copied, and ends by itself once that is handed over (x11-clip.mjs leave)
     try { c?.stdin.end(); if (platform !== 'linux') c?.kill(); } catch { /* gone */ }
   };
 
   async function call(op, args = {}, ms = timeoutMs) {
     try { return await ask(op, args, ms); } catch (e) {
-      if (e.code === 'RESTART') stop(); // macOS lets a process know of a permission given meanwhile only when it starts
+      if (e.code === 'RESTART') end(); // macOS lets a process know of a permission given meanwhile only when it starts
       throw e;
     }
   }
   async function ask(op, args, ms) {
     await start();
+    if (!child) throw new Error(STOPPED); // while it started
     const id = ++seq;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { pending.delete(id); reject(new Error(`"${op}" quá ${ms / 1000} giây`)); }, ms);
@@ -275,7 +283,7 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000, platform = pro
     });
   }
 
-  return { call, stop };
+  return { call, stop: () => { over = true; end(); } };
 }
 
 /* ---------------- tool calls ---------------- */
@@ -285,13 +293,62 @@ export function createDesktop({ platform = process.platform, host = createHost({
   const allowed = new Set(toolsFor(env, platform).map((t) => t.name));
   let frame = null;
 
+  // ACVX's own server is never taken for one started by hand, also when the settings go away while it runs
+  let managed = Boolean(env.ACM_DESKTOP_GRANT);
+  const granted = () => {
+    const now = grant();
+    if (now !== 'alone') managed = true;
+    return now === 'alone' && managed ? 'lost' : now;
+  };
+  granted();
+  const refusal = (name) => ({
+    none: 'Người dùng đã gỡ quyền desktop trong ACVX. Không thao tác hay chụp màn hình được nữa.',
+    lost: 'Không thấy tệp cài đặt của ACVX nên không xác minh được quyền desktop. Không thao tác hay chụp màn hình được; hãy báo người dùng.',
+    ...(isViewTool(name) ? {} : { view: `Người dùng đã đổi quyền desktop sang chỉ xem. Tool "${name}" không dùng được nữa.` }),
+  })[granted()] ?? null;
+
   // `names` (macOS, Linux): every name of the app, and of what else would get the click or the keys there
   const blocked = (win) => win && [win.process, ...(win.names ?? [])].some((n) => deny.includes(String(n ?? '').toLowerCase()));
   const guard = (win, what) => {
     if (blocked(win)) throw new Error(`Không ${what} vào cửa sổ của ${win.process} (nằm trong danh sách chặn ACM_DESKTOP_DENY).`);
   };
-  const guardPoint = async (p, what) => guard(await host.call('at', p), what);
-  const guardForeground = async (what) => guard(await host.call('foreground').catch(() => null), what);
+  const known = (win) => Boolean(win) && [win.process, ...(win.names ?? [])].some((n) => n && n !== '?');
+  const guardPoint = async (p, what) => {
+    const win = await host.call('at', p);
+    // nothing there at all (the bare screen) is no window of anybody's
+    if (win?.hwnd && !known(win)) throw new Error(`Không ${what}: không xác định được cửa sổ ở chỗ đó là của ứng dụng nào.`);
+    guard(win, what);
+  };
+  /*
+   * Whoever would get the keys now. Not known: nothing is typed, for it could be one of the kept-away. Between two
+   * windows there is none for a moment, so it is asked again before it is given up. The window goes along with the
+   * request (`into`): the host looks again right before the keys, for a paste first saves the clipboard, which can take seconds.
+   */
+  const guardForeground = async (what) => {
+    for (const until = Date.now() + 400; ;) {
+      const win = await host.call('foreground').catch(() => null);
+      if (known(win)) { guard(win, what); return { hwnd: win.hwnd ?? 0, names: win.names ?? [] }; }
+      if (Date.now() >= until) throw new Error(`Không ${what}: chưa xác định được cửa sổ đang nhận bàn phím. Dùng focus_window để đưa cửa sổ cần làm lên trước rồi thử lại.`);
+      await new Promise((r) => setTimeout(r, 80));
+    }
+  };
+  /**
+   * Several inputs in a row: who gets them, and whether it is still allowed, is asked before each one. `did(n)`: what to
+   * say of the n that went in when it ends half way. `one`: they are all for the window that got the first.
+   */
+  async function each(parts, name, what, send, did, { one = false } = {}) {
+    let first = null;
+    for (const [n, part] of parts.entries()) {
+      try {
+        const no = n ? refusal(name) : null;
+        if (no) throw new Error(no);
+        const into = await guardForeground(what);
+        first ??= into;
+        if (one && into.hwnd !== first.hwnd) throw new Error('Một cửa sổ khác vừa lên trước nên phần còn lại không được gõ.');
+        await send(part, into);
+      } catch (e) { throw n ? new Error(`${e.message} ${did(n)}`) : e; }
+    }
+  }
   const text = (t) => ({ content: [{ type: 'text', text: t }] });
   let notice = ''; // what happened when the user took over, added to the action's reply
 
@@ -403,17 +460,21 @@ export function createDesktop({ platform = process.platform, host = createHost({
       if (!t) throw new Error('text trống');
       if (t.length > MAX_TEXT) throw new Error(`Tối đa ${MAX_TEXT} ký tự một lần`);
       await reclaim({ usesPoint: false });
-      await guardForeground('gõ');
       const how = typeMethod(t, a.method, platform);
-      const r = await host.call(how, { text: t });
-      if (how !== 'paste') return text(`Đã gõ ${t.length} ký tự.`);
+      if (how !== 'paste') {
+        // a long text takes seconds: in pieces, with a look at the window before each
+        // (one Enter for \r\n, which must not be cut in two)
+        const all = t.replace(/\r\n?/g, '\n'), parts = all.match(/[^]{1,50}/gu);
+        await each(parts, 'type', 'gõ', (part, into) => host.call(how, { text: part, into }), (n) => `Đã gõ ${parts.slice(0, n).join('').length}/${all.length} ký tự rồi dừng.`, { one: true });
+        return text(`Đã gõ ${t.length} ký tự.`);
+      }
+      const r = await host.call(how, { text: t, into: await guardForeground('gõ') });
       return text(`Đã gõ ${t.length} ký tự (dán qua clipboard${r === 'ok' ? ', clipboard cũ đã được trả lại' : `; lưu ý: ${r}`}).`);
     },
     async key(a) {
       const combos = parseKeys(a.keys, platform);
       await reclaim({ usesPoint: false });
-      await guardForeground('bấm phím');
-      for (const keys of combos) { await host.call('keys', { keys }); await new Promise((r) => setTimeout(r, 60)); }
+      await each(combos, 'key', 'bấm phím', async (keys, into) => { await host.call('keys', { keys, into }); await new Promise((r) => setTimeout(r, 60)); }, (n) => `Đã bấm ${n}/${combos.length} tổ hợp phím rồi dừng.`);
       return text(`Đã bấm ${a.keys}.`);
     },
     async done() {
@@ -432,11 +493,11 @@ export function createDesktop({ platform = process.platform, host = createHost({
     async call(name, args = {}) {
       if (!allowed.has(name)) return { isError: true, ...text(`Tool "${name}" không có (chế độ ACM_DESKTOP_MODE=${env.ACM_DESKTOP_MODE ?? 'full'}).`) };
       // what was granted when this server started may have been taken back since: asked again before every step
-      const now = grant();
-      if (name !== 'done' && (now === 'none' || (now === 'view' && !isViewTool(name)))) {
+      const no = name === 'done' ? null : refusal(name);
+      if (no) {
         try { await host.call('release'); } catch { /* nothing was shown */ }
         frame = null;
-        return { isError: true, ...text(now === 'none' ? 'Người dùng đã gỡ quyền desktop trong ACVX. Không thao tác hay chụp màn hình được nữa.' : `Người dùng đã đổi quyền desktop sang chỉ xem. Tool "${name}" không dùng được nữa.`) };
+        return { isError: true, ...text(no) };
       }
       try { return withNotice(await run[name](args ?? {})); } catch (e) { notice = ''; return { isError: true, ...text(e.message) }; }
     },
