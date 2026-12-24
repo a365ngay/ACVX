@@ -45,7 +45,7 @@ Ba mức kiểm, từ nhẹ đến nặng:
 - Ca `outside` (dùng công cụ sửa tệp để ghi ra ngoài dự án) chưa rõ vì Codex tự từ chối, không thử ghi, nên chưa chứng minh được là bị chặn. Ca `outside-shell` (ghi ra ngoài bằng lệnh) thì đạt trên cả hai CLI.
 - Các tính năng có từ 1.7 (bộ nhớ, gợi ý agent, nhóm agent, quy trình) chưa có tình huống riêng với tài khoản thật; chúng được kiểm bằng agent giả.
 
-**Cập nhật CLI từ ACVX** (`tools/cli-update-check.mjs`, chạy hằng tuần ở `cli-probe.yml`): trên Windows Server 2025 và Ubuntu 24.04 của GitHub, ACVX đã đưa Claude Code 2.1.336 lên 2.1.355, Codex 0.177.1 lên 0.179.0 và Gemini CLI 0.74.0 lên 0.74.1. Làm hỏng bản mới thì bản cũ được trả lại; ngắt giữa chừng thì lần mở sau tự chữa. macOS: chưa có kết quả lúc viết dòng này (chờ máy của GitHub). Chưa thử trên máy của người dùng, và chưa có lượt nào với tài khoản thật trên các bản CLI mới này.
+**Cập nhật CLI từ ACVX** (`tools/cli-update-check.mjs`, chạy hằng tuần ở `cli-probe.yml`): trên Windows Server 2025 và Ubuntu 24.04 của GitHub, ACVX đã đưa Claude Code 2.1.336 lên 2.1.355, Codex 0.177.1 lên 0.179.0 và Gemini CLI 0.74.0 lên 0.74.1. Làm hỏng bản mới thì bản cũ được trả lại; ngắt giữa chừng thì lần mở sau tự chữa. macOS: đạt ngày 2026-12-23, cùng cả hai hệ kia (lượt [51370485561](https://github.com/a365ngay/ACVX/actions/runs/51370485561), commit `ac66b54`); lượt đó đã lên những phiên bản nào thì chưa đọc được, vì log cần đăng nhập. Chưa thử trên máy của người dùng, và chưa có lượt nào với tài khoản thật trên các bản CLI mới này.
 
 Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu nó thì Codex chỉ đọc; ACVX từ chối phiên lệch quyền và báo cách sửa.
 

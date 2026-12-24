@@ -3,7 +3,7 @@
 Ngày: 2026-12-23. Người làm: Claude (theo prompt "ACVX 2.1.1 — Independent Review Round 2 Remediation").
 Tài liệu này để reviewer lần 3 kiểm. Không mục nào ở đây tự nhận `VERIFIED_FIXED`: cột trạng thái chỉ ghi việc đã làm và bằng chứng đã có.
 
-Chủ dự án đã cho push R1 tới R9 (`ac66b54`) lên `main` và chạy CI ngày 2026-12-23. Chưa làm và không tự làm: đổi số phiên bản, tag, phát hành, đổi Latest. `package.json` vẫn là `2.1.0`. R10 và R11 chưa push khi viết dòng này.
+Chủ dự án đã cho push R1 tới R9 (`ac66b54`) lên `main` ngày 2026-12-23, rồi `61df018`, R10 và R11 (`6abd327`) ngày 2026-12-24. Cả hai lần đều chạy CI (mục 7). Chưa làm và không tự làm: đổi số phiên bản, tag, phát hành, đổi Latest. `package.json` vẫn là `2.1.0`. R12 và R13 chưa push khi viết dòng này.
 
 ## 1. SHA trước và sau từng nhóm
 
@@ -23,9 +23,15 @@ Lúc bắt đầu, `main` ở `3542735`; một phiên làm việc khác trên c�
 | R8 | Bài nhập lịch sử lúc đỏ lúc xanh (F11-05, A03-02): nguyên nhân và sửa | `a95718f` | `f7c61b85bf80564aea4ee7b7f5a534d2252c0c5e` |
 | R9 | Báo cáo này, cập nhật theo R8 | `f7c61b8` | `ac66b54bf1d5d6769e395de8e0c85d1963963721` |
 | R10 | CI tìm ra: đổi thư mục dự án có lúc để lại kinh nghiệm và ghi nhớ | `61df018` | `f74e94fbf2714175280e141bebc52c3c8a4ee35e` |
-| R11 | Báo cáo này, cập nhật theo CI và R10 | `f74e94f` | commit chứa lần sửa này |
+| R11 | Báo cáo này, cập nhật theo CI và R10 | `f74e94f` | `6abd327a352baf3f061b448e26880335e53d0dd8` |
+| R12 | Bài thử kho khoá: giới hạn 1,5 giây chỉ còn cho bước cố tình treo | `6abd327` | `111260ab39ae97ece7b3281c993a1bde82da48a1` |
+| R13 | Báo cáo này, cập nhật theo CI lượt 2 và R12 | `111260a` | commit chứa lần sửa này |
 
-Giữa R9 và R10 có `61df018` của một phiên làm việc khác: Thử lại và Sửa ngay trong chat. Đó là tính năng, không thuộc đợt sửa này, và không đụng tệp nào của R10.
+Giữa R9 và R10 có `61df018` của một phiên làm việc khác: Thử lại và Sửa ngay trong chat. Đó là tính năng, không thuộc đợt sửa này, và không đụng tệp nào của R10. Chủ dự án chọn push nó cùng bản sửa, nên bản phát hành kế tiếp sẽ có nó và **review lần 3 cần xem cả commit này**. Tôi chưa review nó toàn bộ, chỉ xem chỗ nó gặp đợt sửa này:
+
+- Bản sao chat (R2): đã đo trên Windows. Sau mọi thứ tự lùi chat, viết tiếp, sao, hết chỗ, và lùi giữa lúc đang sao, bản sao luôn đúng bằng chat (bốn lượt ngẫu nhiên, 60 chat, 1.500 bước). Phép đo này chưa thành bài thử trong dự án.
+- Đổi thư mục dự án (R10): server từ chối lượt khi dự án đang được chuyển, trước khi lùi chat (đọc mã, `streamTurn` trong `src/web/server.mjs`).
+- Tìm thấy một giới hạn nhỏ trên Windows: mục 9.7.
 
 Tổng từ `9d6091e` tới `d67f854`: 35 tệp, +1.115 / −121 dòng.
 
@@ -105,6 +111,7 @@ Thêm trong R4 và R5, ngoài danh sách N:
 | `a95718f` | `README.md`, `README.vi.md`, `docs/acvx-upgrade-status.vi.md`, tệp này, `test/take-in-cut.test.mjs` (chỉ thêm lời chẩn đoán) |
 | `f7c61b8` | `src/take-in.mjs`, `test/take-in-cut.test.mjs`, `test/fixtures/import-worker.mjs` |
 | `f74e94f` | `src/relocate.mjs`, `src/learning/store.mjs`, `src/team-experience.mjs`, `test/relocate-cut.test.mjs`, `test/fixtures/move-worker.mjs` |
+| `111260a` | `test/secret-store.test.mjs` (chỉ bài thử) |
 
 Xem từng dòng: `git show <sha>`.
 
@@ -122,12 +129,13 @@ Xem từng dòng: `git show <sha>`.
 | R6 | A07-02 đỏ khi có `NODE_USE_ENV_PROXY=1` | `isolation` 7/7 ở cả hai môi trường; `cli-update-lock` 18/18; `safe-resume` 23/23 |
 | R8 | Bài "the system keeps a file open that was just put there…" đỏ trên `v2.1.0` và trên `a95718f`, đúng lỗi `EPERM` đã gặp. Bài "ended right where a place was taken and not filled yet…" đỏ trên `a95718f` | `take-in-cut` 35/35; `take-in` + `relocate-cut` + `chat-copies` 55/55 |
 | R10 | Bài "the clock was set back after the lessons were written…" đỏ trên `ac66b54`, khác đúng bốn mục như lỗi trên CI | Bài mới xanh; `relocate` + `learning` + `learning-pilot` + `team-experience` 60/60 |
+| R12 | Bài "a new key goes straight into the store…", 12 bản cùng lúc trên một nhân CPU: 11 đỏ, 7 với đúng câu báo của CI | Cùng điều kiện: 12/12 đạt. `secret-store` + `diagnostics` 14/14 |
 
 Cả bộ trên mã cuối: xem mục 7.
 
 ## 7. Bài thử đã đổi, đã bỏ qua; kết quả cả bộ; CI
 
-**Không bài nào bị xoá, bị thêm `skip`, bị giảm kiểm tra hay bị nới thời gian.** Bốn bài của reviewer được áp nguyên văn, không sửa kỳ vọng.
+**Không bài nào bị xoá, bị thêm `skip` hay bị giảm kiểm tra.** Một tệp được nới thời gian, `test/secret-store.test.mjs` (R12): lý do ở bảng dưới, số đo ở phần CI lượt 2. Bốn bài của reviewer được áp nguyên văn, không sửa kỳ vọng.
 
 Bài cũ có đổi kỳ vọng, và lý do:
 
@@ -142,6 +150,7 @@ Bài cũ có đổi kỳ vọng, và lý do:
 | `test/turn-timing.test.mjs` | Agent giả ghi `started.jsonl`, biết "slow answer" | Để bài mới đếm số lần khởi động |
 | `test/take-in-cut.test.mjs` (F11-05) | Hai lần "làm tiếp" nay phải trả kết quả, và lỗi của chúng được in ra | Trước đó lần đầu không được kiểm, lần hai hỏng mà không nói vì sao. Chặt hơn |
 | `test/take-in-cut.test.mjs` (`noLinks`, dùng trong bài `N02` về ổ không có hard link) | Chương trình khác chen vào cả ở lúc ACVX giữ chỗ, không chỉ ở lúc xin link | R8: Windows không xin link nữa. Điều được kiểm giữ nguyên |
+| `test/secret-store.test.mjs` (kho giả) | Giới hạn 1,5 giây nay chỉ áp cho bước cố tình treo; các bước khác có thời gian như sản phẩm cho kho thật (60 giây). Bộ hẹn giờ của bài được dọn cả khi bài hỏng | R12: mỗi bước là một chương trình phải khởi động; máy bận cần hơn 1,5 giây chỉ để khởi động. Kho treo thì phải bỏ cuộc: vẫn kiểm như trước, với đúng 1,5 giây |
 
 Bài bị bỏ qua: 6 bài chỉ có nghĩa trên macOS và Linux, như ở 2.1.0. Bốn bài mới chỉ chạy trên Windows: hai bài `N04` (qua server và qua dòng lệnh), bài `N01` về tệp chỉ đọc, và bài R8 về tệp bị hệ thống giữ. Trên macOS và Linux chúng được bỏ qua, có ghi lý do.
 
@@ -220,7 +229,7 @@ Chín bài bị bỏ qua trên mỗi cây: sáu bài chỉ có nghĩa trên macO
 | macOS: hai nửa và "Stop" | **Chưa chạy**: GitHub không cấp được máy Mac và huỷ sau 15 phút |
 | Phần tổng "All tests" | Đỏ theo các phần trên |
 
-Vậy **vẫn chưa có kết quả nào trên macOS**. Bài reviewer, bài `N01` tới `N07` và hai bài R8 nằm trong các phần đã đạt hoặc trong nửa Windows chỉ hỏng A05-01.
+Vậy lượt này **không có kết quả nào trên macOS**. Bài reviewer, bài `N01` tới `N07` và hai bài R8 nằm trong các phần đã đạt hoặc trong nửa Windows chỉ hỏng A05-01.
 
 **A05-01 đỏ trên Windows Server: lỗi thật của sản phẩm, có từ 2.1.0 (2.0.0 không bị), đã sửa ở R10.** Bài dừng ở "ended at 27: chat >": chat và phiên đã sang thư mục mới, còn kinh nghiệm của nhóm và ghi nhớ của dự án ở lại thư mục cũ, mà nhật ký chuyển đã đóng như thể xong.
 
@@ -229,6 +238,30 @@ Vậy **vẫn chưa có kết quả nào trên macOS**. Bài reviewer, bài `N01
 *Bằng chứng.* Chạy tiến trình chuyển với đồng hồ chậm 10 giây trên `ac66b54`: khác đúng bốn mục như CI, và báo cáo vẫn ghi `lessons: moved`, `memory: moved`. **Phần suy luận:** đồng hồ của máy CI đã bị chỉnh lùi lúc đó. Log chi tiết của GitHub cần đăng nhập nên chưa xem; thời gian công khai chỉ tính theo giây và không cho thấy gì.
 
 *Cách sửa.* Khi dự án sang chỗ mới, nhật ký chuyển ghi thêm một mốc (`until`) muộn hơn mọi kinh nghiệm và ghi nhớ dự án đang có. Thứ ghi sau mốc đó vẫn ở lại thư mục cũ như trước. Lần chuyển dở do 2.1.0 để lại không có mốc này và được làm tiếp theo cách cũ; 2.1.0 cũng làm tiếp được lần chuyển dở của bản sửa (đã thử cả hai chiều, cắt ở tám chỗ mỗi chiều). Đã thử 64 lần chuyển, đồng hồ chậm từ 0,2 giây tới 1 năm, bị cắt ở từng bước sau khi chuyển: tất cả đủ.
+
+**CI, lượt 2:** [51474145120](https://github.com/a365ngay/ACVX/actions/runs/51474145120), commit `6abd327` (thêm `61df018`, R10 và R11), kết quả **đỏ**.
+
+| Phần | Kết quả |
+|---|---|
+| Ubuntu 24.04: Node 24 và Node 22.16, hai nửa mỗi bản | Đạt cả 4 |
+| Truy cập từ điện thoại, kho khoá Linux, "Stop" trên Ubuntu và Windows | Đạt cả 4 |
+| Windows Server, nửa 2/2 | Đạt |
+| Windows Server, nửa 1/2 | **Đỏ**: một bài về kho khoá (`test/secret-store.test.mjs`). A05-01, bài đỏ ở lượt 1, nay đạt |
+| macOS, nửa 2/2 | **Đạt**: kết quả đầu tiên của bộ thử trên macOS trong đợt này |
+| macOS, nửa 1/2 và "Stop" | **Chưa chạy**: GitHub không cấp được máy Mac và huỷ sau 15 phút |
+| Phần tổng "All tests" | Đỏ theo các phần trên |
+
+Bài mới của R10 (đồng hồ bị chỉnh lùi) đạt trên Ubuntu với cả hai bản Node và trên Windows Server.
+
+Nửa đã đạt trên macOS có `store-lock` và `take-in-cut` (R1, R8), `chat-copies` (R2), `desktop-grant`, `desktop`, `web` (R3), `lazy-mcp`, `safe-resume` (R4), `cli-update-lock`, `fresh-defaults` (R5), `relocate`, `learning` (R10) và `rewind-runners` (`61df018`). Bốn bài của reviewer nằm trong số đó. **Chưa chạy trên macOS** là nửa còn lại, trong đó có `relocate-cut` (bài của R10), `take-in`, `checkpoint`, `turn-timing`, `step-ledger`, `storage`, `isolation`, `team-experience`, `rewind`, `workflow`, `secret-store`, và "Stop".
+
+**Bài về kho khoá đỏ trên Windows Server: giới hạn của chính bài thử, không phải lỗi của sản phẩm.** Kho giả trong tệp này là một chương trình được khởi động lại ở mỗi bước, và mỗi bước chỉ có 1,5 giây để khởi động rồi trả lời. Con số đó dành cho các bước cố tình treo; sản phẩm cho kho thật 60 giây.
+
+*Bằng chứng.* Chạy bài này 12 bản cùng lúc trên một nhân CPU: 11 bản đỏ, 7 với đúng câu báo của CI ("không đọc lại được"), 4 với "quá lâu". Sau khi sửa (R12), cùng điều kiện: 12/12 đạt. Ngoài ra, khi lần lưu thứ hai hỏng thì tệp cũ không bao giờ kết thúc (đã thử, dừng ở 20 giây), tệp mới kết thúc sau 1 giây. Trước R12, tệp này và `src/secret-store.mjs` không đổi từ 2026-12-20; trong 15 lượt đỏ trước đó có nêu tên bài hỏng, không lượt nào nêu bài này. **Phần suy luận:** máy CI chậm tới mức đó vào lúc ấy. Log cần đăng nhập nên chưa xem.
+
+R12 chỉ đổi một tệp bài thử, nên cả bộ không chạy lại; tệp đó và `diagnostics` đã chạy lại: 14/14.
+
+**Workflow `CLI probe`** (CLI thật, không đăng nhập, không gọi model): [51370485561](https://github.com/a365ngay/ACVX/actions/runs/51370485561), commit `ac66b54`, đạt cả sáu job trên Windows, Ubuntu và macOS. Nó kiểm việc nhận ra phiên bản, các tham số ACVX dùng và giao thức của Codex, rồi để ACVX tự cập nhật ba CLI (mã của R5). Bản trước của báo cáo này viết hai job Windows của nó "đang đỏ": điều đó đã cũ. Chúng đỏ ở lượt của `df7c4db`; từ `e1f9195` thì không còn. Ba lượt đỏ khác tôi xem được (`d3762bf`, `fef9405`, `e1f9195`) chỉ vì GitHub không cấp được máy Mac.
 
 ## 8. Dữ liệu cũ của 2.1.0 và quay lui
 
@@ -249,23 +282,26 @@ Vậy **vẫn chưa có kết quả nào trên macOS**. Bài reviewer, bài `N01
 4. F01, F06, F10, F15, F18: không đổi trong đợt này.
 5. Quay lui về 2.0.0 mất trần quyền "plan" (mục 8). Không sửa được từ phía 2.1.x; chỉ ghi rõ.
 6. **Phiên riêng của Claude Code và Codex được ghi lúc đồng hồ chạy nhanh** vẫn nằm ở thư mục cũ trong danh sách sau khi đổi thư mục (đã thử với đồng hồ nhanh 1 giờ). Không mất gì, nhưng báo cáo chuyển vẫn ghi là đã chuyển. Có từ trước đợt này; chưa sửa.
+7. **Thử lại hoặc Sửa đúng lúc bản sao đang đọc chat đó, trên Windows** (`61df018`; chỉ khi đã bật bản sao chat): bị từ chối sau khoảng 0,7 giây, với câu "không ghi được vào thư mục dữ liệu của ACVX (EPERM). Kiểm tra dung lượng ổ đĩa…". Đã đo: không mất tin nào, không để lại tệp tạm, làm lại thì được. Câu báo nói sai lý do. Chưa sửa.
 
 ## 10. Chưa kiểm chứng
 
-- macOS: chưa chạy bài nào cho đợt này, cả trên CI lẫn trên máy thật.
-- CI cho R10 và R11: chưa push. Kết quả Ubuntu và Windows Server ở mục 7 là của `ac66b54`.
+- macOS: bộ thử mới đạt nửa 2/2, trên máy của GitHub (mục 7). Nửa 1/2, trong đó có bài của R10, và "Stop" chưa chạy. Chưa có gì trên máy Mac thật.
+- CI cho R12 và R13: chưa push.
+- `61df018` (Thử lại và Sửa ngay trong chat): chưa được review độc lập. Commit đó tự ghi là chưa thử với CLI thật của Gemini, Antigravity, ZCode và các dịch vụ chạy qua Claude Code.
 - Đồng hồ của máy CI bị chỉnh lùi: suy luận, chưa xem được log (mục 7).
 - Chạy tải 8 giờ.
 - Agent thật và tài khoản thật (cố ý không dùng).
 - Điều khiển desktop Windows thật: các bài N04/N05 dùng MCP giả và agent giả, đúng yêu cầu. Lớp phủ và thao tác chuột thật không được chạy.
 - Vận hành trình duyệt cho giao diện (F18), kể cả hộp xác nhận mới trong Cài đặt và thông báo mới của bản sao.
-- Hai workflow nhận diện CLI trên Windows đang đỏ: chưa xem.
 - Thành phần nào của Windows giữ tệp vừa đặt bằng hard link (mục 7).
 - A05-03 (hai tiến trình cùng đổi thư mục, hỏng một lần trên Ubuntu): chưa rõ nguyên nhân. Bài đã mang lời chẩn đoán trong assertion; không tái hiện được lần nào trong đợt này.
 - Phía điện thoại không thêm được quyền desktop: kết luận từ đọc mã, chưa có bài thử.
 - Sơ đồ mã Understand-Anything không được dựng lại cho đợt này (cần dựng lại toàn bộ, chưa hỏi chủ dự án).
 
 ## 11. Ghi chú phát hành (bản nháp, chưa công bố)
+
+Bản này có thêm một tính năng (`61df018`), nên chủ dự án cần chọn số phiên bản: 2.1.1 hay 2.2.0.
 
 > **ACVX 2.1.1** sửa ba lỗi mà review độc lập lần 2 tái hiện được trên 2.1.0.
 > - Hoàn tác và nhập lịch sử xem lại tệp trước mỗi lần thử thay nó: nội dung bạn hoặc agent vừa lưu trong lúc ACVX thử lại không còn bị ghi đè.
@@ -274,14 +310,15 @@ Vậy **vẫn chưa có kết quả nào trên macOS**. Bài reviewer, bài `N01
 > - Trên Windows, nhập lịch sử bị cắt rồi làm tiếp ngay không còn dừng vì hệ thống đang giữ tệp vừa tạo.
 > - Đổi thư mục dự án: kinh nghiệm của nhóm và ghi nhớ luôn đi theo, cả khi đồng hồ máy vừa bị chỉnh lùi.
 > - Claude chờ sẵn không còn bị mở lại khi danh sách MCP chỉ đổi thứ tự.
+> - Thử lại và Sửa chạy ngay trong chat đang mở, như ứng dụng Claude. Rẽ nhánh vẫn tạo chat mới.
 > - Còn lại: xem "Giới hạn còn lại" trong tài liệu trả lời review.
 
 ## 12. Đề xuất
 
-**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có kết quả nào trên macOS cho các thay đổi về tệp và khoá, vốn là phần phụ thuộc hệ điều hành nhiều nhất; lượt CI đầu tiên đỏ trên Windows, và bản sửa (R10) chưa chạy trên CI; quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
+**NO-GO cho phát hành 2.1.1 ở thời điểm này.** Lý do: chưa có lượt CI nào xanh trọn vẹn, vì lượt 2 còn một bài đỏ do giới hạn thời gian của bài thử (đã sửa ở R12, chưa chạy trên CI) và trên macOS mới đạt một nửa bộ thử; chưa có review độc lập lần 3; quyết định sản phẩm ở mục 9.3 chưa được chủ dự án duyệt.
 
 Lần đề xuất trước còn một lý do nữa là bài thử lúc đỏ lúc xanh trên Windows. Nay đã rõ nguyên nhân và đã sửa (mục 7).
 
-Điều kiện để xét GO: (1) CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`; (3) chủ dự án quyết về Codex và điều khiển desktop.
+Điều kiện để xét GO: (1) CI xanh trên cả ba hệ ở đúng commit cuối; (2) review độc lập lần 3 chạy lại bốn bài của mình và các bài `N01`–`N05`, và xem `61df018`; (3) chủ dự án quyết về Codex và điều khiển desktop, và về số phiên bản.
 
 Giữ 2.1.0 là Latest trong lúc chờ, như reviewer đề nghị. Tôi dừng ở đây và chờ review lần 3.
