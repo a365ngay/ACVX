@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, mac-desktop]
-    paths: [src/desktop/*.mjs, src/desktop-mcp.mjs, src/mcp.mjs, tools/x11-desktop-check.mjs, .github/workflows/linux-desktop.yml]
+    paths: [src/desktop/*.mjs, src/desktop-mcp.mjs, src/mcp.mjs, tools/x11-desktop-check.mjs, desktop/prepare.mjs, .github/workflows/linux-desktop.yml]
 permissions:
   contents: read
 concurrency:
@@ -52,6 +52,15 @@ jobs:
           echo "::notice title=Wayland::display $d, exit $code: $said"
           [ $code = 1 ] && grep -q 'chạy Wayland' <<< "$said"
       - run: node tools/test-run.mjs test/desktop.test.mjs test/desktop-grant.test.mjs test/x11.test.mjs
+      # what the app will carry, started by the app's own Node.js
+      - name: In the app's files
+        run: |
+          npm run desktop:prepare
+          xvfb-run -a src-tauri/runtime/node --input-type=module -e "
+            const { createHost, desktopSupported } = await import(process.cwd() + '/src-tauri/runtime/src/desktop-mcp.mjs');
+            const host = createHost();
+            console.log('::notice title=In the app::' + [desktopSupported(), await host.call('ping'), (await host.call('shot', { maxWidth: 640, quality: 70 })).width].join(' '));
+            host.stop();"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

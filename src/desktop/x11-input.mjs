@@ -72,6 +72,7 @@ export class Layout {
 }
 
 export class Input {
+  stopped = false; // nothing more is pressed or moved, only let go
   #sent = []; #own = new Set(); #mouse = 0; #keys = 0; #watching = false;
 
   static async start(x, overlay) {
@@ -107,6 +108,7 @@ export class Input {
     if (type === KEY_DOWN || type === KEY_UP) this.#keys = Date.now(); else this.#mouse = Date.now();
   }
   #fake(type, detail, x = 0, y = 0) {
+    if (this.stopped && type !== KEY_UP && type !== UP) throw new Error('STOPPED');
     if (this.#watching) this.#sent.push(`${type} ${detail}`);
     this.x.fake(XTEST[type], detail, x, y);
   }
