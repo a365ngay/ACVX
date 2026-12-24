@@ -38,6 +38,8 @@ function store({ compare = true } = {}) {
   return { cfg, f, set, chat, send, lesson: r.id, tick: () => { for (let i = 0; i < 12; i += 1) f('tick'); } };
 }
 const left = (c, id) => createHash('sha256').update(`${c.id}:${id}`).digest()[0] % 2 === 1;
+/** Chats on one side and the other in turn. Left to chance, about 1 run in 1,500 has under 10 of the first 40 on one side, too few for a verdict. */
+const inTurn = (chat, id) => { let held = false; return () => { held = !held; for (;;) { const c = chat(); if (left(c, id) === held) return c; } }; };
 
 test('off unless you turn it on: every lesson goes, nothing is counted', () => {
   const { f, chat, send, tick } = store({ compare: false });
@@ -76,7 +78,8 @@ test('what you said outright or wrote down is never left out', () => {
 });
 
 test('counts, tokens and side effects per side; no verdict before there are enough chats', () => {
-  const { cfg, f, chat, send, tick, lesson } = store();
+  const { cfg, f, chat: any, send, tick, lesson } = store();
+  const chat = inTurn(any, lesson);
   const seen = { shown: 0, held: 0 };
   for (let i = 0; i < 30; i += 1) {
     const c = chat();
