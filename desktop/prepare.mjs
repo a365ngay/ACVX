@@ -13,6 +13,12 @@ for (const file of ['src', 'bin', 'package.json', 'LICENSE', 'desktop/server.mjs
   cpSync(join(root, file), join(out, file), { recursive: true, filter: p => !basename(p).startsWith('.') });
 }
 cpSync(process.execPath, join(out, process.platform === 'win32' ? 'node.exe' : 'node'));
+if (process.platform === 'darwin') {
+  // what sees and drives the desktop on a Mac (src/desktop-mcp.mjs macHost); on Windows host.cs is in src/ already
+  const crate = join(root, 'native', 'desktop-mac');
+  execFileSync('cargo', ['build', '--release', '--locked', '--manifest-path', join(crate, 'Cargo.toml')], { stdio: 'inherit' });
+  cpSync(join(crate, 'target', 'release', 'acm-desktop'), join(out, 'src', 'desktop', 'acm-desktop'));
+}
 const license = [join(dirname(process.execPath), 'LICENSE'), join(dirname(process.execPath), '../LICENSE')].find(p => existsSync(p));
 if (!license) throw new Error('Build with an official Node.js distribution containing LICENSE');
 cpSync(license, join(out, 'NODE-LICENSE'));

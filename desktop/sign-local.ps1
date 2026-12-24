@@ -18,7 +18,8 @@ if ($Action -ne 'CheckApi') {
     if ((Split-Path $App -Leaf) -ne 'ACVX.app') { throw 'Expected ACVX.app' }
     $node = Join-Path $App 'Contents/Resources/runtime/node'
     $exe = Join-Path $App 'Contents/MacOS/acvx'
-    if (!(Test-Path $exe) -or !(Test-Path $node)) { throw 'Missing ACVX executables' }
+    $desk = Join-Path $App 'Contents/Resources/runtime/src/desktop/acm-desktop'
+    if (!(Test-Path $exe) -or !(Test-Path $node) -or !(Test-Path $desk)) { throw 'Missing ACVX executables' }
 }
 $work = Join-Path $dir ([guid]::NewGuid().ToString())
 $acl = New-Object Security.AccessControl.DirectorySecurity
@@ -36,6 +37,7 @@ try {
         Invoke-AppleTool sign --for-notarization --p12-file "$dir/developer.p12" --p12-password-file pass --entitlements-xml-file 'Contents/Resources/runtime/node:node.plist' $App
         Invoke-AppleTool verify $node
         Invoke-AppleTool verify $exe
+        Invoke-AppleTool verify $desk
     } else {
         $api = Get-Content "$dir/notary.json" -Raw | ConvertFrom-Json
         if ($api.keyId -cnotmatch '^[A-Z0-9]{10}$') { throw 'Invalid Key ID' }
@@ -49,6 +51,7 @@ try {
         } else {
             Invoke-AppleTool verify $node
             Invoke-AppleTool verify $exe
+            Invoke-AppleTool verify $desk
             Invoke-AppleTool notary-submit @auth --staple $App
         }
     }

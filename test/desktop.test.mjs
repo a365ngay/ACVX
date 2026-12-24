@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
-import { createDesktop, denyList, parseKeys, toScreen, toolsFor, typeMethod } from '../src/desktop-mcp.mjs';
+import { createDesktop, createHost, denyList, desktopSupported, macHost, parseKeys, toScreen, toolsFor, typeMethod } from '../src/desktop-mcp.mjs';
 import { presetServer } from '../src/mcp.mjs';
 
 const SERVER = fileURLToPath(new URL('../src/desktop-mcp.mjs', import.meta.url));
@@ -91,7 +91,7 @@ test('desktop calls: window screenshot draws that window itself, focus by title 
   assert.equal((await d.call('key', { keys: 'ctrl+s' })).isError, undefined);
 });
 
-test('desktop preset: one server; control for Claude, where each step is asked, looking for Claude and Codex; view variant sets the mode', { skip: process.platform !== 'win32' }, () => {
+test('desktop preset: one server; control for Claude, where each step is asked, looking for Claude and Codex; view variant sets the mode', { skip: !desktopSupported() && 'no desktop control on this computer' }, () => {
   const s = presetServer('desktop', {});
   assert.equal(s.name, 'desktop');
   assert.deepEqual([s.targets, presetServer('desktop-view', {}).targets], [['claude'], ['claude', 'codex']]);
@@ -163,4 +163,68 @@ test('desktop glide: you grabbing the mouse mid-move is reported, the agent take
   assert.match(r.content[0].text, /giành quyền \(di chuột\)/);
   assert.match(r.content[1].text, /Đã bấm/);
   assert.deepEqual(host.calls.filter((c) => c.op.startsWith('click')).map((c) => c.op), ['click-failed', 'click']);
+});
+
+/* ---------------- macOS: the same server, another host ---------------- */
+
+test('desktop on a Mac: keys by number where every keyboard has them, by character elsewhere; ctrl stays ctrl', () => {
+  const mac = (s) => parseKeys(s, 'darwin');
+  assert.deepEqual(mac('cmd+s'), [[{ mod: 'cmd' }, { char: 's' }]]);
+  assert.deepEqual(mac('ctrl+shift+Left enter'), [[{ mod: 'ctrl' }, { mod: 'shift' }, { key: 123 }], [{ key: 36 }]]);
+  assert.deepEqual(mac('win+A option+f5'), [[{ mod: 'cmd' }, { char: 'a' }], [{ mod: 'alt' }, { key: 96 }]]);
+  assert.deepEqual(mac('cmd++ cmd+plus cmd+-'), [[{ mod: 'cmd' }, { char: '+' }], [{ mod: 'cmd' }, { char: '+' }], [{ mod: 'cmd' }, { char: '-' }]]);
+  assert.throws(() => mac('cmd+nope'), /Không biết phím "nope"/);
+  assert.throws(() => mac('cmd+ấ'), /Không biết phím/);
+});
+
+test('desktop on a Mac: all text is pasted, for an input method rewrites plain letters too; "keys" still types', () => {
+  assert.deepEqual([typeMethod('as', 'auto', 'darwin'), typeMethod('as', 'keys', 'darwin'), typeMethod('as')], ['paste', 'type', 'type']);
+  const said = (p) => toolsFor({}, p).find((t) => t.name === 'key').description;
+  assert.match(said('darwin'), /cmd\+s/);
+  assert.match(said('win32'), /ctrl\+s/);
+});
+
+test('desktop on a Mac: a kept-away app is known by any of its names, also when it only lies over the window', async () => {
+  assert.ok(['securityagent', 'passwords', 'usernotificationcenter', '1password'].every((n) => denyList({}, 'darwin').includes(n)));
+  assert.ok(!denyList({}, 'win32').includes('securityagent'));
+  const host = fakeHost();
+  const at = { process: 'Mật khẩu', names: ['Passwords', 'com.apple.Passwords', 'Mật khẩu'] };
+  const front = { process: 'TextEdit', names: ['TextEdit', '1Password'] }; // the panel of a password manager takes the keys
+  const call = host.call.bind(host);
+  host.call = async (op, a) => (op === 'at' ? at : op === 'foreground' ? front : call(op, a));
+  const d = createDesktop({ host, env: {}, platform: 'darwin', grant: () => 'control' });
+  await d.call('screenshot', {});
+  assert.match((await d.call('click', { x: 5, y: 5 })).content[0].text, /Không bấm vào cửa sổ của Mật khẩu/);
+  assert.match((await d.call('type', { text: 'x' })).content[0].text, /danh sách chặn/);
+  assert.match((await d.call('key', { keys: 'enter' })).content[0].text, /danh sách chặn/);
+  assert.deepEqual(host.calls.filter((c) => ['click', 'type', 'paste', 'keys'].includes(c.op)), []);
+});
+
+test('desktop on a Mac: offered only where there is a host; one that macOS has to let look again is started anew', async () => {
+  assert.deepEqual([desktopSupported('win32', () => false), desktopSupported('darwin', () => false), desktopSupported('darwin', () => true), desktopSupported('linux', () => true)], [true, false, true, false]);
+  assert.match(macHost(() => true), /src.desktop.acm-desktop$/, 'the one the app carries comes first');
+  await assert.rejects(createHost({ platform: 'linux' }).call('ping'), /chỉ chạy trên Windows và macOS/);
+
+  // a stand-in for the host: the first one started is refused the screen, the next one is not
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  let started = 0;
+  const spawnFn = () => {
+    const n = ++started;
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => setImmediate(() => child.emit('exit', 0)) });
+    child.stdout.write('{"ready":true}\n');
+    createInterface({ input: child.stdin }).on('line', (l) => {
+      const { id, op } = JSON.parse(l);
+      child.stdout.write(`${JSON.stringify(op === 'shot' && n === 1 ? { id, error: 'macOS chưa cho', code: 'RESTART' } : { id, result: op })}\n`);
+    });
+    return child;
+  };
+  const host = createHost({ spawnFn, platform: 'win32' });
+  assert.equal(await host.call('ping'), 'ping');
+  await assert.rejects(host.call('shot'), /macOS chưa cho/);
+  assert.equal(await host.call('shot'), 'shot');
+  await new Promise((r) => setTimeout(r, 20)); // the end of the first one is not taken for the end of the second
+  assert.equal(await host.call('ping'), 'ping');
+  assert.equal(started, 2);
+  host.stop();
 });
