@@ -201,6 +201,7 @@ async function reclaim({ idleMs, maxWaitMs }) {
   overlay.paused(true);
   try {
     while (input.idle() < (idleMs || 1500)) {
+      if (input.stopped) throw new Error('STOPPED');
       if (Date.now() - start > (maxWaitMs || 30_000)) return { ...r, gaveUp: true };
       await nap(100);
     }
@@ -297,7 +298,10 @@ async function main() {
     try { q = JSON.parse(line); } catch { return; }
     last = last.then(async () => { try { say({ id: q.id, result: await answer(q.op, q) }); } catch (e) { say({ id: q.id, error: e.message }); } });
   });
-  lines.on('close', () => last.then(async () => { overlay.hide(); await x.sync(); process.stdout.destroy(); await clip.leave(); process.exit(0); }));
+  lines.on('close', () => {
+    input.stopped = true; // you stopped the agent: what it is in the middle of ends here too
+    last.then(async () => { overlay.hide(); await x.sync(); process.stdout.destroy(); await clip.leave(); process.exit(0); });
+  });
   say({ ready: true });
 }
 

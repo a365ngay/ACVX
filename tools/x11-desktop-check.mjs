@@ -190,6 +190,22 @@ async function main() {
   check(copied() === 'của bạn', 'what you had copied is there after the host was stopped', copied());
   copy('khác');
   check(await until(() => !running(), 6000), 'and then it ends');
+
+  // stopped in the middle of a long text: not another letter
+  const other = () => { const h = createHost({ platform: 'linux' }); return { h, d: createDesktop({ host: h, env, platform: 'linux', grant: () => 'control' }) }; };
+  const [a, b] = [other(), other()];
+  await a.d.call('focus_window', { hwnd: win.hwnd });
+  await a.d.call('key', { keys: 'ctrl+a backspace' });
+  const typing = a.d.call('type', { text: 'z'.repeat(1500), method: 'keys' });
+  await nap(1200);
+  a.h.stop();
+  await typing;
+  await nap(500);
+  check(!orange(pixel(screen('8-stopped'), 2, 400)), 'stopped: the frame is gone');
+  const typed = async () => { await b.d.call('key', { keys: 'ctrl+s' }); await nap(700); return text(file).trimEnd().length; };
+  const [once, twice] = [await typed(), await typed()];
+  check(once > 10 && once < 1400 && once === twice, 'and nothing more is typed', [once, twice]);
+  b.h.stop();
 }
 
 const over = setTimeout(() => { check(false, 'finished in 100 seconds'); finish(); }, 100_000);
