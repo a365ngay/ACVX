@@ -84,6 +84,7 @@ test('overview lists accounts, providers and pool', async () => {
 test('Settings can add desktop control where it runs; both presets are the one server', async () => {
   const ov = (await call('GET', '/api/overview')).json();
   assert.deepEqual([ov.desktopPreset, ov.mac], [desktopSupported(), process.platform === 'darwin'], 'the page offers the buttons where there is a host for them');
+  assert.equal(!!ov.desktopMissing, !ov.desktopPreset, 'and says why where there is none');
   if (!ov.desktopPreset) return;
   assert.equal(ov.mcp.some((s) => s.name === 'desktop'), false, 'not there until you ask for it');
   assert.equal((await call('POST', '/api/mcp/preset', { body: { name: 'desktop-view' } })).status, 409, 'not without the word of what was confirmed (test/desktop-grant.test.mjs)');
