@@ -668,6 +668,7 @@ Review lần 4 kết luận NO-GO cho 2.1.2 (`99d29e2`) và `493e103`. Bản nà
 | R4-03 (chỉ ở `493e103`, chưa phát hành): một việc lỗi lúc thoát làm mất lịch sử đang chờ ghi | Mỗi việc lúc thoát chạy riêng |
 | R4-04: MCP thoát khi phản hồi chưa được đọc hết | Chờ đọc hết, tối đa 30 giây |
 | macOS, Linux: đôi khi ACVX không tắt hẳn khi thoát | Thoát không chờ luồng của Node |
+| Linux: thẻ xin quyền đôi khi hiện ở chỗ khuất và không nhận focus. Không có gì được tự duyệt | Gửi tin xong thì khung chat luôn chạy theo cuối |
 
 | Mục | Nội dung |
 |---|---|
@@ -678,12 +679,17 @@ Review lần 4 kết luận NO-GO cho 2.1.2 (`99d29e2`) và `493e103`. Bản nà
 
 Thấy khi CI chạy bản này (Windows, [51764727532](https://github.com/a365ngay/ACVX/actions/runs/51764727532)) và đã sửa luôn: đổi thư mục dự án bị ngắt, rồi ACVX 2.0 đổi cùng thư mục đó và cũng bị ngắt. Nếu đồng hồ của hai chương trình lệch nhau, dự án bị đưa về chỗ cũ dù danh sách dự án đã ghi chỗ mới. Nay ACVX xét theo thứ tự ghi, không theo giờ. Bài học và ghi nhớ được chia theo mốc của cái mới nhất đang có khi việc đổi bắt đầu; lượt CI sau ([51766672913](https://github.com/a365ngay/ACVX/actions/runs/51766672913)) cho thấy cách chia trước đó còn sai khi đồng hồ kia chạy nhanh hơn. Lỗi này có từ trước 2.1.3; ép lệch giờ thì tái hiện đúng lỗi của CI.
 
+Lỗi thẻ xin quyền trên Linux gặp lại khi kiểm bộ cài ([51771889310](https://github.com/a365ngay/ACVX/actions/runs/51771889310), bài cửa sổ Ubuntu) và lần này đã tìm ra nguyên nhân. ACVX coi mọi lần khung chat dịch lên trong vòng 1 giây sau phím Tab là do người đọc cuộn. Bấm Tab, Enter ở một thẻ rồi gửi tin ngay thì lần WebKit tự dịch 18 px cũng bị tính như vậy, nên khung chat thôi chạy theo cuối. Chạy lặp trên cửa sổ WebKitGTK thật ([51773099356](https://github.com/a365ngay/ACVX/actions/runs/51773099356)): mã cũ hỏng 69 trong 289 lượt, mã mới 0 trong 488 lượt.
+
+Thoát ACVX, chạy lặp trên máy của GitHub ([51764736042](https://github.com/a365ngay/ACVX/actions/runs/51764736042), mã của `1e2a9d2`): macOS 1.872 cặp lượt, Ubuntu 4.553 cặp, không lần nào kẹt hay mất tin.
+
+Điều khiển desktop trên `3be29f8`: macOS của GitHub đạt ([51771918165](https://github.com/a365ngay/ACVX/actions/runs/51771918165)), Linux X11 đạt cả ba cấu hình ([51771920617](https://github.com/a365ngay/ACVX/actions/runs/51771920617)).
+
 ### Giới hạn và phần chưa thử của 2.1.3
 
 - Nên mở một ACVX trên mỗi thư mục dữ liệu. Bản từ 2.1.2 trở về trước chạy bên cạnh vẫn có thể làm mất tin.
 - Tắt cưỡng bức khi tin còn chờ trong bộ nhớ thì mất tin đó.
 - Tệp khoá không mở được: không Thử lại, Sửa được; tin vẫn được ghi, không có khoá.
-- Lỗi thẻ xin quyền đôi khi không nhận focus trên Linux: chưa tìm ra nguyên nhân. Không có gì được tự duyệt.
 - Review đề nghị tách điều khiển desktop trên macOS và Linux sang bản beta. Bản này giữ tính năng, tắt mặc định, và ghi là thử nghiệm.
 - Quay về 2.0.0 vẫn không an toàn; xem README trước khi làm.
 - Không tài khoản AI thật nào được dùng cho bản này.

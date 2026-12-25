@@ -36,7 +36,7 @@ Bài thử đầu tiên của R4-01 đòi tin phải ghi được trong lúc bê
 - macOS và Linux: xem kết quả CI ở mục 2.1.3 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 - Bản gốc `ACVX-R3.patch` không có trên máy này. Đã chạy `test/review3.test.mjs` và bốn bài reviewer trong kho mã.
 - Agent thật giữ phiên desktop qua hai lần cấp quyền. Chỉ thử với host giả.
-- Timeout F07-07 và lỗi focus thẻ duyệt: chưa điều tra trong đợt này.
+- Timeout F07-07: nhiều khả năng là lỗi thoát của Node đã sửa ở `493e103`, chưa chứng minh được trên đúng lần timeout đó. Lỗi focus thẻ duyệt trên Linux đã tìm ra nguyên nhân và đã sửa, xem mục 2.1.3 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 
 ## Giới hạn còn lại
 

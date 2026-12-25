@@ -105,7 +105,8 @@ export function followBottom(view, near, card = () => null) {
     sync,
     /** What follows is meant: a key that goes to a card, for example. */
     acts() { acts(); jumped = true; },
-    toEnd: () => toEnd(),
+    /** You sent something, or opened a chat: a key or the wheel just before that says nothing about what comes now. */
+    toEnd() { hand = -Infinity; toEnd(); },
     resized,
     following: () => on,
     /** After content was added. */
