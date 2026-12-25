@@ -208,6 +208,13 @@ export function settle(transcript, { cutting = false } = {}) {
 /** Is there anything that is not in the history? */
 export const unsettled = (transcript) => toBring(transcript, leftOf(transcript)).some((l) => !l.note?.done);
 
+/** Changes with every step of bringing something in, and with every write to the history: for who reads both without the lock. */
+export function stateOf(transcript) {
+  const s = statSync(transcript, { bigint: true, throwIfNoEntry: false });
+  const notes = leftOf(transcript).map((l) => { let note = ''; try { note = readFileSync(noteOf(l), 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; } return [l.name, note]; });
+  return JSON.stringify([s && [s.ino, s.size, s.mtimeNs].map(String), notes]);
+}
+
 /** What is not in the history, as it will stand there: for who shows it while it cannot be brought in. */
 export function waiting(transcript) {
   const todo = toBring(transcript, leftOf(transcript)).filter((l) => !l.note?.done).sort(byTurn);

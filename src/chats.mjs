@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, linkSync, readdirSync, readFi
 import { basename, dirname, join } from 'node:path';
 
 import { copyOf, ensureDir, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
-import { addLines, cutName, leaveBeside, leftIds, settle, unsettled, waiting } from './history-journal.mjs';
+import { addLines, cutName, leaveBeside, leftIds, settle, stateOf, unsettled, waiting } from './history-journal.mjs';
 import { movesOf, movesSince, remapPath, seenMoves } from './path-map.mjs';
 import { aloneSync } from './store-lock.mjs';
 
@@ -360,8 +360,7 @@ function remember(file, stamp, total) {
 
 export function readChatTail(cfg, id, synced = 0) {
   const file = chatPaths(cfg, id).transcript;
-  const beside = settleNow(file);
-  const { entries, total } = readTail(file, synced);
+  const { beside, entries, total } = settleNow(file) ? readWithBeside(file, synced) : { beside: [], ...readTail(file, synced) };
   const kept = [...beside, ...(unsaved.get(file)?.lines ?? []).flatMap((l) => l.entries)];
   return kept.length ? { entries: [...entries, ...structuredClone(kept.slice(Math.max(0, synced - total)))], total: total + kept.length } : { entries, total };
 }
@@ -435,15 +434,28 @@ const alone = (transcript, job, { of = 'history', wait = 1000 } = {}) => aloneSy
 
 /**
  * For who only reads: when there is something beside the history and nobody has it, it goes in (history-journal.mjs).
- * Returns what cannot go in, because locks do not work there or the history cannot be written: it is shown all the same.
+ * Returns whether something may still be there: another has the lock for long (several chats share it), locks do not
+ * work there, or the history cannot be written. It is shown all the same (readWithBeside).
  */
 function settleNow(transcript) {
-  let busy = false;
   try {
-    if (!unsettled(transcript)) return [];
-    alone(transcript, (held) => { busy = held === false; if (held) settle(transcript); }, { wait: 250 }); // others share the lock (alone), and are soon done
-  } catch { /* it stays where it is, for the next one */ }
-  try { return busy ? [] : waiting(transcript); } catch { return []; }
+    if (!unsettled(transcript)) return false;
+    alone(transcript, (held) => { if (held) settle(transcript); }, { wait: 250 });
+    return unsettled(transcript);
+  } catch { return true; } // it stays where it is, for the next one
+}
+
+/** The history and what is beside it, read without the lock: at one moment, when nobody moved anything from the one to the other. */
+function readWithBeside(transcript, synced) {
+  for (let tries = 0; tries < 20; tries += 1) {
+    if (tries) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    try {
+      const was = stateOf(transcript);
+      const read = { beside: waiting(transcript), ...readTail(transcript, synced) };
+      if (stateOf(transcript) === was) return read;
+    } catch { /* a file that is just being taken away */ }
+  }
+  return { beside: [], ...readTail(transcript, synced) }; // it is on the disk, and there at the next look
 }
 
 /** Whatever can go in goes in, and a cut that was broken off leaves no second name: for who takes the history away or gives it another file. */
