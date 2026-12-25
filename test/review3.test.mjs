@@ -93,7 +93,10 @@ test('R3-01: a process that dies in the middle of it leaves the history whole an
 test('R3-01: two processes take the chat back over and over while two others write: every message is somewhere', { timeout: 120_000 }, async () => {
   const chat = chatOf3();
   const N = 60;
-  const write = `for (let i = 0; i < ${N}; i += 1) appendChatTranscript(cfg, id, [{ ts: 'x', role: 'user', text: args[0] + i }]);`;
+  // refused while another has the lock for long: then it is not in, and is written again, as the app does
+  const write = `for (let i = 0; i < ${N}; i += 1) for (let tries = 0; ; tries += 1) {
+      try { appendChatTranscript(cfg, id, [{ ts: 'x', role: 'user', text: args[0] + i }]); break; } catch (e) { if (e.code !== 'EHISTORYBUSY' || tries > 20) throw e; }
+    }`;
   const cut = `let done = 0;
     for (const until = Date.now() + 60_000; done < 25 && Date.now() < until;) {
       const n = readChatTranscript(cfg, id).length;
