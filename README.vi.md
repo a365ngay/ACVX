@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v2.1.2](https://github.com/a365ngay/ACVX/releases/tag/v2.1.2)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.1.3](https://github.com/a365ngay/ACVX/releases/tag/v2.1.3)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -99,7 +99,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - Điều khiển trình duyệt qua profile riêng, remote debugging hoặc extension.
 - Điều khiển Android: chat dùng ngay máy ảo có sẵn trên máy bạn, với app và tài khoản đã đăng nhập trong đó; bạn xem và chạm ngay trong ACVX.
-- Điều khiển desktop Windows, macOS và Linux (X11) qua MCP với lớp phủ và tạm dừng khi người dùng thao tác.
+- Điều khiển desktop Windows, macOS và Linux (X11) qua MCP (macOS và Linux là thử nghiệm, mặc định tắt) với lớp phủ và tạm dừng khi người dùng thao tác.
 - [ACVX Remote](remote/README.md) (thử nghiệm): ghép nối điện thoại, theo dõi chat, gửi tin/ảnh, dừng và duyệt công cụ theo quyền được cấp; Cloudflare tunnel hoặc relay riêng, thông báo đẩy tùy chọn.
 
 ### 🔐 Local-first, bảo mật và trải nghiệm
@@ -629,6 +629,8 @@ chụp trước rồi mới bấm. Lưu ý an toàn:
 
 #### Điều khiển desktop trên máy Mac
 
+**Thử nghiệm:** mới thử trên máy của GitHub, chưa thử trên máy của người dùng.
+
 Mọi điều ở trên cũng đúng với macOS 14 trở lên, trừ những điểm sau:
 
 - **macOS hỏi bạn hai quyền** ở lần đầu agent dùng, ACVX không tự cấp được: *Screen & System Audio Recording* để xem,
@@ -642,6 +644,8 @@ Mọi điều ở trên cũng đúng với macOS 14 trở lên, trừ những đ
 - Phần điều khiển nằm ở `native/desktop-mac`. App ACVX có sẵn; chạy từ mã nguồn thì dựng một lần (`native/README.md`).
 
 #### Điều khiển desktop trên Linux
+
+**Thử nghiệm:** mới thử trên máy của GitHub, chưa thử trên máy của người dùng.
 
 Mọi điều ở trên cũng đúng với phiên **X11**, trừ những điểm sau:
 

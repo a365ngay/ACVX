@@ -656,3 +656,32 @@ Bản sửa lỗi, không có tính năng mới. Gồm `2e6e89c` (năm lỗi R3-
 - Cửa sổ khác lên trước đúng khoảnh khắc sau lần hỏi cuối, hoặc trong vòng 50 ký tự, thì không chặn được.
 - Đừng chạy hai phiên bản ACVX cùng lúc trên cùng dữ liệu. Khoá lịch sử chỉ có tác dụng giữa các chương trình ACVX từ 2.1.2. Chương trình ghi thẳng vào tệp mà không qua khoá (gồm cả 2.1.1 đang chạy bên cạnh) vẫn có thể mất tin, trong khoảnh khắc giữa lần xem cuối và lúc thay tệp: đo được khoảng 18 trên 1.250 tin, ở 2.1.1 là 351.
 - Không tài khoản AI thật nào được dùng cho bản này.
+
+## 2.1.3 — sửa các lỗi của review độc lập lần 4
+
+Review lần 4 kết luận NO-GO cho 2.1.2 (`99d29e2`) và `493e103`. Bản này gồm `1e2a9d2` (R4-01 đến R4-04) và `493e103` (ACVX không kẹt trong Node khi thoát trên macOS và Linux). Không có tính năng mới. Trả lời đầy đủ: [acvx-2.1.2-review-round4-response.vi.md](acvx-2.1.2-review-round4-response.vi.md).
+
+| Lỗi ở 2.1.2 | Từ 2.1.3 |
+|---|---|
+| R4-01: chờ khoá quá 1 giây thì vẫn ghi; tin mất khi bên kia đang thay tệp lịch sử | Không có khoá thì không ghi và không cắt; tin được giữ lại, ghi sau. Những gì vào tệp cũ trong lúc thay được chép sang tệp mới |
+| R4-02: server desktop cũ hoạt động lại sau khi cấp quyền mới | Server chỉ có hiệu lực trong lần cấp mà nó được khởi động |
+| R4-03 (chỉ ở `493e103`, chưa phát hành): một việc lỗi lúc thoát làm mất lịch sử đang chờ ghi | Mỗi việc lúc thoát chạy riêng |
+| R4-04: MCP thoát khi phản hồi chưa được đọc hết | Chờ đọc hết, tối đa 30 giây |
+| macOS, Linux: đôi khi ACVX không tắt hẳn khi thoát | Thoát không chờ luồng của Node |
+
+| Mục | Nội dung |
+|---|---|
+| Windows 11, Node 24.19.0, mã của `1e2a9d2` | Bộ thử 1.174 bài: 1.162 đạt, 12 bỏ qua, 0 lỗi; remote 19/19. Sau lượt đó có thêm một thay đổi nhỏ ở phần xoá chat, chỉ chạy lại 62 tệp thử liên quan |
+| Giao diện (`tools/ui-check.mjs`, Edge) | 22/22 |
+| CI cả bộ (`1e2a9d2`), [51762631817](https://github.com/a365ngay/ACVX/actions/runs/51762631817) | Windows, Ubuntu (Node 24 và 22.16) và nửa 2/2 trên macOS đạt. Nửa 1/2 và bài Stop trên macOS bị huỷ, không có kết quả |
+| Điều khiển desktop trên Linux X11 của GitHub (`1e2a9d2`), [51762631766](https://github.com/a365ngay/ACVX/actions/runs/51762631766) | Đạt cả ba cấu hình |
+
+### Giới hạn và phần chưa thử của 2.1.3
+
+- Nên mở một ACVX trên mỗi thư mục dữ liệu. Bản từ 2.1.2 trở về trước chạy bên cạnh vẫn có thể làm mất tin.
+- Tắt cưỡng bức khi tin còn chờ trong bộ nhớ thì mất tin đó.
+- Tệp khoá không mở được: không Thử lại, Sửa được; tin vẫn được ghi, không có khoá.
+- Lỗi thẻ xin quyền đôi khi không nhận focus trên Linux: chưa tìm ra nguyên nhân. Không có gì được tự duyệt.
+- Review đề nghị tách điều khiển desktop trên macOS và Linux sang bản beta. Bản này giữ tính năng, tắt mặc định, và ghi là thử nghiệm.
+- Quay về 2.0.0 vẫn không an toàn; xem README trước khi làm.
+- Không tài khoản AI thật nào được dùng cho bản này.

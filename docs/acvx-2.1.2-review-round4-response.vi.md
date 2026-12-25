@@ -1,6 +1,6 @@
 # ACVX 2.1.2 — Trả lời review độc lập lần 4
 
-Nền: `3ccbf0c` (gồm `493e103`). Nhánh: `review-4-fixes`. Chưa đổi số phiên bản, chưa phát hành.
+Nền: `3ccbf0c` (gồm `493e103`). Bản sửa: `1e2a9d2` trên `main`, phát hành trong 2.1.3.
 
 ## Kết quả
 
@@ -33,7 +33,7 @@ Bài thử đầu tiên của R4-01 đòi tin phải ghi được trong lúc bê
 
 ## Chưa kiểm chứng
 
-- macOS và Linux: chưa chạy bản sửa. R4-03 và R4-04 cần kết quả CI ở đó.
+- macOS và Linux: xem kết quả CI ở mục 2.1.3 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 - Bản gốc `ACVX-R3.patch` không có trên máy này. Đã chạy `test/review3.test.mjs` và bốn bài reviewer trong kho mã.
 - Agent thật giữ phiên desktop qua hai lần cấp quyền. Chỉ thử với host giả.
 - Timeout F07-07 và lỗi focus thẻ duyệt: chưa điều tra trong đợt này.
