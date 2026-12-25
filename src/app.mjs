@@ -88,8 +88,8 @@ export async function replaceStale(port = APP_PORT, { env = process.env, log = (
   } catch {
     waitMs = Math.min(waitMs, 5000); // it may have quit before its answer was out: see whether it goes
   }
-  const end = Date.now() + waitMs;
-  while (Date.now() < end) {
+  const end = performance.now() + waitMs;
+  while (performance.now() < end) {
     if (!(await acmHealth(port))) {
       log(`acm app: replaced backend ${health.build ?? '?'} with ${build}`);
       return true;
@@ -234,8 +234,8 @@ export { makeIco };
 
 /** Wait until an ACVX on this port answers (a previous one still closing, or busy). */
 export async function waitForAcm(port = APP_PORT, ms = 20_000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
     if (await isAcmRunning(port)) return true;
     await new Promise((r) => setTimeout(r, 500));
   }
