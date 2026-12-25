@@ -163,10 +163,18 @@ test('a page that does not read holds neither the agent nor 30 MB of output, and
   let text = '';
   page.setEncoding('utf8');
   page.on('data', (d) => { text += d; });
+  const seen = []; // should the end be missing: who closed, when, and with how much on its way
+  const from = Date.now();
+  const say = (what) => seen.push(`${Date.now() - from} ms ${what}, written ${held.bytesWritten}, waiting ${held.writableLength}, read ${page.bytesRead}`);
+  say(`resumed${held.destroyed ? ', server side closed already' : ''}`);
+  held.on('finish', () => say('server side finished'));
+  held.on('error', (e) => say(`server side ${e.code}`));
+  held.on('close', () => say('server side closed'));
+  page.on('end', () => say('page got the end'));
   page.resume();
   await new Promise((ok) => page.once('close', ok));
   const at = [...text.matchAll(/"i":(\d+)/g)].map((m) => Number(m[1]));
   assert.ok(at.every((n, i) => !i || n > at[i - 1]), 'in order');
-  assert.equal(at.at(-1), EVENTS);
+  assert.equal(at.at(-1), EVENTS, `the last one is ${at.at(-1)}; done: ${text.includes('"type":"done"')}, trimmed: ${text.includes('"type":"trimmed"')}, last chunk: ${text.endsWith('0\r\n\r\n')}\n${seen.join('\n')}\n…${text.slice(-60)}`);
   assert.ok(text.includes('"type":"trimmed"') && text.includes('"type":"done"'));
 });
