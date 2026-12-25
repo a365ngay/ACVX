@@ -186,9 +186,11 @@ function dropEmpty(dir) {
  * which uses the old folder since. Not simply when it moved: a clock that was set back after they were written would
  * leave them behind, and nobody would be told.
  */
-async function afterAll(cfg, j) {
+const afterAll = async (cfg, j) => Math.max(Date.parse(j.at), await afterThose(cfg, j));
+/** The same by what is there alone. */
+async function afterThose(cfg, j) {
   const noted = j.learning ? await learningRequest(cfg, 'newest', { scopes: j.folders.map(([f]) => f) }).catch(() => null) : null; // cannot be read now: its part says so
-  return Math.max(Date.parse(j.at), 1 + Math.max(noted?.at ?? 0, ...j.folders.map(([f]) => newestExperience(cfg, f))));
+  return 1 + Math.max(noted?.at ?? 0, ...j.folders.map(([f]) => newestExperience(cfg, f)));
 }
 const until = (j) => j.until ?? Date.parse(j.at); // one that ACVX 2.1.0 began has only `at`
 
@@ -320,8 +322,9 @@ async function finish(cfg, { env, at }) {
   const since = movedMeanwhile(cfg, j);
   await inStores(storeLocks(cfg, j), () => (since ? bringAfter(cfg, j) : putBack(cfg, j)));
   if (!since) return null;
-  // that move is this one now; each part looks what is done already. What there was when it was cut off goes along, also when the other's clock was behind
-  const going = { ...j, state: 'going', at: since, until: Math.max(Date.parse(since), Date.parse(j.at)) };
+  // That move is this one now; each part looks what is done already. What there was when this one began goes along, by
+  // the time of the newest of it: the clocks of the two can differ, and what is newer may be of who uses the old folder now
+  const going = { ...j, state: 'going', at: since, until: Math.max(Date.parse(since), j.those ?? 0) };
   saveJournal(cfg, going);
   return go(cfg, going, { env, at });
 }
@@ -403,6 +406,7 @@ async function relocate(cfg, from, to, { busy = () => false, env = process.env, 
     notes: quiet(() => readdirSync(copies).filter((n) => n.endsWith('.json')), []).map((name) => ({ name, was: quiet(() => readJson(join(copies, name), null)?.cwd) })).filter((n) => within(n.was, pair.from)),
     lessons: folders.some(([f]) => existsSync(experienceFile(cfg, f))), learning: existsSync(join(learningRoot(cfg), 'memory.sqlite')),
   };
+  j.those = await afterThose(cfg, j);
   let going = null;
   try {
     return await inStores(storeLocks(cfg, j), async () => {
