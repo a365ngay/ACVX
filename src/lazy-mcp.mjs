@@ -22,7 +22,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { leave } from './leave.mjs';
+import { leaveWritten } from './leave.mjs';
 import { npxCommand } from './npx-local.mjs';
 import { resolveBin } from './spawnx.mjs';
 
@@ -190,7 +190,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
   const create = (resume) => createLazyServer({
     cacheFile, command, args, resume,
     send: (m) => process.stdout.write(`${JSON.stringify(m)}\n`),
-    onExit: (code) => leave(code),
+    onExit: (code) => leaveWritten(code),
   });
   let buf = '';
   let server = resumed ? null : create();
@@ -208,5 +208,5 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
       else server.onMessage(msg);
     }
   });
-  process.stdin.on('end', () => { server?.close(); setTimeout(() => leave(0), 200); });
+  process.stdin.on('end', () => { server?.close(); setTimeout(() => leaveWritten(0), 200); });
 }

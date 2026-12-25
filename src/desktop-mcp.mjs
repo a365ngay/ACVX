@@ -30,7 +30,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { x11KeyOf } from './desktop/x11-input.mjs';
 import { displayNumber } from './desktop/x11.mjs';
-import { leave } from './leave.mjs';
+import { leaveWritten } from './leave.mjs';
 import { configFile } from './paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -183,12 +183,15 @@ export const isViewTool = (name) => TOOLS.some((t) => t.name === name && t.view)
  * lets only a server go on that was started by hand, where its own mode is all there is: createDesktop tells the two
  * apart. Settings that cannot be read grant nothing.
  */
-export function grantNow(env = process.env) {
+export const grantNow = (env = process.env) => readGrant(env).now;
+
+/** The same, with the ids of the grants it is from (mcp.mjs newGrant; null for one without). */
+function readGrant(env) {
   let cfg;
-  try { cfg = JSON.parse(readFileSync(configFile(env), 'utf8')); } catch (e) { return e.code === 'ENOENT' ? 'alone' : 'none'; }
+  try { cfg = JSON.parse(readFileSync(configFile(env), 'utf8')); } catch (e) { return { now: e.code === 'ENOENT' ? 'alone' : 'none' }; }
   const mine = Object.values(cfg?.mcp?.servers ?? {}).filter((s) => s && s.enabled !== false && [s.command, ...(Array.isArray(s.args) ? s.args : [])].some((a) => basename(String(a ?? '')) === 'desktop-mcp.mjs'));
-  if (!mine.length) return 'none';
-  return mine.every((s) => String(s.env?.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view') ? 'view' : 'control';
+  if (!mine.length) return { now: 'none' };
+  return { now: mine.every((s) => String(s.env?.ACM_DESKTOP_MODE ?? '').toLowerCase() === 'view') ? 'view' : 'control', ids: mine.map((s) => s.env?.ACM_DESKTOP_GRANT ?? null) };
 }
 
 // what is said otherwise on macOS and Linux
@@ -289,21 +292,33 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000, platform = pro
 
 /* ---------------- tool calls ---------------- */
 
-export function createDesktop({ platform = process.platform, host = createHost({ platform }), env = process.env, grant = () => grantNow(env) } = {}) {
+export function createDesktop({ platform = process.platform, host = createHost({ platform }), env = process.env, grant = () => readGrant(env) } = {}) {
   const deny = denyList(env, platform);
   const allowed = new Set(toolsFor(env, platform).map((t) => t.name));
   let frame = null;
 
   // ACVX's own server is never taken for one started by hand, also when the settings go away while it runs
   let managed = Boolean(env.ACM_DESKTOP_GRANT);
+  /*
+   * It is good for the grant it was started under and for no later one: taken back and given again, the new grant is
+   * for the server that is started with it. A server that was not told its grant (by hand, or by an ACVX up to 2.1.0)
+   * goes by the one it first saw; after another it may at most look, where looking is what was granted.
+   */
+  let own = env.ACM_DESKTOP_GRANT || undefined;
   const granted = () => {
-    const now = grant();
+    const said = grant();
+    const { now, ids } = typeof said === 'string' ? { now: said } : said;
     if (now !== 'alone') managed = true;
-    return now === 'alone' && managed ? 'lost' : now;
+    if (now === 'alone') return managed ? 'lost' : now;
+    if (!ids) return now;
+    if (own === undefined) [own] = ids;
+    if (ids.includes(own)) return now;
+    return now === 'view' && !env.ACM_DESKTOP_GRANT ? now : 'over';
   };
   granted();
   const refusal = (name) => ({
     none: 'Người dùng đã gỡ quyền desktop trong ACVX. Không thao tác hay chụp màn hình được nữa.',
+    over: 'Quyền desktop đã được cấp lại hoặc thay đổi sau khi phiên này bắt đầu, nên phiên này không dùng được nữa. Hãy báo người dùng gửi tin nhắn mới để bắt đầu phiên với quyền hiện tại.',
     lost: 'Không thấy tệp cài đặt của ACVX nên không xác minh được quyền desktop. Không thao tác hay chụp màn hình được; hãy báo người dùng.',
     ...(isViewTool(name) ? {} : { view: `Người dùng đã đổi quyền desktop sang chỉ xem. Tool "${name}" không dùng được nữa.` }),
   })[granted()] ?? null;
@@ -513,7 +528,7 @@ function serve() {
   if (desktopMissing()) process.stderr.write(`acm desktop: ${desktopMissing()}\n`);
   const desk = createDesktop();
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  rl.on('close', () => { desk.stop(); leave(0); });
+  rl.on('close', () => { desk.stop(); leaveWritten(0); });
   rl.on('line', async (line) => {
     let msg;
     try { msg = JSON.parse(line); } catch { return; }

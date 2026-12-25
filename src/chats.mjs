@@ -1,9 +1,9 @@
 import { blockSource, dropTurnsFrom, recordTurn } from './learning/client.mjs';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
-import { copyOf, ensureDir, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
+import { copyOf, ensureDir, readJsonOr, sameFile, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
 import { movesOf, remapPath } from './path-map.mjs';
 import { aloneSync } from './store-lock.mjs';
 
@@ -106,7 +106,7 @@ let retry = null;
 function keep(file, what) {
   unsaved.set(file, what);
   if (retry) return;
-  process.once('exit', writeUnsaved);
+  process.once('exit', keepForNext);
   retry = setInterval(writeUnsaved, 3000);
   retry.unref();
 }
@@ -127,7 +127,20 @@ export function writeUnsaved() {
   if (unsaved.size) return;
   clearInterval(retry);
   retry = null;
-  process.off('exit', writeUnsaved);
+  process.off('exit', keepForNext);
+}
+
+/** This program ends. What still cannot go into a history is left beside it, for whoever writes or reads there next (settle). */
+function keepForNext() {
+  writeUnsaved();
+  for (const [file, { lines }] of [...unsaved]) {
+    if (!lines) continue;
+    try {
+      writeFileAtomic(join(leftDir(file), `${basename(file, '.jsonl')}.add-${Date.now()}-${randomUUID().slice(0, 8)}`), lines.flatMap((l) => l.entries).map((e) => `${JSON.stringify(e)}\n`).join(''));
+      unsaved.delete(file);
+    } catch { /* nothing can be written there at all */ }
+  }
+  writeUnsaved(); // the chats' own files, now that their history is safe
 }
 
 /** Is part of this chat (of any chat) only in memory? */
@@ -187,6 +200,8 @@ export function deleteChat(cfg, id) {
   const trash = ensureDir(join(cfg.hub, 'trash', 'chats'));
   const p = chatPaths(cfg, chat.id);
   if (isUnsaved(cfg, chat.id)) writeUnsaved(); // into the trash with the rest
+  // a cut that was broken off may have left the history a second name: a deleted chat keeps none
+  try { alone(p.transcript, (cutting) => { if (cutting) alone(p.transcript, (held) => { if (held) settle(p.transcript, { cutting: true }); }); }, { of: 'cut' }); } catch { /* it stays beside the chats */ }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   for (const f of [p.meta, p.transcript, p.rewound]) { // what Thử lại / Sửa took out of it goes along
     if (existsSync(f)) renameSync(f, join(trash, `${stamp}-${f.split(/[\\/]/).pop()}`));
@@ -321,6 +336,7 @@ function remember(file, stamp, total) {
 
 export function readChatTail(cfg, id, synced = 0) {
   const file = chatPaths(cfg, id).transcript;
+  settleNow(file);
   const { entries, total } = readTail(file, synced);
   const kept = (unsaved.get(file)?.lines ?? []).flatMap((l) => l.entries);
   return kept.length ? { entries: [...entries, ...structuredClone(kept.slice(Math.max(0, synced - total)))], total: total + kept.length } : { entries, total };
@@ -360,11 +376,17 @@ function readTail(file, synced) {
  * tried once, not over and over: the reader is most often this very program (the second copy, read bit by bit right
  * after a turn), and it lets go only when it can go on. Nothing is changed then, and who asked waits and asks again
  * (web/server.mjs, streamTurn).
- * Another ACVX, or anything else, may write to that file meanwhile. Whoever writes here through ACVX waits for the
- * other (alone, below), and right before the new file takes its place the history is looked at once more: was anything
- * written since it was read, nothing is cut, and it throws with `status` 409. A message that was written stays.
- * The same when another still has the history after the wait: two that cut at once would each keep what left in
- * .rewound, and the one that is refused could not take its line back from behind the other's.
+ * Another ACVX, or anything else, may write to that file meanwhile. No message that was written may be lost by that:
+ *   - Nobody writes through ACVX without the history's lock, and nothing is cut without it (alone, below).
+ *   - One cut at a time in a chat, by a lock of its own: two at once would each keep what left in .rewound, and the
+ *     one that is refused could not take its line back from behind the other's.
+ *   - Right before the new file takes the old one's place the history is looked at once more: was anything written
+ *     since it was read, nothing is cut, and it throws with `status` 409.
+ *   - Between that look and the rename no system lets a file be held. So the old file keeps a second name (leftDir),
+ *     and the history's lock is let go for the rename: whoever writes then does so with the lock. Once it is taken
+ *     again, all of them are done, and what they put into the old file goes into the new one (settle). Should this
+ *     program die or be held up before that, the next one that writes or reads here does it.
+ * Where the old file cannot have a second name (exFAT), the lock is kept over the rename instead.
  */
 export function cutChatTranscript(cfg, id, at, { check = () => {}, more = {} } = {}) {
   const p = chatPaths(cfg, id);
@@ -372,17 +394,87 @@ export function cutChatTranscript(cfg, id, at, { check = () => {}, more = {} } =
   // part of it is only in memory: what is on the disk is not the history yet
   if (unsaved.has(p.transcript)) throw Object.assign(new Error('The history of this chat is not on the disk yet'), { code: 'EUNSAVED' });
   return alone(p.transcript, (held) => {
-    if (held === false) throw changedElsewhere(); // null: no locks on that disk, the look before the rename has to do
+    mustHold(held);
     return cutNow(cfg, id, p, at, check, more);
-  });
+  }, { of: 'cut' });
 }
 
 const changedElsewhere = () => Object.assign(new Error('Lịch sử chat này vừa được ghi thêm ở nơi khác nên chưa lùi lại. Mở lại chat rồi thử lại'), { status: 409 });
 
+const mustHold = (held) => {
+  if (held === false) throw changedElsewhere();
+  if (!held) throw Object.assign(new Error('Không khoá được lịch sử chat này nên chưa lùi lại: tệp khoá trong thư mục dữ liệu của ACVX không mở được. Chưa có gì thay đổi'), { status: 409 });
+};
+
 /** One at a time at a chat's history, over all processes. The locks are a few for all chats, so none has to be cleared away. */
-const alone = (transcript, job) => aloneSync(join(dirname(dirname(transcript)), 'locks', `history-${basename(transcript)[0]}.lock`), job, { wait: 1000 });
+const alone = (transcript, job, { of = 'history', wait = 1000 } = {}) => aloneSync(join(dirname(dirname(transcript)), 'locks', `${of}-${basename(transcript)[0]}.lock`), job, { wait });
+
+/*
+ * What still has to go into a history, beside the chats:
+ *   <id>.cut-<size>   the file a history was before it was cut, which was read up to <size>
+ *   <id>.add-<…>      messages a program could not write before it ended
+ */
+const leftDir = (transcript) => join(dirname(dirname(transcript)), 'chat-left');
+function leftOf(transcript) {
+  const mine = new RegExp(`^${basename(transcript, '.jsonl')}\\.(cut-\\d+|add-\\d+-[0-9a-f]+)$`);
+  try { return readdirSync(leftDir(transcript)).filter((n) => mine.test(n)).sort(); } catch { return []; }
+}
+
+/** Puts it there. Only with the history's lock. `cutting`: by the one that has the cut's lock too. */
+function settle(transcript, { cutting = false } = {}) {
+  for (const name of leftOf(transcript)) {
+    const file = join(leftDir(transcript), name);
+    const read = Number(/\.cut-(\d+)$/.exec(name)?.[1] ?? 0);
+    if (name.includes('.cut-') && sameFile(file, transcript)) { // not cut yet, or never: it is the history itself
+      if (cutting) rmSync(file, { force: true });
+      continue;
+    }
+    if (!existsSync(transcript) && !existsSync(transcript.replace(/jsonl$/, 'json'))) continue; // the chat lies in the trash
+    const data = readFileSync(file).subarray(read);
+    // it can be there already: whoever put it there died before it could take this away
+    if (data.length && !endsWith(transcript, data)) addTo(transcript, data);
+    rmSync(file, { force: true });
+  }
+}
+
+/** For who only reads: when there is something to put there and nobody has the history. */
+function settleNow(transcript) {
+  if (leftOf(transcript).length) try { alone(transcript, (held) => { if (held) settle(transcript); }, { wait: 0 }); } catch { /* the next one */ }
+}
+
+function endsWith(file, data) {
+  let all;
+  try { all = readFileSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
+  return all.length >= data.length && all.subarray(all.length - data.length).equals(data);
+}
 
 function cutNow(cfg, id, p, at, check, more) {
+  const alongside = (job) => alone(p.transcript, (held) => { mustHold(held); return job(); });
+  let put; // gives the history its new file; false: it was written to meanwhile
+  let undo;
+  let done = false;
+  let removed;
+  let cut;
+  try {
+    alongside(() => {
+      settle(p.transcript, { cutting: true });
+      ({ put, undo, removed, cut } = prepareCut(p, id, at, check, more));
+      const old = join(ensureDir(leftDir(p.transcript)), `${id}.cut-${put.size}`);
+      try { linkSync(p.transcript, old); } catch { done = put(); put = null; }
+    });
+    if (put) done = put();
+  } finally {
+    if (!done) undo?.();
+    // what was written to the old file meanwhile; not now: whoever comes next does it
+    if (undo) try { alongside(() => settle(p.transcript, { cutting: true })); } catch { /* the old file is still there */ }
+  }
+  if (!done) throw changedElsewhere();
+  cursors.delete(p.transcript);
+  dropTurnsFrom(cfg, id, cut); // what was still to be learned from the turns that left: their place is another's now
+  return { removed };
+}
+
+function prepareCut(p, id, at, check, more) {
   const seen = contentOf(p.transcript); // before it is read: what is written from here on shows
   let data;
   try { data = readFileSync(p.transcript); } catch (error) { if (error.code !== 'ENOENT') throw error; data = Buffer.alloc(0); }
@@ -408,17 +500,11 @@ function cutNow(cfg, id, p, at, check, more) {
   const before = statSync(p.rewound, { throwIfNoEntry: false })?.size ?? 0;
   const line = Buffer.from(`${JSON.stringify({ at: new Date().toISOString(), from: at, entries: removed, ...more })}\n`);
   appendFileSync(p.rewound, line, { flush: true });
-  let done = false;
-  try {
-    done = writeFileAtomic(p.transcript, data.subarray(0, cut), { tries: 1, still: () => contentOf(p.transcript) === seen });
-  } finally {
-    // the history is as it was: what was just kept of it would be there twice. Only that line goes, never another's
-    if (!done) try { if (statSync(p.rewound).size === before + line.length) truncateSync(p.rewound, before); } catch { /* counted twice at worst */ }
-  }
-  if (!done) throw changedElsewhere();
-  cursors.delete(p.transcript);
-  dropTurnsFrom(cfg, id, cut); // what was still to be learned from the turns that left: their place is another's now
-  return { removed };
+  const put = () => writeFileAtomic(p.transcript, data.subarray(0, cut), { tries: 1, still: () => contentOf(p.transcript) === seen });
+  put.size = data.length;
+  // the history is as it was: what was just kept of it would be there twice. Only that line goes, never another's
+  const undo = () => { try { if (statSync(p.rewound).size === before + line.length) truncateSync(p.rewound, before); } catch { /* counted twice at worst */ } };
+  return { put, undo, removed, cut };
 }
 
 /** What Thử lại / Sửa took out of this chat, oldest first: [{ at, from, entries, … }]. A line cut short is left out. */
@@ -442,27 +528,40 @@ export function appendChatTranscript(cfg, id, entries, learning = null) {
 }
 
 /*
- * Not while the history is being cut (cutChatTranscript). When that takes longer than the wait, or there are no locks
- * on that disk, it is written all the same: the cut then sees that the file has changed and leaves it.
+ * Never while another has the history (cutChatTranscript): it throws then, and what a turn leaves is kept and tried
+ * again (keepChatTranscript). Only where the lock cannot be opened at all is it written without: nothing is cut there
+ * either, and a history that is never written would be the greater loss.
  */
-function appendLines(file, what) { alone(file, () => appendNow(file, what)); }
+function appendLines(file, what) {
+  alone(file, (held) => {
+    if (held === false) throw Object.assign(new Error('Lịch sử chat này đang được một ACVX khác dùng nên chưa ghi được. Thử lại sau giây lát'), { code: 'EHISTORYBUSY', status: 409 });
+    if (held) try { settle(file); } catch { /* it stays where it is, for the next one */ }
+    appendNow(file, what);
+  });
+}
 
-function appendNow(file, { cfg, entries, learning }) {
-  const prior = cursors.get(file);
+/** Adds to a file of lines. Returns how it was before (null: there was none) and how many bytes went in. */
+function addTo(file, lines) {
   const before = version(file);
   // after a line cut short, start on a new line so this entry is not glued onto it
-  const data = (before?.size && !endsWithNewline(file, before.size) ? '\n' : '') + entries.map((e) => `${JSON.stringify(e)}\n`).join('');
+  const data = Buffer.concat([Buffer.from(before?.size && !endsWithNewline(file, before.size) ? '\n' : ''), Buffer.from(lines)]);
   try { appendFileSync(file, data, { flush: true }); } catch (error) {
     // a disk that got full took part of it: that goes, so these entries are not there twice later
     if (['ENOSPC', 'EDQUOT'].includes(error.code)) try { truncateSync(file, Number(before?.size ?? 0)); } catch { /* not a byte went in */ }
     throw error;
   }
-  if (learning) recordTurn(cfg, learning, Number(before?.size ?? 0), Buffer.byteLength(data));
+  return { before, bytes: data.length };
+}
+
+function appendNow(file, { cfg, entries, learning }) {
+  const prior = cursors.get(file);
+  const { before, bytes } = addTo(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  if (learning) recordTurn(cfg, learning, Number(before?.size ?? 0), bytes);
   const carried = before && compared.get(file) === before.key;
   const followed = before && comparing.get(file) === before.key;
   if (!before || carried || followed || prior?.stamp === before.key) {
     const after = version(file);
-    const expected = (before?.size ?? 0n) + BigInt(Buffer.byteLength(data));
+    const expected = (before?.size ?? 0n) + BigInt(bytes);
     if (carried && after?.size === expected) compared.set(file, after.key);
     if (followed && after?.size === expected) comparing.set(file, after.key);
     if ((!before || prior?.stamp === before.key) && after?.size === expected) remember(file, after, (before ? prior.total : 0) + entries.length);

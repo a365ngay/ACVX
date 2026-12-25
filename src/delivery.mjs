@@ -12,7 +12,7 @@
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 
-import { appendChatTranscript, loadChat, readChatTail, readQueue, saveChat, writeQueue } from './chats.mjs';
+import { keepChat, keepChatTranscript, loadChat, readChatTail, readQueue, writeQueue } from './chats.mjs';
 import { locateTranscript } from './sessions.mjs';
 
 export const isUnknown = (item) => item.state === 'unknown';
@@ -93,7 +93,7 @@ export async function settleSending(cfg, chatId, { session = null, promptId = nu
 function acceptedLate(cfg, chatId, item, session) {
   const chat = loadChat(cfg, chatId);
   const { total } = readChatTail(cfg, chatId);
-  appendChatTranscript(cfg, chatId, [{ ts: item.at ?? new Date().toISOString(), role: 'user', text: item.text, provider: session.provider, profile: session.profile ?? null, injected: true }]);
+  keepChatTranscript(cfg, chatId, [{ ts: item.at ?? new Date().toISOString(), role: 'user', text: item.text, provider: session.provider, profile: session.profile ?? null, injected: true }]);
   const v = chat.vendors?.[session.provider];
-  if (v && v.id === session.id && v.synced === total) { v.synced = total + 1; saveChat(cfg, chat); } // its session has it: not told again
+  if (v && v.id === session.id && v.synced === total) { v.synced = total + 1; keepChat(cfg, chat); } // its session has it: not told again
 }

@@ -5,7 +5,7 @@ import { rmSync } from 'node:fs';
 import { snapshot, turnChanges } from '../checkpoint.mjs';
 import { readJson, writeJsonAtomic } from '../fsx.mjs';
 import { resumeDecision, stepNames, stepTracker } from '../step-ledger.mjs';
-import { appendChatTranscript, chatPaths, listChats, loadChat, readChatTail, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
+import { chatPaths, keepChat, keepChatTranscript, listChats, loadChat, readChatTail, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
 import { isSending, settleSending } from '../delivery.mjs';
 import { readTranscript } from '../history/parse.mjs';
 import { titleFrom } from '../orchestrator.mjs';
@@ -135,7 +135,7 @@ async function recoverOne(c, chat, now) {
     if (p.pre && !(full.checkpoints ?? []).some((x) => x.pre === p.pre)) full.cutTurn = { pre: p.pre, idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(p.concurrent) };
     delete full.pendingTurn;
   }
-  saveChat(c, full);
+  keepChat(c, full); // not before its history: until both are written, the next start finds the turn cut off as this one did
   rmSync(chatPaths(c, chat.id).run, { force: true });
   const it = full.interrupted;
   return Boolean(it && !ask && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000);
@@ -188,7 +188,7 @@ async function keepCutTurn(c, chat, p) {
     const last = i === added.length;
     if (last || replies.length) entries.push({ ts: replies.at(-1)?.ts ?? ts, role: 'assistant', text: replies.map((m) => m.text).join('\n\n'), ...who, ...(last ? { cut: p.stopped ? 'stopped' : 'crashed' } : {}) });
   });
-  appendChatTranscript(c, chat.id, entries);
+  keepChatTranscript(c, chat.id, entries);
   chat.title ??= titleFrom(String(p.text ?? ''));
   if (got.id && got.provider) {
     // the native session holds this turn: the same agent resumes it next, already caught up

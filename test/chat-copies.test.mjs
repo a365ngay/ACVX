@@ -545,3 +545,43 @@ test('N03: a chat deleted while its copy is tried again, and a copy asked for th
   await assert.rejects(c.check('0123abcd'), (e) => e.status === 404);
   await c.close();
 });
+
+test('R4-01: a successful ACVX append survives a suspended cut', async () => {
+  const { cutChatTranscript } = await import('../src/chats.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const fs = (await import('node:fs')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const id = chat(3), p = chatPaths(cfg, id), rename = fs.renameSync;
+  const moduleURL = new URL('../src/chats.mjs', import.meta.url).href;
+  let committed = false;
+  fs.renameSync = function (a, b) {
+    if (b === p.transcript && !committed) {
+      const child = `import {appendChatTranscript} from ${JSON.stringify(moduleURL)};
+        appendChatTranscript(JSON.parse(process.argv[1]), process.argv[2], [{role:'user',text:'r4-child'}]);`;
+      execFileSync(process.execPath, ['--input-type=module', '-e', child, JSON.stringify(cfg), id], {timeout:15000});
+      committed = readFileSync(b,'utf8').includes('r4-child');
+    }
+    return rename(a,b);
+  };
+  syncBuiltinESMExports();
+  try { cutChatTranscript(cfg,id,1); }
+  finally { fs.renameSync = rename; syncBuiltinESMExports(); }
+  assert.ok(committed);
+  assert.ok([p.transcript,p.rewound].some(f => existsSync(f) && readFileSync(f,'utf8').includes('r4-child')), 'committed message disappeared');
+});
+
+test('R4-01: refuse a destructive cut if the lock cannot open', async () => {
+  const { cutChatTranscript } = await import('../src/chats.mjs');
+  const id = chat(3), before = bytes(id);
+  const lock = join(cfg.hub,'locks','history-'+id[0]+'.lock');
+  const fs = (await import('node:fs')).default;
+  fs.renameSync(lock,lock+'.saved');
+  try {
+    mkdirSync(lock);
+    try { cutChatTranscript(cfg,id,1); } catch { /* a refusal is safe */ }
+    assert.ok(bytes(id).equals(before),'cut without a usable lock');
+  } finally {
+    fs.rmdirSync(lock);
+    fs.renameSync(lock+'.saved',lock);
+  }
+});

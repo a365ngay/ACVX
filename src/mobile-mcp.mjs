@@ -10,7 +10,7 @@
 import { request } from 'node:http';
 import { createInterface } from 'node:readline';
 
-import { leave } from './leave.mjs';
+import { leaveWritten } from './leave.mjs';
 import { mcpTools } from './mobile/tools.mjs';
 
 const [, , url, token] = process.env.ACVX_GEMINI_MOBILE ? JSON.parse(process.env.ACVX_GEMINI_MOBILE) : process.argv;
@@ -36,7 +36,7 @@ const call = (id, { name, arguments: args }) => new Promise((done) => {
 }).finally(() => under.delete(id));
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-lines.on('close', () => leave(0));
+lines.on('close', () => leaveWritten(0));
 lines.on('line', async (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
