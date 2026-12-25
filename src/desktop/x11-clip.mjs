@@ -9,6 +9,7 @@ import { pack } from './x11.mjs';
 
 const PROPERTY = 28, CLEAR = 29, REQUEST = 30, NOTIFY = 31;
 const MOST = 32 << 20;
+// Waits here go by performance.now(): the computer's clock can be set back meanwhile, and a wait of a second would be one of an hour.
 // not content but questions to the owner
 const ASIDE = new Set(['TARGETS', 'MULTIPLE', 'TIMESTAMP', 'SAVE_TARGETS', 'DELETE', 'INSERT_SELECTION', 'INSERT_PROPERTY']);
 const words = (list) => pack('I'.repeat(list.length), ...list);
@@ -83,14 +84,14 @@ export class Clip {
 
   /** false: its owner does not give it in this form, so nobody could have pasted it. null: it is there and was not read. */
   async #get(selection, target, ms) {
-    const { x, a } = this, property = await x.atom(`ACM_CLIP_${this.#n = (this.#n + 1) % 8}`), end = Date.now() + ms;
+    const { x, a } = this, property = await x.atom(`ACM_CLIP_${this.#n = (this.#n + 1) % 8}`), end = performance.now() + ms;
     const told = this.#wait((k, m) => k === NOTIFY && m.readUInt32LE(12) === selection && m.readUInt32LE(16) === target, ms);
     x.tell(19, 0, pack('II', this.win, property));
     x.tell(24, 0, pack('IIIII', this.win, selection, target, property, 0));
     const m = await told;
     if (!m) return null;
     if (!m.readUInt32LE(20)) return false;
-    const next = () => this.#wait((k, e) => k === PROPERTY && e.readUInt32LE(8) === property && e[16] === 0, Math.max(1, end - Date.now()));
+    const next = () => this.#wait((k, e) => k === PROPERTY && e.readUInt32LE(8) === property && e[16] === 0, Math.max(1, end - performance.now()));
     let more = next(); // a long one comes in parts, each when the one before is taken away
     const p = await x.property(this.win, property, { take: true });
     if (p?.type !== a.INCR) return p && { ...p, data: Buffer.from(p.data) };
@@ -117,7 +118,7 @@ export class Clip {
     const owner = await this.#owner(selection);
     if (!owner) return new Map();
     if (owner === this.win) return this.#held.get(selection)?.forms ?? new Map();
-    const { a } = this, end = Date.now() + 2500, forms = new Map();
+    const { a } = this, end = performance.now() + 2500, forms = new Map();
     const list = await this.#get(selection, a.TARGETS, 1000);
     const offered = list?.format === 32 ? Array.from({ length: list.data.length / 4 }, (_, i) => list.data.readUInt32LE(i * 4)) : [a.UTF8_STRING, a.STRING];
     const named = await Promise.all([...new Set(offered)].filter(Boolean).map(async (t) => [t, await this.x.atomName(t).catch(() => 'TARGETS')]));
@@ -127,7 +128,7 @@ export class Clip {
     const kept = new Set(), lost = new Set();
     let left = MOST;
     for (const [target, name] of (all || !short.length ? content : short).sort((p, q) => rank(p[1]) - rank(q[1]))) {
-      const f = Date.now() > end ? null : await this.#get(selection, target, Math.max(100, end - Date.now()));
+      const f = performance.now() > end ? null : await this.#get(selection, target, Math.max(100, end - performance.now()));
       if (f === false) continue;
       if (f && f.data.length <= Math.min(left, this.x.room)) { forms.set(target, f); left -= f.data.length; kept.add(kind(name)); } else lost.add(kind(name));
     }

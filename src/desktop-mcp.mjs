@@ -375,10 +375,10 @@ export function createDesktop({ platform = process.platform, host: driver = crea
    * request (`into`): the host looks again right before the keys, for a paste first saves the clipboard, which can take seconds.
    */
   const guardForeground = async (what) => {
-    for (const until = Date.now() + 400; ;) {
+    for (const until = performance.now() + 400; ;) {
       const win = await host.call('foreground').catch((e) => { if (e.refused) throw e; return null; });
       if (known(win)) { guard(win, what); return { hwnd: win.hwnd ?? 0, names: win.names ?? [] }; }
-      if (Date.now() >= until) throw new Error(`Không ${what}: chưa xác định được cửa sổ đang nhận bàn phím. Dùng focus_window để đưa cửa sổ cần làm lên trước rồi thử lại.`);
+      if (performance.now() >= until) throw new Error(`Không ${what}: chưa xác định được cửa sổ đang nhận bàn phím. Dùng focus_window để đưa cửa sổ cần làm lên trước rồi thử lại.`);
       await new Promise((r) => setTimeout(r, 80));
     }
   };

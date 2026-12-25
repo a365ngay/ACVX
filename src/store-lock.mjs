@@ -21,6 +21,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ensureDir, sameFile, writeJsonAtomic } from './fsx.mjs';
 
 const BUSY = 5; // SQLITE_BUSY
+// Every wait here goes by performance.now(): the computer's clock can be set back meanwhile, and aloneSync holds up the whole program.
 const POLL_MS = 60;
 const WANTED_MS = 5000; // a request to make way counts for as long as somebody keeps asking
 const ORPHAN_MS = 30_000; // a git that works on without its ACVX may finish in this time
@@ -82,10 +83,10 @@ export function isHeld(file) {
 /** Runs `job` as the only one that holds this lock file, over all processes: for work that leaves no program of its own behind. Rejects with isBusy() after `wait` ms. */
 export async function aloneIn(file, job, { wait = 0, text } = {}) {
   ensureDir(dirname(file));
-  const until = Date.now() + wait;
+  const until = performance.now() + wait;
   let db;
   while (!(db = take(file))) {
-    if (Date.now() >= until) throw busy(text);
+    if (performance.now() >= until) throw busy(text);
     await sleep(POLL_MS);
   }
   try { return await job(); } finally { db.close(); }
@@ -101,7 +102,7 @@ export function aloneSync(file, job, { wait = 0 } = {}) {
   let works = false;
   try {
     ensureDir(dirname(file));
-    for (const until = Date.now() + wait; !(db = take(file)) && Date.now() < until;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    for (const until = performance.now() + wait; !(db = take(file)) && performance.now() < until;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     works = true;
   } catch { /* no lock to be had there */ }
   try { return job(works ? Boolean(db) : null); } finally { db?.close(); }
@@ -145,7 +146,7 @@ export async function gitsIn(gitDir) {
  * cannot be told, and the caller may go on beside it.
  */
 async function afterDead(gitDir, left, clears, locked, list, signal) {
-  const until = Date.now() + ORPHAN_MS;
+  const until = performance.now() + ORPHAN_MS;
   for (;;) {
     if (signal?.aborted) throw new Error('đã dừng');
     const at = await list(gitDir);
@@ -156,7 +157,7 @@ async function afterDead(gitDir, left, clears, locked, list, signal) {
       throw busy('Chưa rõ tiến trình git của lần trước đã dừng chưa, nên chưa dùng kho hoàn tác này. Khởi động lại máy rồi thử lại.');
     }
     if (!at.length) return true;
-    if (Date.now() > until) throw busy('Tiến trình git của lần trước còn chạy trong kho hoàn tác này');
+    if (performance.now() > until) throw busy('Tiến trình git của lần trước còn chạy trong kho hoàn tác này');
     await sleep(200);
   }
 }
@@ -176,7 +177,7 @@ export async function inStore(gitDir, what, job, { wait = 0, clears = false, sig
   const note = `${file}.json`;
   const want = `${file}.want`;
   const id = randomUUID();
-  const until = Date.now() + wait;
+  const until = performance.now() + wait;
   let db = null;
   let asked = false;
   try {
@@ -184,7 +185,7 @@ export async function inStore(gitDir, what, job, { wait = 0, clears = false, sig
       if (signal?.aborted) throw new Error('đã dừng');
       try { db = take(file); } catch (e) { if (unlocked) return await job({ left: false, alone: false }); throw e; }
       if (db) break;
-      if (Date.now() >= until) throw busy();
+      if (performance.now() >= until) throw busy();
       try { if (asked) utimesSync(want, new Date(), new Date()); else writeFileSync(want, id); asked = true; } catch { /* then it waits its turn */ }
       await sleep(POLL_MS * (0.5 + Math.random()));
     }
