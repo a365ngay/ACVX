@@ -89,18 +89,15 @@ jobs:
           node-version: 24
       - run: node tools/stop-bench.mjs 99 3
 
-  # for review 5 only, goes before merging: the same checks many times
+  # for review 5 only, goes before merging: the half that stood still once, many times
   loop:
-    name: Loop ${{ matrix.what }} (${{ matrix.os }})
+    name: Loop half 1 (${{ matrix.no }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
-        what: [F01, F01 again]
-        include:
-          - { os: windows-latest, what: slow page }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+        no: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -108,10 +105,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - if: startsWith(matrix.what, 'F01')
-        run: node tools/ci-loop.mjs 100 3 "test/review5{,-history}.test.mjs" "^(F01|R5-01|R5-02|R5-08)"
-      - if: matrix.what == 'slow page'
-        run: node tools/ci-loop.mjs 400 5 test/slow-page.test.mjs
+      - run: node tools/test-run.mjs --test-timeout=240000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./tools/ci-reporter.mjs --test-reporter-destination=stderr --test-shard=1/2 "test/*.test.mjs"
 
   # One stable name to require in branch protection, whatever the matrix looks like.
   all-tests:
