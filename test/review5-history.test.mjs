@@ -25,8 +25,19 @@ const cfg = loadConfig();
 const LEFT = join(cfg.hub, 'chat-left');
 const say = (text, more = {}) => ({ ts: 'x', role: 'user', text, ...more });
 const lines = (...texts) => texts.map((t) => `${JSON.stringify(say(t))}\n`).join('');
-const fresh = (...texts) => { const { id } = createChat(cfg, { cwd: root }); if (texts.length) appendChatTranscript(cfg, id, texts.map((t) => say(t))); return id; };
 const history = (id) => chatPaths(cfg, id).transcript;
+/** Writes, and again when another chat's program has the shared lock for long, as the app does. A write that was refused left nothing. */
+function write(id, ...texts) {
+  const now = () => (existsSync(history(id)) ? readFileSync(history(id), 'utf8') : '');
+  for (let tries = 0; ; tries += 1) {
+    const was = now();
+    try { appendChatTranscript(cfg, id, texts.map((t) => say(t))); return; } catch (error) {
+      if (error.code !== 'EHISTORYBUSY' || tries > 20) throw error;
+      assert.equal(now(), was, 'refused, and written all the same');
+    }
+  }
+}
+const fresh = (...texts) => { const { id } = createChat(cfg, { cwd: root }); if (texts.length) write(id, ...texts); return id; };
 const texts = (id) => readChatTranscript(cfg, id).map((e) => e.text);
 const onDisk = (id) => (existsSync(history(id)) ? readFileSync(history(id), 'utf8') : '').split('\n').flatMap((l) => { try { return l ? [JSON.parse(l).text] : []; } catch { return []; } });
 const names = (id, dir = LEFT) => (existsSync(dir) ? readdirSync(dir).filter((n) => n.startsWith(id)) : []);
@@ -75,7 +86,7 @@ test('R5-08: the file from before a cut goes in before what was left later, what
   assert.deepEqual(texts(id), ['đầu', 'hai', 'ba', 'bốn']);
 });
 
-/** A child that is killed at its `kill`-th step at these files, half of a write done. Resolves with whether it was. */
+/** A child that is killed at its `kill`-th step at these files, half of a write done. Resolves with whether it was; null: refused, as another had the lock. */
 const url = (f) => JSON.stringify(new URL(`../src/${f}`, import.meta.url).href);
 async function dieAt(kill, id, job) {
   const p = spawn(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
@@ -88,15 +99,14 @@ async function dieAt(kill, id, job) {
     const { loadConfig } = await import(${url('config.mjs')});
     const cfg = loadConfig(), id = ${JSON.stringify(id)};
     syncBuiltinESMExports();
-    ${job}
-    process.stdout.write('whole');`], { env });
+    try { ${job} process.stdout.write('whole'); } catch (e) { if (e.status !== 409) throw e; process.stdout.write('busy'); }`], { env });
   let out = '';
   p.stdout.on('data', (d) => { out += d; });
   let err = '';
   p.stderr.on('data', (d) => { err += d; });
   await once(p, 'close');
   assert.equal(err, '');
-  return out !== 'whole';
+  return out === 'busy' ? null : out !== 'whole';
 }
 /** Every step at which it can end, several at once. */
 async function everyStep(job, make, check) {
@@ -106,7 +116,7 @@ async function everyStep(job, make, check) {
       const id = make();
       let dead;
       // one that was kept from the lock by the others here has done nothing yet: it is not one that got through
-      for (let tries = 0; !(dead = await dieAt(k + i, id, job)) && names(id).length; tries += 1) assert.ok(tries < 20, `step ${k + i}: never got the lock`);
+      for (let tries = 0; (dead = await dieAt(k + i, id, job)) === null || (!dead && names(id).length); tries += 1) assert.ok(tries < 20, `step ${k + i}: never got the lock`);
       check(id, dead, k + i);
       return dead;
     }));
@@ -127,7 +137,7 @@ test('R5-02: a program that dies at any step of bringing messages in: they are t
   }, (id, _, k) => {
     for (let i = 0; i < 2; i += 1) assert.deepEqual(texts(id), ['đầu', 'giống', 'giống', 'giống', 'chữ ữ', 'giống'], `ended at step ${k}`);
     assert.deepEqual([names(id), doubtful(id)], [[], []]);
-    appendChatTranscript(cfg, id, [say('giống')]); // a note about a file that is gone changes nothing, and goes with the next write
+    write(id, 'giống'); // a note about a file that is gone changes nothing, and goes with the next write
     assert.deepEqual([texts(id).length, names(id, join(LEFT, 'put'))], [7, []]);
   });
   t.diagnostic(`${died} places to die at`);
@@ -143,7 +153,7 @@ test('R5-02: a program that dies while it cuts, with a message beside the histor
     const now = texts(id);
     assert.ok(['một,hai,hai', 'một'].includes(now.join()), `ended at step ${k}: ${now}`);
     if (!dead) assert.deepEqual(now, ['một']);
-    appendChatTranscript(cfg, id, [say('tiếp')]);
+    write(id, 'tiếp');
     assert.deepEqual(texts(id), [...now, 'tiếp']);
   });
   t.diagnostic(`${died} places to die at`);
