@@ -734,6 +734,17 @@ Lỗi thứ hai lộ ra vì một bài thử (`A01-01`) chạy thật lệnh `da
 | F01 chạy lặp trên máy của GitHub | Windows 200/200 ([51822928139](https://github.com/a365ngay/ACVX/actions/runs/51822928139)), macOS và Ubuntu 100/100 ([51820747251](https://github.com/a365ngay/ACVX/actions/runs/51820747251)) |
 | Giao diện (`tools/ui-check.mjs`, Edge) | 22/22 |
 
+**Đã phát hành 2026-12-26** từ `beeecb8` (tag `v2.1.4`), là bản mới nhất. Điều khiển desktop được thử trên `545b8d3`, chỉ khác commit phát hành ở một tệp thử; các kiểm khác chạy trên đúng commit phát hành:
+
+| Kiểm | Kết quả |
+|---|---|
+| CI cả bộ, [51840983845](https://github.com/a365ngay/ACVX/actions/runs/51840983845) | Windows, macOS, Ubuntu (Node 24 và 22.16) đều đạt |
+| Bộ cài, [51842873636](https://github.com/a365ngay/ACVX/actions/runs/51842873636) | Đạt cả chín bài kiểm, gồm nâng cấp từ 2.1.3 và 1.4.30 |
+| Điều khiển desktop, [macOS](https://github.com/a365ngay/ACVX/actions/runs/51836298478), [Linux X11](https://github.com/a365ngay/ACVX/actions/runs/51836298515) | Đạt |
+| Gói đã ký | Apple chấp nhận công chứng; tệp trên GitHub khớp mã băm với tệp đã ký |
+
+Lượt CI cả bộ trước đó trên `545b8d3` ([51836298573](https://github.com/a365ngay/ACVX/actions/runs/51836298573)) hỏng ở một máy macOS: bài thử cập nhật CLI gỡ chương trình giả trước khi lệnh giả kịp dùng xong. Đã sửa bài thử trong `beeecb8`. Vài lượt macOS phải chạy lại vì GitHub không có máy.
+
 ### Giới hạn và phần chưa thử của 2.1.4
 
 - **Bản sửa này chưa được review độc lập lại.** Chủ dự án quyết định phát hành trước.
