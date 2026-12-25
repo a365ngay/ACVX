@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.1.2](https://github.com/a365ngay/ACVX/releases/tag/v2.1.2)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.1.3](https://github.com/a365ngay/ACVX/releases/tag/v2.1.3)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -99,7 +99,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 - Browser control via a separate profile, remote debugging or extension.
 - Android control: a chat works in the emulator you already have, with your own apps and sign-ins in it, and you watch and touch it in ACVX.
-- Desktop control on Windows, macOS and Linux (X11) through MCP with a visible overlay and pausing when the user takes over.
+- Desktop control on Windows, macOS and Linux (X11; both experimental, off by default) through MCP with a visible overlay and pausing when the user takes over.
 - [ACVX Remote](remote/README.md) (experimental): pair a phone, follow chats, send messages/images, stop turns and approve tools with separate grants; Cloudflare tunnel or dedicated relay, optional push notifications.
 
 ### 🔐 Local-first, security and experience
@@ -633,6 +633,8 @@ latest screenshot, so the agent screenshots before it clicks. Safety notes:
 
 #### Desktop control on a Mac
 
+**Experimental:** tried on GitHub's machines only, not on users' own.
+
 Everything above holds on macOS 14 and later too, with these differences:
 
 - **macOS asks you for two permissions** the first time the agent uses it, and ACVX cannot give them to itself: *Screen & System
@@ -646,6 +648,8 @@ Everything above holds on macOS 14 and later too, with these differences:
 - The host is `native/desktop-mac`. The ACVX app carries it; from a source checkout build it once (`native/README.md`).
 
 #### Desktop control on Linux
+
+**Experimental:** tried on GitHub's machines only, not on users' own.
 
 Everything above holds on an **X11** session too, with these differences:
 
