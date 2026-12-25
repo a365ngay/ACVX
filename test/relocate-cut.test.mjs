@@ -283,11 +283,12 @@ test('review 2, R5: cut off, then ACVX 2.0 moves the project to the same place b
   };
   const cuts = steps.slice(0, steps.indexOf('going >')).flatMap((s, i) => (s.endsWith(' <') && i ? [i + 1] : []));
   assert.ok(cuts.length >= 5, 'before each of the renames, and before it is written down that they are done');
-  const jobs = [...cuts.map((dieAt) => ({ dieAt })), ...[cuts[0], cuts.at(-1)].flatMap((dieAt) => [{ dieAt, ends: true }, { dieAt, at: new Date(Date.now() - 3_600_000).toISOString() }]), { dieAt: cuts[0], own: true }, { dieAt: cuts[0], ends: true, at: new Date(Date.now() - 60_000).toISOString() }];
-  await each(jobs, async ({ dieAt, ...how }) => {
+  const jobs = [...cuts.map((dieAt) => ({ dieAt })), ...[cuts[0], cuts.at(-1)].flatMap((dieAt) => [{ dieAt, ends: true }, { dieAt, at: new Date(Date.now() - 3_600_000).toISOString() }]), { dieAt: cuts[0], own: true }, { dieAt: cuts[0], ends: true, at: new Date(Date.now() - 60_000).toISOString() },
+    { dieAt: cuts[0], ahead: true }, { dieAt: cuts[0], ahead: true, ends: true }]; // the clock of the program that was cut off was ahead of the other's
+  await each(jobs, async ({ dieAt, ahead, ...how }) => {
     const box = await computer(3, false);
-    const why = `ended at ${dieAt} (${steps[dieAt - 1]})${how.ends ? ', and the older one ended too' : ''}${how.at ? ', the clock set back since' : ''}${how.own ? ', the new folder has undo points of its own' : ''}`;
-    assert.ok((await run(box, { from: box.from, to: box.to, dieAt })).killed, why);
+    const why = `ended at ${dieAt} (${steps[dieAt - 1]})${how.ends ? ', and the older one ended too' : ''}${how.at ? ', the clock set back since' : ''}${how.own ? ', the new folder has undo points of its own' : ''}${ahead ? ', by a clock that was ahead' : ''}`;
+    assert.ok((await run(box, { from: box.from, to: box.to, dieAt, ...(ahead ? { now: Date.now() + 60_000 } : {}) })).killed, why);
     await olderMoves(box, how);
     // the old folder is somebody's again before this ACVX comes back
     recordExperience(box.cfg, box.from, { lesson: 'Bài học của dự án mới ở thư mục cũ', triggers: ['giao diện'] }, {});
