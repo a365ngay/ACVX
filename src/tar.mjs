@@ -58,7 +58,7 @@ function headers(name, size, mtimeMs) {
 /**
  * entries: iterable of { name, size, mtimeMs, data?: Buffer, file?: path }. A file is read up to
  * the size taken when it was listed (a transcript still being written keeps growing) and padded
- * with zeros if it got shorter, so the archive stays valid.
+ * with zeros if it got shorter, so the archive stays valid. `sure`: one that got shorter or went ends it instead.
  */
 export async function writeTarGz(out, entries, { onBytes = () => {}, level = 3 } = {}) {
   async function* blocks() {
@@ -77,8 +77,9 @@ export async function writeTarGz(out, entries, { onBytes = () => {}, level = 3 }
             yield chunk;
           }
         } catch (error) {
-          if (error.code !== 'ENOENT') throw error; // deleted meanwhile: zeros below
+          if (error.code !== 'ENOENT' || e.sure) throw error; // deleted meanwhile: zeros below
         }
+        if (got < size && e.sure) throw new Error(`${e.name} vừa đổi trong lúc đóng gói. Thử lại`);
         if (got < size) yield Buffer.alloc(size - got);
       }
       yield pad(size);

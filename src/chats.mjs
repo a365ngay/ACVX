@@ -1,10 +1,11 @@
 import { blockSource, dropTurnsFrom, recordTurn } from './learning/client.mjs';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
-import { copyOf, ensureDir, readJsonOr, sameFile, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
-import { movesOf, remapPath } from './path-map.mjs';
+import { copyOf, ensureDir, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
+import { addLines, cutName, leaveBeside, leftIds, settle, unsettled, waiting } from './history-journal.mjs';
+import { movesOf, movesSince, remapPath, seenMoves } from './path-map.mjs';
 import { aloneSync } from './store-lock.mjs';
 
 /**
@@ -135,10 +136,7 @@ function keepForNext() {
   writeUnsaved();
   for (const [file, { lines }] of [...unsaved]) {
     if (!lines) continue;
-    try {
-      writeFileAtomic(join(leftDir(file), `${basename(file, '.jsonl')}.add-${Date.now()}-${randomUUID().slice(0, 8)}`), lines.flatMap((l) => l.entries).map((e) => `${JSON.stringify(e)}\n`).join(''));
-      unsaved.delete(file);
-    } catch { /* nothing can be written there at all */ }
+    try { putBeside(file, lines); unsaved.delete(file); } catch { /* nothing can be written there at all */ }
   }
   writeUnsaved(); // the chats' own files, now that their history is safe
 }
@@ -201,12 +199,16 @@ export function deleteChat(cfg, id) {
   const p = chatPaths(cfg, chat.id);
   if (isUnsaved(cfg, chat.id)) writeUnsaved(); // into the trash with the rest
   // a cut that was broken off may have left the history a second name: a deleted chat keeps none
-  try { alone(p.transcript, (cutting) => { if (cutting) alone(p.transcript, (held) => { if (held) settle(p.transcript, { cutting: true }); }); }, { of: 'cut' }); } catch { /* it stays beside the chats */ }
+  bringIn(cfg, chat.id);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  // which moves of project folders it has been through: no clock tells that for sure (restoreChat)
+  try { writeJsonAtomic(join(trash, `${stamp}-${chat.id}.moves`), seenMoves(cfg.hub)); } catch { /* no room: it goes by the time then */ }
   for (const f of [p.meta, p.transcript, p.rewound]) { // what Thử lại / Sửa took out of it goes along
     if (existsSync(f)) renameSync(f, join(trash, `${stamp}-${f.split(/[\\/]/).pop()}`));
   }
   unsaved.delete(p.meta);
+  // what still cannot be written into it waits beside it, and goes in should the chat come back
+  if (unsaved.has(p.transcript)) try { putBeside(p.transcript, unsaved.get(p.transcript).lines); } catch { /* nothing can be written there at all */ }
   unsaved.delete(p.transcript);
   if (existsSync(join(cfg.hub, 'chat-copies'))) try { writeFileSync(trashedMark(cfg, chat.id), ''); } catch { /* the next look at the copies finds it in the trash */ }
   rmSync(copyOf(p.meta), { force: true });
@@ -254,15 +256,37 @@ export function restoreChat(cfg, key) {
   rmSync(trashedMark(cfg, id), { force: true });
   const chat = loadChat(cfg, id);
   // its project got another folder while it lay in the trash
-  const at = trashedAt(key.slice(0, -9));
-  for (const m of movesOf(cfg.hub)) {
-    const to = at < m.at ? remapPath(chat.cwd, [m]) : chat.cwd;
+  const seen = join(dir, `${key}.moves`);
+  const { moves, sure } = movesSince(cfg.hub, readJsonOr(seen), trashedAt(key.slice(0, -9)), chat);
+  const follow = (list) => list.reduce((p, m) => remapPath(p, [m]), chat.cwd);
+  if (!sure) {
+    // the folder it had then, and where each move there could have taken it: you say which (placeChat)
+    const all = movesOf(cfg.hub);
+    const places = [...new Set([chat.cwd, ...all.map((_, i) => follow(all.slice(i)))])];
+    if (places.length > 1) { chat.placeAsk = places; writeJsonAtomic(dst.meta, chat, { copy: true }); }
+  } else for (const m of moves) {
+    const to = remapPath(chat.cwd, [m]);
     if (to === chat.cwd) continue;
-    chat.moved = [...(chat.moved ?? []), { from: chat.cwd, to, at: m.at }];
-    for (const v of Object.values(chat.vendors ?? {})) if (v?.id) v.from ??= chat.cwd;
-    chat.cwd = to;
+    goTo(chat, to, m.at);
     writeJsonAtomic(dst.meta, chat, { copy: true });
   }
+  rmSync(seen, { force: true });
+  return chat;
+}
+
+function goTo(chat, to, at) {
+  chat.moved = [...(chat.moved ?? []), { from: chat.cwd, to, at }];
+  for (const v of Object.values(chat.vendors ?? {})) if (v?.id) v.from ??= chat.cwd;
+  chat.cwd = to;
+}
+
+/** You said where a restored chat works now, one of its `placeAsk`. Until then nothing is sent in it. */
+export function placeChat(cfg, id, cwd) {
+  const chat = loadChat(cfg, id);
+  if (!chat.placeAsk?.includes(cwd)) throw Object.assign(new Error('Thư mục này không phải một trong những thư mục của chat'), { status: 400 });
+  delete chat.placeAsk;
+  if (cwd !== chat.cwd) goTo(chat, cwd, new Date().toISOString());
+  saveChat(cfg, chat, { copy: true });
   return chat;
 }
 
@@ -336,9 +360,9 @@ function remember(file, stamp, total) {
 
 export function readChatTail(cfg, id, synced = 0) {
   const file = chatPaths(cfg, id).transcript;
-  settleNow(file);
+  const beside = settleNow(file);
   const { entries, total } = readTail(file, synced);
-  const kept = (unsaved.get(file)?.lines ?? []).flatMap((l) => l.entries);
+  const kept = [...beside, ...(unsaved.get(file)?.lines ?? []).flatMap((l) => l.entries)];
   return kept.length ? { entries: [...entries, ...structuredClone(kept.slice(Math.max(0, synced - total)))], total: total + kept.length } : { entries, total };
 }
 
@@ -382,7 +406,7 @@ function readTail(file, synced) {
  *     one that is refused could not take its line back from behind the other's.
  *   - Right before the new file takes the old one's place the history is looked at once more: was anything written
  *     since it was read, nothing is cut, and it throws with `status` 409.
- *   - Between that look and the rename no system lets a file be held. So the old file keeps a second name (leftDir),
+ *   - Between that look and the rename no system lets a file be held. So the old file keeps a second name (cutName),
  *     and the history's lock is let go for the rename: whoever writes then does so with the lock. Once it is taken
  *     again, all of them are done, and what they put into the old file goes into the new one (settle). Should this
  *     program die or be held up before that, the next one that writes or reads here does it.
@@ -409,43 +433,72 @@ const mustHold = (held) => {
 /** One at a time at a chat's history, over all processes. The locks are a few for all chats, so none has to be cleared away. */
 const alone = (transcript, job, { of = 'history', wait = 1000 } = {}) => aloneSync(join(dirname(dirname(transcript)), 'locks', `${of}-${basename(transcript)[0]}.lock`), job, { wait });
 
-/*
- * What still has to go into a history, beside the chats:
- *   <id>.cut-<size>   the file a history was before it was cut, which was read up to <size>
- *   <id>.add-<…>      messages a program could not write before it ended
+/**
+ * For who only reads: when there is something beside the history and nobody has it, it goes in (history-journal.mjs).
+ * Returns what cannot go in, because locks do not work there or the history cannot be written: it is shown all the same.
  */
-const leftDir = (transcript) => join(dirname(dirname(transcript)), 'chat-left');
-function leftOf(transcript) {
-  const mine = new RegExp(`^${basename(transcript, '.jsonl')}\\.(cut-\\d+|add-\\d+-[0-9a-f]+)$`);
-  try { return readdirSync(leftDir(transcript)).filter((n) => mine.test(n)).sort(); } catch { return []; }
-}
-
-/** Puts it there. Only with the history's lock. `cutting`: by the one that has the cut's lock too. */
-function settle(transcript, { cutting = false } = {}) {
-  for (const name of leftOf(transcript)) {
-    const file = join(leftDir(transcript), name);
-    const read = Number(/\.cut-(\d+)$/.exec(name)?.[1] ?? 0);
-    if (name.includes('.cut-') && sameFile(file, transcript)) { // not cut yet, or never: it is the history itself
-      if (cutting) rmSync(file, { force: true });
-      continue;
-    }
-    if (!existsSync(transcript) && !existsSync(transcript.replace(/jsonl$/, 'json'))) continue; // the chat lies in the trash
-    const data = readFileSync(file).subarray(read);
-    // it can be there already: whoever put it there died before it could take this away
-    if (data.length && !endsWith(transcript, data)) addTo(transcript, data);
-    rmSync(file, { force: true });
-  }
-}
-
-/** For who only reads: when there is something to put there and nobody has the history. */
 function settleNow(transcript) {
-  if (leftOf(transcript).length) try { alone(transcript, (held) => { if (held) settle(transcript); }, { wait: 0 }); } catch { /* the next one */ }
+  let busy = false;
+  try {
+    if (!unsettled(transcript)) return [];
+    alone(transcript, (held) => { busy = held === false; if (held) settle(transcript); }, { wait: 250 }); // others share the lock (alone), and are soon done
+  } catch { /* it stays where it is, for the next one */ }
+  try { return busy ? [] : waiting(transcript); } catch { return []; }
 }
 
-function endsWith(file, data) {
-  let all;
-  try { all = readFileSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
-  return all.length >= data.length && all.subarray(all.length - data.length).equals(data);
+/** Whatever can go in goes in, and a cut that was broken off leaves no second name: for who takes the history away or gives it another file. */
+export function bringIn(cfg, id) {
+  const file = chatPaths(cfg, id).transcript;
+  try { alone(file, (cutting) => { if (cutting) alone(file, (held) => { if (held) settle(file, { cutting: true }); }); }, { of: 'cut' }); } catch { /* it stays beside the chats */ }
+}
+
+/** Is part of this chat's history beside it, as it cannot be brought in? */
+export const isBeside = (cfg, id) => { try { return unsettled(chatPaths(cfg, id).transcript); } catch { return false; } };
+
+const textOf = (entries) => entries.map((e) => `${JSON.stringify(e)}\n`).join('');
+/** Leaves these lines beside the history, one after another over all processes. */
+const putBeside = (file, lines) => alone(file, () => leaveBeside(file, textOf(lines.flatMap((l) => l.entries))), { of: 'left' });
+
+/*
+ * A pack for another computer (transfer.mjs, project-pack.mjs) has whole chats or is not made: what is only in memory or
+ * lies beside a history goes in first, and each chat is copied while nobody can write to it.
+ */
+const notWhole = (id, cause) => Object.assign(new Error(`Chat ${id} còn tin chưa ghi được vào lịch sử nên chưa đóng gói. Đóng ACVX khác đang mở, kiểm tra ổ đĩa rồi thử lại`, { cause }), { status: 409 });
+
+/** Brings in what is beside the histories of these chats. Throws when one is not whole then. */
+export function wholeForPack(cfg, ids, { all = false } = {}) {
+  for (const id of ids) {
+    const file = chatPaths(cfg, id).transcript;
+    if (isUnsaved(cfg, id)) writeUnsaved();
+    if (isUnsaved(cfg, id)) throw notWhole(id);
+    try {
+      if (unsettled(file)) alone(file, (held) => { if (held) settle(file); });
+      if (!unsettled(file)) continue;
+    } catch (error) { throw notWhole(id, error); }
+    throw notWhole(id);
+  }
+  // one that lies in the trash: what is beside it goes in only once it is back
+  if (all) for (const id of leftIds(cfg.hub)) if (!ids.includes(id) && listTrash(cfg).some((t) => t.id === id)) throw Object.assign(new Error(`Chat ${id} trong thùng rác còn tin chưa ghi được vào lịch sử nên chưa đóng gói. Khôi phục chat đó rồi xuất lại`), { status: 409 });
+}
+
+/** Copies a chat's two files into `dir`, as they are at one moment. Returns their paths there: { json, jsonl } (jsonl null: it has no history). */
+export function copyForPack(cfg, id, dir) {
+  const p = chatPaths(cfg, id);
+  for (let tries = 0; ; tries += 1) {
+    wholeForPack(cfg, [id]);
+    const done = alone(p.transcript, (held) => {
+      if (!held || unsettled(p.transcript)) return null;
+      const was = [contentOf(p.meta), contentOf(p.transcript)];
+      if (!was[0]) throw Object.assign(new Error(`Chat ${id} vừa bị xoá trong lúc đóng gói. Xuất lại để có đúng những chat đang có`), { status: 409 });
+      const out = { json: join(dir, `${id}.json`), jsonl: was[1] ? join(dir, `${id}.jsonl`) : null };
+      copyFileSync(p.meta, out.json);
+      if (out.jsonl) copyFileSync(p.transcript, out.jsonl);
+      // written by something that takes no lock
+      return was[0] === contentOf(p.meta) && was[1] === contentOf(p.transcript) ? out : null;
+    });
+    if (done) return done;
+    if (tries >= 4) throw notWhole(id);
+  }
 }
 
 function cutNow(cfg, id, p, at, check, more) {
@@ -459,8 +512,7 @@ function cutNow(cfg, id, p, at, check, more) {
     alongside(() => {
       settle(p.transcript, { cutting: true });
       ({ put, undo, removed, cut } = prepareCut(p, id, at, check, more));
-      const old = join(ensureDir(leftDir(p.transcript)), `${id}.cut-${put.size}`);
-      try { linkSync(p.transcript, old); } catch { done = put(); put = null; }
+      try { linkSync(p.transcript, cutName(p.transcript, put.size)); } catch { done = put(); put = null; }
     });
     if (put) done = put();
   } finally {
@@ -529,33 +581,25 @@ export function appendChatTranscript(cfg, id, entries, learning = null) {
 
 /*
  * Never while another has the history (cutChatTranscript): it throws then, and what a turn leaves is kept and tried
- * again (keepChatTranscript). Only where the lock cannot be opened at all is it written without: nothing is cut there
- * either, and a history that is never written would be the greater loss.
+ * again (keepChatTranscript). Where the lock cannot be opened at all it is not written there either: two at once would
+ * write into each other. It goes into a file of its own beside the history, is shown from there, and goes in once the
+ * lock works. Nor is anything written behind what is beside the history and cannot go in: it would stand before it.
  */
 function appendLines(file, what) {
   alone(file, (held) => {
     if (held === false) throw Object.assign(new Error('Lịch sử chat này đang được một ACVX khác dùng nên chưa ghi được. Thử lại sau giây lát'), { code: 'EHISTORYBUSY', status: 409 });
-    if (held) try { settle(file); } catch { /* it stays where it is, for the next one */ }
+    if (!held) { putBeside(file, [what]); return; }
+    try { settle(file); } catch (error) {
+      throw Object.assign(new Error('Còn tin cũ chưa ghi được vào lịch sử chat này nên chưa ghi tiếp. Tin đó vẫn được giữ. Kiểm tra dung lượng ổ đĩa rồi thử lại', { cause: error }), { code: error.code ?? 'EHISTORYLEFT', status: 409 });
+    }
     appendNow(file, what);
   });
 }
 
-/** Adds to a file of lines. Returns how it was before (null: there was none) and how many bytes went in. */
-function addTo(file, lines) {
-  const before = version(file);
-  // after a line cut short, start on a new line so this entry is not glued onto it
-  const data = Buffer.concat([Buffer.from(before?.size && !endsWithNewline(file, before.size) ? '\n' : ''), Buffer.from(lines)]);
-  try { appendFileSync(file, data, { flush: true }); } catch (error) {
-    // a disk that got full took part of it: that goes, so these entries are not there twice later
-    if (['ENOSPC', 'EDQUOT'].includes(error.code)) try { truncateSync(file, Number(before?.size ?? 0)); } catch { /* not a byte went in */ }
-    throw error;
-  }
-  return { before, bytes: data.length };
-}
-
 function appendNow(file, { cfg, entries, learning }) {
   const prior = cursors.get(file);
-  const { before, bytes } = addTo(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  const before = version(file); // null: there was none
+  const bytes = addLines(file, textOf(entries), before?.size ?? 0n);
   if (learning) recordTurn(cfg, learning, Number(before?.size ?? 0), bytes);
   const carried = before && compared.get(file) === before.key;
   const followed = before && comparing.get(file) === before.key;
@@ -566,14 +610,4 @@ function appendNow(file, { cfg, entries, learning }) {
     if (followed && after?.size === expected) comparing.set(file, after.key);
     if ((!before || prior?.stamp === before.key) && after?.size === expected) remember(file, after, (before ? prior.total : 0) + entries.length);
   }
-}
-
-function endsWithNewline(file, size) {
-  let fd;
-  try {
-    fd = openSync(file, 'r');
-    const b = Buffer.alloc(1);
-    readSync(fd, b, 0, 1, Number(size) - 1);
-    return b[0] === 10;
-  } catch { return true; } finally { if (fd !== undefined) closeSync(fd); }
 }

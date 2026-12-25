@@ -94,17 +94,17 @@ export const askNote = (text) => askBox(text, { cancel: false });
  * One of several answers: `choices` are [value, label] in the order shown, the last one the one Enter gives.
  * null when cancelled (the Cancel button, Escape).
  */
-export function askChoice(text, choices) {
+export function askChoice(text, choices, { paths = false } = {}) { // paths: folders, none of them more likely than another
   return new Promise((ok) => {
     let answer = null;
-    const buttons = choices.map(([value, label], i) => h('button', { type: 'button', class: i === choices.length - 1 ? 'btn primary' : 'btn', onclick: () => { answer = value; dlg.close(); } }, label));
+    const buttons = choices.map(([value, label], i) => h('button', { type: 'button', class: paths ? 'btn path' : i === choices.length - 1 ? 'btn primary' : 'btn', onclick: () => { answer = value; dlg.close(); } }, label));
     const dlg = h('dialog', { class: 'small-dialog', 'aria-labelledby': 'ask-text' },
       h('div', { class: 'dialog-form' }, h('p', { class: 'ask-text', id: 'ask-text' }, String(text).trim()),
         h('div', { class: 'dialog-actions choices' }, h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, tr('Huỷ')), buttons)));
     dlg.addEventListener('close', () => { dlg.remove(); ok(answer); });
     document.body.append(dlg);
     dlg.showModal();
-    buttons.at(-1).focus();
+    if (!paths) buttons.at(-1).focus(); // else on Cancel, the first one there
   });
 }
 /** The text typed, or null when cancelled. `secret`: not shown while typed. */

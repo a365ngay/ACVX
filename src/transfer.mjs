@@ -9,10 +9,11 @@
  * groups and chats line up again.
  */
 import { DatabaseSync } from 'node:sqlite';
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
+import { copyForPack, wholeForPack } from './chats.mjs';
 import { listProfiles } from './config.mjs';
 import { readJsonOr } from './fsx.mjs';
 import { claudeDirName, claudePlace, cleanRoot, movesOf, normalizeMap, remapPath, textRemapper, winLike } from './path-map.mjs';
@@ -176,10 +177,13 @@ export function planExport(cfg, { native = false } = {}) {
     const st = statSync(join(hub, 'projects.json'));
     entries.push({ name: 'acm/projects.json', file: join(hub, 'projects.json'), size: st.size, mtimeMs: st.mtimeMs });
   }
+  // nothing may lie beside a history: who takes the pack in would never see it
+  const chatFiles = () => walk(join(hub, 'chats'), 'acm/chats', []).filter((e) => /\.jsonl?$/.test(e.name) && e.name.split('/').length === 3);
+  wholeForPack(cfg, [...new Set(chatFiles().map((e) => basename(e.name).replace(/\.jsonl?$/, '')))].filter((id) => existsSync(join(hub, 'chats', `${id}.json`))), { all: true });
   // a chat's .json sorts before its .jsonl: import decides on the chat before its transcript
-  entries.push(...walk(join(hub, 'chats'), 'acm/chats', []).filter((e) => /\.jsonl?$/.test(e.name) && e.name.split('/').length === 3));
+  entries.push(...chatFiles());
   entries.push(...walk(join(hub, 'attachments'), 'acm/attachments', []));
-  entries.push(...walk(join(hub, 'trash', 'chats'), 'acm/trash/chats', []));
+  entries.push(...walk(join(hub, 'trash', 'chats'), 'acm/trash/chats', []).filter((e) => !e.name.endsWith('.moves'))); // which are about this computer
   let claudeDirs = {};
   const counts = { chats: entries.filter((e) => e.name.startsWith('acm/chats/') && e.name.endsWith('.json')).length, attachments: entries.filter((e) => e.name.startsWith('acm/attachments/')).length, trash: entries.filter((e) => e.name.startsWith('acm/trash/') && e.name.endsWith('.json')).length, claude: 0, codex: 0, gemini: 0 };
   if (native) {
@@ -229,6 +233,32 @@ export function planExport(cfg, { native = false } = {}) {
   return { entries, manifest };
 }
 
+/**
+ * The chats as they are at one moment each, in a folder of their own: { entries, bytes, drop }. A turn may end, or a chat
+ * be taken back, while a large pack is written. What was planned gives only which chats go.
+ */
+async function snapshotChats(cfg, planned) {
+  const dir = mkdtempSync(join(tmpdir(), 'acvx-pack-'));
+  const drop = () => rmSync(dir, { recursive: true, force: true });
+  try {
+    const at = /^acm\/chats\/([0-9a-f]{8})\.(jsonl?)$/;
+    const copies = new Map();
+    const entries = [];
+    const put = (name, file) => { const st = statSync(file); entries.push({ name, file, size: st.size, mtimeMs: st.mtimeMs, sure: true }); };
+    for (const e of planned) {
+      const [, id, ext] = at.exec(e.name) ?? [];
+      if (!id || !e.file) { entries.push(e.name.startsWith('acm/') ? { ...e, sure: true } : e); continue; }
+      if (ext === 'jsonl') { if (!copies.has(id) && existsSync(e.file)) entries.push(e); continue; } // a history whose chat is gone goes as it is
+      const got = copyForPack(cfg, id, dir);
+      copies.set(id, got);
+      put(e.name, got.json);
+      if (got.jsonl) put(`acm/chats/${id}.jsonl`, got.jsonl);
+      await new Promise((ok) => { setImmediate(ok); }); // turns go on meanwhile
+    }
+    return { entries, bytes: entries.reduce((n, e) => n + e.size, 0), drop };
+  } catch (error) { drop(); throw error; }
+}
+
 /** Write the pack. onProgress({ files, totalFiles, bytes, totalBytes, file }). */
 export async function exportPack(cfg, out, { native = false, overwrite = false, plan = null, onProgress = () => {} } = {}) {
   let target = resolve(String(out ?? '').trim().replace(/^"(.*)"$/, '$1'));
@@ -237,7 +267,9 @@ export async function exportPack(cfg, out, { native = false, overwrite = false, 
   if (target.toLowerCase().startsWith(`${hubReal}${sep}`)) throw new Error('Không lưu file xuất vào trong thư mục dữ liệu của ACVX');
   if (!existsSync(dirname(target))) throw new Error(`Không có thư mục ${dirname(target)}`);
   if (existsSync(target) && !overwrite) throw new Error(`Đã có file ${target}`);
-  const { entries, manifest } = plan ?? planExport(cfg, { native });
+  const planned = plan ?? planExport(cfg, { native });
+  const { entries, bytes, drop } = await snapshotChats(cfg, planned.entries);
+  const manifest = Object.assign(planned.manifest, { files: entries.length, bytes });
   const all = [{ name: MANIFEST, data: Buffer.from(JSON.stringify(manifest, null, 2)), mtimeMs: Date.now() }, ...entries];
   const progress = { files: 0, totalFiles: entries.length, bytes: 0, totalBytes: manifest.bytes, file: null };
   let last = null;
@@ -255,7 +287,7 @@ export async function exportPack(cfg, out, { native = false, overwrite = false, 
   } catch (error) {
     rmSync(part, { force: true });
     throw error;
-  }
+  } finally { drop(); }
   progress.files = entries.length;
   onProgress(progress);
   return { file: target, size: statSync(target).size, manifest };
