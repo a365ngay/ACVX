@@ -210,8 +210,8 @@ export function stopTree(pid, { graceMs = GRACE_MS } = {}) {
     return now.length;
   };
   const done = (async () => {
-    const until = Date.now() + graceMs;
-    while (ask() && Date.now() < until) await new Promise((ok) => setTimeout(ok, POLL_MS));
+    const until = performance.now() + graceMs;
+    while (ask() && performance.now() < until) await new Promise((ok) => setTimeout(ok, POLL_MS));
     // once more: one of them may have started another just before it was killed
     for (let i = 0; i < 5; i += 1) {
       const left = alive();
