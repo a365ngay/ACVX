@@ -676,6 +676,8 @@ Review lần 4 kết luận NO-GO cho 2.1.2 (`99d29e2`) và `493e103`. Bản nà
 | CI cả bộ (`1e2a9d2`), [51762631817](https://github.com/a365ngay/ACVX/actions/runs/51762631817) | Windows, Ubuntu (Node 24 và 22.16) và nửa 2/2 trên macOS đạt. Nửa 1/2 và bài Stop trên macOS bị huỷ, không có kết quả |
 | Điều khiển desktop trên Linux X11 của GitHub (`1e2a9d2`), [51762631766](https://github.com/a365ngay/ACVX/actions/runs/51762631766) | Đạt cả ba cấu hình |
 
+Thấy khi CI chạy bản này (Windows, [51764727532](https://github.com/a365ngay/ACVX/actions/runs/51764727532)) và đã sửa luôn: đổi thư mục dự án bị ngắt, rồi ACVX 2.0 đổi cùng thư mục đó và cũng bị ngắt. Nếu đồng hồ của hai chương trình lệch nhau, dự án bị đưa về chỗ cũ dù danh sách dự án đã ghi chỗ mới. Nay ACVX xét theo thứ tự ghi, không theo giờ. Lỗi này có từ trước 2.1.3; ép lệch giờ thì tái hiện đúng lỗi của CI.
+
 ### Giới hạn và phần chưa thử của 2.1.3
 
 - Nên mở một ACVX trên mỗi thư mục dữ liệu. Bản từ 2.1.2 trở về trước chạy bên cạnh vẫn có thể làm mất tin.
