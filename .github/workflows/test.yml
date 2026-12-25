@@ -105,7 +105,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - run: node tools/test-run.mjs --test-timeout=240000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./tools/ci-reporter.mjs --test-reporter-destination=stderr --test-shard=1/2 "test/*.test.mjs"
+      - if: matrix.no <= 5
+        run: node tools/test-run.mjs --test-timeout=240000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./tools/ci-reporter.mjs --test-reporter-destination=stderr --test-shard=1/2 "test/*.test.mjs"
+      - if: matrix.no > 5
+        run: node tools/ci-loop.mjs 60 6 test/cli-update.test.mjs "another ACVX that is at it"
 
   # One stable name to require in branch protection, whatever the matrix looks like.
   all-tests:
