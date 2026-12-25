@@ -30,7 +30,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { x11KeyOf } from './desktop/x11-input.mjs';
 import { displayNumber } from './desktop/x11.mjs';
-import { leaveWritten } from './leave.mjs';
+import { openRequests } from './leave.mjs';
 import { configFile } from './paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -287,12 +287,15 @@ export function createHost({ spawnFn = spawn, timeoutMs = 30_000, platform = pro
     });
   }
 
-  return { call, stop: () => { over = true; end(); } };
+  // `interrupt`: what it is in the middle of ends; the next request starts another
+  return { call, stop: () => { over = true; end(); }, interrupt: end };
 }
 
 /* ---------------- tool calls ---------------- */
 
-export function createDesktop({ platform = process.platform, host = createHost({ platform }), env = process.env, grant = () => readGrant(env) } = {}) {
+const UNNAMED_MS = 250;
+
+export function createDesktop({ platform = process.platform, host: driver = createHost({ platform }), env = process.env, grant = () => readGrant(env) } = {}) {
   const deny = denyList(env, platform);
   const allowed = new Set(toolsFor(env, platform).map((t) => t.name));
   let frame = null;
@@ -310,18 +313,49 @@ export function createDesktop({ platform = process.platform, host = createHost({
     const { now, ids } = typeof said === 'string' ? { now: said } : said;
     if (now !== 'alone') managed = true;
     if (now === 'alone') return managed ? 'lost' : now;
+    // two grants without an id look the same: once it was seen taken back, no later one is taken for it
+    if (now === 'none' && own === null) lapsed = true;
     if (!ids) return now;
     if (own === undefined) [own] = ids;
+    if (lapsed) return 'over';
     if (ids.includes(own)) return now;
     return now === 'view' && !env.ACM_DESKTOP_GRANT ? now : 'over';
   };
+  let lapsed = false;
   granted();
-  const refusal = (name) => ({
+  // without an id it has to be seen, also between two steps: only settings an ACVX up to 2.1.0 wrote have none
+  const watch = own === null ? setInterval(granted, UNNAMED_MS).unref() : null;
+  let ending = false; // nobody will ask anything more: what only looks is finished, nothing is done to the desktop
+  const refusal = (name) => (ending && !isViewTool(name) ? 'Phiên này đã kết thúc nên không thao tác tiếp.' : null) ?? ({
     none: 'Người dùng đã gỡ quyền desktop trong ACVX. Không thao tác hay chụp màn hình được nữa.',
     over: 'Quyền desktop đã được cấp lại hoặc thay đổi sau khi phiên này bắt đầu, nên phiên này không dùng được nữa. Hãy báo người dùng gửi tin nhắn mới để bắt đầu phiên với quyền hiện tại.',
     lost: 'Không thấy tệp cài đặt của ACVX nên không xác minh được quyền desktop. Không thao tác hay chụp màn hình được; hãy báo người dùng.',
-    ...(isViewTool(name) ? {} : { view: `Người dùng đã đổi quyền desktop sang chỉ xem. Tool "${name}" không dùng được nữa.` }),
+    ...(isViewTool(name) ? {} : {
+      view: `Người dùng đã đổi quyền desktop sang chỉ xem. Tool "${name}" không dùng được nữa.`,
+    }),
   })[granted()] ?? null;
+
+  /*
+   * All that goes to the host goes through here, one request at a time, so nothing waits in the host itself: what it was
+   * given is being done and cannot be taken back, all else can. Whether it is still allowed is asked right before each
+   * request is handed over, whatever was waited for until then, and again before what was seen is given to the agent.
+   * The host may wait long for the user's hands to rest (reclaim) and then act: that is watched, and ended with the grant.
+   */
+  const TOOL_OF = { focus: 'focus_window', keys: 'key', paste: 'type', shot: 'screenshot', shotwin: 'screenshot', windows: 'list_windows', window: 'list_windows', at: 'list_windows', foreground: 'list_windows', reclaim: 'click' };
+  const allow = (op) => { const no = refusal(TOOL_OF[op] ?? op); if (no) throw Object.assign(new Error(no), { refused: true }); };
+  let line = Promise.resolve();
+  const inLine = (job) => { const mine = line.then(job); line = mine.catch(() => {}); return mine; };
+  const host = {
+    call: (op, args, ms) => inLine(async () => {
+      if (op === 'release') return driver.call(op);
+      allow(op);
+      const sent = driver.call(op, args, ms);
+      if (op !== 'reclaim') { const r = await sent; if (isViewTool(TOOL_OF[op])) allow(op); return r; }
+      let watch;
+      const gone = new Promise((_, no) => { watch = setInterval(() => { try { allow(op); } catch (e) { no(e); driver.interrupt?.(); } }, 200); });
+      try { return await Promise.race([sent, gone]); } finally { clearInterval(watch); sent.catch?.(() => {}); }
+    }),
+  };
 
   // `names` (macOS, Linux): every name of the app, and of what else would get the click or the keys there
   const blocked = (win) => win && [win.process, ...(win.names ?? [])].some((n) => deny.includes(String(n ?? '').toLowerCase()));
@@ -342,7 +376,7 @@ export function createDesktop({ platform = process.platform, host = createHost({
    */
   const guardForeground = async (what) => {
     for (const until = Date.now() + 400; ;) {
-      const win = await host.call('foreground').catch(() => null);
+      const win = await host.call('foreground').catch((e) => { if (e.refused) throw e; return null; });
       if (known(win)) { guard(win, what); return { hwnd: win.hwnd ?? 0, names: win.names ?? [] }; }
       if (Date.now() >= until) throw new Error(`Không ${what}: chưa xác định được cửa sổ đang nhận bàn phím. Dùng focus_window để đưa cửa sổ cần làm lên trước rồi thử lại.`);
       await new Promise((r) => setTimeout(r, 80));
@@ -352,17 +386,15 @@ export function createDesktop({ platform = process.platform, host = createHost({
    * Several inputs in a row: who gets them, and whether it is still allowed, is asked before each one. `did(n)`: what to
    * say of the n that went in when it ends half way. `one`: they are all for the window that got the first.
    */
-  async function each(parts, name, what, send, did, { one = false } = {}) {
+  async function each(parts, what, send, did, { one = false } = {}) {
     let first = null;
     for (const [n, part] of parts.entries()) {
       try {
-        const no = n ? refusal(name) : null;
-        if (no) throw new Error(no);
         const into = await guardForeground(what);
         first ??= into;
         if (one && into.hwnd !== first.hwnd) throw new Error('Một cửa sổ khác vừa lên trước nên phần còn lại không được gõ.');
         await send(part, into);
-      } catch (e) { throw n ? new Error(`${e.message} ${did(n)}`) : e; }
+      } catch (e) { throw n ? Object.assign(new Error(`${e.message} ${did(n)}`), { refused: e.refused }) : e; }
     }
   }
   const text = (t) => ({ content: [{ type: 'text', text: t }] });
@@ -481,7 +513,7 @@ export function createDesktop({ platform = process.platform, host = createHost({
         // a long text takes seconds: in pieces, with a look at the window before each
         // (one Enter for \r\n, which must not be cut in two)
         const all = t.replace(/\r\n?/g, '\n'), parts = all.match(/[^]{1,50}/gu);
-        await each(parts, 'type', 'gõ', (part, into) => host.call(how, { text: part, into }), (n) => `Đã gõ ${parts.slice(0, n).join('').length}/${all.length} ký tự rồi dừng.`, { one: true });
+        await each(parts, 'gõ', (part, into) => host.call(how, { text: part, into }), (n) => `Đã gõ ${parts.slice(0, n).join('').length}/${all.length} ký tự rồi dừng.`, { one: true });
         return text(`Đã gõ ${t.length} ký tự.`);
       }
       const r = await host.call(how, { text: t, into: await guardForeground('gõ') });
@@ -490,7 +522,7 @@ export function createDesktop({ platform = process.platform, host = createHost({
     async key(a) {
       const combos = parseKeys(a.keys, platform);
       await reclaim({ usesPoint: false });
-      await each(combos, 'key', 'bấm phím', async (keys, into) => { await host.call('keys', { keys, into }); await new Promise((r) => setTimeout(r, 60)); }, (n) => `Đã bấm ${n}/${combos.length} tổ hợp phím rồi dừng.`);
+      await each(combos, 'bấm phím', async (keys, into) => { await host.call('keys', { keys, into }); await new Promise((r) => setTimeout(r, 60)); }, (n) => `Đã bấm ${n}/${combos.length} tổ hợp phím rồi dừng.`);
       return text(`Đã bấm ${a.keys}.`);
     },
     async done() {
@@ -510,14 +542,17 @@ export function createDesktop({ platform = process.platform, host = createHost({
       if (!allowed.has(name)) return { isError: true, ...text(`Tool "${name}" không có (chế độ ACM_DESKTOP_MODE=${env.ACM_DESKTOP_MODE ?? 'full'}).`) };
       // what was granted when this server started may have been taken back since: asked again before every step
       const no = name === 'done' ? null : refusal(name);
-      if (no) {
+      const refused = async (why) => {
         try { await host.call('release'); } catch { /* nothing was shown */ }
         frame = null;
-        return { isError: true, ...text(no) };
-      }
-      try { return withNotice(await run[name](args ?? {})); } catch (e) { notice = ''; return { isError: true, ...text(e.message) }; }
+        return { isError: true, ...text(why) };
+      };
+      if (no) return refused(no);
+      try { return withNotice(await run[name](args ?? {})); } catch (e) { notice = ''; return e.refused ? refused(e.message) : { isError: true, ...text(e.message) }; }
     },
-    stop: () => host.stop?.(),
+    /** Nothing more is asked: no further step is begun. */
+    end() { ending = true; },
+    stop: () => { clearInterval(watch); driver.stop?.(); },
   };
 }
 
@@ -528,7 +563,8 @@ function serve() {
   if (desktopMissing()) process.stderr.write(`acm desktop: ${desktopMissing()}\n`);
   const desk = createDesktop();
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  rl.on('close', () => { desk.stop(); leaveWritten(0); });
+  const asked = openRequests(send);
+  rl.on('close', () => { desk.end(); asked.end({ stop: () => desk.stop() }); });
   rl.on('line', async (line) => {
     let msg;
     try { msg = JSON.parse(line); } catch { return; }
@@ -539,7 +575,7 @@ function serve() {
       case 'tools/list':
         return send({ id: msg.id, result: { tools: toolsFor() } });
       case 'tools/call':
-        return send({ id: msg.id, result: await desk.call(msg.params?.name, msg.params?.arguments) });
+        return asked.answer(msg.id, () => desk.call(msg.params?.name, msg.params?.arguments));
       case 'ping':
         return send({ id: msg.id, result: {} });
       default:

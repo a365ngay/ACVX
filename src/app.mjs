@@ -44,6 +44,8 @@ export async function acmHealth(port = APP_PORT, waitMs = 800) {
   }
 }
 
+const STOP_MS = 120_000; // more than the limits in stopAll (web/server.mjs) add up to
+
 /*
  * The running backend leaves its API token in ~/.acm/app-control.json (same folder as the accounts'
  * credentials, so nothing new is exposed) so a newer ACVX started later can ask it to quit.
@@ -200,7 +202,9 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     tray?.close();
     dropControl(env);
     server.close();
-    await Promise.all([stopAll(undefined, { forUpdate }).catch(() => {}), new Promise((ok) => setTimeout(ok, 150))]); // who asked gets the answer first
+    // who asked gets the answer first. Each part of stopAll has a limit of its own; should one hang all the same, it ends here
+    const stopped = stopAll(undefined, { forUpdate }).catch((e) => { appLog(env, `stop failed: ${e?.stack ?? e}`); });
+    await Promise.all([Promise.race([stopped, new Promise((ok) => setTimeout(() => { appLog(env, 'stop took too long: ended without it'); ok(); }, STOP_MS).unref())]), new Promise((ok) => setTimeout(ok, 150))]);
     leave(0);
   };
   // notification-area icon: shows acm is running, opens the window, quits it

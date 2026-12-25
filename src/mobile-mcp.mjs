@@ -10,7 +10,7 @@
 import { request } from 'node:http';
 import { createInterface } from 'node:readline';
 
-import { leaveWritten } from './leave.mjs';
+import { openRequests } from './leave.mjs';
 import { mcpTools } from './mobile/tools.mjs';
 
 const [, , url, token] = process.env.ACVX_GEMINI_MOBILE ? JSON.parse(process.env.ACVX_GEMINI_MOBILE) : process.argv;
@@ -36,7 +36,8 @@ const call = (id, { name, arguments: args }) => new Promise((done) => {
 }).finally(() => under.delete(id));
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-lines.on('close', () => leaveWritten(0));
+const asked = openRequests(send);
+lines.on('close', () => asked.end({ stop: () => { for (const req of under.values()) req.destroy(); } }));
 lines.on('line', async (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
@@ -48,7 +49,7 @@ lines.on('line', async (line) => {
     case 'tools/list':
       return send({ id: msg.id, result: { tools: url ? mcpTools() : [] } });
     case 'tools/call':
-      return send({ id: msg.id, result: url ? await call(msg.id, msg.params ?? {}) : failed('This turn has no Android emulator.') });
+      return asked.answer(msg.id, () => (url ? call(msg.id, msg.params ?? {}) : failed('This turn has no Android emulator.')));
     case 'ping':
       return send({ id: msg.id, result: {} });
     default:

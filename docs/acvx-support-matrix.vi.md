@@ -20,7 +20,8 @@ Mỗi bản phát hành phải qua các bài này trên máy của GitHub trư�
 | Bộ cài | `.exe` | `.zip`, ký và được Apple công chứng | `.deb` (AppImage có phát hành, chưa thử) |
 | Cài mới, gỡ, cài lại | Đạt | Đạt | Đạt |
 | Nâng cấp khi ứng dụng đang mở, từ bản ngay trước và từ 1.4.30 | Đạt | Đạt | Đạt |
-| Quay về bản cũ, dữ liệu còn nguyên | Đạt | Đạt | Đạt |
+| Cài đè bản ngay trước rồi mở: đọc được dữ liệu mẫu của bài thử bộ cài | Đạt | Đạt | Đạt |
+| Quay về 2.0.0 | Đọc được một số dữ liệu, **không an toàn** (Windows 11, xem mục Dữ liệu) | Chưa thử, coi là không an toàn | Chưa thử, coi là không an toàn |
 | Giao diện trong cửa sổ | WebView2, đạt | Safari (cùng bộ máy với cửa sổ), đạt | WebKitGTK, đạt |
 | Toàn bộ test | Node 24 | Node 24 | Node 24 và 22.16 |
 | Dừng lượt không để lại tiến trình | Đạt | Đạt | Đạt |
@@ -60,7 +61,7 @@ Codex trên Windows cần mục `[windows] sandbox` trong `config.toml`. Thiếu
 | Tình huống | Cách thử | Kết quả |
 |---|---|---|
 | Dữ liệu của bản cũ mở bằng 2.0, rồi mở lại bằng bản cũ | `tools/upgrade-check.mjs` với 19 bản: 1.4.14, 1.4.20, 1.4.25, 1.4.30, 1.4.33, 1.5.1, 1.6.0, 1.6.3 đến 1.6.7, 1.7.0 đến 1.7.2, 1.8.0, và ba mốc 1.8.1, 1.9.0, 1.9.1 không phát hành riêng | Đạt cả 19 bản: lịch sử, tên, quyền, lịch hẹn, tài khoản, tin chờ, hoàn tác |
-| Dữ liệu của 2.0.0, 1.8.0, 1.7.2 mở bằng 2.1, rồi mở lại bằng bản cũ; dữ liệu do 2.1 viết mở bằng 2.0.0 | `tools/upgrade-check.mjs v2.0.0 v1.8.0 v1.7.2`, `tools/rollback-check.mjs v2.0.0` | Đạt 9/9 bước. 2.0.0 mở được kho hoàn tác đã dọn, quy trình dừng giữa bước (không tự chạy, giữ quyền của bước), chat có bản sao, và hai dự án chỉ khác chữ hoa. 16 bản cũ hơn chưa chạy lại với 2.1 |
+| Dữ liệu của 2.0.0, 1.8.0, 1.7.2 mở bằng 2.1, rồi mở lại bằng bản cũ; dữ liệu do 2.1 viết mở bằng 2.0.0 | `tools/upgrade-check.mjs v2.0.0 v1.8.0 v1.7.2`, `tools/rollback-check.mjs v2.0.0` | 9/9 bước đọc lại được, **không có nghĩa là quay lại an toàn**. 2.0.0 mở được kho hoàn tác đã dọn, quy trình dừng giữa bước (không tự chạy, giữ quyền của bước), chat có bản sao, và hai dự án chỉ khác chữ hoa. 16 bản cũ hơn chưa chạy lại với 2.1 |
 | Quay về 2.0.0 giữa lúc nhập lịch sử, đổi thư mục hoặc cập nhật CLI; tự dọn bật hoặc chưa ghi; hai bản cùng làm việc (mã của 2.1.1) | `tools/rollback-check.mjs v2.0.0`, phần `tools/rollback-cases.mjs`: mã nguồn thật của 2.0.0, agent và npm giả, chỉ trên Windows 11 | Dữ liệu còn nguyên ở mọi trường hợp đã thử, trừ một điều: đang bật tự dọn thì 2.0.0 xoá cả kho hoàn tác của dự án lâu không dùng. Tìm ra và đã sửa một lỗi ở phần đổi thư mục (`8146288`). Hai bản cùng làm việc thì một số lượt không có mốc hoàn tác |
 | Bị tắt đột ngột | `tools/kill-soak.mjs`: giết tiến trình ở thời điểm ngẫu nhiên rồi mở lại | 170 lần tắt đột ngột trong 3 máy chủ thử, 2.964 tin đã nhận: không mất tin nào, không giao việc nào hai lần |
 | Ổ đĩa đầy hoặc tệp bị khoá | `test/full-disk.test.mjs` | Không mất tin; lượt đã trả lời được giữ và ghi sau |

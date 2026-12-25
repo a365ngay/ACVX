@@ -1213,6 +1213,7 @@ dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
 .dialog-form .dialog-head { margin: 0 -18px; padding: 14px 18px 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .dialog-actions.choices { flex-wrap: wrap; } /* three answers: a long language puts them on two lines */
+.choices .path { flex: 1 1 100%; justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; height: auto; }
 
 /* toasts: above drawers, never over the composer */
 .toasts { top: 14px; bottom: auto; left: auto; right: 16px; transform: none; z-index: 60; width: min(380px, calc(100vw - 32px)); pointer-events: none; }

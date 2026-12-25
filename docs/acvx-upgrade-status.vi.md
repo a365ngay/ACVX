@@ -704,3 +704,9 @@ Vài lượt macOS phải xin chạy lại vì GitHub không có máy; không l�
 - Review đề nghị tách điều khiển desktop trên macOS và Linux sang bản beta. Bản này giữ tính năng, tắt mặc định, và ghi là thử nghiệm.
 - Quay về 2.0.0 vẫn không an toàn; xem README trước khi làm.
 - Không tài khoản AI thật nào được dùng cho bản này.
+
+## Sau 2.1.3 — sửa các lỗi của review độc lập lần 5 (chưa commit, chưa phát hành)
+
+Review lần 5 kết luận NO-GO cho 2.1.3, với chín lỗi R5-01 đến R5-09. Cả chín tái hiện được trên tag sạch và đã sửa ở nhánh `review-5-fixes`. Trả lời, kết quả kiểm và việc cần quyết định: [acvx-2.1.3-review-round5-response.vi.md](acvx-2.1.3-review-round5-response.vi.md).
+
+**Cổng M0 chưa đạt:** chờ kiểm trên macOS, Linux và Node 22.16, review độc lập, và quyết định của chủ dự án về dữ liệu cũ. Chưa bắt đầu M1.
