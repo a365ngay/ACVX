@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { anyUnsaved, chatsDir, createChat, isUnsaved, keepChat, keepChatTranscript, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
+import { anyUnsaved, chatsDir, createChat, isBeside, isUnsaved, keepChat, keepChatTranscript, listChats, listTrash, loadChat, QUEUE_MAX, readChatTranscript, readQueue, restoreChat, saveChat, writeQueue } from '../chats.mjs';
 import { BROWSER_MCP_NAME, setExtBrowsers, allBrowsers, browserMcp, browserPoint, profileContext, routeViaExtension, startBrowser, debugEndpoint } from '../chrome.mjs';
 import { copyConfig, loadConfig, loadState, resolveRunSettings, saveConfig, saveState, permissionGuarantees, ceilingOf, heldBack } from '../config.mjs';
 import { followPage, holdsBack } from './follower.mjs';
@@ -777,6 +777,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (!text) text = 'Xem các tệp đính kèm.';
     if (text.length > 200_000) throw new HttpError(413, 'Tin nhắn quá dài');
     if (running.has(chat.id)) throw new HttpError(409, 'Chat này đang chạy một lượt khác');
+    if (chat.placeAsk) throw new HttpError(409, 'Chưa rõ dự án của chat này đang ở thư mục nào. Mở lại chat và chọn thư mục rồi gửi.');
     // its project is on its way to another folder, and this chat has not got there yet
     const moving = movingNow(c.hub);
     if (moving && (!moving.from || within(chat.cwd, moving.from))) {
@@ -939,7 +940,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let changedBy = null; // the change this turn left
     let finished = false;
     let ended = { ok: false, error: '' }; // for the workflow this turn is a step of
-    const sayUnsaved = () => { if (isUnsaved(c, chat.id)) emit({ type: 'warn', text: 'Chưa ghi được lượt này vào thư mục dữ liệu của ACVX (ổ đĩa đầy hoặc tệp đang bị khoá). ACVX đang giữ nó trong bộ nhớ và sẽ ghi ngay khi ghi được. Hãy giải phóng dung lượng và đừng tắt ACVX lúc này.' }); };
+    const sayUnsaved = () => {
+      if (!isUnsaved(c, chat.id) && isBeside(c, chat.id)) emit({ type: 'warn', text: 'Chưa nhập được lượt này vào lịch sử chat vì tệp khoá trong thư mục dữ liệu của ACVX không mở được. Lượt này đã nằm trong một tệp riêng cạnh lịch sử và ACVX sẽ nhập khi khoá dùng được. Đừng mở hai ACVX cùng lúc.' });
+      if (isUnsaved(c, chat.id)) emit({ type: 'warn', text: 'Chưa ghi được lượt này vào thư mục dữ liệu của ACVX (ổ đĩa đầy hoặc tệp đang bị khoá). ACVX đang giữ nó trong bộ nhớ và sẽ ghi ngay khi ghi được. Hãy giải phóng dung lượng và đừng tắt ACVX lúc này.' }); };
     const recordCheckpoint = async (ok, outcome) => { // outcome: a team run's conclusion
       if (!pre) return;
       try {

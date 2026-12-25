@@ -22,7 +22,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { leaveWritten } from './leave.mjs';
+import { leaveWritten, openRequests } from './leave.mjs';
 import { npxCommand } from './npx-local.mjs';
 import { resolveBin } from './spawnx.mjs';
 
@@ -187,11 +187,30 @@ function spawnReal(command, args, { onMessage, onExit }) {
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop())) {
   const resumed = process.argv[2] === '--resume';
   const [cacheFile, command, ...args] = process.argv.slice(resumed ? 3 : 2);
+  // what the client asked and has no answer to yet; an answer goes out as it came
+  const write = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
+  const asked = openRequests((m) => write({ jsonrpc: '2.0', ...m }));
+  const waits = new Map(); // id -> what notes that it is answered
+  let ending = false;
   const create = (resume) => createLazyServer({
     cacheFile, command, args, resume,
-    send: (m) => process.stdout.write(`${JSON.stringify(m)}\n`),
-    onExit: (code) => leaveWritten(code),
+    send: (m) => {
+      if (m.id === undefined || m.method || !waits.has(m.id)) { write(m); return; }
+      const done = waits.get(m.id);
+      waits.delete(m.id);
+      done(m);
+    },
+    onExit: (code) => {
+      if (ending) return; // it was told to
+      asked.giveUp(`The MCP server ended (code ${code}) before it answered.`);
+      leaveWritten(code);
+    },
   });
+  const note = (msg) => {
+    const gone = msg.method === 'notifications/cancelled' ? msg.params?.requestId : undefined; // the server need not answer it
+    if (waits.has(gone)) { waits.get(gone)(); waits.delete(gone); }
+    if (msg.method && msg.id !== undefined && msg.id !== null) waits.set(msg.id, asked.begin(msg.id));
+  };
   let buf = '';
   let server = resumed ? null : create();
   process.stdin.setEncoding('utf8');
@@ -204,9 +223,10 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
       if (!line) continue;
       let msg;
       try { msg = JSON.parse(line); } catch { continue; }
-      if (!server) server = create(msg);
-      else server.onMessage(msg);
+      if (!server) { server = create(msg); continue; }
+      note(msg);
+      server.onMessage(msg);
     }
   });
-  process.stdin.on('end', () => { server?.close(); setTimeout(() => leaveWritten(0), 200); });
+  process.stdin.on('end', () => asked.end({ stop: async () => { ending = true; server?.close(); await new Promise((ok) => { setTimeout(ok, 200); }); } }));
 }

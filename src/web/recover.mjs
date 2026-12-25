@@ -111,6 +111,17 @@ export async function recoverInterrupted(c, now = Date.now()) {
   return out;
 }
 
+/**
+ * What the history has of this turn, wherever it is: your message carries the turn's mark, and what follows is of the
+ * same turn until your next one (one you added while it ran is not that). A cut of another turn says nothing of this one.
+ */
+function entriesOf(all, turn) {
+  const at = all.findIndex((e) => e.turn === turn);
+  if (at < 0) return [];
+  const next = all.findIndex((e, i) => i > at && (e.turn ? e.turn !== turn : e.role !== 'assistant' && !e.injected));
+  return all.slice(at, next < 0 ? undefined : next);
+}
+
 async function recoverOne(c, chat, now) {
   try { await recoverQueue(c, chat); } catch { /* the queue stays as it is */ }
   if (!chat.turnAt && !chat.pendingTurn) return false;
@@ -121,11 +132,10 @@ async function recoverOne(c, chat, now) {
   let steps = [];
   if (p) {
     // ACVX ended after the turn was in the history: it is over
-    const told = p.turn ? readChatTranscript(c, chat.id).slice(-60) : [];
-    const at = told.findIndex((e) => e.turn === p.turn);
-    // the updater stopped it: the history has it as far as it got, and it goes on after the update
-    const toGoOn = at >= 0 && !p.stopped && told.slice(at).some((e) => e.cut === 'stopped' || (p.update && e.cut));
-    if (at < 0 || toGoOn) {
+    const told = p.turn ? entriesOf(readChatTranscript(c, chat.id), p.turn) : [];
+    // the updater stopped it, or an earlier start got no further than its history: that has it as far as it got, and it goes on
+    const toGoOn = !p.stopped && told.some((e) => ['stopped', 'crashed'].includes(e.cut) || (p.update && e.cut));
+    if (!told.length || toGoOn) {
       ({ ask, steps } = whyAsk(c, chat, p));
       if (!toGoOn) try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
       const { session, turn, queueIds, update, pre, concurrent, ...rest } = p;
@@ -175,9 +185,10 @@ async function keepCutTurn(c, chat, p) {
   const got = await cutTurnReplies(c, chat, p);
   const who = { profile: p.session?.profile ?? null, provider: got.provider ?? null };
   const entries = [];
+  const mark = p.turn ? { turn: p.turn } : {};
   // a resumed turn's request is in the history already, from the turn it continues
-  if (!p.auto) entries.push({ ts, role: 'user', text: String(p.text ?? ''), ...(p.flow ? { step: p.flow } : {}), ...who, ...(files.length ? { attachments: files } : {}) });
-  else entries.push({ ts, role: 'user', text: RESUME_SHOWN, ...(p.flow ? { step: p.flow } : {}), ...who, resumed: true });
+  if (!p.auto) entries.push({ ts, role: 'user', text: String(p.text ?? ''), ...mark, ...(p.flow ? { step: p.flow } : {}), ...who, ...(files.length ? { attachments: files } : {}) });
+  else entries.push({ ts, role: 'user', text: RESUME_SHOWN, ...mark, ...(p.flow ? { step: p.flow } : {}), ...who, resumed: true });
   // your messages added meanwhile, where they came in
   const added = [...(p.added ?? [])].sort((a, b) => a.at - b.at);
   const said = [[], ...added.map(() => [])];

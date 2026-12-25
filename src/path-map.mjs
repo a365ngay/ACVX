@@ -107,6 +107,27 @@ export function foldersBefore(moves, root) {
 /** The project folders you gave a new place, oldest first (relocate.mjs writes them). */
 export const movesOf = (hub) => { const m = readJsonOr(join(hub, 'projects.json'), {})?.moved; return Array.isArray(m) ? m.filter((x) => x?.from && x.to && x.at) : []; };
 
+const moveKey = (m) => JSON.stringify([m.from, m.to, m.at]);
+/** The moves there are now, for a chat that goes to the trash. */
+export const seenMoves = (hub) => ({ v: 1, moves: movesOf(hub).map(moveKey) });
+/**
+ * The moves since then, in the order they were written: { moves, sure }. `seen`: what seenMoves said. Moves brought from
+ * another computer are not since then, though they are new here. Not sure: the list is another one than then, or nothing
+ * was noted (ACVX up to 2.1.3) and the time says what cannot be: a move from before the chat was deleted would have taken
+ * the chat along.
+ */
+export function movesSince(hub, seen, deletedAt, chat) {
+  const now = movesOf(hub);
+  if (Array.isArray(seen?.moves)) {
+    const keys = new Set(now.map(moveKey));
+    const known = new Set(seen.moves);
+    return { moves: now.filter((m) => !known.has(moveKey(m)) && !(m.brought && String(m.at) <= deletedAt)), sure: seen.moves.every((k) => keys.has(k)) };
+  }
+  const took = (m) => chat.moved?.some((x) => x.at === m.at);
+  const odd = now.some((m) => m.at <= deletedAt && String(chat.createdAt ?? '') < m.at && within(chat.cwd, m.from) && !took(m) && !m.brought);
+  return { moves: now.filter((m) => deletedAt < m.at), sure: !odd };
+}
+
 /** There while a project is getting another folder: what is still to be done, also after a cut-off (relocate.mjs). */
 export const movingFile = (hub) => join(hub, 'moving.json');
 /** The folders of a change that is not over: { from, to }; null when there is none. */

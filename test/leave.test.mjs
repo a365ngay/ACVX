@@ -24,7 +24,7 @@ test('no code: 0; something at the end that fails is told, and it ends with its 
   assert.match(r.stderr, /at the end/);
 });
 
-test('R4-03: what fails at the end keeps nothing else from being done, each once', { skip: process.platform === 'win32' && 'Windows has only process.exit()' }, () => {
+test('R4-03: what fails at the end keeps nothing else from being done, each once', () => {
   const r = run("process.on('exit', () => { throw new Error('first'); }); process.once('exit', () => process.stdout.write('kept ')); process.on('exit', (c) => process.stdout.write('last ' + c)); leave(5);");
   assert.deepEqual([r.status, r.stdout], [5, 'kept last 5']);
   assert.match(r.stderr, /first/);

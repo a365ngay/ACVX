@@ -125,11 +125,24 @@ async function openChat(id, seq = beginOpen()) {
   try {
     await displayChat(id, seq);
     if (previous && previous !== id && seq === openSeq) await discardUnusedChat(previous);
+    if (seq === openSeq && S.chat?.id === id && S.chat.placeAsk) await askPlace(S.chat);
   } catch (error) {
     if (seq === openSeq) throw error;
   } finally {
     finishOpen(seq);
   }
+}
+
+/** A chat from the trash whose project may have moved meanwhile: nobody but you can say where it is now. */
+async function askPlace(chat) {
+  const cwd = await askChoice(tr('Không rõ dự án của chat này đang ở thư mục nào, vì nó có thể đã được chuyển trong lúc chat nằm trong thùng rác. Chọn thư mục đúng; chưa chọn thì chưa gửi tin được.'), chat.placeAsk.map((p) => [p, p]), { paths: true });
+  if (!cwd) return;
+  await guard(async () => {
+    await api(`chats/${chat.id}/place`, { method: 'POST', body: { cwd } });
+    await loadChats();
+    await refreshProjects();
+    if (S.chat?.id === chat.id) await openChat(chat.id);
+  });
 }
 
 async function displayChat(id, seq) {

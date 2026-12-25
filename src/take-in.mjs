@@ -27,7 +27,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { StringDecoder } from 'node:string_decoder';
 
 import { ATTACHMENT_ID } from './attachments.mjs';
-import { isUnsaved, listChats } from './chats.mjs';
+import { bringIn, isBeside, isUnsaved, listChats } from './chats.mjs';
 import { ceilingOf, listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, readJsonOr, renameOver, writeJsonAtomic } from './fsx.mjs';
 import { readTranscript, sessionIdFromFile } from './history/parse.mjs';
@@ -704,7 +704,7 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
 
   // ---- chats
   const chatFile = (id, ext) => join(hub, 'chats', `${id}.${ext}`);
-  const inUse = (chat) => Boolean(chat.turnAt || chat.pendingTurn || isUnsaved(cfg, chat.id) || busy(chat.id));
+  const inUse = (chat) => Boolean(chat.turnAt || chat.pendingTurn || isUnsaved(cfg, chat.id) || isBeside(cfg, chat.id) || busy(chat.id));
   const twins = listChats(cfg).filter((c) => c.twin?.of);
   const became = new Map();
   ensureDir(join(hub, 'chats'));
@@ -763,6 +763,7 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
   const settleChat = (c) => {
     const k = `chat ${c.id}`;
     const meta = readJson(file(c.meta));
+    bringIn(cfg, c.id); // what is beside its history belongs before what the pack adds
     if (became.has(meta.branchOf?.id)) meta.branchOf.id = became.get(meta.branchOf.id);
     for (let tries = 0; ; tries += 1) {
       const prior = was.get(k);
@@ -928,7 +929,7 @@ function freeOn(dir) {
 /** The moves of project folders a projects.json tells of, with the paths of this machine. */
 const movesIn = (raw, pairs) => (Array.isArray(raw?.moved) ? raw.moved : [])
   .filter((m) => typeof m?.from === 'string' && typeof m.to === 'string' && Date.parse(m.at) <= Date.now())
-  .map((m) => ({ from: remapPath(m.from, pairs), to: remapPath(m.to, pairs), at: m.at }))
+  .map((m) => ({ from: remapPath(m.from, pairs), to: remapPath(m.to, pairs), at: m.at, brought: true }))
   .filter((m) => normCwd(m.from) !== normCwd(m.to) && !existsSync(m.from)); // a folder that is here is a project of its own
 
 /** The projects as they would be with those of the pack: { meta, told: { added, merged } }. Nothing is written. */
