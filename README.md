@@ -629,7 +629,7 @@ latest screenshot, so the agent screenshots before it clicks. Safety notes:
   those 50 characters, is not covered. The list stops clicks and typing, **not looking**:
   what such a window shows is in a screenshot of the screen.
 - Windows blocks control of elevated (Administrator) windows, the lock screen and UAC.
-- Remove: `acm mcp remove desktop`.
+- Remove: `acm mcp remove desktop`. An agent that is still running cannot go on with it, also when you turn it on again: the new permission counts from your next message.
 
 #### Desktop control on a Mac
 
@@ -693,6 +693,8 @@ stops the time measurements (kept on this computer for 30 days, without content)
 **Updating and going back.** Close ACVX, copy `~/.acm` somewhere safe, then install the new version. To go back, install
 the older version over it: chats, projects and accounts stay readable, and fields the older version does not know are
 ignored. So are limits it does not know: a chat this version holds to looking ("plan") runs under 2.0.0 with all its account allows. Of two projects whose folders differ only in letter case (on a disk that tells them apart), one cannot be undone under 2.0.0. Before you go back to 2.0.0, turn **Clear automatically every day** off, and check that `~/.acm/acm.json` says `"storage": { "auto": false }`: 2.0.0 clears daily also when nothing is written there, and then removes the whole undo store of a project nobody used for the days set (30 by default). Let an import, a folder change or a CLI update that was cut off finish here first. `node tools/rollback-check.mjs v2.0.0` (from source) reports data, function, permissions and what it did not try, each on its own; with `--strict` it fails unless all three are a plain yes. End a workflow that waits in the middle of a step first: versions before 1.9 do not know workflows. A key that was moved into the key store has to be entered again in versions that have no key store.
+
+**One data folder, one ACVX.** Best keep one ACVX open on a data folder. Two of this version wait for each other when they write to the history of a chat: what cannot be written yet is kept and goes in later, and Retry or Edit is refused when the history cannot be locked. Up to 2.1.2 a message could be lost when two were open and one of them used Retry or Edit; a version that old open beside this one can still lose one. If ACVX is ended by force while a message waits, that message is lost.
 
 **Checking the CLIs.** `node tools/cli-matrix.mjs --probe` (from source) checks that the installed Claude, Codex, Gemini and
 Antigravity still speak the way ACVX expects. It calls no model and uses no login.

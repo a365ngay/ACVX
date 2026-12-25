@@ -272,3 +272,18 @@ test('N04: taken back in Settings, an agent that is still running cannot go on: 
   assert.equal((await createDesktop({ host: fakeHost(), env: bare }).call('screenshot')).isError, undefined);
   granted(null);
 });
+
+test('R4-02: retiring a managed host persists across a new grant', async () => {
+  granted('control');
+  try {
+    const old = { ...env, ...loadConfig().mcp.servers.desktop.env };
+    const d = createDesktop({host:fakeHost(),env:old});
+    const shot = async () => (await d.call('screenshot')).isError === true;
+    assert.equal(await shot(),false);
+    granted(null);
+    assert.equal(await shot(),true);
+    granted('control');
+    assert.notEqual(loadConfig().mcp.servers.desktop.env.ACM_DESKTOP_GRANT,old.ACM_DESKTOP_GRANT);
+    assert.equal(await shot(),true,'retired host became active');
+  } finally { granted(null); }
+});

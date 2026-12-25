@@ -3,7 +3,7 @@
  * of actions (role "browser"), so you see it later and the agent hears about it next turn.
  * Typed text is never stored, only how many characters; addresses lose their query string.
  */
-import { appendChatTranscript, loadChat } from './chats.mjs';
+import { keepChatTranscript, loadChat } from './chats.mjs';
 
 const IDLE_MS = 5000;
 const MAX_STEPS = 60;
@@ -48,7 +48,7 @@ export function createBrowserLog(cfg, { isRunning = () => false } = {}) {
     pending.delete(chatId);
     const c = cfg();
     if (!loadChat(c, chatId) || !p.steps.length) return;
-    appendChatTranscript(c, chatId, [{ ts: p.ts, role: 'browser', browser: p.browser, steps: p.steps, text: entryText(p.steps, p.browser) }]);
+    keepChatTranscript(c, chatId, [{ ts: p.ts, role: 'browser', browser: p.browser, steps: p.steps, text: entryText(p.steps, p.browser) }]);
   }
 
   return {

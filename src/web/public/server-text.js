@@ -155,6 +155,8 @@ const TEXTS = [
   ['Tin này không còn chờ xác nhận', 'This message no longer waits for your decision'],
   ['Tin này không còn chờ gửi', 'This message is no longer waiting to be sent'],
   ['Tin này đã đổi, mở lại chat rồi thử lại', 'This message has changed; open the chat again and retry'],
+  ['Lịch sử chat này đang được một ACVX khác dùng nên chưa ghi được. Thử lại sau giây lát', 'Another ACVX is using the history of this chat, so nothing was written. Try again in a moment'],
+  ['Không khoá được lịch sử chat này nên chưa lùi lại: tệp khoá trong thư mục dữ liệu của ACVX không mở được. Chưa có gì thay đổi', 'The history of this chat could not be locked, so it was not taken back: the lock file in ACVX\'s data folder cannot be opened. Nothing was changed'],
   ['Lịch sử chat này vừa được ghi thêm ở nơi khác nên chưa lùi lại. Mở lại chat rồi thử lại', 'Something else has just written to the history of this chat, so it was not taken back. Open the chat again and retry'],
   ['Tin nhắn trống', 'Empty message'],
   ['Hàng chờ đã đủ {} tin, đợi lượt này xong', '{} messages are waiting already, let this turn finish'],

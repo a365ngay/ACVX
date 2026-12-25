@@ -625,7 +625,7 @@ chụp trước rồi mới bấm. Lưu ý an toàn:
   lần hỏi cuối, hoặc trong 50 ký tự đó, thì không chặn được. Danh sách này chặn bấm và gõ,
   **không chặn nhìn**: nội dung cửa sổ đó vẫn có trong ảnh chụp màn hình.
 - Không điều khiển được cửa sổ chạy quyền Administrator, màn hình khoá hay UAC (Windows chặn).
-- Gỡ: `acm mcp remove desktop`.
+- Gỡ: `acm mcp remove desktop`. Agent còn đang chạy không dùng tiếp được, kể cả khi bạn bật lại: quyền mới có hiệu lực từ tin nhắn kế tiếp.
 
 #### Điều khiển desktop trên máy Mac
 
@@ -685,6 +685,8 @@ tin chưa rõ agent đã nhận, key cần nhập lại và bản sao nhóm agen
 Tắt riêng từng phần mà không mất dữ liệu: gợi ý tin tiếp theo, thẻ câu hỏi (Cài đặt), `keepWarm` (0: không giữ tiến trình
 giữa các lượt), `providers.codex.appServer false`, "thử hai cách làm" của nhóm agent, Tự học. `acm config set ui.measure false`
 dừng đo thời gian (số đo chỉ lưu trên máy 30 ngày, không kèm nội dung).
+
+**Mỗi thư mục dữ liệu một ACVX.** Tốt nhất chỉ mở một ACVX trên một thư mục dữ liệu. Hai ACVX từ bản này chờ nhau khi ghi lịch sử chat: tin chưa ghi được thì được giữ lại và ghi sau, còn Thử lại hoặc Sửa bị từ chối khi không khoá được lịch sử. Tới 2.1.2, mở hai ACVX mà một bên bấm Thử lại hoặc Sửa thì có thể mất tin; bản cũ như vậy chạy cạnh bản này vẫn có thể làm mất. Nếu ACVX bị tắt cưỡng bức khi còn tin đang chờ ghi thì tin đó mất.
 
 **Nâng cấp và quay lại bản cũ.** Đóng ACVX, chép `~/.acm` ra chỗ an toàn rồi cài bản mới. Muốn quay lại thì cài đè bản cũ:
 chat, dự án và tài khoản vẫn đọc được, trường mà bản cũ không biết thì nó bỏ qua. Bản cũ cũng bỏ qua giới hạn mà nó không biết: chat mà bản này chỉ cho xem ("plan") chạy ở 2.0.0 với đủ quyền của tài khoản. Hai dự án chỉ khác chữ hoa (trên ổ phân biệt hoa thường) thì ở 2.0.0 một bên không hoàn tác được. Trước khi quay lại 2.0.0, hãy tắt **Tự dọn mỗi ngày** và xem `~/.acm/acm.json` có ghi `"storage": { "auto": false }` chưa: 2.0.0 tự dọn cả khi chỗ đó chưa ghi gì, và xoá luôn cả kho hoàn tác của dự án không dùng trong số ngày đã đặt (mặc định 30). Một lần nhập, đổi thư mục hay cập nhật CLI đang dở thì để bản này làm xong đã. `node tools/rollback-check.mjs v2.0.0` (chạy từ mã nguồn) nêu riêng từng phần: dữ liệu, chức năng, quyền và phần chưa thử; thêm `--strict` thì nó báo lỗi khi cả ba phần chưa đạt trọn vẹn. Nếu một quy trình đang dừng giữa bước, hãy kết thúc nó trước:

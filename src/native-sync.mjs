@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 
-import { appendChatTranscript, listChats, readChatTranscript, saveChat } from './chats.mjs';
+import { keepChat, keepChatTranscript, listChats, readChatTranscript } from './chats.mjs';
 import { readTranscript, transcriptExists, transcriptStamp } from './history/parse.mjs';
 import { locateTranscript } from './sessions.mjs';
 
@@ -74,7 +74,7 @@ export async function syncChatFromNative(cfg, chat, { force = false } = {}) {
     if (t.messages.length > known) {
       const before = readChatTranscript(cfg, chat.id).length;
       const fresh = t.messages.slice(known).map((m) => ({ ts: m.ts, role: m.role, text: m.text, provider: link.provider, profile: null, external: true }));
-      appendChatTranscript(cfg, chat.id, fresh);
+      keepChatTranscript(cfg, chat.id, fresh);
       added += fresh.length;
       // the session's own agent already has these messages: keep it caught up
       const v = chat.vendors?.[link.provider];
@@ -82,7 +82,7 @@ export async function syncChatFromNative(cfg, chat, { force = false } = {}) {
     }
     if (chat.native[link.id] !== t.messages.length) { chat.native[link.id] = t.messages.length; changed = true; }
   }
-  if (added || changed) saveChat(cfg, chat);
+  if (added || changed) keepChat(cfg, chat);
   return added;
 }
 
