@@ -130,7 +130,9 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 async function other() {
   const { spawn } = await import('node:child_process');
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-  return { pid: child.pid, end: () => new Promise((r) => { child.on('exit', r); child.kill('SIGKILL'); }) };
+  const gone = new Promise((r) => { child.on('exit', r); });
+  // ended twice is ended: its number may be another program's by then (Windows gives it away after some seconds)
+  return { pid: child.pid, end: () => { child.kill('SIGKILL'); return gone; } };
 }
 
 test('an npm that hangs is ended with what it started, and the messages behind it go on', async () => {
@@ -229,7 +231,7 @@ test('another ACVX that is at it is left alone; its npm that outlived it is wait
     await done;
     assert.equal(calls.length, 1);
     assert.ok(!existsSync(marker));
-  } finally { for (const p of [first, theirs]) if (alive(p.pid)) await p.end(); }
+  } finally { for (const p of [first, theirs]) await p.end(); }
 });
 
 test('ACVX that is quitting starts no update, whatever ends then', async () => {
