@@ -124,12 +124,14 @@ const EVENTS = 30_000;
 let ready;
 const started = new Promise((ok) => { ready = ok; });
 let go;
+let got = 0; // events the ordinary page has read
 const runTurn = async ({ onEvent }) => {
   await new Promise((ok) => { go = ok; ready(); });
   const pad = 'x'.repeat(1000);
   for (let i = 1; i <= EVENTS; i += 1) {
     onEvent({ type: 'tool', name: 'Read', detail: pad, i });
-    if (i % 200 === 0) await new Promise((ok) => setTimeout(ok, 1));
+    // the ordinary page keeps up, on a slow computer too: one that falls behind gets the condensed part (above)
+    if (i % 200 === 0) do await new Promise((ok) => setTimeout(ok, 1)); while (i - got > 2000);
   }
   return { ok: true, text: 'xong', vendorSessionId: 's', cost: 0 };
 };
@@ -141,7 +143,12 @@ test('a page that does not read holds neither the agent nor 30 MB of output, and
   const { port } = server.address();
   const call = (path, body) => fetch(`http://127.0.0.1:${port}${path}`, { method: body ? 'POST' : 'GET', headers: { 'x-acm-token': token, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const chat = await (await call('/api/chats', { cwd })).json();
-  const good = call(`/api/chats/${chat.id}/send`, { text: 'việc dài' }).then((r) => r.text());
+  const good = call(`/api/chats/${chat.id}/send`, { text: 'việc dài' }).then(async (r) => {
+    let all = '';
+    const part = new TextDecoder();
+    for await (const d of r.body) { const s = part.decode(d, { stream: true }); all += s; got += s.split('\n').length - 1; }
+    return all + part.decode();
+  });
   await started;
 
   let held;
