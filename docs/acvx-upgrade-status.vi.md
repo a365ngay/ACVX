@@ -705,8 +705,41 @@ Vài lượt macOS phải xin chạy lại vì GitHub không có máy; không l�
 - Quay về 2.0.0 vẫn không an toàn; xem README trước khi làm.
 - Không tài khoản AI thật nào được dùng cho bản này.
 
-## Sau 2.1.3 — sửa các lỗi của review độc lập lần 5 (chưa commit, chưa phát hành)
+## 2.1.4 — sửa các lỗi của review độc lập lần 5
 
-Review lần 5 kết luận NO-GO cho 2.1.3, với chín lỗi R5-01 đến R5-09. Cả chín tái hiện được trên tag sạch và đã sửa ở nhánh `review-5-fixes`. Trả lời, kết quả kiểm và việc cần quyết định: [acvx-2.1.3-review-round5-response.vi.md](acvx-2.1.3-review-round5-response.vi.md).
+Review lần 5 kết luận NO-GO cho 2.1.3 (`b7c148a`), với chín lỗi R5-01 đến R5-09. Cả chín tái hiện được trên tag sạch và đã sửa. Không có tính năng mới. Trả lời đầy đủ: [acvx-2.1.3-review-round5-response.vi.md](acvx-2.1.3-review-round5-response.vi.md).
 
-**Cổng M0 chưa đạt:** chờ kiểm trên macOS, Linux và Node 22.16, review độc lập, và quyết định của chủ dự án về dữ liệu cũ. Chưa bắt đầu M1.
+| Lỗi ở 2.1.3 | Từ 2.1.4 |
+|---|---|
+| R5-01, 02, 08: ACVX bị ngắt thì tin đang chờ có thể mất, lặp hoặc sai thứ tự | Vào lịch sử đúng một lần, đúng thứ tự, kể cả khi bị ngắt giữa lúc ghi |
+| R5-03: gói chuyển máy thiếu tin đang chờ | Gói có đủ tin, hoặc không được tạo |
+| R5-04: chat khôi phục từ thùng rác có thể về sai thư mục | Về đúng thư mục; không chắc thì hỏi |
+| R5-07: lượt đã xong vẫn bị hỏi lại khi có nhiều tin nhập sau nó | Tìm dấu của lượt trong toàn bộ lịch sử |
+| R5-05, 06: MCP thoát khi còn việc đang trả lời; một việc lỗi lúc thoát chặn việc khác | Trả lời hết rồi mới thoát; mỗi việc chạy riêng |
+| R5-09: gỡ quyền desktop thì thao tác đang chờ vẫn được gửi | Quyền được kiểm ngay trước mỗi lần gửi |
+
+CI chạy lặp trên Windows tìm thêm hai lỗi trong ACVX, đã sửa:
+
+- Khoá lịch sử bận quá 0,25 giây thì chat tạm thời không hiện tin đang chờ. Tin vẫn còn trên đĩa.
+- Giờ máy bị chỉnh lùi đúng lúc ACVX đang chờ thì thời gian chờ dài thêm bằng đúng khoảng lùi. Phần chờ khoá lịch sử còn chặn cả chương trình. Nay khoá, dán chữ, dừng agent và thoát ứng dụng dùng đồng hồ chỉ chạy tới.
+
+Lỗi thứ hai lộ ra vì một bài thử (`A01-01`) chạy thật lệnh `date --set=10:00`. Trên máy Windows của GitHub, bài thử có quyền quản trị nên giờ máy bị lùi thật ([51828067642](https://github.com/a365ngay/ACVX/actions/runs/51828067642)). Bài đó nay chỉ đánh giá lệnh này, không chạy. Bốn bài thử khác được sửa: ba bài hỏng khi máy chậm, một bài chờ nhầm một tiến trình đã thoát vì Windows cấp lại số của nó; không bài nào của reviewer bị đổi.
+
+| Mục | Nội dung |
+|---|---|
+| Chín bài của reviewer, giữ nguyên văn | Đỏ 9/9 trên tag `v2.1.3`; đạt 9/9 với bản này trên Windows, macOS và Ubuntu |
+| Windows 11, Node 24.19.0, trước khi đẩy (`30355c6`) | 1.213 bài: 1.201 đạt, 1 lỗi, 11 bỏ qua. Bài lỗi là A02-02 khi máy tải 100%; chạy riêng thì đạt |
+| CI cả bộ, trước khi gộp, [51824938505](https://github.com/a365ngay/ACVX/actions/runs/51824938505) | Windows, macOS, Ubuntu (Node 24 và 22.16) đều đạt |
+| Lặp nửa bộ thử từng bị treo trên Windows, [51833567187](https://github.com/a365ngay/ACVX/actions/runs/51833567187) | 5/5 lượt đạt; bài cập nhật CLI 180/180 |
+| F01 chạy lặp trên máy của GitHub | Windows 200/200 ([51822928139](https://github.com/a365ngay/ACVX/actions/runs/51822928139)), macOS và Ubuntu 100/100 ([51820747251](https://github.com/a365ngay/ACVX/actions/runs/51820747251)) |
+| Giao diện (`tools/ui-check.mjs`, Edge) | 22/22 |
+
+### Giới hạn và phần chưa thử của 2.1.4
+
+- **Bản sửa này chưa được review độc lập lại.** Chủ dự án quyết định phát hành trước.
+- Tệp chờ do 2.1.3 để lại đôi khi không cho biết tin đã ghi hay chưa. ACVX dựa vào giờ sửa tệp và giữ bản gốc trong `chat-left/doubt`; chưa có thông báo trong ứng dụng.
+- Nên mở một ACVX trên mỗi thư mục dữ liệu. Tắt cưỡng bức khi tin còn chờ trong bộ nhớ thì mất tin đó.
+- Chưa thử: Node 22.16 trên Windows và macOS, ổ exFAT thật, mất điện, tài khoản AI thật, điều khiển desktop trên máy Mac và Linux của người dùng.
+- Điều khiển desktop trên macOS và Linux vẫn là thử nghiệm, tắt mặc định.
+- Vài chỗ chờ khác (Android, tiện ích trình duyệt, cập nhật CLI, lập chỉ mục lịch sử) vẫn theo giờ máy.
+- Quay về 2.0.0 không an toàn.

@@ -1,8 +1,8 @@
 # ACVX 2.1.3 — Trả lời review độc lập lần 5
 
-Nền: tag `v2.1.3` (`b7c148a`). Bản sửa nằm ở nhánh `review-5-fixes`, đã đẩy để chạy CI, chưa gộp vào `main`, chưa phát hành. Không có tính năng mới.
+Nền: tag `v2.1.3` (`b7c148a`). Phát hành trong 2.1.4. Không có tính năng mới.
 
-**Cổng M0: chưa đạt.** Mã đã sửa và chín bài của reviewer đã xanh trên Windows với Node 24. Còn chờ macOS, Linux, Node 22.16, một lượt review độc lập và quyết định của chủ dự án ở mục cuối. Vì vậy chưa làm M1 (L01–L06).
+**Cổng M0: chưa đạt đủ.** Chín bài của reviewer và cả bộ thử đã xanh trên Windows, macOS và Ubuntu (Node 24, thêm Node 22.16 trên Ubuntu). Còn thiếu Node 22.16 trên Windows và macOS, và một lượt review độc lập cho bản sửa. Chủ dự án quyết định gộp và phát hành trước (2026-12-26). Chưa làm M1 (L01–L06).
 
 ## Kết quả
 
@@ -36,7 +36,7 @@ Cả chín lỗi đều đúng. Trên tag sạch, chín bài đều đỏ với 
 
 ## Kiểm chứng
 
-Windows 11, Node 24.19.0, trạng thái cuối của nhánh. Dữ liệu tạm, agent giả.
+Windows 11, Node 24.19.0, mã của `30355c6`. Dữ liệu tạm, agent giả. Kết quả CI: mục 2.1.4 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 
 | Lệnh | Kết quả |
 |---|---|
@@ -55,8 +55,7 @@ Windows 11, Node 24.19.0, trạng thái cuối của nhánh. Dữ liệu tạm, 
 
 ## Chờ kiểm
 
-- macOS và Linux: chưa chạy bài nào với mã này. Nhánh `execve` chỉ có trên hai hệ đó.
-- Node 22.16: máy này không có.
+- Node 22.16 trên Windows và macOS. CI chỉ chạy bản này trên Ubuntu.
 - Ổ exFAT thật, đĩa đầy thật và mất điện. Chỉ giả lập lỗi ghi, và giết tiến trình.
 - Desktop thật và agent thật. Chỉ thử với host giả, không dùng tài khoản AI.
 - Review độc lập cho bản sửa.
@@ -71,14 +70,16 @@ Windows 11, Node 24.19.0, trạng thái cuối của nhánh. Dữ liệu tạm, 
 
 ## Quay lui
 
-Chưa gộp vào `main` nên bỏ nhánh là xong. Nếu đã chạy bản này rồi muốn về 2.1.3: đóng ACVX, chép `~/.acm`, mở bản này một lần để `chat-left` không còn tệp `.add-` hay `.cut-`, rồi mới cài đè. 2.1.3 đọc được tên tệp chờ mới nhưng không hiểu ghi chú trong `chat-left/put`, nên các lỗi R5 quay lại.
+Muốn về 2.1.3: đóng ACVX, chép `~/.acm`, mở bản này một lần để `chat-left` không còn tệp `.add-` hay `.cut-`, rồi mới cài đè. 2.1.3 đọc được tên tệp chờ mới nhưng không hiểu ghi chú trong `chat-left/put`, nên các lỗi R5 quay lại.
 
 ## Chủ dự án cần quyết định
+
+Bản 2.1.4 đi theo cách hiện tại ở cả ba mục đầu.
 
 1. Cách xử lý dữ liệu cũ ở trên có được chấp nhận không.
 2. Có tách điều khiển desktop trên macOS và Linux X11 thành bản beta không. Bản này giữ như 2.1.3: có sẵn, tắt mặc định, ghi là thử nghiệm.
 3. Có chặn hẳn điều khiển desktop khi quyền không có mã không. Nếu có thì phải đổi bài R3-02.
-4. Đã cho đẩy nhánh lên GitHub để chạy CI trên ba hệ (2026-12-25).
+4. Đã cho đẩy nhánh để chạy CI (2026-12-25), rồi gộp và phát hành (2026-12-26).
 
 ## Ghi chú phát hành nháp
 
