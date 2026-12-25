@@ -169,6 +169,7 @@ test('A06-02: ACVX is ended while npm is at work: what goes on without it is wai
   const w = worker(box, { latest: '2.1.101', how: { slow: 3500, script: true } });
   while (!works(box).length) await sleep(10);
   assert.ok(await numbered(), 'npm is at work, and its number is written down'); // a state, not a time (review 2)
+  while (npmCopy('claude', null, box.env)) await sleep(10); // it says that it begins, and takes the program away after that
   w.child.kill('SIGKILL');
   await w.done;
   assert.equal(npmCopy('claude', null, box.env), null, 'the program is taken apart');

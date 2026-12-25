@@ -723,7 +723,7 @@ CI chạy lặp trên Windows tìm thêm hai lỗi trong ACVX, đã sửa:
 - Khoá lịch sử bận quá 0,25 giây thì chat tạm thời không hiện tin đang chờ. Tin vẫn còn trên đĩa.
 - Giờ máy bị chỉnh lùi đúng lúc ACVX đang chờ thì thời gian chờ dài thêm bằng đúng khoảng lùi. Phần chờ khoá lịch sử còn chặn cả chương trình. Nay khoá, dán chữ, dừng agent và thoát ứng dụng dùng đồng hồ chỉ chạy tới.
 
-Lỗi thứ hai lộ ra vì một bài thử (`A01-01`) chạy thật lệnh `date --set=10:00`. Trên máy Windows của GitHub, bài thử có quyền quản trị nên giờ máy bị lùi thật ([51828067642](https://github.com/a365ngay/ACVX/actions/runs/51828067642)). Bài đó nay chỉ đánh giá lệnh này, không chạy. Bốn bài thử khác được sửa: ba bài hỏng khi máy chậm, một bài chờ nhầm một tiến trình đã thoát vì Windows cấp lại số của nó; không bài nào của reviewer bị đổi.
+Lỗi thứ hai lộ ra vì một bài thử (`A01-01`) chạy thật lệnh `date --set=10:00`. Trên máy Windows của GitHub, bài thử có quyền quản trị nên giờ máy bị lùi thật ([51828067642](https://github.com/a365ngay/ACVX/actions/runs/51828067642)). Bài đó nay chỉ đánh giá lệnh này, không chạy. Năm bài thử khác được sửa: bốn bài hỏng khi máy chậm, một bài chờ nhầm một tiến trình đã thoát vì Windows cấp lại số của nó; không bài nào của reviewer bị đổi.
 
 | Mục | Nội dung |
 |---|---|
