@@ -2,6 +2,7 @@
  * Review 3, R3-01 to R3-05 (R3-03 through the server is in desktop-grant.test.mjs): a message that was written is never
  * lost by a chat that goes back, and an agent types only where it is known to be allowed. No real desktop is touched.
  */
+import './zz-timers.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
