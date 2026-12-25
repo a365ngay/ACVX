@@ -107,6 +107,21 @@ test('the view stays at the end when a long reply replaces its draft', () => {
   }
 });
 
+test('a key pressed just before you send is not a scroll of what comes after: the browser moving the view does not end the following', () => {
+  const b = scrollBox();
+  b.size(3000); b.follow.keep(); b.event();
+  b.wheel(3000 - 600); // Tab to a card's button, or the wheel, less than a second ago
+  b.event();
+  b.follow.toEnd(); // you sent a message
+  b.size(3400); // the agent's card, higher than what still counts as the end
+  b.user(2300); // WebKit goes by the height it knew
+  assert.ok(b.follow.following());
+  b.follow.keep();
+  assert.ok(b.atEnd());
+  b.wheel(1000); b.event(); // but a hand on it after that is the reader
+  assert.equal(b.follow.following(), false);
+});
+
 test('a message taken out and put back, with more under it, is not the reader scrolling up', () => {
   // as seen in the real desktop window: 72 px up and 197 px more, before one scroll event
   const b = scrollBox();
