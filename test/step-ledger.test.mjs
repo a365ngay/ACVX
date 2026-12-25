@@ -112,7 +112,10 @@ test('A01-01: run for real: whatever writes a file is not read-only, whatever is
   const look = (dir) => readdirSync(dir).filter((n) => n !== '.git').sort().map((n) => `${n}:${readFileSync(join(dir, n), 'utf8')}`).join('\n');
   try {
     // one after the other in each lane, some lanes at once: a new bash takes a while on Windows
-    const todo = [...HIDDEN, ...PLAIN, ...LOOKS.filter((c) => !/^(Get-|jq|rg|git -C|git remote)/.test(c))].filter((c) => !/[\u0001\u201c\u201d^]|^(Get-|jq|rg|tree)/.test(c));
+    const todo = [...HIDDEN, ...PLAIN, ...LOOKS.filter((c) => !/^(Get-|jq|rg|git -C|git remote)/.test(c))].filter((c) => !/[\u0001\u201c\u201d^]|^(Get-|jq|rg|tree)/.test(c))
+      // never for real: whoever may do so (an administrator, a CI computer) would set the clock of the whole computer
+      .filter((c) => !/^date .*-s/.test(c));
+    assert.ok(HIDDEN.includes('date --set=10:00') && !todo.some((c) => /^date .*(-s|set)/.test(c)));
     const wrote = new Set();
     await Promise.all([0, 1, 2, 3].map(async (lane) => {
       for (let i = lane; i < todo.length; i += 4) {
