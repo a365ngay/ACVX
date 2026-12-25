@@ -65,7 +65,7 @@ Windows 11, Node 24.19.0, trạng thái cuối của nhánh. Dữ liệu tạm, 
 
 - Tắt cưỡng bức khi tin còn trong bộ nhớ thì mất tin đó.
 - Thao tác desktop đã gửi xuống máy trước khi gỡ quyền thì không rút lại được.
-- Khoá lịch sử dùng chung cho nhiều chat. Khi khoá bận quá 0,25 giây, tin đang chờ có thể chưa hiện ở lần đọc đó và hiện ở lần sau.
+- Khoá lịch sử dùng chung cho nhiều chat. Khi khoá bận quá 0,25 giây, ACVX đọc lịch sử và tin đang chờ mà không cần khoá, và chỉ nhận kết quả khi không gì đổi trong lúc đọc. Nếu tệp đổi liên tục suốt 0,2 giây thì tin đang chờ hiện ở lần đọc sau.
 - Quyền desktop không có mã bị gỡ rồi cấp lại trong chưa tới 0,25 giây thì server cũ không nhận ra. Kế hoạch F05 muốn chặn hẳn điều khiển ở trường hợp này, nhưng bài R3-02 có sẵn đòi nó vẫn chạy; tôi giữ bài cũ.
 - Quay về 2.0.0 không an toàn.
 

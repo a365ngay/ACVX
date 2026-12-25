@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs, { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -103,7 +104,9 @@ async function everyStep(job, make, check) {
   for (let k = 1, more = true; more; k += 6) {
     const all = await Promise.all([0, 1, 2, 3, 4, 5].map(async (i) => {
       const id = make();
-      const dead = await dieAt(k + i, id, job);
+      let dead;
+      // one that was kept from the lock by the others here has done nothing yet: it is not one that got through
+      for (let tries = 0; !(dead = await dieAt(k + i, id, job)) && names(id).length; tries += 1) assert.ok(tries < 20, `step ${k + i}: never got the lock`);
       check(id, dead, k + i);
       return dead;
     }));
@@ -201,6 +204,29 @@ test('F01: no lock to be had: nothing is written into the history, it is on the 
     assert.throws(() => wholeForPack(cfg, [id]), (e) => e.status === 409);
   } finally { rmSync(lock, { recursive: true }); }
   assert.deepEqual([texts(id), onDisk(id), names(id), isBeside(cfg, id)], [['đầu', 'một', 'hai', 'ba'], ['đầu', 'một', 'hai', 'ba'], [], false]);
+});
+
+test('F01: another program has the lock for long: what is beside the history is read all the same, once and in order, wherever it got to', async () => {
+  const id = fresh('đầu');
+  beside(id, 'add-0000000000000001-abcdef12', lines('giống', 'giống'));
+  beside(id, 'add-0000000000000002-abcdef12', lines('giống'));
+  const lock = join(cfg.hub, 'locks', `history-${id[0]}.lock`);
+  const p = spawn(process.execPath, ['--no-warnings', '--input-type=module', '-e', `const { aloneSync } = await import(${url('store-lock.mjs')});
+    aloneSync(${JSON.stringify(lock)}, (held) => { process.stdout.write(String(held)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000); }, { wait: 5000 });`], { env });
+  try {
+    assert.equal(String((await once(p.stdout, 'data'))[0]), 'true');
+    const all = ['đầu', 'giống', 'giống', 'giống'];
+    assert.deepEqual(texts(id), all);
+    // the other one is halfway: its note is there, and one line and a half of the two
+    const was = readFileSync(history(id));
+    mkdirSync(join(LEFT, 'put'), { recursive: true });
+    writeFileSync(join(LEFT, 'put', `${id}.add-0000000000000001-abcdef12`), JSON.stringify({ at: was.length, sha: createHash('sha256').update(was).digest('hex'), from: 0, glue: false }));
+    const both = lines('giống', 'giống');
+    appendFileSync(history(id), both.slice(0, both.length * 0.75));
+    assert.deepEqual(texts(id), all);
+    assert.equal(names(id).length, 2, 'who has no lock moves nothing');
+  } finally { p.kill('SIGKILL'); await once(p, 'close'); }
+  assert.deepEqual([texts(id), onDisk(id), names(id)], [['đầu', 'giống', 'giống', 'giống'], ['đầu', 'giống', 'giống', 'giống'], []]);
 });
 
 test('F01: a chat deleted with messages beside it has them when it comes back', () => {
