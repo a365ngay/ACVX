@@ -685,6 +685,17 @@ Thoát ACVX, chạy lặp trên máy của GitHub ([51764736042](https://github.
 
 Điều khiển desktop trên `3be29f8`: macOS của GitHub đạt ([51771918165](https://github.com/a365ngay/ACVX/actions/runs/51771918165)), Linux X11 đạt cả ba cấu hình ([51771920617](https://github.com/a365ngay/ACVX/actions/runs/51771920617)).
 
+**Đã phát hành 2026-12-25** từ `b7c148a` (tag `v2.1.3`), là bản mới nhất. Kết quả trên đúng commit đó:
+
+| Kiểm | Kết quả |
+|---|---|
+| CI cả bộ, [51774521380](https://github.com/a365ngay/ACVX/actions/runs/51774521380) | Windows, macOS, Ubuntu (Node 24 và 22.16) đều đạt |
+| Bộ cài, [51778739194](https://github.com/a365ngay/ACVX/actions/runs/51778739194) | Đạt cả chín bài kiểm |
+| Điều khiển desktop, [macOS](https://github.com/a365ngay/ACVX/actions/runs/51778742414), [Linux X11](https://github.com/a365ngay/ACVX/actions/runs/51778744940) | Đạt |
+| Gói đã ký | Apple chấp nhận công chứng; tệp trên GitHub khớp mã băm với tệp đã ký |
+
+Vài lượt macOS phải xin chạy lại vì GitHub không có máy; không lượt nào trong số đó có bài hỏng.
+
 ### Giới hạn và phần chưa thử của 2.1.3
 
 - Nên mở một ACVX trên mỗi thư mục dữ liệu. Bản từ 2.1.2 trở về trước chạy bên cạnh vẫn có thể làm mất tin.
