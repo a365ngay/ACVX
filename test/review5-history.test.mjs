@@ -136,9 +136,9 @@ test('R5-02: a program that dies at any step of bringing messages in: they are t
     return id;
   }, (id, _, k) => {
     for (let i = 0; i < 2; i += 1) assert.deepEqual(texts(id), ['đầu', 'giống', 'giống', 'giống', 'chữ ữ', 'giống'], `ended at step ${k}`);
-    assert.deepEqual([names(id), doubtful(id)], [[], []]);
     write(id, 'giống'); // a note about a file that is gone changes nothing, and goes with the next write
-    assert.deepEqual([texts(id).length, names(id, join(LEFT, 'put'))], [7, []]);
+    // who only reads leaves a file where it is while another has the lock; who writes has it, and nothing is left then
+    assert.deepEqual([onDisk(id), names(id), doubtful(id), names(id, join(LEFT, 'put'))], [['đầu', 'giống', 'giống', 'giống', 'chữ ữ', 'giống', 'giống'], [], [], []]);
   });
   t.diagnostic(`${died} places to die at`);
   assert.ok(died >= 15);
