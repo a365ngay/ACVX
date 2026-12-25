@@ -95,8 +95,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-latest]
-        what: [F01]
+        os: [windows-latest]
+        what: [F01, F01 again]
         include:
           - { os: windows-latest, what: slow page }
     runs-on: ${{ matrix.os }}
@@ -108,7 +108,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - if: matrix.what == 'F01'
+      - if: startsWith(matrix.what, 'F01')
         run: node tools/ci-loop.mjs 100 3 "test/review5{,-history}.test.mjs" "^(F01|R5-01|R5-02|R5-08)"
       - if: matrix.what == 'slow page'
         run: node tools/ci-loop.mjs 400 5 test/slow-page.test.mjs
