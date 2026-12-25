@@ -142,15 +142,18 @@ async function putBack(cfg, j) {
 /**
  * ACVX 2.0 knows no journal. Opened in between, it may have moved the project to the same place by itself, because you
  * asked it to: then the project is there, and what went back now would be missing in it. Returns when that was, or null.
- * The moves since the journal tell where the project is by now. Where a clock was set back its chats do: none is changed
- * here before all have their new names, so one that is at the new place was moved by another.
+ * The moves since the journal tell where the project is by now: those written behind the ones there were then, whatever
+ * their time says, for the clocks of two programs can differ. A journal of 2.1.2 or before does not say how many there
+ * were: there it goes by the time, and by the chats. None is changed here before all have their new names, so one that
+ * is at the new place was moved by another.
  */
 function movedMeanwhile(cfg, j) {
   const same = (a, b) => normCwd(a) === normCwd(b);
   const moves = movesOf(cfg.hub);
   const last = moves.filter((m) => same(m.from, j.from) && same(m.to, j.to)).at(-1);
   if (!last) return null;
-  const place = moves.filter((m) => m.at > j.at).reduce((p, m) => remapPath(p, [m]), j.from);
+  const since = Number.isInteger(j.moves) ? moves.slice(j.moves) : moves.filter((m) => m.at > j.at);
+  const place = since.reduce((p, m) => remapPath(p, [m]), j.from);
   const there = (id) => { const cwd = quiet(() => loadChat(cfg, id).cwd); return within(cwd, j.to) && !within(cwd, j.from); };
   return same(place, j.to) || j.chats.some(there) ? last.at : null;
 }
@@ -317,7 +320,8 @@ async function finish(cfg, { env, at }) {
   const since = movedMeanwhile(cfg, j);
   await inStores(storeLocks(cfg, j), () => (since ? bringAfter(cfg, j) : putBack(cfg, j)));
   if (!since) return null;
-  const going = { ...j, state: 'going', at: since }; // that move is this one now; each part looks what is done already
+  // that move is this one now; each part looks what is done already. What there was when it was cut off goes along, also when the other's clock was behind
+  const going = { ...j, state: 'going', at: since, until: Math.max(Date.parse(since), Date.parse(j.at)) };
   saveJournal(cfg, going);
   return go(cfg, going, { env, at });
 }
@@ -388,7 +392,7 @@ async function relocate(cfg, from, to, { busy = () => false, env = process.env, 
   });
   const copies = copiesDir(cfg);
   const j = {
-    v: 1, state: 'trying', ...pair, at: momentOf(cfg, pair, now),
+    v: 1, state: 'trying', ...pair, at: momentOf(cfg, pair, now), moves: movesOf(cfg.hub).length,
     chats: chats.map((c) => c.id), folders, dirs: claude.dirs, kept: claude.kept.length,
     renames: [
       ...claude.renames.map(([a, b]) => ({ a: rel(a), b: rel(b), id: idOf(a), what: 'claude' })),
