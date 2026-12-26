@@ -11,6 +11,10 @@ const CODE_MAX = 100_000;
 const LINE_MAX = 16 * 1024 * 1024;
 const TIME_MS = 60_000;
 
+/** What Node is started with for it. */
+export const SANDBOX_ARGS = ['--permission', `--allow-fs-read=${SANDBOX}`, '--allow-worker', '--disallow-code-generation-from-strings', '--frozen-intrinsics',
+  '--experimental-vm-modules', '--no-warnings', '--max-old-space-size=512', SANDBOX];
+
 const cut = (s) => (s.length <= OUT_MAX ? s : `${s.slice(0, OUT_MAX)}\n[${s.length - OUT_MAX} more characters were cut off. Return less: filter or summarize in the code.]`);
 
 /** Resolves with { text, error }. Never rejects. */
@@ -19,8 +23,7 @@ export function runCode(root, code, { timeMs = TIME_MS, signal } = {}) {
   if (code.length > CODE_MAX) return Promise.resolve({ error: true, text: `The code is too long (at most ${CODE_MAX} characters).` });
   if (signal?.aborted) return Promise.resolve({ error: true, text: 'Stopped.' });
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ['--permission', `--allow-fs-read=${SANDBOX}`, '--disallow-code-generation-from-strings', '--frozen-intrinsics',
-      '--experimental-vm-modules', '--no-warnings', '--max-old-space-size=512', SANDBOX], {
+    const child = spawn(process.execPath, SANDBOX_ARGS, {
       cwd: dirname(SANDBOX), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       env: process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}, // Node does not start on Windows without it
     });

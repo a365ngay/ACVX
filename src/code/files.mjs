@@ -16,7 +16,7 @@ const HIDDEN = new RegExp(`^(${[
   '\\.git', '\\.ssh', '\\.aws', '\\.azure', '\\.gnupg', '\\.kube', '\\.docker', '\\.dockercfg', '\\.s3cfg', '\\.boto', '\\.dev\\.vars.*', '\\.gcloud', '\\.?auth\\.json', '\\.credentials(\\..*)?', '\\.htpasswd', '\\.pgpass', '\\.my\\.cnf',
   '\\.vault-token', '\\.yarnrc(\\.yml)?', '\\.npmrc.*', '\\.netrc.*', '_netrc', '\\.git-credentials.*', '\\.?kubeconfig.*', '\\.mcp\\.json', 'settings\\.local\\.json', 'gradle\\.properties', 'nuget\\.config',
   // settings that are different on each computer, or on the one that serves
-  'env\\.(local|prod|production|dev|development|staging|test)', '.*\\.env([-_.].*)?', '\\.envrc.*', 'appsettings\\..+\\.json', 'local\\.settings\\.json', 'application-.*\\.(properties|ya?ml)', 'wp-config.*\\.php', 'database\\.yml', 'master\\.key', 'web\\.(debug|release|staging|test|prod.*)\\.config',
+  'env\\.(local|prod|production|dev|development|staging|test)', '.*\\.env([-_.].*)?', '\\.envrc.*', 'appsettings\\..+\\.json', 'local\\.settings\\.json', 'application-.*\\.(properties|ya?ml)', 'wp-config.*\\.php', 'database\\.yml', 'master\\.key', 'web\\.(debug|release|staging|test|uat|qa|prod.*)\\.config', 'passwords?\\.(properties|xml|config)',
   // keys, and what says of itself that it is a secret
   'id_(rsa|dsa|ecdsa|ed25519).*', '.*\\.(pem|key|pfx|p12|p8|ppk|asc|gpg|kdbx?|keystore|jks|ovpn)([-_.~](bak|old|orig|backup|copy|save|tmp|txt|\\d+))?~?', '.*\\.tfvars.*', '.*\\.tfstate.*', '.*service[-_]?account.*\\.json',
   '.*(passwords?|passwd)\\.(json|ya?ml|toml|ini|cfg|conf|txt|csv|bak|old)',

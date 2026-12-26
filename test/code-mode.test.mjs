@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { gitProgram, inside, projectCalls } from '../src/code/files.mjs';
 import { codeModeFor } from '../src/code/mode.mjs';
-import { OUT_MAX, runCode } from '../src/code/run.mjs';
+import { OUT_MAX, runCode, SANDBOX_ARGS } from '../src/code/run.mjs';
 import { closeWarmCodex } from '../src/codex-server.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { addProfile, initAcm } from '../src/profiles.mjs';
@@ -77,7 +77,7 @@ test('files that likely hold secrets by their usual names, and ordinary ones tha
   const at = mkdtempSync(join(root, 'names-'));
   const may = (p) => { mkdirSync(join(at, p, '..'), { recursive: true }); writeFileSync(join(at, p), 'x'); try { projectCalls(at).read({ path: p }); return true; } catch { return false; } };
   for (const p of ['.env-local', '.env_production', 'prod.env', 'secrets.env', 'terraform.tfstate.backup', '.pgpass', '.vault-token', '.yarnrc.yml', 'kubeconfig', 'id_rsa.bak', 'server.key.old', 'client_secret_1.json', '.mcp.json',
-    '.claude/settings.local.json', 'appsettings.Production.json', 'application-prod.properties', 'local.settings.json', 'wp-config.php', 'secrets/db.txt', 'my-passwords.txt', '.npmrc.bak', '.dev.vars', '.s3cfg', '.dockercfg', 'env.local', 'credentials/prod', 'env/prod.json', 'secret']) assert.equal(may(p), false, p);
+    '.claude/settings.local.json', 'appsettings.Production.json', 'application-prod.properties', 'local.settings.json', 'wp-config.php', 'secrets/db.txt', 'my-passwords.txt', '.npmrc.bak', '.dev.vars', '.s3cfg', '.dockercfg', 'env.local', 'credentials/prod', 'env/prod.json', 'secret', 'passwords.properties', 'password.xml', 'password.config', 'web.uat.config']) assert.equal(may(p), false, p);
   for (const p of ['src/env.ts', 'src/secret-store.mjs', 'password-reset.tsx', 'tokens.css', 'keyboard.js', 'appsettings.json', 'README.md', '.github/workflows/test.yml', 'environment.prod.ts', 'package.json', 'turkey.keys.ts',
     'src/secrets/manager.ts', 'src/env/index.ts', 'src/credentials/provider.go', 'web.webpack.config', 'sort.key.js', 'reset-password.xml', 'password-policy.json']) assert.equal(may(p), true, p);
   const t = performance.now();
@@ -151,18 +151,23 @@ test('code that does not end, waits for nothing, takes all memory, prints too mu
 });
 
 test('code that never pauses ends by itself when nobody is left to stop it', { timeout: 30_000 }, async () => {
-  const file = fileURLToPath(new URL('../src/code/sandbox.mjs', import.meta.url));
-  for (const code of ['for (;;);', 'await project.dir(); for (;;);', 'await null; for (;;);', 'const f = () => Promise.resolve().then(f); await f();',
+  await Promise.all([
+    'for (;;);', 'await project.dir(); for (;;);', 'await null; for (;;);', 'const f = () => Promise.resolve().then(f); await f();',
     // called back when memory is freed
     'const r = new FinalizationRegistry(() => { for (;;); }); for (let i = 0; i < 2000; i += 1) r.register({}, i); let k; for (let j = 0; j < 3000; j += 1) k = new Array(100000).fill(j); await project.dir();',
     // built-ins changed so that taking in an answer never ends
     'const w = () => { for (;;); }; Map.prototype.get = w; JSON.parse = w; Array.prototype.shift = w; Promise.prototype.then = w; const p = project.dir(); Object.defineProperty(Object.prototype, "then", { get: w }); Object.defineProperty(Object.prototype, "error", { get: w }); await p;',
-    'const w = () => { for (;;); }; for (const k of [0, 1, 2]) Object.defineProperty(Array.prototype, k, { get: w, set: w }); Object.defineProperty(Promise.prototype, "constructor", { get: w }); await project.dir();']) {
-    const child = spawn(process.execPath, ['--permission', `--allow-fs-read=${file}`, '--experimental-vm-modules', '--no-warnings', file], { stdio: ['pipe', 'ignore', 'ignore'] });
+    'const w = () => { for (;;); }; for (const k of [0, 1, 2]) Object.defineProperty(Array.prototype, k, { get: w, set: w }); Object.defineProperty(Promise.prototype, "constructor", { get: w }); await project.dir();',
+    // the error of the time limit, and what Node looks at in a promise nobody took
+    'Object.defineProperty(Error.prototype, "name", { get() { for (;;); } }); for (;;);',
+    'Object.defineProperty(Error.prototype, "name", { get() { for (;;); } }); Error.prototype.toString = () => { for (;;); }; await project.dir(); for (;;);',
+    'Object.setPrototypeOf(Promise.prototype, new Proxy(Object.prototype, { get(t, k, r) { if (typeof k === "symbol" && k !== Symbol.toStringTag && k !== Symbol.species) for (;;); return Reflect.get(t, k, r); } })); Promise.reject(1); await project.dir(); for (;;);',
+  ].map(async (code) => {
+    const child = spawn(process.execPath, SANDBOX_ARGS, { stdio: ['pipe', 'ignore', 'ignore'] });
     const gone = new Promise((ok) => child.once('close', ok));
-    child.stdin.end(`${JSON.stringify({ code, timeMs: 700 })}\n${JSON.stringify({ id: 1, value: [] })}\n`);
+    child.stdin.write(`${JSON.stringify({ code, timeMs: 700 })}\n${JSON.stringify({ id: 1, value: [] })}\n`);
     try { await gone; } finally { child.kill(); }
-  }
+  }));
 });
 
 test('its server: one tool, an answer to each call, and no tool without a project', { timeout: 30_000 }, async () => {
