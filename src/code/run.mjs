@@ -5,14 +5,16 @@ import { fileURLToPath } from 'node:url';
 
 import { projectCalls } from './files.mjs';
 
-const SANDBOX = join(dirname(fileURLToPath(import.meta.url)), 'sandbox.mjs');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SANDBOX = join(HERE, 'sandbox.mjs');
+export const GUARD = join(HERE, 'guard.mjs');
 export const OUT_MAX = 30_000; // characters the agent gets back
 const CODE_MAX = 100_000;
 const LINE_MAX = 16 * 1024 * 1024;
 const TIME_MS = 60_000;
 
 /** What Node is started with for it. */
-export const SANDBOX_ARGS = ['--permission', `--allow-fs-read=${SANDBOX}`, '--allow-worker', '--disallow-code-generation-from-strings', '--frozen-intrinsics',
+export const SANDBOX_ARGS = ['--permission', `--allow-fs-read=${SANDBOX}`, '--disallow-code-generation-from-strings', '--frozen-intrinsics',
   '--experimental-vm-modules', '--no-warnings', '--max-old-space-size=512', SANDBOX];
 
 const cut = (s) => (s.length <= OUT_MAX ? s : `${s.slice(0, OUT_MAX)}\n[${s.length - OUT_MAX} more characters were cut off. Return less: filter or summarize in the code.]`);
@@ -23,8 +25,8 @@ export function runCode(root, code, { timeMs = TIME_MS, signal } = {}) {
   if (code.length > CODE_MAX) return Promise.resolve({ error: true, text: `The code is too long (at most ${CODE_MAX} characters).` });
   if (signal?.aborted) return Promise.resolve({ error: true, text: 'Stopped.' });
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, SANDBOX_ARGS, {
-      cwd: dirname(SANDBOX), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    const child = spawn(process.execPath, [GUARD, String(timeMs + 2000), ...SANDBOX_ARGS], {
+      cwd: HERE, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       env: process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}, // Node does not start on Windows without it
     });
     const logs = [];
@@ -42,7 +44,7 @@ export function runCode(root, code, { timeMs = TIME_MS, signal } = {}) {
       ended = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', stop);
-      child.kill('SIGKILL');
+      if (child.connected) child.disconnect(); // guard.mjs ends the code, and then itself
       resolve({ error, text: cut([...logs, last].filter(Boolean).join('\n')) || '(no output: return a value or use console.log)' });
     };
     const stop = () => end(true, 'Stopped.');

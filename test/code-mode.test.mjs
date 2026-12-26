@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { gitProgram, inside, projectCalls } from '../src/code/files.mjs';
 import { codeModeFor } from '../src/code/mode.mjs';
-import { OUT_MAX, runCode, SANDBOX_ARGS } from '../src/code/run.mjs';
+import { GUARD, OUT_MAX, runCode, SANDBOX_ARGS } from '../src/code/run.mjs';
 import { closeWarmCodex } from '../src/codex-server.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { addProfile, initAcm } from '../src/profiles.mjs';
@@ -162,7 +162,17 @@ test('code that never pauses ends by itself when nobody is left to stop it', { t
     'Object.defineProperty(Error.prototype, "name", { get() { for (;;); } }); for (;;);',
     'Object.defineProperty(Error.prototype, "name", { get() { for (;;); } }); Error.prototype.toString = () => { for (;;); }; await project.dir(); for (;;);',
     'Object.setPrototypeOf(Promise.prototype, new Proxy(Object.prototype, { get(t, k, r) { if (typeof k === "symbol" && k !== Symbol.toStringTag && k !== Symbol.species) for (;;); return Reflect.get(t, k, r); } })); Promise.reject(1); await project.dir(); for (;;);',
-  ].map(async (code) => {
+  ].map(async (code, i, all) => {
+    // the last one only the guard can stop: once its time is up, and at once when who asked is gone
+    const last = i === all.length - 1;
+    for (const [ms, leave] of last ? [[1500, false], [600_000, true]] : [[600_000, true]]) {
+      const run = spawn(process.execPath, [GUARD, String(ms), ...SANDBOX_ARGS], { stdio: ['pipe', 'pipe', 'ignore', 'ipc'] });
+      const over = new Promise((ok) => { run.stdout.resume().once('close', ok); }); // the code's process has it too
+      run.stdin.write(`${JSON.stringify({ code, timeMs: 600_000 })}\n${JSON.stringify({ id: 1, value: [] })}\n`);
+      if (leave) setTimeout(() => { if (run.connected) run.disconnect(); }, 800); // some end by an error of their own
+      await over;
+    }
+    if (last) return;
     const child = spawn(process.execPath, SANDBOX_ARGS, { stdio: ['pipe', 'ignore', 'ignore'] });
     const gone = new Promise((ok) => child.once('close', ok));
     child.stdin.write(`${JSON.stringify({ code, timeMs: 700 })}\n${JSON.stringify({ id: 1, value: [] })}\n`);
