@@ -50,6 +50,8 @@ export function defaultConfig(env = process.env) {
     // lazy: Claude's stdio MCP servers start only when the agent first uses one (lazy-mcp.mjs);
     // eager: names that always start with the session.
     mcp: { servers: {}, lazy: true, eager: [] },
+    // code mode (code/mode.mjs): the agent may run read-only code of its own over the project
+    codeMode: { on: false },
   };
 }
 

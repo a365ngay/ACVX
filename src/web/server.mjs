@@ -429,6 +429,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       hub: c.hub,
       tokenSaver: c.tokenSaver ?? { mode: 'balanced' },
       nextSuggest: c.ui?.nextSuggest !== false,
+      codeMode: c.codeMode?.on === true,
       secretStore: sealsKeys(c),
       keysInFiles: keysLeftInFiles(c),
       learningWeek: learningSnapshot(c)?.weekly,
@@ -505,12 +506,15 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     }
     if (a === 'overview' && method === 'GET') return sendJson(res, 200, overview());
     if (a === 'token-saver' && method === 'PUT') {
-      const { mode, profile, model, nextSuggest } = await readBody(req);
+      const { mode, profile, model, nextSuggest, codeMode } = await readBody(req);
       const c = cfg();
       c.tokenSaver ??= { mode: 'balanced' };
       if (nextSuggest !== undefined) {
         if (typeof nextSuggest !== 'boolean') throw new HttpError(400, 'Invalid nextSuggest');
         c.ui = { ...c.ui, nextSuggest };
+      } else if (codeMode !== undefined) {
+        if (typeof codeMode !== 'boolean') throw new HttpError(400, 'Invalid codeMode');
+        c.codeMode = { ...c.codeMode, on: codeMode };
       } else if (profile !== undefined) {
         if (typeof profile !== 'string' || !Object.hasOwn(c.profiles, profile) ||
             (model !== null && (typeof model !== 'string' || !/^[a-z0-9][a-z0-9_./:@[\]-]{0,159}$/i.test(model)))) throw new HttpError(400, 'Invalid profile or model');

@@ -49,6 +49,16 @@ export function settingsSaver(body) {
   body.append(h('section', { class: 'saver-chat' }, h('h3', {}, tr('Gợi ý tin nhắn tiếp theo')),
     h('label', { class: 'check' }, next, tr('Agent gợi ý một câu ở cuối câu trả lời, bấm Tab để dùng')),
     h('p', { class: 'hint' }, tr('Tốn thêm vài chục token mỗi lượt. Trang Báo cáo cho biết bạn dùng bao nhiêu gợi ý.'))));
+  const code = h('input', { type: 'checkbox', checked: S.ov.codeMode === true, onchange: () => guard(async () => {
+    code.disabled = true;
+    try {
+      await api('token-saver', { method: 'PUT', body: { codeMode: code.checked } });
+      S.ov.codeMode = code.checked;
+    } finally { code.checked = S.ov.codeMode === true; code.disabled = false; }
+  }) });
+  body.append(h('section', { class: 'saver-chat' }, h('h3', {}, tr('Code mode (thử nghiệm)')),
+    h('label', { class: 'check' }, code, tr('Cho agent viết một đoạn mã để đọc và tìm trong nhiều tệp cùng lúc')),
+    h('p', { class: 'hint' }, tr('Chỉ đọc tệp trong dự án, không hỏi trước, không có mạng, bỏ qua tệp có thể chứa bí mật. Dùng cho Claude, Codex và Gemini, từ lượt tiếp theo. Dự án có quy tắc hạn chế agent đọc tệp thì không dùng.'))));
   body.append(h('details', { class: 'saver-routing' },
     h('summary', {}, tr('Model nhẹ theo tài khoản')),
     h('p', { class: 'hint' }, tr('Không dùng ở chế độ Bình thường, chỉ khi gửi yêu cầu ngắn dạng “Dịch: …”, “Viết lại: …”, “Rút gọn: …” hoặc “Tóm tắt: …”. Model chọn riêng trong chat luôn được ưu tiên.')),

@@ -237,6 +237,18 @@ Giao diện gồm: danh sách chat + tìm trong toàn bộ lịch sử (bên tr�
 ⚙ Cài đặt: model/effort theo nền tảng và tài khoản, thứ tự ưu tiên, cách chuyển, MCP, Chrome.
 **⚙ Cài đặt › Giao diện**: chế độ Theo hệ thống/Tối/Sáng, 7 chủ đề (Than chì, Đêm xanh, Mực tím, Hổ phách, Giấy, Sương, Cổ điển; bảng màu trong `outputs/theme/palettes.json`), màu nhấn, cỡ chữ, mật độ, giảm chuyển động. Lưu theo máy, áp dụng trước khi trang vẽ (không nháy), các cửa sổ acm tự đồng bộ.
 
+### Code mode (thử nghiệm)
+
+- Bật hoặc tắt trong **Cài đặt → Ngữ cảnh & chi phí**; mặc định tắt. Khi bật, agent có thêm một công cụ: viết một đoạn
+  JavaScript để tìm và đọc nhiều tệp trong một lần gọi, và chỉ nhận lại phần kết quả đoạn mã trả về.
+- **Chỉ đọc.** Mã chạy trong một tiến trình riêng, không có quyền mở tệp, chạy chương trình hay lấy biến môi trường, và không
+  có hàm nào để dùng mạng. Mỗi lần đọc đi qua ACVX: chỉ tệp trong thư mục dự án, bỏ qua tệp có thể chứa bí mật (`.env`, khoá,
+  thông tin đăng nhập). Mỗi đoạn mã chạy tối đa 60 giây.
+- Vì công cụ này không hỏi trước, ACVX không đưa nó vào lượt nào mà cài đặt của agent có quy tắc giới hạn việc đọc tệp, hoặc
+  chat mở ở thư mục người dùng hay gốc ổ đĩa.
+- Dùng được với Claude (cả GLM, DeepSeek), Codex và Gemini. Antigravity và ZCode không nhận công cụ riêng cho từng chat.
+  Mức tiết kiệm token chưa được đo.
+
 ### Máy ảo Android
 
 - Mỗi chat gắn được một **máy ảo Android có sẵn trên máy bạn** (AVD, tạo trong Android Studio), cùng app và tài khoản đã
@@ -730,6 +742,7 @@ src/quota.mjs          nhận diện lỗi hết quota, đọc giờ reset, gọ
 src/chat.mjs           giao diện chat trong terminal
 src/web/server.mjs     server web local (API + luồng chat NDJSON, token, đăng nhập tài khoản)
 src/web/api-*.mjs      API theo chủ đề: tài khoản, trình duyệt, Android, chat, dự án, nhóm agent
+src/code-mcp.mjs       code mode: công cụ của agent (src/code/: chạy mã cách ly, luật đọc tệp, bật/tắt)
 src/web/flows.mjs      quy trình trong chat (src/workflow.mjs: các trạng thái)
 src/web/public/        giao diện web (HTML/CSS/JS thuần, không build)
 src/app.mjs            app Windows: cửa sổ Edge riêng, tự tắt, icon + shortcut

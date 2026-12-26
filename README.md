@@ -232,6 +232,18 @@ No Electron, nothing to install. Run by hand with `node bin/acm.mjs app` (app) o
   screenshots, isn't blocked by the page's Content-Security-Policy, survives navigation and is removed when the turn
   ends. Turn it off with `ACM_BROWSER_OVERLAY=off` before starting ACVX.
 
+### Code mode (experimental)
+
+- Turn it on or off in **Settings → Context & cost**; it is off by default. When on, the agent gets one more tool: it writes a
+  piece of JavaScript that searches and reads many files in one call, and gets back only what that code returns.
+- **Read-only.** The code runs in a process of its own that may not open files, start programs or see environment variables, and
+  has no function that uses the network. Every read goes through ACVX: only files of the project folder, and none that may hold
+  secrets (`.env`, keys, sign-ins). Each piece of code runs for at most 60 seconds.
+- As this tool does not ask first, ACVX leaves it out of any turn where the agent's settings have rules that limit reading, and
+  of chats opened on your home folder or the root of a drive.
+- Works with Claude (GLM and DeepSeek too), Codex and Gemini. Antigravity and ZCode take no tools for a single chat. How many
+  tokens it saves has not been measured.
+
 ### Android emulators
 
 - A chat can use one of the **Android emulators you already have** (AVDs, made in Android Studio), with the apps and
@@ -740,6 +752,7 @@ src/web/public/        web UI (plain HTML/CSS/JS, no build step; theme.js = appe
 src/app.mjs            Windows app: Edge app window, idle exit, icon + shortcuts
 src/tray.mjs           tray icon (hidden PowerShell NotifyIcon)
 src/extension/         browser extension (Chrome/Edge, MV3)
+src/code-mcp.mjs       code mode: the agent's tool (src/code/: isolated run, reading rules, on and off)
 src/mobile/            Android emulators: find, open, see, touch (src/mobile-mcp.mjs: the agent's tools)
 src/chats.mjs          chats + shared history (~/.acm/shared/chats)
 src/history/           Claude/Codex/Gemini transcript readers, SQLite FTS5 index (+ background worker)
