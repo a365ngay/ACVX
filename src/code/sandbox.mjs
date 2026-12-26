@@ -46,8 +46,7 @@ const PRELUDE = `(() => {
   const show = (v) => { if (typeof v === 'string') return v; if (v instanceof Error) return [String(v), ...String(v.stack || '').split('\\n').filter((l) => l.includes('code.js:'))].join('\\n'); try { return stringify(v, null, 1) ?? String(v); } catch { return String(v); } };
   const text = (v, what) => { if (typeof v !== 'string') throw new TypeError(what + ' must be a string'); return v; };
   /* A glob as a regular expression: ** * ? [a-z] {a,b}. Here, as a hard one may take for ever and only this is stopped then. */
-  const globRe = (glob) => {
-    const g = text(glob, 'glob').replaceAll('\\\\', '/').replace(/^\\.\\//, '');
+  const globRe = (g) => {
     let re = '', depth = 0;
     for (let i = 0; i < g.length; i += 1) {
       const c = g[i];
@@ -62,9 +61,14 @@ const PRELUDE = `(() => {
     }
     return new RegExp('^' + re + ')'.repeat(depth) + '$');
   };
-  let list = null;
+  const lists = new Map();
   const project = {
-    async files(glob = '**/*') { const re = globRe(glob); list ??= call('files', {}); return (await list).filter((f) => re.test(f)); },
+    async files(glob = '**/*') {
+      const g = text(glob, 'glob').replaceAll('\\\\', '/').replace(/^\\.\\//, ''), re = globRe(g);
+      const under = /^[^*?[{]*\\//.exec(g)?.[0] ?? '';
+      if (!lists.has(under)) lists.set(under, call('files', { under }));
+      return (await lists.get(under)).filter((f) => re.test(f));
+    },
     dir: (path = '.') => call('dir', { path: text(path, 'path') }),
     read: (path, { from = 1, to = null } = {}) => call('read', { path: text(path, 'path') }).then((t) => {
       if (from === 1 && to === null) return t;
@@ -85,7 +89,8 @@ const PRELUDE = `(() => {
     },
   };
   const log = (...a) => say({ log: a.map(show).join(' ') });
-  for (const name of ['WebAssembly', 'SharedArrayBuffer', 'Atomics']) delete globalThis[name];
+  // the last two call the code back when memory is freed, or let it see that: under no time limit
+  for (const name of ['WebAssembly', 'SharedArrayBuffer', 'Atomics', 'FinalizationRegistry', 'WeakRef']) delete globalThis[name];
   Object.defineProperty(globalThis, 'project', { value: Object.freeze(project) });
   Object.defineProperty(globalThis, 'console', { value: Object.freeze({ log, info: log, warn: log, error: log }) });
   return {
@@ -99,6 +104,8 @@ const PRELUDE = `(() => {
 const { stdin, stdout } = process;
 const exit = process.exit.bind(process);
 const write = stdout.write.bind(stdout);
+// What the code rejects and looks at later is its own affair; without this Node would end here, and print the error with code of its.
+process.on('unhandledRejection', () => {});
 const later = setImmediate;
 const wait = setTimeout;
 const { stringify, parse } = JSON;
@@ -157,6 +164,9 @@ function begin(code) {
       filename: 'code.js', lineOffset: -1,
       importModuleDynamically: () => { throw 'import is not available here'; }, // a string: an Error would be of this realm
     });
+    // The code must be the whole body of the function. One that closes it goes on outside, and could throw at us here an
+    // object that does something when it is looked at. No text fits both: after }) or }, this one is wrong.
+    new vm.Script(`async function code() {\n${code}\n}`, { filename: 'code.js', lineOffset: -1 });
     inside.end(script.runInContext(context, { timeout: timeMs }));
   } catch (e) { fail(e); return; }
   later(drain);
