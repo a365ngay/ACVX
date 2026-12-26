@@ -1,6 +1,6 @@
 /*
  * Runs one piece of an agent's JavaScript for code-mcp.mjs, in a process of its own that can do nothing by itself:
- * node --permission (no files, programs or addons; one worker, the guard below), an empty environment, no code from strings, and nothing
+ * node --permission (no files, programs, workers or addons), an empty environment, no code from strings, and nothing
  * of this realm in reach of the code. It gets data only by asking its parent, which checks every request.
  *
  * node:vm alone is no wall: an object of this realm in the hands of the code can lead to all of it. So only
@@ -13,14 +13,13 @@
  * Code that never pauses keeps this process from seeing that its parent is gone (the CLI was ended by force). So
  * everything of the code runs under a time limit of vm's own: its promises go on only inside such a run (`tick`).
  * Node itself may still look at something of the code outside of one (a promise it rejected, with a prototype of its
- * own making). So a guard on another thread ends the whole process a little after the time is up, whatever happens here.
+ * own making). For that there is guard.mjs, a process above this one that ends it whatever happens here.
  *
  * Lines of JSON on stdin and stdout. In: { code, timeMs }, then { id, value } or { id, error }. Out: { id, call, args },
  * { log }, and at last { done } or { failed }.
  */
 import { createInterface } from 'node:readline';
 import vm from 'node:vm';
-import { Worker } from 'node:worker_threads';
 
 /*
  * Runs inside the context, before the code. Nothing in it is from outside. take, give, waits and end are called from
@@ -104,8 +103,6 @@ const PRELUDE = `(() => {
   };
 })()`;
 
-const guard = new Worker(`const { parentPort } = require('node:worker_threads');
-parentPort.once('message', (ms) => { setTimeout(() => process.kill(process.pid, 'SIGKILL'), ms); parentPort.postMessage('on'); });`, { eval: true });
 const { stdin, stdout } = process;
 const exit = process.exit.bind(process);
 const write = stdout.write.bind(stdout);
@@ -129,7 +126,6 @@ let lines = 0;
 let size = 0;
 let context = null;
 let timeMs = 60_000;
-let early = null; // what came before the code could begin
 
 function fail(e) {
   if (over) return;
@@ -184,18 +180,7 @@ function begin(code) {
 
 createInterface({ input: stdin, crlfDelay: Infinity }).on('line', (line) => {
   if (over) return;
-  if (!early) {
-    const m = parse(line);
-    timeMs = m.timeMs ?? timeMs;
-    early = [];
-    guard.once('error', () => fail('The guard of the time limit did not start.')).once('message', () => {
-      guard.unref();
-      begin(m.code);
-      if (!over) early.forEach(inside.give);
-    }).postMessage(timeMs + 2000);
-    return;
-  }
-  if (!inside) { early.push(line); return; }
+  if (!inside) { const m = parse(line); timeMs = m.timeMs ?? timeMs; begin(m.code); return; }
   inside.give(line);
   if (!due) { due = true; later(drain); } // several answers at once are one step on
 }).on('close', () => exit(0));

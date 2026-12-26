@@ -754,3 +754,35 @@ Lượt CI cả bộ trước đó trên `545b8d3` ([51836298573](https://github
 - Điều khiển desktop trên macOS và Linux vẫn là thử nghiệm, tắt mặc định.
 - Vài chỗ chờ khác (Android, tiện ích trình duyệt, cập nhật CLI, lập chỉ mục lịch sử) vẫn theo giờ máy.
 - Quay về 2.0.0 không an toàn.
+
+## 2.1.5 — code mode (thử nghiệm)
+
+Có trong bản này theo yêu cầu của chủ dự án. Không thuộc mốc nào của kế hoạch 2.x. Mặc định tắt; công tắc ở Cài đặt → Ngữ cảnh & chi phí.
+
+Khi bật, agent có thêm một công cụ: viết một đoạn JavaScript để tìm và đọc nhiều tệp trong một lần gọi, rồi chỉ nhận phần đoạn mã trả về. Dùng được với Claude (cả GLM, DeepSeek), Codex và Gemini. Antigravity và ZCode không nhận công cụ riêng cho từng chat.
+
+| Lớp chặn | Cách làm |
+|---|---|
+| Đoạn mã chạy ở đâu | Tiến trình Node riêng với `--permission`, môi trường rỗng, bên trong một `vm` chỉ trao đổi chuỗi (`src/code/sandbox.mjs`) |
+| Hết giờ, bị dừng, hoặc ACVX bị tắt cưỡng bức | Một tiến trình canh ở giữa tắt nó (`src/code/guard.mjs`) |
+| Đọc gì | Chỉ tệp trong thư mục dự án, không đi theo liên kết, bỏ qua tệp có thể chứa bí mật (`src/code/files.mjs`) |
+| Khi bạn đã giới hạn việc đọc | Lượt đó không có code mode (`src/code/mode.mjs`) |
+
+Một agent review độc lập đã tấn công phần này bốn vòng trước khi phát hành. Vòng đầu tìm ra tám vấn đề, trong đó hai nghiêm trọng: chạy nhầm `git.exe` nằm trong dự án, và mở đường dẫn mạng trước khi kiểm tra. Vòng bốn (`2ac9610`) không còn gì từ mức vừa trở lên. Sau vòng đó bộ canh giờ được chuyển từ luồng phụ sang tiến trình riêng, theo nhận xét của chính vòng này; thay đổi ấy chỉ được thử bằng bộ thử, chưa được review lại.
+
+| Kiểm, trên Windows 11, Node 24.19.0 | Kết quả |
+|---|---|
+| Bài thử của code mode | 12/12 |
+| Claude Code 2.1.358, Codex 0.180.0 (app-server), Gemini CLI 0.74.1 thật, nối vào API giả trên cùng máy | Bật: gọi được công cụ mà không hỏi, `.env` bị từ chối. Tắt: không có công cụ |
+| 12 đoạn mã cùng lúc; 80 lần liên tiếp | Không lỗi |
+| Tắt cưỡng bức chương trình gọi khi đoạn mã đang lặp vô tận | Không còn tiến trình nào |
+| Giao diện (`tools/ui-check.mjs`, Edge) | 22/22, trước các sửa đổi theo review (không đụng giao diện) |
+
+### Giới hạn và phần chưa thử của 2.1.5
+
+- Chưa đo code mode tiết kiệm được bao nhiêu token. Chưa thử với tài khoản AI thật, và với CLI thật trên macOS, Linux.
+- `--permission` của Node 22 và 24 không chặn mạng. Đoạn mã không có mạng vì trong `vm` không có hàm nào để mở kết nối.
+- Tệp bí mật được nhận ra theo tên. Tệp có tên bình thường mà chứa bí mật thì vẫn đọc được, như với công cụ đọc của chính agent.
+- Quy tắc giới hạn việc đọc đặt ở chỗ ACVX không biết thì không được nhận ra. Khi có hook cho mọi công cụ hoặc tệp chính sách của Gemini, ACVX tắt code mode cho chắc.
+- Gemini CLI trên Windows đôi khi sập lúc thoát, sau khi đã trả lời xong; ACVX báo lượt đó lỗi. Bản 2.1.4 cũng vậy (1/12 lượt thử). Chưa sửa.
+- Các giới hạn của 2.1.4 vẫn còn nguyên.

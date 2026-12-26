@@ -1,6 +1,8 @@
 # ACVX chạy được ở đâu, đã thử đến mức nào
 
-Cập nhật 2026-12-26, cho ACVX 2.1.4. Bảng chỉ ghi những gì đã chạy thật. Chỗ nào chưa thử thì ghi "chưa thử", không suy ra từ hệ khác.
+Cập nhật 2026-12-26, cho ACVX 2.1.5. Bảng chỉ ghi những gì đã chạy thật. Chỗ nào chưa thử thì ghi "chưa thử", không suy ra từ hệ khác.
+
+**Riêng 2.1.5:** không tài khoản AI nào được dùng cho bản này. Code mode đã chạy với Claude Code, Codex 0.180.0 và Gemini CLI 0.74.1 thật trên Windows 11, nối vào một API giả trên cùng máy. Trên macOS và Ubuntu chỉ có bộ thử tự động với agent giả. Chưa đo code mode tiết kiệm được bao nhiêu token. Chi tiết ở mục 2.1.5 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 
 **Riêng 2.1.4:** không tài khoản AI nào được dùng cho bản này. Đã chạy: bộ thử tự động với agent giả trên Windows, macOS và Ubuntu. Chưa thử: ổ exFAT thật, mất điện, và điều khiển desktop trên máy Mac, Linux của người dùng. Bản sửa chưa được review độc lập lại. Chi tiết ở mục 2.1.4 của [acvx-upgrade-status.vi.md](acvx-upgrade-status.vi.md).
 
