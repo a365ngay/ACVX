@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { gitProgram, inside } from '../src/code/files.mjs';
 import { codeModeFor } from '../src/code/mode.mjs';
 import { OUT_MAX, runCode } from '../src/code/run.mjs';
 import { closeWarmCodex } from '../src/codex-server.mjs';
@@ -54,6 +55,46 @@ test('no secret and nothing outside the project, under any name', async () => {
   const got = JSON.parse(await value(`const out = []; for (const p of ${JSON.stringify(names)}) out.push(await project.read(p).then(() => 'READ ' + p, (e) => 'no')); return out;`));
   assert.deepEqual(got, names.map(() => 'no'));
   assert.doesNotMatch(await value('return [await project.files(), await project.dir("."), await project.search("hidden-value")]'), /\.env|auth\.json|hidden-value|"\.git"/);
+});
+
+test('a path is judged before anything is opened, a link is not followed, and a git in the project is not run', async () => {
+  const seen = await value(`const said = []; for (const p of ${JSON.stringify([join(root, 'outside.txt'), join(root, 'not-there.txt'), '../outside.txt', '../not-there.txt'])}) said.push(await project.read(p).catch((e) => e.message.replace(/: .*/, ''))); return [...new Set(said)];`);
+  assert.deepEqual(JSON.parse(seen), ['Not allowed (outside the project)'], 'what is there and what is not look the same');
+  for (const p of ['\\\\host.invalid\\share\\x', '//host.invalid/share/x']) assert.throws(() => inside(dir, p), /Not a path of the project/);
+  const far = join(root, 'far'); mkdirSync(far, { recursive: true }); writeFileSync(join(far, 'name-of-another.txt'), 'x');
+  symlinkSync(far, join(dir, 'way'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.doesNotMatch(await value('return await project.files()'), /name-of-another/);
+  assert.match((await run('return await project.read("way/name-of-another.txt")')).text, /a link/);
+  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  writeFileSync(join(dir, name), 'not git', { mode: 0o755 });
+  const sep = process.platform === 'win32' ? ';' : ':';
+  assert.equal(gitProgram(dir, { PATH: ['.', '', dir].join(sep) }), null);
+  assert.ok(gitProgram(dir, { Path: [dir, process.env.PATH ?? process.env.Path].join(sep) }));
+  rmSync(join(dir, name));
+});
+
+test('files that likely hold secrets by their usual names, and ordinary ones that only sound like it', () => {
+  const at = mkdtempSync(join(root, 'names-'));
+  const may = (p) => { mkdirSync(join(at, p, '..'), { recursive: true }); writeFileSync(join(at, p), 'x'); try { inside(at, p); return true; } catch { return false; } };
+  for (const p of ['.env-local', '.env_production', 'prod.env', 'secrets.env', 'terraform.tfstate.backup', '.pgpass', '.vault-token', '.yarnrc.yml', 'kubeconfig', 'id_rsa.bak', 'server.key.old', 'client_secret_1.json', '.mcp.json',
+    '.claude/settings.local.json', 'appsettings.Production.json', 'application-prod.properties', 'local.settings.json', 'wp-config.php', 'secrets/db.txt', 'my-passwords.txt', '.npmrc.bak']) assert.equal(may(p), false, p);
+  for (const p of ['src/env.ts', 'src/secret-store.mjs', 'password-reset.tsx', 'tokens.css', 'keyboard.js', 'appsettings.json', 'README.md', '.github/workflows/test.yml', 'environment.prod.ts', 'package.json', 'turkey.keys.ts']) assert.equal(may(p), true, p);
+});
+
+test('a hard glob, a flood of requests and very many reads stop in time and leave the server well', { timeout: 60_000 }, async () => {
+  put('a'.repeat(40) + '.txt', 'x');
+  put('mid.txt', 'm'.repeat(1_000_000));
+  const timed = async (code, timeMs) => { const t = performance.now(); const r = await run(code, { timeMs }); return { ...r, ms: performance.now() - t }; };
+  assert.deepEqual(JSON.parse(await value('return [await project.files("{a,b}.txt"), await project.files("src/**"), await project.files("[a-b].tx?"), await project.files("./src/*.js"), await project.files("**/y.js")]')),
+    [['a.txt'], ['src/deep/y.js', 'src/x.js'], ['a.txt'], ['src/x.js'], ['src/deep/y.js']]);
+  for (const g of ['{1..100000}', '+(+(a|?)|?)Z', '*a'.repeat(20) + 'b', '['.repeat(50), '{'.repeat(50) + '}']) assert.ok((await timed(`return (await project.files(${JSON.stringify(g)})).length`, 1500)).ms < 6000, g);
+  const reads = await timed('await Promise.all(Array.from({ length: 1500 }, () => project.read("mid.txt"))); return 1', 1000);
+  assert.ok(reads.error && reads.ms < 6000, `${reads.text} ${reads.ms}`);
+  assert.match((await timed('await Promise.all(Array.from({ length: 400 }, () => project.read("mid.txt"))); return 1', 30_000)).text, /read too much|memory/);
+  assert.match((await timed('for (let i = 0; i < 30000; i += 1) project.read("::").catch(() => {}); await project.dir("."); await new Promise(() => {})', 30_000)).text, /more than 20000 calls/);
+  // an answer in several pieces, and requests after it
+  assert.equal(await value('console.log("y".repeat(20000)); const a = await project.read("mid.txt"); const b = await project.read("a.txt"); return a.length + b.length'), `${'y'.repeat(20000)}\n1000014`);
+  assert.equal(await value('return "well"'), 'well');
 });
 
 test('the code has no way out of where it runs', async () => {
@@ -104,7 +145,10 @@ test('code that does not end, waits for nothing, takes all memory, prints too mu
 
 test('code that never pauses ends by itself when nobody is left to stop it', { timeout: 30_000 }, async () => {
   const file = fileURLToPath(new URL('../src/code/sandbox.mjs', import.meta.url));
-  for (const code of ['for (;;);', 'await project.dir(); for (;;);', 'await null; for (;;);', 'const f = () => Promise.resolve().then(f); await f();']) {
+  for (const code of ['for (;;);', 'await project.dir(); for (;;);', 'await null; for (;;);', 'const f = () => Promise.resolve().then(f); await f();',
+    // built-ins changed so that taking in an answer never ends
+    'const w = () => { for (;;); }; Map.prototype.get = w; JSON.parse = w; Array.prototype.shift = w; Promise.prototype.then = w; const p = project.dir(); Object.defineProperty(Object.prototype, "then", { get: w }); Object.defineProperty(Object.prototype, "error", { get: w }); await p;',
+    'const w = () => { for (;;); }; for (const k of [0, 1, 2]) Object.defineProperty(Array.prototype, k, { get: w, set: w }); Object.defineProperty(Promise.prototype, "constructor", { get: w }); await project.dir();']) {
     const child = spawn(process.execPath, ['--permission', `--allow-fs-read=${file}`, '--experimental-vm-modules', '--no-warnings', file], { stdio: ['pipe', 'ignore', 'ignore'] });
     const gone = new Promise((ok) => child.once('close', ok));
     child.stdin.end(`${JSON.stringify({ code, timeMs: 700 })}\n${JSON.stringify({ id: 1, value: [] })}\n`);
@@ -168,6 +212,15 @@ test('off by default; on, for whom, and not where you limited what may be read',
   assert.ok(limits('claude', place, '.claude/settings.json', '{"hooks":{"PreToolUse":[{"matcher":"Read|Edit","hooks":[]}]}}'));
   assert.ok(limits('claude', place, '.claude/settings.json', '{ broken'), 'not readable: nobody knows what it says');
   assert.ok(!limits('claude', place, '.claude/settings.json', '{"permissions":{"deny":["Bash(rm:*)"]}}'));
+  for (const matcher of ['', '*', '.*', '(']) assert.ok(limits('claude', place, '.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [{ matcher, hooks: [] }] } })), matcher);
+  assert.ok(limits('claude', place, '.claude/settings.json', '{"hooks":{"PreToolUse":[{"hooks":[]}]}}'));
+  assert.ok(!limits('claude', place, '.claude/settings.json', '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[]}]}}'));
+  assert.ok(limits('claude', home, 'remote-settings.json', '{"permissions":{"deny":["Read(x)"]}}'));
+  for (const t of ['permissions.mine.filesystem = { "/x" = "none" }\n', '["permissions".mine.filesystem]\n', 'permissions = {}\n']) assert.ok(limits('codex', home, 'config.toml', t), t);
+  assert.ok(limits('codex', home, 'requirements.toml', 'deny_read = ["x"]\n'));
+  assert.equal(given('codex', { settings: { extraArgs: ['-p', 'locked'] } }), false);
+  assert.ok(limits('gemini', home, 'policies/mine.toml', '[[rule]]\n'));
+  for (const t of ['{"adminPolicyPaths":["x"]}', '{"tools":{"core":["run_shell_command"]}}', '{"hooks":{"BeforeTool":[{"matcher":"read_file"}]}}']) assert.ok(limits('gemini', home, 'settings.json', t), t);
   assert.ok(limits('codex', home, 'config.toml', 'default_permissions = "mine"\n'));
   assert.ok(!limits('codex', home, 'config.toml', 'model = "x"\n'));
   assert.ok(limits('gemini', place, '.geminiignore', 'private/\n'));

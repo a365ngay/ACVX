@@ -6,6 +6,7 @@
  * it would go round what you said: such a rule belongs to the agent's own file tools and is not known to an MCP
  * server. So there the turn runs without it, also when the settings that would say so cannot be read.
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, parse, relative, resolve } from 'node:path';
@@ -27,24 +28,48 @@ function claudeRules(s) {
   const p = s?.permissions ?? {};
   if ([p.deny, p.ask].some((list) => Array.isArray(list) && list.some((r) => READS.test(String(r))))) return true;
   if (s?.sandbox?.filesystem?.denyRead?.length) return true;
-  // a hook that looks at what is read, and may refuse it
-  return (Array.isArray(s?.hooks?.PreToolUse) ? s.hooks.PreToolUse : []).some((h) => /Read|Grep|Glob/.test(String(h?.matcher ?? '')));
+  // a hook that looks at what is read, and may refuse it; one for every tool is one of these too
+  return (Array.isArray(s?.hooks?.PreToolUse) ? s.hooks.PreToolUse : []).some((h) => {
+    const m = String(h?.matcher ?? '');
+    if (!m || m === '*') return true;
+    try { return ['Read', 'Grep', 'Glob'].some((t) => new RegExp(m).test(t)); } catch { return true; }
+  });
+}
+
+/** Rules an administrator has set where they are no file to read: then nobody here knows what they say. */
+let ruled = null;
+function policyClaude() {
+  if (process.platform === 'darwin') return ['/Library/Managed Preferences', join(homedir(), 'Library', 'Managed Preferences')].some((d) => existsSync(join(d, 'com.anthropic.claudecode.plist')));
+  if (process.platform !== 'win32') return false;
+  ruled ??= ['HKLM', 'HKCU'].some((k) => spawnSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'), ['query', `${k}\\SOFTWARE\\Policies\\ClaudeCode`], { windowsHide: true, timeout: 5000 }).status !== 1);
+  return ruled;
 }
 
 function managedClaude() {
   const dir = process.platform === 'win32' ? join(process.env.ProgramFiles || 'C:\\Program Files', 'ClaudeCode')
     : process.platform === 'darwin' ? '/Library/Application Support/ClaudeCode' : '/etc/claude-code';
   const more = join(dir, 'managed-settings.d');
-  return [join(dir, 'managed-settings.json'), ...(existsSync(more) ? readdirSync(more).filter((f) => f.endsWith('.json')).map((f) => join(more, f)) : [])];
+  return [join(dir, 'managed-settings.json'), ...(process.platform === 'win32' ? [join(process.env.ProgramData || 'C:\\ProgramData', 'ClaudeCode', 'managed-settings.json')] : []), ...(existsSync(more) ? readdirSync(more).filter((f) => f.endsWith('.json')).map((f) => join(more, f)) : [])];
 }
 
 const GEMINI_READS = /read_file|read_many_files|search_file_content|grep_search|list_directory|glob/;
+/** Where a CLI has the settings of the whole computer. */
+const system = (name) => {
+  if (process.platform === 'win32') return join(process.env.ProgramData || 'C:\\ProgramData', ...(name === 'Codex' ? ['OpenAI', 'Codex'] : ['gemini-cli']));
+  return name === 'Codex' ? '/etc/codex' : process.platform === 'darwin' ? '/Library/Application Support/GeminiCli' : '/etc/gemini-cli';
+};
 const RULES = {
-  claude: (home, cwd) => [...managedClaude(), join(home, 'settings.json'), ...upwards(cwd).flatMap((d) => ['settings.json', 'settings.local.json'].map((f) => join(d, '.claude', f)))].some((f) => claudeRules(json(f))),
-  codex: (home, cwd) => [join(home, 'config.toml'), ...upwards(cwd).map((d) => join(d, '.codex', 'config.toml'))].some((f) => /^\s*(default_permissions\s*=|\[+\s*permissions\b)/m.test(read(f) ?? '')),
+  claude: (home, cwd) => policyClaude() || [...managedClaude(), join(home, 'settings.json'), join(home, 'remote-settings.json'), ...upwards(cwd).flatMap((d) => ['settings.json', 'settings.local.json'].map((f) => join(d, '.claude', f)))].some((f) => claudeRules(json(f))),
+  // its permission profiles, however they are written, and what an administrator requires
+  codex: (home, cwd) => [home, system('Codex'), ...upwards(cwd).map((d) => join(d, '.codex'))].some((d) => ['config.toml', 'managed_config.toml', 'requirements.toml']
+    .some((f) => /permissions|deny_read|denied_read/.test((read(join(d, f)) ?? '').replace(/^\s*#.*$/gm, '')))),
   gemini: (home, cwd) => upwards(cwd).some((d) => ['.geminiignore', '.aiexclude'].some((f) => existsSync(join(d, f))))
-    || [join(home, 'settings.json'), ...upwards(cwd).map((d) => join(d, '.gemini', 'settings.json'))].some((f) => {
+    // policies are not read here: that there are any is enough
+    || [home, system('Gemini'), ...upwards(cwd).map((d) => join(d, '.gemini'))].some((d) => existsSync(join(d, 'policies')) && readdirSync(join(d, 'policies')).some((f) => f.endsWith('.toml')))
+    || [join(home, 'settings.json'), ...['settings.json', 'system-defaults.json'].map((f) => join(system('Gemini'), f)), ...upwards(cwd).map((d) => join(d, '.gemini', 'settings.json'))].some((f) => {
       const s = json(f);
+      if (s.policyPaths?.length || s.adminPolicyPaths?.length || s.hooks?.BeforeTool?.length) return true;
+      if ([s.tools?.core, s.coreTools].some((l) => Array.isArray(l) && !l.includes('read_file'))) return true;
       return [s.tools?.exclude, s.excludeTools].some((l) => Array.isArray(l) && GEMINI_READS.test(l.join())) || Boolean(s.context?.fileFiltering?.customIgnoreFilePaths?.length);
     }),
 };
@@ -70,7 +95,7 @@ export function codeModeFor({ cfg, profile, settings = {}, cwd }, home, warn = (
   if (tooWide(cwd)) why = 'thư mục của chat quá rộng';
   else {
     // the account's own command line may say what it may read, too
-    try { if ((settings.extraArgs ?? []).some((a) => /tool|setting|permission|profile/i.test(a)) || RULES[profile.provider](home, cwd)) why = 'có quy tắc giới hạn việc đọc tệp'; } catch { why = 'không đọc được cài đặt của agent'; }
+    try { if ((settings.extraArgs ?? []).some((a) => /tool|setting|permission|profile|policy|config|^-[pc]/i.test(a)) || RULES[profile.provider](home, cwd)) why = 'có quy tắc giới hạn việc đọc tệp'; } catch { why = 'không đọc được cài đặt của agent'; }
   }
   if (!why) return { mcpName: CODE_MCP_NAME, mcp: { command: process.execPath, args: [SCRIPT, resolve(cwd)] } };
   const key = `${profile.name}\n${cwd}\n${why}`;
