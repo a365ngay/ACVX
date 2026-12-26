@@ -1,0 +1,257 @@
+/* Code mode: what the agent's code can and cannot do, who gets the tool, and the switch. */
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, parse } from 'node:path';
+import { createInterface } from 'node:readline';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { codeModeFor } from '../src/code/mode.mjs';
+import { OUT_MAX, runCode } from '../src/code/run.mjs';
+import { closeWarmCodex } from '../src/codex-server.mjs';
+import { loadConfig } from '../src/config.mjs';
+import { addProfile, initAcm } from '../src/profiles.mjs';
+import { runTurn } from '../src/runners.mjs';
+import { createAcmServer } from '../src/web/server.mjs';
+
+import { makeSandbox, silent } from './helpers.mjs';
+
+const { root } = makeSandbox();
+const cfg = initAcm({ log: silent });
+after(closeWarmCodex);
+
+const dir = mkdtempSync(join(root, 'project-'));
+const put = (p, text) => { mkdirSync(join(dir, p, '..'), { recursive: true }); writeFileSync(join(dir, p), text); };
+put('a.txt', 'one\r\ntwo\r\nthree\r\n');
+put('src/x.js', 'const TODO = 1;\n// todo: later\n');
+put('src/deep/y.js', '// TODO y\n');
+put('out/big.log', 'TODO in a log\n');
+put('.gitignore', 'out/\n');
+put('.env', 'KEY=hidden-value\n');
+put('keys/auth.json', '{"k":"hidden-value"}');
+put('bin.dat', 'TODO\0');
+writeFileSync(join(root, 'outside.txt'), 'hidden-value');
+const run = async (code, opts) => runCode(dir, code, opts);
+const value = async (code) => { const r = await run(code); assert.equal(r.error, false, r.text); return r.text; };
+
+test('reads, lists and searches the project; ignored files are left out where git knows them', async () => {
+  assert.equal(await value('return await project.read("a.txt", { from: 2, to: 3 })'), 'two\nthree');
+  assert.match(await value('return (await project.files()).join()'), /out\/big\.log/, 'no git here: nothing is ignored');
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  assert.equal(await value('return (await project.files("**/*.{js,log,txt}")).join()'), 'a.txt,src/deep/y.js,src/x.js');
+  assert.deepEqual(JSON.parse(await value('return await project.search("todo", { ignoreCase: true })')).map((h) => `${h.file}:${h.line}`), ['src/deep/y.js:1', 'src/x.js:1', 'src/x.js:2']);
+  assert.equal(await value('return (await project.search(/TODO/g, { limit: 1 })).length'), '1');
+  assert.equal(await value('return (await project.dir("src")).map((e) => e.name + e.dir).sort().join()'), 'deeptrue,x.jsfalse');
+  assert.equal(await value('console.log("a", { b: 1 }); return [1]'), 'a {\n "b": 1\n}\n[\n 1\n]');
+});
+
+test('no secret and nothing outside the project, under any name', async () => {
+  const names = ['.env', './src/../.env', 'keys/auth.json', '../outside.txt', join(root, 'outside.txt'), join(dir, '.env'), '.git/config', '.env\0', 'a.txt\0'];
+  if (process.platform === 'win32') names.push('.ENV', '.env::$DATA', 'a.txt:s', '.env.', '\\\\?\\' + join(dir, '.env'), '\\\\localhost\\c$\\x');
+  try { symlinkSync(root, join(dir, 'link'), process.platform === 'win32' ? 'junction' : 'dir'); names.push('link/outside.txt'); } catch { /* not allowed here */ }
+  const got = JSON.parse(await value(`const out = []; for (const p of ${JSON.stringify(names)}) out.push(await project.read(p).then(() => 'READ ' + p, (e) => 'no')); return out;`));
+  assert.deepEqual(got, names.map(() => 'no'));
+  assert.doesNotMatch(await value('return [await project.files(), await project.dir("."), await project.search("hidden-value")]'), /\.env|auth\.json|hidden-value|"\.git"/);
+});
+
+test('the code has no way out of where it runs', async () => {
+  assert.equal(await value('return [typeof process, typeof require, typeof fetch, typeof WebSocket, typeof WebAssembly, typeof Buffer, typeof setTimeout].join()'), Array(7).fill('undefined').join());
+  // every object the code can come by, and what it leads to: no function made from text, of this realm or of the one outside
+  const text = await value(`
+    const found = [];
+    Error.prepareStackTrace = (e, t) => t;
+    const trace = new Error('x').stack;
+    found.push(trace, ...trace, ...trace.map((c) => { try { return c.getThis(); } catch { return null; } }), ...trace.map((c) => { try { return c.getFunction(); } catch { return null; } }));
+    const p = import('node:fs'); found.push(p); await p.catch((e) => found.push(e));
+    await project.read('nope').catch((e) => found.push(e));
+    try { null.x; } catch (e) { found.push(e); }
+    try { const f = () => f(); f(); } catch (e) { found.push(e); }
+    found.push(globalThis, project, console, project.read);
+    let ran = 0, tried = 0;
+    for (const f of found) for (let o = f, n = 0; o != null && n < 6; o = Object.getPrototypeOf(o), n += 1) {
+      for (const make of [() => o.constructor.constructor, () => o.constructor]) {
+        let F; try { F = make(); } catch { continue; }
+        if (typeof F !== 'function') continue;
+        for (const src of ['return typeof process', 'return globalThis.process']) { tried += 1; try { const g = F(src); if (typeof g === 'function') { ran += 1; } } catch { /* refused */ } }
+      }
+    }
+    return { ran, tried: tried > 20 };`);
+  assert.deepEqual(JSON.parse(text), { ran: 0, tried: true });
+  const bad = await run('return eval("1+1")');
+  assert.equal(bad.error, true);
+  assert.match((await run('return await import("node:fs")')).text, /import is not available/);
+  assert.match((await run('}); globalThis.x = 1; (() => {')).text, /./, 'code that closes its function is still inside');
+});
+
+test('code that does not end, waits for nothing, takes all memory, prints too much, or is wrong', async () => {
+  assert.match((await run('for (;;);', { timeMs: 1500 })).text, /longer than 1\.5 seconds/);
+  assert.match((await run('await new Promise(() => {})')).text, /never comes/);
+  assert.match((await run('const a = []; for (;;) a.push(new Array(1e6).fill(1.5));')).text, /memory/);
+  const long = await run('return "x".repeat(100000)');
+  assert.ok(long.text.length < OUT_MAX + 200 && /70000 more characters/.test(long.text));
+  const wrong = await run('const a = 1;\nreturn a.b.c;');
+  assert.equal(wrong.error, true);
+  assert.match(wrong.text, /TypeError[\s\S]*code\.js:2/);
+  assert.doesNotMatch(wrong.text, /sandbox\.mjs/);
+  assert.match((await run('return (')).text, /SyntaxError/);
+  assert.equal((await run('')).error, true);
+  const ctrl = new AbortController();
+  setTimeout(() => ctrl.abort(), 300);
+  assert.equal((await run('for (;;);', { signal: ctrl.signal })).text, 'Stopped.');
+});
+
+test('code that never pauses ends by itself when nobody is left to stop it', { timeout: 30_000 }, async () => {
+  const file = fileURLToPath(new URL('../src/code/sandbox.mjs', import.meta.url));
+  for (const code of ['for (;;);', 'await project.dir(); for (;;);', 'await null; for (;;);', 'const f = () => Promise.resolve().then(f); await f();']) {
+    const child = spawn(process.execPath, ['--permission', `--allow-fs-read=${file}`, '--experimental-vm-modules', '--no-warnings', file], { stdio: ['pipe', 'ignore', 'ignore'] });
+    const gone = new Promise((ok) => child.once('close', ok));
+    child.stdin.end(`${JSON.stringify({ code, timeMs: 700 })}\n${JSON.stringify({ id: 1, value: [] })}\n`);
+    try { await gone; } finally { child.kill(); }
+  }
+});
+
+test('its server: one tool, an answer to each call, and no tool without a project', { timeout: 30_000 }, async () => {
+  const file = fileURLToPath(new URL('../src/code-mcp.mjs', import.meta.url));
+  const start = (args, env = {}) => {
+    const child = spawn(process.execPath, [file, ...args], { env: { ...process.env, ACVX_GEMINI_CODE: '', ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
+    const waiting = new Map(); let n = 0;
+    createInterface({ input: child.stdout }).on('line', (l) => { const m = JSON.parse(l); waiting.get(m.id)?.(m); });
+    return { child, rpc: (method, params) => new Promise((ok) => { n += 1; waiting.set(n, ok); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: n, method, params })}\n`); }),
+      cancel: () => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: n } })}\n`) };
+  };
+  const call = (s, code) => s.rpc('tools/call', { name: 'run', arguments: { description: 'x', code } });
+  const a = start([dir]);
+  const g = start([], { ACVX_GEMINI_CODE: JSON.stringify(['node', file, dir]) });
+  const none = start([]);
+  try {
+    assert.equal((await a.rpc('initialize', { protocolVersion: '2025-06-18' })).result.protocolVersion, '2025-06-18');
+    const [tool, ...more] = (await a.rpc('tools/list')).result.tools;
+    assert.deepEqual([tool.name, tool.annotations.readOnlyHint, more.length], ['run', true, 0]);
+    assert.deepEqual((await call(a, 'return 2 + 2')).result, { content: [{ type: 'text', text: '4' }] });
+    assert.equal((await call(a, 'throw new Error("no")')).result.isError, true);
+    const held = call(a, 'for (;;);');
+    a.cancel();
+    assert.equal((await held).result.content[0].text, 'Stopped.');
+    assert.equal((await call(g, 'return (await project.files("a.txt")).length')).result.content[0].text, '1');
+    assert.deepEqual((await none.rpc('tools/list')).result.tools, []);
+    assert.equal((await call(none, 'return 1')).error.code, -32602);
+    // the client closes its side right after asking: it still gets the answer
+    const last = call(a, 'return "last"');
+    a.child.stdin.end();
+    assert.equal((await last).result.content[0].text, 'last');
+  } finally { for (const s of [a, g, none]) s.child.kill(); }
+});
+
+test('off by default; on, for whom, and not where you limited what may be read', () => {
+  const home = mkdtempSync(join(root, 'home-'));
+  const place = mkdtempSync(join(root, 'place-'));
+  const on = { codeMode: { on: true } };
+  const warns = [];
+  const given = (provider, { c = on, cwd = place, settings = {}, name = 'p' } = {}) => Boolean(codeModeFor({ cfg: c, profile: { name, provider }, settings, cwd }, home, (t) => warns.push(t)));
+  assert.equal(loadConfig().codeMode.on, false);
+  assert.equal(given('claude', { c: loadConfig() }), false);
+  assert.deepEqual(['claude', 'codex', 'gemini', 'agy', 'zcli'].map((p) => given(p)), [true, true, true, false, false]);
+  assert.deepEqual(warns, []);
+  for (const cwd of [homedir(), parse(place).root, join(place, 'gone')]) assert.equal(given('claude', { cwd }), false, cwd);
+  assert.equal(given('claude', { settings: { extraArgs: ['--disallowedTools=Read'] } }), false);
+  const limits = (provider, base, file, text) => {
+    mkdirSync(join(base, file, '..'), { recursive: true });
+    writeFileSync(join(base, file), text);
+    const was = given(provider);
+    rmSync(join(base, file));
+    return !was;
+  };
+  assert.ok(limits('claude', home, 'settings.json', '{"permissions":{"deny":["Read(./private/**)"]}}'));
+  assert.ok(limits('claude', place, '.claude/settings.local.json', '{"permissions":{"ask":["Grep"]}}'));
+  assert.ok(limits('claude', place, '.claude/settings.json', '{"hooks":{"PreToolUse":[{"matcher":"Read|Edit","hooks":[]}]}}'));
+  assert.ok(limits('claude', place, '.claude/settings.json', '{ broken'), 'not readable: nobody knows what it says');
+  assert.ok(!limits('claude', place, '.claude/settings.json', '{"permissions":{"deny":["Bash(rm:*)"]}}'));
+  assert.ok(limits('codex', home, 'config.toml', 'default_permissions = "mine"\n'));
+  assert.ok(!limits('codex', home, 'config.toml', 'model = "x"\n'));
+  assert.ok(limits('gemini', place, '.geminiignore', 'private/\n'));
+  assert.ok(limits('gemini', home, 'settings.json', '{"tools":{"exclude":["read_file"]}}'));
+  const before = warns.length;
+  assert.ok(before > 0 && warns.every((w) => w.startsWith('Code mode đang bật nhưng không dùng ở đây: ')));
+  given('claude', { cwd: homedir() });
+  assert.equal(warns.length, before, 'said once');
+});
+
+/* A stand-in for a CLI: says what it was started with. */
+function standIn(name, body) {
+  const script = join(root, `${name}.mjs`);
+  writeFileSync(script, `#!/usr/bin/env node\n${body}`, { mode: 0o755 });
+  if (process.platform !== 'win32') return script;
+  writeFileSync(join(root, `${name}.cmd`), `@ECHO off\r\n"%dp0%\\${name}.mjs" %*\r\n`);
+  return join(root, `${name}.cmd`);
+}
+const turn = async (provider, profile, bin, on, more = {}) => {
+  const c = { ...cfg, codeMode: { on }, providers: { ...cfg.providers, [provider]: { ...cfg.providers[provider], bin, ...more.provider } } };
+  const r = await runTurn({ cfg: c, profile, settings: { extraArgs: [], ...more.settings }, cwd: dir, prompt: 'go', onEvent: () => {}, ...more.opts });
+  assert.ok(r.ok, JSON.stringify(r));
+  return JSON.parse(r.text);
+};
+
+test('each CLI gets it for the turn when it is on, and not when it is off', async () => {
+  const claude = standIn('c', `import { readFileSync } from 'node:fs';
+    const a = process.argv.slice(2); const at = a.indexOf('--mcp-config');
+    const text = JSON.stringify({ server: at < 0 ? null : JSON.parse(readFileSync(a[at + 1], 'utf8')).mcpServers.acvx_code ?? null, allowed: a.find((x) => x.startsWith('--allowedTools')) ?? '' });
+    process.stdin.once('data', () => { console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } })); console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 's' })); });
+    process.stdin.on('end', () => process.exit(0));`);
+  const base = { name: 'cl', provider: 'claude', home: join(root, 'dot-claude') };
+  const yes = await turn('claude', base, claude, true);
+  assert.match(yes.server.args[0], /code-mcp\.mjs$/);
+  assert.equal(yes.server.args[1], dir);
+  assert.match(yes.allowed, /mcp__acvx_code/);
+  const no = await turn('claude', base, claude, false);
+  assert.deepEqual([no.server, /acvx_code/.test(no.allowed)], [null, false]);
+
+  const codex = standIn('x', `import { createInterface } from 'node:readline';
+    const out = (o) => console.log(JSON.stringify(o)); const text = JSON.stringify(process.argv.slice(2));
+    if (process.argv[2] !== 'app-server') { out({ type: 'item.completed', item: { type: 'agent_message', text } }); out({ type: 'turn.completed' }); process.exit(0); }
+    for await (const l of createInterface({ input: process.stdin })) { const { id, method, params: p } = JSON.parse(l);
+      if (method === 'initialize') out({ id, result: {} });
+      if (method === 'thread/start') out({ id, result: { thread: { id: 'th', path: ${JSON.stringify(join(dir, 'a.txt'))} }, cwd: p.cwd, approvalPolicy: p.approvalPolicy, approvalsReviewer: p.approvalsReviewer, sandbox: { type: 'workspaceWrite' } } });
+      if (method === 'turn/start') { out({ id, result: { turn: { id: 'tu' } } });
+        out({ method: 'item/completed', params: { threadId: 'th', turnId: 'tu', item: { type: 'agentMessage', id: 'm', text } } });
+        out({ method: 'turn/completed', params: { threadId: 'th', turn: { id: 'tu', status: 'completed' } } }); } }`);
+  const cx = { name: 'cx', provider: 'codex', home: join(root, 'dot-codex') };
+  const settings = { sandbox: 'workspace-write' };
+  for (const [kind, more] of [['exec', { settings }], ['app-server', { settings, provider: { appServer: true }, opts: { inject: {} } }]]) {
+    const args = await turn('codex', cx, codex, true, more);
+    assert.equal(args[0], kind, 'code mode does not change how Codex is run');
+    assert.ok(args.some((x) => x.startsWith('mcp_servers.acvx_code.args=')) && args.includes('mcp_servers.acvx_code.default_tools_approval_mode="approve"'), kind);
+    assert.ok(!JSON.stringify(await turn('codex', cx, codex, false, more)).includes('acvx_code'), kind);
+  }
+
+  const g = addProfile(cfg, { name: 'g', kind: 'gemini', apiKey: 'demo-key' }, { log: silent });
+  const file = join(g.home, 'settings.json');
+  const gemini = standIn('gem', `import { readFileSync } from 'node:fs';
+    const out = (o) => console.log(JSON.stringify(o)); out({ type: 'init', session_id: process.argv.at(-1) });
+    out({ type: 'message', role: 'assistant', content: JSON.stringify({ server: JSON.parse(readFileSync(${JSON.stringify(file)}, 'utf8')).mcpServers?.acvx_code ?? null, env: process.env.ACVX_GEMINI_CODE ?? null }) });
+    out({ type: 'result', status: 'success', stats: {} });`);
+  const mode = { settings: { permissionMode: 'auto_edit' } };
+  const got = await turn('gemini', g, gemini, true, mode);
+  assert.match(got.server.args[0], /code-mcp\.mjs$/);
+  assert.ok(!JSON.stringify(got.server).includes('project-'), 'the folder is only in the environment');
+  assert.equal(JSON.parse(got.env).at(-1), dir);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).mcpServers?.acvx_code, undefined, 'gone after the turn');
+  assert.deepEqual(await turn('gemini', g, gemini, false, mode), { server: null, env: null });
+});
+
+test('the switch in Settings is kept, and only takes on or off', async () => {
+  const app = createAcmServer({ token: 't', runTurn: async () => ({ ok: true, text: '' }) });
+  const server = app.server ?? app;
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${server.address().port}/api/`;
+  const call = async (method, path, body) => { const r = await fetch(at + path, { method, headers: { 'x-acm-token': 't', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return [r.status, await r.json()]; };
+  try {
+    assert.equal((await call('GET', 'overview'))[1].codeMode, false);
+    assert.equal((await call('PUT', 'token-saver', { codeMode: 'yes' }))[0], 400);
+    assert.equal((await call('PUT', 'token-saver', { codeMode: true }))[0], 200);
+    assert.deepEqual([(await call('GET', 'overview'))[1].codeMode, loadConfig().codeMode.on], [true, true]);
+    assert.equal((await call('PUT', 'token-saver', { codeMode: false }))[0], 200);
+    assert.equal(loadConfig().codeMode.on, false);
+  } finally { server.closeAllConnections?.(); server.close(); }
+});

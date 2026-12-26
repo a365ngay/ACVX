@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appServerTurn, codexSummary } from './codex-server.mjs';
+import { appServerTurn, codexServerArgs, codexSummary } from './codex-server.mjs';
 import { codexPolicy, mustAsk, sandboxInstead } from './codex-approvals.mjs';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ import { lazyServers, inOrder, mcpStamp } from './lazy-config.mjs';
 import { hasApiKey, profileEnv, readApiKey, useGeminiKeyAuth } from './profiles.mjs';
 import { classifyFailure, parseResetAt } from './quota.mjs';
 import { estimateTokens } from './notes.mjs';
+import { codeModeFor } from './code/mode.mjs';
 import { PLAN_CALL, PLAN_SERVER, planReply } from './plan-tool.mjs';
 import { planWatch } from './plan.mjs';
 import { stopDesk } from './task-stop.mjs';
@@ -178,9 +179,9 @@ export const APPROVE_TOOL = 'mcp__acm_approve__approve';
  * Let Claude ask before a tool call: its permission prompts go to acm's approval server, which
  * shows an Allow / Deny card in the chat (see approve-mcp.mjs). Returns extra args and a cleanup.
  */
-function approvalServers(approval, browser, mobile) {
+function approvalServers(approval, browser, mobile, code) {
   const servers = {};
-  for (const x of [browser, mobile]) if (x) servers[x.mcpName] = { type: 'stdio', ...x.mcp };
+  for (const x of [browser, mobile, code]) if (x) servers[x.mcpName] = { type: 'stdio', ...x.mcp };
   if (approval?.url && approval?.token) {
     servers.acm_approve = { type: 'stdio', command: process.execPath, args: [APPROVE_MCP], env: { ACM_APPROVE_URL: approval.url, ACM_APPROVE_TOKEN: approval.token } };
   }
@@ -398,7 +399,7 @@ export function backgroundTask(t) {
  * nothing you added is still waiting and no background work (a command or agent claude left running,
  * which wakes it again when done) is left: till then you can still add messages.
  */
-export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, approval, browser, mobile, plan: planOn = false, attachments = [], attachDir = null, inject = null, rewind = null }) {
+export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, approval, browser, mobile, code = null, plan: planOn = false, attachments = [], attachDir = null, inject = null, rewind = null }) {
   const isNew = !vendorSessionId;
   const sessionId = vendorSessionId ?? randomUUID();
   // Thử lại / Sửa: the chat went back to before the turn that began with the message `rewind.before` of this session.
@@ -412,8 +413,8 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   if (settings.permissionMode) args.push('--permission-mode', settings.permissionMode);
   // one "=" argument so the variadic flag never takes the arguments after it
   // ACVX itself asks you before a step on the chat's Android (mobile/desk.mjs): claude must not ask too
-  // the checklist's tool changes nothing but the checklist
-  const allowed = [...(settings.allowedTools ?? []), ...(mobile ? [`mcp__${mobile.mcpName}`] : []), ...(planOn ? [PLAN_CALL] : [])];
+  // the checklist's tool changes nothing but the checklist, and code mode only reads the project (code/mode.mjs)
+  const allowed = [...(settings.allowedTools ?? []), ...(mobile ? [`mcp__${mobile.mcpName}`] : []), ...(code ? [`mcp__${code.mcpName}`] : []), ...(planOn ? [PLAN_CALL] : [])];
   if (allowed.length) args.push(`--allowedTools=${allowed.join(',')}`);
   args.push(...settings.extraArgs);
   // attached files live outside the project: let Claude read that folder without asking
@@ -422,7 +423,7 @@ export function runClaudeTurn({ cfg, profile, settings, vendorSessionId, prompt,
   if (inject && attachDir && existsSync(attachDir)) dirs.add(attachDir);
   for (const d of dirs) args.push('--add-dir', d);
   // the account's MCP servers as stand-ins that start the real one on first use (lazy-config.mjs)
-  const servers = { ...lazyServers(cfg, profile, cwd), ...approvalServers(settings.permissionMode === 'bypassPermissions' ? null : approval, browser, mobile) };
+  const servers = { ...lazyServers(cfg, profile, cwd), ...approvalServers(settings.permissionMode === 'bypassPermissions' ? null : approval, browser, mobile, code) };
   const bin = cfg.providers.claude?.bin || 'claude';
   const baseEnv = profileEnv(profile);
   // a chat turn (one you can add messages to) may reuse the session's warm process: see warmPool
@@ -719,18 +720,14 @@ export function codexBrowserArgs({ mcpName, mcp, approvalRelay }) {
   return flags;
 }
 
-/** The chat's Android: its server asks you itself, so Codex lets every call through and waits as long as you may take. */
-const codexMobileArgs = ({ mcpName, mcp }) => Object.entries({ command: mcp.command, args: mcp.args, default_tools_approval_mode: 'approve', tool_timeout_sec: 1860 })
-  .flatMap(([k, v]) => ['-c', `mcp_servers.${mcpName}.${k}=${JSON.stringify(v)}`]);
-
-export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, browser, mobile, attachments = [] }) {
+export function runCodexTurn({ cfg, profile, settings, vendorSessionId, prompt, cwd, onEvent, onPreview, signal, browser, mobile, code = null, attachments = [] }) {
   // pictures go in as images (the "=" form so the flag never swallows the next argument)
   const common = [...attachments.filter((a) => a.image).map((a) => `--image=${a.path}`), '--json', '--skip-git-repo-check'];
   if (browser) {
     // TOML values for this run only: the chat's browser as an MCP server.
     common.push(...codexBrowserArgs(browser));
   }
-  if (mobile) common.push(...codexMobileArgs(mobile));
+  for (const x of [mobile, code]) if (x) common.push(...codexServerArgs(x));
   if (settings.model) common.push('-m', settings.model);
   if (settings.effort) common.push('-c', `model_reasoning_effort="${settings.effort}"`);
   const summary = codexSummary(profileEnv(profile));
@@ -872,6 +869,11 @@ const GEMINI_GIVES = {
     failed: 'Không đưa được Android vào Gemini CLI. Lượt này chạy không có Android.',
     taken: (name, file) => `Cấu hình Gemini của tài khoản này đã có MCP server tên "${name}" không phải của ACVX, nên ACVX giữ nguyên nó. Lượt này chạy không có Android. Đổi tên server đó trong ${file} để dùng.`,
   },
+  code: {
+    script: 'code-mcp.mjs', variable: 'ACVX_GEMINI_CODE', lease: 'code',
+    failed: 'Không đưa được code mode vào Gemini CLI. Lượt này chạy không có code mode.',
+    taken: (name, file) => `Cấu hình Gemini của tài khoản này đã có MCP server tên "${name}" không phải của ACVX, nên ACVX giữ nguyên nó. Lượt này chạy không có code mode. Đổi tên server đó trong ${file} để dùng.`,
+  },
 };
 const geminiEnv = ({ variable }) => ({ [variable]: `\${${variable}:-}` }); // filled in by Gemini CLI
 
@@ -961,12 +963,12 @@ export async function runGeminiTurn(opts) {
   }
   const env = profileEnv(opts.profile);
   const given = [];
-  for (const what of ['browser', 'mobile']) {
+  for (const what of ['browser', 'mobile', 'code']) {
     const it = opts[what];
     if (!it) continue;
     const give = GEMINI_GIVES[what];
     const warn = (text) => opts.onEvent?.({ type: 'warn', text });
-    if (opts.settings.permissionMode === 'plan') { warn(give.plan); continue; } // it lets no MCP tool through in this mode
+    if (opts.settings.permissionMode === 'plan') { if (give.plan) warn(give.plan); continue; } // it lets no MCP tool through in this mode
     if (what === 'browser' && !it.approvalRelay) { warn(give.failed); continue; } // nobody could ask you before an action
     try { given.push(geminiServer(opts.profile, it, give)); } catch (e) { warn(e.told ?? give.failed); }
   }
@@ -1389,12 +1391,20 @@ async function runCodexChat(opts) {
   }), { mark, rewound });
 }
 
+/** The folder an account's CLI has its settings in. */
+function accountHome(profile) {
+  const env = profileEnv(profile);
+  if (profile.provider === 'claude') return env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+  return profile.provider === 'codex' ? env.CODEX_HOME || join(homedir(), '.codex') : profile.home;
+}
+
 export function runTurn(given) {
   if (given.signal?.aborted) return Promise.resolve(stoppedFirst(given));
   const p = given.profile.provider;
   const timing = turnTiming();
   timing.call(p);
   const opts = { ...given, ...noteFirsts(timing, given) };
+  opts.code = codeModeFor(opts, accountHome(opts.profile), (text) => opts.onEvent?.({ type: 'warn', text }));
   if (p === 'claude') return runClaudeTurn(opts);
   const run = p === 'gemini' ? runGeminiTurn : p === 'agy' ? runAgyTurn : p === 'zcli' ? runZcliTurn : opts.inject || opts.settings.approvals ? runCodexChat : runCodexTurn;
   // Thử lại / Sửa took the chat back to an earlier message (rewind.mjs). Beside Claude only Codex, through its app

@@ -134,6 +134,12 @@ const TEXTS = [
   ['Không đưa được Android vào Gemini CLI. Lượt này chạy không có Android.', 'Could not give Android to Gemini CLI. This turn runs without Android.'],
   ['Cấu hình Gemini của tài khoản này đã có MCP server tên "{}" không phải của ACVX, nên ACVX giữ nguyên nó. Lượt này chạy không có Android. Đổi tên server đó trong {} để dùng.', 'This account\'s Gemini settings already have an MCP server named "{}" that is not ACVX\'s, so ACVX leaves it alone. This turn runs without Android. Rename that server in {} to use it.'],
   ['chat có Android', 'the chat has Android'],
+  ['Không đưa được code mode vào Gemini CLI. Lượt này chạy không có code mode.', 'Could not give code mode to Gemini CLI. This turn runs without code mode.'],
+  ['Cấu hình Gemini của tài khoản này đã có MCP server tên "{}" không phải của ACVX, nên ACVX giữ nguyên nó. Lượt này chạy không có code mode. Đổi tên server đó trong {} để dùng.', 'This account\'s Gemini settings already have an MCP server named "{}" that is not ACVX\'s, so ACVX leaves it alone. This turn runs without code mode. Rename that server in {} to use it.'],
+  ['Code mode đang bật nhưng không dùng ở đây: {}.', 'Code mode is on but is not used here: {}.'],
+  ['thư mục của chat quá rộng', 'the chat\'s folder is too wide'],
+  ['có quy tắc giới hạn việc đọc tệp', 'there are rules that limit which files may be read'],
+  ['không đọc được cài đặt của agent', 'the agent\'s settings could not be read'],
   // chats and their queue
   ['Id chat "{}" khớp nhiều chat', 'Chat id "{}" matches several chats'],
   ['Không có chat "{}"', 'There is no chat "{}"'],

@@ -39,7 +39,7 @@ function identity(opts, env) {
   const files = [join(home, 'auth.json'), join(home, 'AGENTS.md'),
     join(opts.cwd, 'AGENTS.md'), join(opts.cwd, '.codex', 'config.toml')];
   return createHash('sha256').update(JSON.stringify([opts.profile.name, home, opts.cwd, opts.settings, codexPolicy(opts),
-    opts.cfg.providers.codex?.bin, env.OPENAI_API_KEY, env.CODEX_API_KEY, settingsStamp(join(home, 'config.toml')), files.map(stamp)])).digest('hex');
+    opts.code ?? null, opts.cfg.providers.codex?.bin, env.OPENAI_API_KEY, env.CODEX_API_KEY, settingsStamp(join(home, 'config.toml')), files.map(stamp)])).digest('hex');
 }
 
 function dispose(proc, why = 'ended') {
@@ -69,10 +69,14 @@ function hold(proc, active) {
   }
 }
 
-function launch(bin, env, cwd) {
+/** An MCP server for this run only, whose tools Codex may call without asking: the chat's Android asks you itself, code mode only reads. */
+export const codexServerArgs = ({ mcpName, mcp }) => Object.entries({ command: mcp.command, args: mcp.args, default_tools_approval_mode: 'approve', tool_timeout_sec: 1860 })
+  .flatMap(([k, v]) => ['-c', `mcp_servers.${mcpName}.${k}=${JSON.stringify(v)}`]);
+
+function launch(bin, env, cwd, extra = []) {
   let seq = 0;
   const pending = new Map();
-  const { child, done } = runJsonLines(bin, ['app-server'], { cwd, env, stdin: '', keepStdin: true,
+  const { child, done } = runJsonLines(bin, ['app-server', ...extra], { cwd, env, stdin: '', keepStdin: true,
     onLine(msg) {
       if (msg.id != null && msg.method) {
         // Only a turn that can ask you answers these.
@@ -310,7 +314,7 @@ export async function appServerTurn(opts) {
   };
   try {
     signal?.throwIfAborted();
-    if (!proc) proc = launch(config.bin || 'codex', env, opts.cwd);
+    if (!proc) proc = launch(config.bin || 'codex', env, opts.cwd, opts.code ? codexServerArgs(opts.code) : []);
     signal?.addEventListener('abort', abort, { once: true });
     if (!proc.threadId) await openThread(proc, opts);
     signal?.throwIfAborted();

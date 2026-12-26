@@ -134,7 +134,7 @@ const CODEX_STATUS = { completed: 'ok', failed: 'error', declined: 'refused' };
 export function codexStep(tools, item, over) {
   const command = /^command_?execution$/i.test(item.type) ? commandText(item.command) : null;
   const step = command !== null ? { name: 'shell', detail: command.replace(/\s+/g, ' ').trim().slice(0, 200), command, shell: commandShell(item.command) ?? undefined }
-    : /^mcp_?tool_?call$/i.test(item.type) ? { name: `${item.server}.${item.tool}`, detail: '' }
+    : /^mcp_?tool_?call$/i.test(item.type) ? { name: `${item.server}.${item.tool}`, detail: item.server === 'acvx_code' ? String(item.arguments?.description ?? '').slice(0, 200) : '' }
       : /^file_?change$/i.test(item.type) ? { name: 'edit', detail: (item.changes ?? []).map((c) => c.path).join(', ').slice(0, 300) } : null;
   if (!step) return;
   if (!over) { tools.start(item.id, step); return; }
