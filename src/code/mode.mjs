@@ -58,6 +58,9 @@ const system = (name) => {
   if (process.platform === 'win32') return join(process.env.ProgramData || 'C:\\ProgramData', ...(name === 'Codex' ? ['OpenAI', 'Codex'] : ['gemini-cli']));
   return name === 'Codex' ? '/etc/codex' : process.platform === 'darwin' ? '/Library/Application Support/GeminiCli' : '/etc/gemini-cli';
 };
+/** Arguments of its own command line that may limit it; asking for no limit at all is none. */
+const limiting = (provider, args) => args.some((a) => !/^--(allow-)?dangerously-/.test(a)
+  && (/^--.*tools|setting|permission|profile|policy|deny/i.test(a) || (provider === 'codex' && /^-p/.test(a))));
 const RULES = {
   claude: (home, cwd) => policyClaude() || [...managedClaude(), join(home, 'settings.json'), join(home, 'remote-settings.json'), ...upwards(cwd).flatMap((d) => ['settings.json', 'settings.local.json'].map((f) => join(d, '.claude', f)))].some((f) => claudeRules(json(f))),
   // its permission profiles, however they are written, and what an administrator requires
@@ -95,7 +98,7 @@ export function codeModeFor({ cfg, profile, settings = {}, cwd }, home, warn = (
   if (tooWide(cwd)) why = 'thư mục của chat quá rộng';
   else {
     // the account's own command line may say what it may read, too
-    try { if ((settings.extraArgs ?? []).some((a) => /tool|setting|permission|profile|policy|config|^-[pc]/i.test(a)) || RULES[profile.provider](home, cwd)) why = 'có quy tắc giới hạn việc đọc tệp'; } catch { why = 'không đọc được cài đặt của agent'; }
+    try { if (limiting(profile.provider, settings.extraArgs ?? []) || RULES[profile.provider](home, cwd)) why = 'có quy tắc giới hạn việc đọc tệp'; } catch { why = 'không đọc được cài đặt của agent'; }
   }
   if (!why) return { mcpName: CODE_MCP_NAME, mcp: { command: process.execPath, args: [SCRIPT, resolve(cwd)] } };
   const key = `${profile.name}\n${cwd}\n${why}`;

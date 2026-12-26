@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { gitProgram, inside } from '../src/code/files.mjs';
+import { gitProgram, inside, projectCalls } from '../src/code/files.mjs';
 import { codeModeFor } from '../src/code/mode.mjs';
 import { OUT_MAX, runCode } from '../src/code/run.mjs';
 import { closeWarmCodex } from '../src/codex-server.mjs';
@@ -75,10 +75,14 @@ test('a path is judged before anything is opened, a link is not followed, and a 
 
 test('files that likely hold secrets by their usual names, and ordinary ones that only sound like it', () => {
   const at = mkdtempSync(join(root, 'names-'));
-  const may = (p) => { mkdirSync(join(at, p, '..'), { recursive: true }); writeFileSync(join(at, p), 'x'); try { inside(at, p); return true; } catch { return false; } };
+  const may = (p) => { mkdirSync(join(at, p, '..'), { recursive: true }); writeFileSync(join(at, p), 'x'); try { projectCalls(at).read({ path: p }); return true; } catch { return false; } };
   for (const p of ['.env-local', '.env_production', 'prod.env', 'secrets.env', 'terraform.tfstate.backup', '.pgpass', '.vault-token', '.yarnrc.yml', 'kubeconfig', 'id_rsa.bak', 'server.key.old', 'client_secret_1.json', '.mcp.json',
-    '.claude/settings.local.json', 'appsettings.Production.json', 'application-prod.properties', 'local.settings.json', 'wp-config.php', 'secrets/db.txt', 'my-passwords.txt', '.npmrc.bak']) assert.equal(may(p), false, p);
-  for (const p of ['src/env.ts', 'src/secret-store.mjs', 'password-reset.tsx', 'tokens.css', 'keyboard.js', 'appsettings.json', 'README.md', '.github/workflows/test.yml', 'environment.prod.ts', 'package.json', 'turkey.keys.ts']) assert.equal(may(p), true, p);
+    '.claude/settings.local.json', 'appsettings.Production.json', 'application-prod.properties', 'local.settings.json', 'wp-config.php', 'secrets/db.txt', 'my-passwords.txt', '.npmrc.bak', '.dev.vars', '.s3cfg', '.dockercfg', 'env.local', 'credentials/prod', 'env/prod.json', 'secret']) assert.equal(may(p), false, p);
+  for (const p of ['src/env.ts', 'src/secret-store.mjs', 'password-reset.tsx', 'tokens.css', 'keyboard.js', 'appsettings.json', 'README.md', '.github/workflows/test.yml', 'environment.prod.ts', 'package.json', 'turkey.keys.ts',
+    'src/secrets/manager.ts', 'src/env/index.ts', 'src/credentials/provider.go', 'web.webpack.config', 'sort.key.js', 'reset-password.xml', 'password-policy.json']) assert.equal(may(p), true, p);
+  const t = performance.now();
+  for (const p of [`${'x.env.'.repeat(60_000)}\u2028`, `${'x.env.'.repeat(40)}\u2028/`.repeat(16), 'a/'.repeat(100_000)]) assert.throws(() => inside(at, p));
+  assert.ok(performance.now() - t < 1000);
 });
 
 test('a hard glob, a flood of requests and very many reads stop in time and leave the server well', { timeout: 60_000 }, async () => {
@@ -136,6 +140,9 @@ test('code that does not end, waits for nothing, takes all memory, prints too mu
   assert.equal(wrong.error, true);
   assert.match(wrong.text, /TypeError[\s\S]*code\.js:2/);
   assert.doesNotMatch(wrong.text, /sandbox\.mjs/);
+  assert.match((await run('return null.x;')).text, /^TypeError: Cannot read properties of null \(reading 'x'\)\n    at code\.js:1:/);
+  assert.equal(await value('const p = project.read("not-there"); await project.dir("."); await project.dir("src"); return await p.catch((e) => e.message)'), 'Not found: not-there');
+  for (const code of ['})(); throw { toString() { for (;;); } }; (async () => {', '}, (() => { throw { toString() { for (;;); } }; })(), async () => {', '} throw 1; {']) assert.match((await run(code, { timeMs: 3000 })).text, /SyntaxError/, code);
   assert.match((await run('return (')).text, /SyntaxError/);
   assert.equal((await run('')).error, true);
   const ctrl = new AbortController();
@@ -146,6 +153,8 @@ test('code that does not end, waits for nothing, takes all memory, prints too mu
 test('code that never pauses ends by itself when nobody is left to stop it', { timeout: 30_000 }, async () => {
   const file = fileURLToPath(new URL('../src/code/sandbox.mjs', import.meta.url));
   for (const code of ['for (;;);', 'await project.dir(); for (;;);', 'await null; for (;;);', 'const f = () => Promise.resolve().then(f); await f();',
+    // called back when memory is freed
+    'const r = new FinalizationRegistry(() => { for (;;); }); for (let i = 0; i < 2000; i += 1) r.register({}, i); let k; for (let j = 0; j < 3000; j += 1) k = new Array(100000).fill(j); await project.dir();',
     // built-ins changed so that taking in an answer never ends
     'const w = () => { for (;;); }; Map.prototype.get = w; JSON.parse = w; Array.prototype.shift = w; Promise.prototype.then = w; const p = project.dir(); Object.defineProperty(Object.prototype, "then", { get: w }); Object.defineProperty(Object.prototype, "error", { get: w }); await p;',
     'const w = () => { for (;;); }; for (const k of [0, 1, 2]) Object.defineProperty(Array.prototype, k, { get: w, set: w }); Object.defineProperty(Promise.prototype, "constructor", { get: w }); await project.dir();']) {
@@ -219,6 +228,9 @@ test('off by default; on, for whom, and not where you limited what may be read',
   for (const t of ['permissions.mine.filesystem = { "/x" = "none" }\n', '["permissions".mine.filesystem]\n', 'permissions = {}\n']) assert.ok(limits('codex', home, 'config.toml', t), t);
   assert.ok(limits('codex', home, 'requirements.toml', 'deny_read = ["x"]\n'));
   assert.equal(given('codex', { settings: { extraArgs: ['-p', 'locked'] } }), false);
+  assert.equal(given('codex', { settings: { extraArgs: ['-c', 'default_permissions="mine"'] } }), false);
+  assert.equal(given('codex', { settings: { extraArgs: ['-c', 'model_reasoning_effort="high"'] } }), true);
+  assert.equal(given('claude', { settings: { extraArgs: ['--dangerously-skip-permissions', '--mcp-config', 'x.json'] } }), true);
   assert.ok(limits('gemini', home, 'policies/mine.toml', '[[rule]]\n'));
   for (const t of ['{"adminPolicyPaths":["x"]}', '{"tools":{"core":["run_shell_command"]}}', '{"hooks":{"BeforeTool":[{"matcher":"read_file"}]}}']) assert.ok(limits('gemini', home, 'settings.json', t), t);
   assert.ok(limits('codex', home, 'config.toml', 'default_permissions = "mine"\n'));
