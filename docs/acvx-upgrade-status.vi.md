@@ -768,7 +768,7 @@ Khi bật, agent có thêm một công cụ: viết một đoạn JavaScript đ�
 | Đọc gì | Chỉ tệp trong thư mục dự án, không đi theo liên kết, bỏ qua tệp có thể chứa bí mật (`src/code/files.mjs`) |
 | Khi bạn đã giới hạn việc đọc | Lượt đó không có code mode (`src/code/mode.mjs`) |
 
-Một agent review độc lập đã tấn công phần này bốn vòng trước khi phát hành. Vòng đầu tìm ra tám vấn đề, trong đó hai nghiêm trọng: chạy nhầm `git.exe` nằm trong dự án, và mở đường dẫn mạng trước khi kiểm tra. Vòng bốn (`2ac9610`) không còn gì từ mức vừa trở lên. Sau vòng đó bộ canh giờ được chuyển từ luồng phụ sang tiến trình riêng, theo nhận xét của chính vòng này; thay đổi ấy chỉ được thử bằng bộ thử, chưa được review lại.
+Một agent review độc lập đã tấn công phần này năm vòng trước khi phát hành. Vòng đầu tìm ra tám vấn đề, trong đó hai nghiêm trọng: chạy nhầm `git.exe` nằm trong dự án, và mở đường dẫn mạng trước khi kiểm tra. Vòng bốn (`2ac9610`) không còn gì từ mức vừa trở lên. Sau vòng đó bộ canh giờ được chuyển từ luồng phụ sang tiến trình riêng, theo nhận xét của chính vòng này; vòng năm kiểm riêng thay đổi ấy (`4569332`, chỉ trên Windows) và không tìm thấy gì.
 
 | Kiểm, trên Windows 11, Node 24.19.0 | Kết quả |
 |---|---|
@@ -777,6 +777,14 @@ Một agent review độc lập đã tấn công phần này bốn vòng trướ
 | 12 đoạn mã cùng lúc; 80 lần liên tiếp | Không lỗi |
 | Tắt cưỡng bức chương trình gọi khi đoạn mã đang lặp vô tận | Không còn tiến trình nào |
 | Giao diện (`tools/ui-check.mjs`, Edge) | 22/22, trước các sửa đổi theo review (không đụng giao diện) |
+
+**Đã phát hành 2026-12-26** từ `4569332` (tag `v2.1.5`), là bản mới nhất:
+
+| Kiểm | Kết quả |
+|---|---|
+| CI cả bộ, [51896096703](https://github.com/a365ngay/ACVX/actions/runs/51896096703) | Windows, macOS, Ubuntu (Node 24 và 22.16) đều đạt |
+| Bộ cài, [51897437950](https://github.com/a365ngay/ACVX/actions/runs/51897437950) | Đạt cả chín bài kiểm, gồm nâng cấp từ 2.1.4 và 1.4.30 |
+| Gói đã ký | Apple chấp nhận công chứng; tệp trên GitHub khớp mã băm với tệp đã ký |
 
 ### Giới hạn và phần chưa thử của 2.1.5
 
