@@ -3,10 +3,12 @@
  * node --permission (no files, programs, workers or addons), an empty environment, no code from strings, and nothing
  * of this realm in reach of the code. It gets data only by asking its parent, which checks every request.
  *
- * node:vm alone is no wall: one object of this realm in the hands of the code would lead to all of it. So only
+ * node:vm alone is no wall: an object of this realm in the hands of the code can lead to all of it. So only
  * strings pass: the code leaves its requests in a queue inside its own context, which is read from here, and answers
  * go in as a string. The network is what --permission of Node 22 and 24 does not close; without a way out of the
  * context there is nothing to open it with, and what could is taken out of this realm too, before the code runs.
+ * Node itself lets one kind through (an error of import() when the stack is full): what that leads to is frozen, and
+ * makes no function from text.
  *
  * Code that never pauses keeps this process from seeing that its parent is gone (the CLI was ended by force). So
  * everything of the code runs under a time limit of vm's own: its promises go on only inside such a run (`tick`).
@@ -17,19 +19,52 @@
 import { createInterface } from 'node:readline';
 import vm from 'node:vm';
 
-/* Runs inside the context, before the code. Nothing in it is from outside. */
+/*
+ * Runs inside the context, before the code. Nothing in it is from outside. take, give, waits and end are called from
+ * outside, with no time limit: they use nothing the code can have changed (a built-in, a setter on a prototype), and
+ * what an answer sets off waits in a microtask for the next tick().
+ */
 const PRELUDE = `(() => {
   'use strict';
   const { stringify, parse } = JSON;
-  const out = [], waiting = new Map();
-  let seq = 0;
-  const push = Array.prototype.push, shift = Array.prototype.shift, apply = Reflect.apply;
-  const say = (x) => { apply(push, out, [stringify(x)]); };
-  const call = (name, args) => new Promise((ok, no) => { const id = ++seq; waiting.set(id, [ok, no]); say({ id, call: name, args }); });
+  const { apply, defineProperty } = Reflect, { then } = Promise.prototype;
+  const waiting = { __proto__: null }, out = { __proto__: null }, came = { __proto__: null };
+  let seq = 0, open = 0, said = 0, taken = 0, last = 0, first = 0;
+  const say = (x) => { const s = stringify(x); out[said] = s; said += 1; };
+  const call = (name, args) => new Promise((ok, no) => { const id = ++seq; waiting[id] = { __proto__: null, ok, no }; open += 1; say({ id, call: name, args }); });
+  const ready = Promise.resolve();
+  defineProperty(ready, 'constructor', { __proto__: null, value: undefined }); // then() asks it which promise to make
+  const answer = () => {
+    while (first < last) {
+      const line = came[first]; delete came[first]; first += 1;
+      const m = parse(line), w = waiting[m.id];
+      if (!w) continue;
+      delete waiting[m.id]; open -= 1;
+      if (typeof m.error === 'string') w.no(new Error(m.error)); else w.ok(m.value);
+    }
+  };
   const show = (v) => { if (typeof v === 'string') return v; if (v instanceof Error) return [String(v), ...String(v.stack || '').split('\\n').filter((l) => l.includes('code.js:'))].join('\\n'); try { return stringify(v, null, 1) ?? String(v); } catch { return String(v); } };
   const text = (v, what) => { if (typeof v !== 'string') throw new TypeError(what + ' must be a string'); return v; };
+  /* A glob as a regular expression: ** * ? [a-z] {a,b}. Here, as a hard one may take for ever and only this is stopped then. */
+  const globRe = (glob) => {
+    const g = text(glob, 'glob').replaceAll('\\\\', '/').replace(/^\\.\\//, '');
+    let re = '', depth = 0;
+    for (let i = 0; i < g.length; i += 1) {
+      const c = g[i];
+      if (c === '*' && g[i + 1] === '*') {
+        while (g[i + 1] === '*') i += 1;
+        if (g[i + 1] === '/' ) { i += 1; re += '(?:.*/)?'; } else re += '.*';
+      } else if (c === '*') re += '[^/]*';
+      else if (c === '?') re += '[^/]';
+      else if (c === '[' && g.indexOf(']', i + 2) > 0) { const e = g.indexOf(']', i + 2); re += '[' + g.slice(i + 1, e).replace(/^!/, '^').replace(/[\\[\\]]/g, '\\\\$&') + ']'; i = e; }
+      else if (c === '{' && g.indexOf('}', i) > 0) { depth += 1; re += '(?:'; } else if (c === '}' && depth) { depth -= 1; re += ')'; } else if (c === ',' && depth) re += '|';
+      else re += c.replace(/[.*+?^$()|[\\]{}\\\\]/, '\\\\$&');
+    }
+    return new RegExp('^' + re + ')'.repeat(depth) + '$');
+  };
+  let list = null;
   const project = {
-    files: (glob = '**/*') => call('files', { glob: text(glob, 'glob') }),
+    async files(glob = '**/*') { const re = globRe(glob); list ??= call('files', {}); return (await list).filter((f) => re.test(f)); },
     dir: (path = '.') => call('dir', { path: text(path, 'path') }),
     read: (path, { from = 1, to = null } = {}) => call('read', { path: text(path, 'path') }).then((t) => {
       if (from === 1 && to === null) return t;
@@ -54,10 +89,10 @@ const PRELUDE = `(() => {
   Object.defineProperty(globalThis, 'project', { value: Object.freeze(project) });
   Object.defineProperty(globalThis, 'console', { value: Object.freeze({ log, info: log, warn: log, error: log }) });
   return {
-    take: () => (out.length ? apply(shift, out, []) : ''),
-    give: (line) => { const m = parse(line); const w = waiting.get(m.id); waiting.delete(m.id); if (w) m.error ? w[1](new Error(m.error)) : w[0](m.value); },
-    waits: () => waiting.size,
-    end: (p) => { p.then((v) => say({ done: v === undefined ? '' : show(v) }), (e) => say({ failed: show(e) })); },
+    take: () => { if (taken === said) return ''; const s = out[taken]; delete out[taken]; taken += 1; return s; },
+    give: (line) => { came[last] = line; last += 1; apply(then, ready, [answer]); },
+    waits: () => open,
+    end: (p) => { apply(then, ready, [() => { apply(then, p, [(v) => say({ done: v === undefined ? '' : show(v) }), (e) => say({ failed: show(e) })]); }]); },
   };
 })()`;
 
@@ -65,14 +100,21 @@ const { stdin, stdout } = process;
 const exit = process.exit.bind(process);
 const write = stdout.write.bind(stdout);
 const later = setImmediate;
+const wait = setTimeout;
 const { stringify, parse } = JSON;
 for (const name of ['process', 'fetch', 'WebSocket', 'EventSource', 'Request', 'Response', 'Worker', 'BroadcastChannel', 'MessageChannel', 'navigator', 'localStorage', 'sessionStorage', 'WebAssembly', 'Buffer', 'require']) {
   try { delete globalThis[name]; } catch { /* not in this Node */ }
 }
 
+const LINES_MAX = 20_000; // requests and prints of one run, and how much text: what the parent has to hold
+const TEXT_MAX = 32 * 1024 * 1024;
 const nothing = new vm.Script('0');
 let inside = null;
 let over = false;
+let due = false;
+let idle = 0; // times in a row there was nothing to wait for
+let lines = 0;
+let size = 0;
 let context = null;
 let timeMs = 60_000;
 
@@ -88,17 +130,22 @@ function tick() {
 }
 
 function drain() {
+  due = false;
   if (over || !tick()) return;
   for (;;) {
     const s = inside.take();
     if (typeof s !== 'string' || !s) break;
+    lines += 1;
+    size += s.length;
+    if (lines > LINES_MAX || size > TEXT_MAX) { fail(`Stopped: more than ${LINES_MAX} calls, or too much text.`); return; }
     write(`${s}\n`);
     if (s.startsWith('{"done":') || s.startsWith('{"failed":')) { over = true; break; }
   }
   if (!over && inside.waits() === 0) {
-    over = true;
-    write(`${stringify({ failed: 'The code waits for something that never comes.' })}\n`);
-  }
+    // an import() is refused a few turns later, in Node 22 later than in 24
+    if ((idle += 1) > 20) { fail('The code waits for something that never comes.'); return; }
+    if (!due) { due = true; wait(drain, 10); }
+  } else idle = 0;
   if (over) write('', () => exit(0));
 }
 
@@ -119,5 +166,5 @@ createInterface({ input: stdin, crlfDelay: Infinity }).on('line', (line) => {
   if (over) return;
   if (!inside) { const m = parse(line); timeMs = m.timeMs ?? timeMs; begin(m.code); return; }
   inside.give(line);
-  later(drain);
+  if (!due) { due = true; later(drain); } // several answers at once are one step on
 }).on('close', () => exit(0));

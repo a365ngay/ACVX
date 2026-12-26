@@ -19,7 +19,6 @@ export function runCode(root, code, { timeMs = TIME_MS, signal } = {}) {
   if (code.length > CODE_MAX) return Promise.resolve({ error: true, text: `The code is too long (at most ${CODE_MAX} characters).` });
   if (signal?.aborted) return Promise.resolve({ error: true, text: 'Stopped.' });
   return new Promise((resolve) => {
-    const calls = projectCalls(root);
     const child = spawn(process.execPath, ['--permission', `--allow-fs-read=${SANDBOX}`, '--disallow-code-generation-from-strings', '--frozen-intrinsics',
       '--experimental-vm-modules', '--no-warnings', '--max-old-space-size=512', SANDBOX], {
       cwd: dirname(SANDBOX), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
@@ -30,7 +29,11 @@ export function runCode(root, code, { timeMs = TIME_MS, signal } = {}) {
     let buffer = '';
     let stderr = '';
     let ended = false;
-    let queue = Promise.resolve();
+    const asked = []; // what the code asked for and has not got yet
+    let calls = null;
+    let working = null;
+    let idle = true;
+    let flows = () => {}; // the code takes in more
     const end = (error, last) => {
       if (ended) return;
       ended = true;
@@ -50,10 +53,24 @@ export function runCode(root, code, { timeMs = TIME_MS, signal } = {}) {
       if (typeof m.failed === 'string') { end(true, m.failed); return; }
       let answer;
       try {
+        calls ??= projectCalls(root);
         if (!Object.hasOwn(calls, m.call)) throw new Error(`There is no ${m.call}.`);
         answer = { id: m.id, value: await calls[m.call](m.args ?? {}) };
       } catch (e) { answer = { id: m.id, error: String(e.message || e) }; }
-      if (!ended) child.stdin.write(`${JSON.stringify(answer)}\n`);
+      // The next one once this one is with the code: a thousand files at once would all be held here. What it asks
+      // meanwhile is still read, or both would wait for the other; sandbox.mjs lets only so much through.
+      if (!ended && !child.stdin.write(`${JSON.stringify(answer)}\n`) && child.stdin.writable) await new Promise((ok) => { flows = ok; });
+    };
+    const work = async () => {
+      idle = false;
+      let since = performance.now();
+      while (asked.length && !ended) {
+        await take(asked.shift());
+        if (performance.now() - since < 10) continue;
+        await new Promise((ok) => { setImmediate(ok); }); // the time limit, and whoever stops it, get their turn
+        since = performance.now();
+      }
+      idle = true;
     };
     child.stdout.setEncoding('utf8').on('data', (d) => {
       if (ended) return;
@@ -64,13 +81,14 @@ export function runCode(root, code, { timeMs = TIME_MS, signal } = {}) {
       for (const line of lines) {
         let m;
         try { m = JSON.parse(line); } catch { continue; }
-        if (m && typeof m === 'object') queue = queue.then(() => take(m));
+        if (m && typeof m === 'object') asked.push(m);
       }
+      if (asked.length) working = working && !idle ? working : work();
     });
     child.stderr.setEncoding('utf8').on('data', (d) => { if (stderr.length < 4000) stderr += d; });
-    child.stdin.on('error', () => {}); // it is over: 'close' tells
+    child.stdin.on('drain', () => flows()).on('close', () => flows()).on('error', () => {}); // it is over: 'close' tells
     child.on('error', (e) => end(true, `The code could not be run: ${e.message}`));
-    child.on('close', () => { queue.then(() => end(true, /out of memory|allocation failed/i.test(stderr) ? 'Stopped: the code used too much memory.' : `The code could not be run. ${stderr.slice(0, 500)}`)); });
+    child.on('close', () => { Promise.resolve(working).then(() => end(true, /out of memory|allocation failed/i.test(stderr) ? 'Stopped: the code used too much memory.' : `The code could not be run. ${stderr.slice(0, 500)}`)); });
     child.stdin.write(`${JSON.stringify({ code, timeMs })}\n`);
   });
 }
