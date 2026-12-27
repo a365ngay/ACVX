@@ -1357,6 +1357,14 @@ dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
   #mobile-btn :is(span, svg:last-child) { display: none; }
 }
 .next .hint { white-space: nowrap; }
+/* a turn that was cut off: its button always stays in sight, the reason gives up the room */
+.next .resume-cut { flex: none; }
+.next .cut-why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 560px) {
+  .chat-head:has(#chat-next.cut) { flex-wrap: wrap; row-gap: 4px; }
+  #chat-next.cut { display: flex; order: 10; flex: 1 1 100%; flex-wrap: nowrap; padding-left: 0; }
+  #chat-next.cut > :not(.chat-status):not(.resume-cut):not(.cut-why) { display: none; }
+}
 
 /* Settings > Chuyển máy (export / import) */
 .xfer-field { display: grid; gap: 4px; font-size: 12px; color: var(--ink-soft); margin-bottom: 10px; }
