@@ -35,7 +35,8 @@ export async function openReview(id, openChat) {
   async function refresh() {
     clearTimeout(timer);
     const now = await guard(() => api(`reviews/${encodeURIComponent(id)}`));
-    if (now) v = now;
+    if (!now) return; // turned off, or its chat is gone: said once, not every time
+    v = now;
     if (dlg.isConnected) draw();
     changed();
   }

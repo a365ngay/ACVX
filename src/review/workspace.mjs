@@ -18,7 +18,10 @@ import { LINK_DIRS } from '../worktree.mjs';
 const NAME = /^[0-9a-f]{12}$/;
 const note = (root, name) => join(root, `${name}.json`);
 
-/** `tag`: whose it is. Returns { path, tree(), remove() }; `tree()` says what is in it now, by one name. */
+/**
+ * `tag`: whose it is. Returns { path, tree(), remove(), linked }; `tree()` says what is in it now, by one name. `linked`: folders of
+ * dependencies are linked in, and from there a way may lead back into the project's own files (a workspace's packages).
+ */
 export async function makeWorkspace(cfg, cwd, id, { root, env = process.env, tag, inputs = [], signal = null }) {
   const name = randomBytes(6).toString('hex');
   const path = join(ensureDir(root), name);
@@ -43,9 +46,9 @@ export async function makeWorkspace(cfg, cwd, id, { root, env = process.env, tag
     for (const input of inputs) {
       const from = resolve(cwd, input);
       const rel = relative(resolve(cwd), from);
-      if (!rel || rel.startsWith('..') || isAbsolute(rel) || !existsSync(from) || existsSync(join(path, rel))) continue;
+      if (!rel || rel.startsWith('..') || isAbsolute(rel) || !existsSync(from)) continue;
       mkdirSync(dirname(join(path, rel)), { recursive: true });
-      cpSync(from, join(path, rel), { recursive: true });
+      cpSync(from, join(path, rel), { recursive: true, force: false }); // what the package has of it stays as the package has it
     }
     const linked = LINK_DIRS.filter((d) => existsSync(join(cwd, d)) && !existsSync(join(path, d)));
     for (const d of linked) linkDir(join(cwd, d), join(path, d));
@@ -57,7 +60,7 @@ export async function makeWorkspace(cfg, cwd, id, { root, env = process.env, tag
       return (await run(['write-tree'])).toString().trim();
     };
     if (!large.length && await tree() !== (await run(['rev-parse', `${now}^{tree}`])).toString().trim()) throw new Error('Bản sao không giống hệt các tệp của gói');
-    return { path, tree, remove };
+    return { path, tree, remove, linked: linked.length > 0 };
   } catch (e) { remove(); throw e; }
 }
 

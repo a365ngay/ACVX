@@ -79,14 +79,15 @@ export function openReviews({ dir, now = Date.now, at = () => {} }) {
   return {
     get,
     all: () => db.prepare('SELECT * FROM reviews ORDER BY at DESC, rowid DESC LIMIT 200').all().map(full),
-    /** The package of one change; the same one when there is one. Older ones of that chat nobody decided on are replaced. */
+    /** The package of one change; the same one when there is one. Another one of that chat nobody decided on is replaced, until it is asked for again. */
     create({ chat, change, base, tree }) {
       return write(() => {
         const there = one('SELECT id FROM reviews WHERE chat=? AND change=?', chat, change);
-        if (there) return get(there.id);
-        const id = randomBytes(8).toString('hex');
+        if (there && get(there.id).state !== 'replaced') return get(there.id);
+        const id = there?.id ?? randomBytes(8).toString('hex');
         db.prepare("UPDATE reviews SET state='replaced', version=version+1, decided=? WHERE chat=? AND state='open'").run(now(), chat);
-        db.prepare("INSERT INTO reviews(id,chat,change,base,tree,state,version,at) VALUES(?,?,?,?,?,'open',1,?)").run(id, chat, change, base, tree, now());
+        if (there) db.prepare("UPDATE reviews SET state='open', version=version+1, decided=NULL, at=? WHERE id=?").run(now(), id);
+        else db.prepare("INSERT INTO reviews(id,chat,change,base,tree,state,version,at) VALUES(?,?,?,?,?,'open',1,?)").run(id, chat, change, base, tree, now());
         return get(id);
       });
     },

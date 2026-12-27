@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -158,6 +158,54 @@ test('old at once: a file, the command or a file outside Git changed; back as it
   writeFileSync(file, FAIL);
   const v = await s.view(id);
   assert.deepEqual([v.state, v.now.state, v.given.state], ['approved', 'stale', 'passed']);
+});
+
+test('dependencies that lead back into the project: a pass on files other than the package\'s does not count', async (t) => {
+  const s = service(t);
+  const p = await project("require('node:test')('một', () => { if (require('foo') !== 1) throw 1; });\n");
+  mkdirSync(join(p.dir, 'packages', 'foo'), { recursive: true }); mkdirSync(join(p.dir, 'node_modules'));
+  const source = join(p.dir, 'packages', 'foo', 'index.js');
+  symlinkSync(join(p.dir, 'packages', 'foo'), join(p.dir, 'node_modules', 'foo'), process.platform === 'win32' ? 'junction' : 'dir');
+  writeFileSync(source, 'module.exports = 2;');
+  const chat = loadChat(cfg, p.chat);
+  const pre = chat.checkpoints[0].pre;
+  chat.checkpoints = [await turnChanges(cfg, p.dir, pre, await snapshot(cfg, p.dir), { ok: true, idx: 0 })]; saveChat(cfg, chat);
+  const { id } = s.create(p.chat, chat.checkpoints[0].id);
+  writeFileSync(source, 'module.exports = 1;');
+  s.run(id); await s.idle();
+  writeFileSync(source, 'module.exports = 2;');
+  assert.equal((await s.view(id)).canApprove, false);
+  assert.equal((await s.view(id)).now.state, 'unverified');
+  s.run(id); await s.idle();
+  assert.equal((await s.view(id)).now.state, 'failed');
+});
+
+test('a folder named with the command, partly in the package: what is missing is added, what is there stays', async () => {
+  const p = await project();
+  mkdirSync(join(p.dir, 'cfg'));
+  writeFileSync(join(p.dir, 'cfg', 'a.txt'), 'gói');
+  const id = await snapshot(cfg, p.dir);
+  writeFileSync(join(p.dir, 'cfg', 'a.txt'), 'sau');
+  writeFileSync(join(p.dir, 'cfg', 'bi-mat.txt'), 'k');
+  const ws = await makeWorkspace(cfg, p.dir, id, { root: mkdtempSync(join(tmpdir(), 'acm-review-work-')), tag: 'x', inputs: ['cfg'] });
+  assert.deepEqual(['a.txt', 'bi-mat.txt'].map((f) => readFileSync(join(ws.path, 'cfg', f), 'utf8')), ['gói', 'k']);
+  ws.remove();
+});
+
+test('turned off while you decide: refused, and the file is let go; one that was replaced can be asked for again', async (t) => {
+  const s = service(t);
+  const p = await project();
+  const a = s.create(p.chat, p.change);
+  const chat = loadChat(cfg, p.chat);
+  chat.checkpoints.push({ ...chat.checkpoints[0], id: 'khac' }); saveChat(cfg, chat);
+  const b = s.create(p.chat, 'khac');
+  assert.equal((await s.view(a.id)).state, 'replaced');
+  assert.deepEqual([s.create(p.chat, p.change).id, (await s.view(a.id)).state, (await s.view(b.id)).state], [a.id, 'open', 'replaced']);
+  const { version } = await s.view(a.id);
+  const deciding = s.decide(a.id, { decision: 'return', version });
+  on(false);
+  try { await s.off(); await assert.rejects(deciding, /đang tắt/); openReviews({ dir: reviewDir(cfg.hub) }).close(); } finally { on(); }
+  assert.equal((await s.view(a.id)).state, 'open');
 });
 
 test('while a turn runs there, or a check runs: not approved; stopped: no result', async (t) => {

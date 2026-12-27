@@ -84,9 +84,9 @@ function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, costEstim
   }
   if (ok) return { ok: true, text, vendorSessionId, cost, ...(costEstimated ? { costEstimated } : {}), tokens: tokens ?? null, rateLimit, context };
   if (aborted) return { ok: false, text, vendorSessionId, ...used, error: { kind: 'aborted', message: 'Đã dừng' } };
-  // It answered and said that it was done, then ended with an error. Whatever that error says, the work may be done: the
+  // It said that it was done, with or without words, then ended with an error. Whatever that error says, the work may be done: the
   // turn is not given to another account and not to a new session, which would do it again without a word.
-  if (unconfirmed && text && !limitReply(text, rateLimit)) {
+  if (unconfirmed && !limitReply(text, rateLimit)) {
     return { ok: false, text, vendorSessionId, rateLimit, ...used, error: { kind: 'unconfirmed', message: `Đã có phản hồi, chưa xác nhận kết thúc: ${unconfirmed}. ACVX không tự chạy lại; xem kết quả rồi quyết định` } };
   }
   let kind = RESUME_MISSING.test(errText) ? 'resume-missing' : classifyFailure(errText) ?? 'error';

@@ -62,7 +62,7 @@ export function createReviews({ cfg, env = process.env, busy = () => false, now 
     let r = open(c).get(id);
     let seen = await look(c, r);
     // the check ended, or somebody decided, while the folder was looked at
-    const after = open(c).get(id);
+    const after = open().get(id);
     if (after.version !== r.version) { r = after; seen = await look(c, r); }
     const { chat, check, away, now: is } = seen;
     const job = active.get(r.id);
@@ -87,13 +87,16 @@ export function createReviews({ cfg, env = process.env, busy = () => false, now 
       const had = markInputs(c, chat.cwd, how.inputs);
       ws = await makeWorkspace(c, chat.cwd, r.tree, { root: work(c), env, tag: r.id, inputs: how.inputs, signal: job.ctl.signal });
       const before = await ws.tree();
+      // what is linked in may read the project's own files: then those have to be the package's too, before and after
+      const apart = async () => ws.linked && (await moved(c, { ...r, run: null }, chat))?.length !== 0;
+      const drifted = await apart();
       const { output, command: _, by: __, ...said } = await runCheck({ command: how.command, cwd: ws.path, env: { ...env, GIT_CEILING_DIRECTORIES: work(c) }, minutes: how.minutes, signal: job.ctl.signal, onOutput: (d) => { job.tail = (job.tail + d).slice(-4000); } });
       printed.delete(r.id);
       printed.set(r.id, output);
       if (printed.size > OUTPUT_KEPT) printed.delete(printed.keys().next().value);
       const after = await ws.tree();
       const inputs = markInputs(c, chat.cwd, how.inputs);
-      const other = before !== after || inputsMoved(had, inputs).length > 0;
+      const other = drifted || await apart() || before !== after || inputsMoved(had, inputs).length > 0;
       result = { ...said, before, after, inputs, ...(other ? { changed: true } : {}) };
     } catch (e) { if (!job.ctl.signal.aborted) job.failed = e.message; }
     finally {
@@ -158,7 +161,7 @@ export function createReviews({ cfg, env = process.env, busy = () => false, now 
         if (busy(chat.cwd)) throw new ReviewError('Có lượt đang chạy trong thư mục này. Chờ xong rồi duyệt.');
         if (!ENOUGH.includes(is.state)) throw new ReviewError(is.state === 'stale' ? 'Kết quả kiểm tra đã cũ, nên không duyệt được' : 'Chưa có kết quả kiểm tra đạt, nên không duyệt được');
       }
-      open(c).decide(r.id, version, decision === 'approve' ? 'approved' : 'returned', is);
+      open().decide(r.id, version, decision === 'approve' ? 'approved' : 'returned', is);
     },
     /** Turned off: checks end, the file is closed and kept. */
     async off() {

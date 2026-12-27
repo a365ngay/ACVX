@@ -142,7 +142,7 @@ console.error('Quota exceeded for quota metric. session not found'); process.exi
   assert.deepEqual([r.ok, r.text, r.error.kind], [false, 'Đã sửa xong.', 'unconfirmed']);
   assert.match(r.error.message, /Đã có phản hồi, chưa xác nhận kết thúc: gemini thoát với mã 41/);
   assert.equal((await run('giữa chừng')).error.kind, 'resume-missing', 'it never said that it was done: as before');
-  assert.equal((await run('im lặng')).error.kind, 'resume-missing', 'no reply: as before');
+  assert.equal((await run('im lặng')).error.kind, 'unconfirmed', 'done without a word: its steps ran all the same');
 
   rmSync(calls);
   const { id } = createChat(c, { cwd: root });
