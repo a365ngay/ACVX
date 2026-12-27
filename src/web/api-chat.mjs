@@ -125,8 +125,9 @@ export function apiChat({
           }
         }
         if (running.has(chat.id)) throw new HttpError(409, 'Chat đang chạy, dừng nó trước');
+        const gone = deleteChat(c, chat.id); // refused while part of it is only in memory: the chat stays as it is
         relay.forget(chat.id);
-        return sendJson(res, 200, deleteChat(c, chat.id));
+        return sendJson(res, 200, gone);
       }
       if (c2 === 'branch' && method === 'POST') {
         // Rẽ nhánh / Thử lại / Sửa tin: a new chat with the messages before (or up to the end of the reply

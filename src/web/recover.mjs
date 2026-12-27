@@ -5,7 +5,7 @@ import { rmSync } from 'node:fs';
 import { snapshot, turnChanges } from '../checkpoint.mjs';
 import { readJson, writeJsonAtomic } from '../fsx.mjs';
 import { resumeDecision, stepNames, stepTracker } from '../step-ledger.mjs';
-import { chatPaths, keepChat, keepChatTranscript, listChats, loadChat, readChatTail, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
+import { chatPaths, keepChat, keepChatTranscript, listChats, loadChat, readChatTail, readChatTranscript, readQueue, saveChat, turnInHistory, writeQueue } from '../chats.mjs';
 import { isSending, settleSending } from '../delivery.mjs';
 import { readTranscript } from '../history/parse.mjs';
 import { titleFrom } from '../orchestrator.mjs';
@@ -111,17 +111,6 @@ export async function recoverInterrupted(c, now = Date.now()) {
   return out;
 }
 
-/**
- * What the history has of this turn, wherever it is: your message carries the turn's mark, and what follows is of the
- * same turn until your next one (one you added while it ran is not that). A cut of another turn says nothing of this one.
- */
-function entriesOf(all, turn) {
-  const at = all.findIndex((e) => e.turn === turn);
-  if (at < 0) return [];
-  const next = all.findIndex((e, i) => i > at && (e.turn ? e.turn !== turn : e.role !== 'assistant' && !e.injected));
-  return all.slice(at, next < 0 ? undefined : next);
-}
-
 async function recoverOne(c, chat, now) {
   try { await recoverQueue(c, chat); } catch { /* the queue stays as it is */ }
   if (!chat.turnAt && !chat.pendingTurn) return false;
@@ -132,14 +121,18 @@ async function recoverOne(c, chat, now) {
   let steps = [];
   if (p) {
     // ACVX ended after the turn was in the history: it is over
-    const told = p.turn ? entriesOf(readChatTranscript(c, chat.id), p.turn) : [];
+    const { entries: told, whole } = p.turn ? turnInHistory(c, chat.id, p.turn) : { entries: [], whole: false };
+    // only the beginning of it is there: what the agent answered and did is not known. Nothing is written over that,
+    // nothing is said twice, and it never goes on by itself: you are asked
+    const torn = told.length > 0 && !whole;
     // the updater stopped it, or an earlier start got no further than its history: that has it as far as it got, and it goes on
     const toGoOn = !p.stopped && told.some((e) => ['stopped', 'crashed'].includes(e.cut) || (p.update && e.cut));
-    if (!told.length || toGoOn) {
+    if (!told.length || toGoOn || torn) {
       ({ ask, steps } = whyAsk(c, chat, p));
-      if (!toGoOn) try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
+      if (torn) ask ??= resumeDecision({ known: false });
+      if (!told.length) try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
       const { session, turn, queueIds, update, pre, concurrent, ...rest } = p;
-      if (!p.stopped) full.interrupted = { ...rest, stoppedAt: now, ...(ask ? { ask } : {}), ...(ask && steps.length ? { steps } : {}) };
+      if (!p.stopped || torn) full.interrupted = { ...rest, stoppedAt: now, ...(ask ? { ask } : {}), ...(ask && steps.length ? { steps } : {}) };
     }
     // the folder as it was before the turn: recordCutChanges tells what the turn changed in it
     if (p.pre && !(full.checkpoints ?? []).some((x) => x.pre === p.pre)) full.cutTurn = { pre: p.pre, idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(p.concurrent) };
@@ -148,7 +141,7 @@ async function recoverOne(c, chat, now) {
   keepChat(c, full); // not before its history: until both are written, the next start finds the turn cut off as this one did
   rmSync(chatPaths(c, chat.id).run, { force: true });
   const it = full.interrupted;
-  return Boolean(it && !ask && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000);
+  return Boolean(it && !it.ask && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000);
 }
 
 /**

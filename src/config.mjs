@@ -52,6 +52,8 @@ export function defaultConfig(env = process.env) {
     mcp: { servers: {}, lazy: true, eager: [] },
     // code mode (code/mode.mjs): the agent may run read-only code of its own over the project
     codeMode: { on: false },
+    // the daily brief on the board (proactive/brief.mjs): nothing is written down for it until you turn it on
+    brief: { on: false },
   };
 }
 

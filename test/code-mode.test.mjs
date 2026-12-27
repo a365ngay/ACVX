@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { createChat, loadChat, saveChat } from '../src/chats.mjs';
 import { gitProgram, inside, projectCalls } from '../src/code/files.mjs';
 import { codeModeFor } from '../src/code/mode.mjs';
 import { GUARD, OUT_MAX, runCode, SANDBOX_ARGS } from '../src/code/run.mjs';
@@ -217,10 +218,14 @@ test('off by default; on, for whom, and not where you limited what may be read',
   const place = mkdtempSync(join(root, 'place-'));
   const on = { codeMode: { on: true } };
   const warns = [];
-  const given = (provider, { c = on, cwd = place, settings = {}, name = 'p' } = {}) => Boolean(codeModeFor({ cfg: c, profile: { name, provider }, settings, cwd }, home, (t) => warns.push(t)));
+  // what an administrator has set on the computer this runs on is not known here: the rules are tried with a computer of the test's own
+  const sys = mkdtempSync(join(root, 'computer-'));
+  const computer = { claudePolicy: () => false, claudeFiles: () => [join(sys, 'claude', 'managed-settings.json')], dir: (n) => join(sys, n.toLowerCase()) };
+  const given = (provider, { c = on, cwd = place, settings = {}, name = 'p', of = computer, unattended } = {}) => Boolean(codeModeFor({ cfg: c, profile: { name, provider }, settings, cwd, unattended }, home, (t) => warns.push(t), of));
   assert.equal(loadConfig().codeMode.on, false);
   assert.equal(given('claude', { c: loadConfig() }), false);
   assert.deepEqual(['claude', 'codex', 'gemini', 'agy', 'zcli'].map((p) => given(p)), [true, true, true, false, false]);
+  assert.deepEqual(['claude', 'codex', 'gemini'].map((p) => given(p, { unattended: true })), [false, false, false], 'a turn you did not start here');
   assert.deepEqual(warns, []);
   for (const cwd of [homedir(), parse(place).root, join(place, 'gone')]) assert.equal(given('claude', { cwd }), false, cwd);
   assert.equal(given('claude', { settings: { extraArgs: ['--disallowedTools=Read'] } }), false);
@@ -252,6 +257,12 @@ test('off by default; on, for whom, and not where you limited what may be read',
   assert.ok(!limits('codex', home, 'config.toml', 'model = "x"\n'));
   assert.ok(limits('gemini', place, '.geminiignore', 'private/\n'));
   assert.ok(limits('gemini', home, 'settings.json', '{"tools":{"exclude":["read_file"]}}'));
+  // and what an administrator has set, for each
+  assert.ok(limits('claude', sys, 'claude/managed-settings.json', '{"permissions":{"deny":["Read(x)"]}}'));
+  assert.equal(given('claude', { of: { ...computer, claudePolicy: () => true } }), false);
+  for (const f of ['config.toml', 'managed_config.toml', 'requirements.toml']) assert.ok(limits('codex', sys, `codex/${f}`, 'deny_read = ["x"]\n'), f);
+  assert.ok(limits('gemini', sys, 'gemini/policies/a.toml', '[[rule]]\n'));
+  assert.ok(limits('gemini', sys, 'gemini/settings.json', '{"tools":{"exclude":["read_file"]}}'));
   const before = warns.length;
   assert.ok(before > 0 && warns.every((w) => w.startsWith('Code mode đang bật nhưng không dùng ở đây: ')));
   given('claude', { cwd: homedir() });
@@ -298,10 +309,12 @@ test('each CLI gets it for the turn when it is on, and not when it is off', asyn
         out({ method: 'turn/completed', params: { threadId: 'th', turn: { id: 'tu', status: 'completed' } } }); } }`);
   const cx = { name: 'cx', provider: 'codex', home: join(root, 'dot-codex') };
   const settings = { sandbox: 'workspace-write' };
+  // where an administrator of this very computer limits what Codex may read, it does not get it: that is what is asked for there
+  const allowed = Boolean(codeModeFor({ cfg: { codeMode: { on: true } }, profile: cx, settings: { extraArgs: [] }, cwd: dir }, cx.home));
   for (const [kind, more] of [['exec', { settings }], ['app-server', { settings, provider: { appServer: true }, opts: { inject: {} } }]]) {
     const args = await turn('codex', cx, codex, true, more);
     assert.equal(args[0], kind, 'code mode does not change how Codex is run');
-    assert.ok(args.some((x) => x.startsWith('mcp_servers.acvx_code.args=')) && args.includes('mcp_servers.acvx_code.default_tools_approval_mode="approve"'), kind);
+    assert.deepEqual([args.some((x) => x.startsWith('mcp_servers.acvx_code.args=')), args.includes('mcp_servers.acvx_code.default_tools_approval_mode="approve"')], [allowed, allowed], kind);
     assert.ok(!JSON.stringify(await turn('codex', cx, codex, false, more)).includes('acvx_code'), kind);
   }
 
@@ -334,4 +347,26 @@ test('the switch in Settings is kept, and only takes on or off', async () => {
     assert.equal((await call('PUT', 'token-saver', { codeMode: false }))[0], 200);
     assert.equal(loadConfig().codeMode.on, false);
   } finally { server.closeAllConnections?.(); server.close(); }
+});
+
+test('a turn that nobody here started does not have it: a schedule; one you send does', async () => {
+  const seen = [];
+  const app = createAcmServer({ token: 't', runTurn: async ({ prompt, unattended }) => { seen.push([/Lịch hẹn/.test(prompt), Boolean(unattended)]); return { ok: true, text: 'ok', vendorSessionId: 's' }; } });
+  const server = app.server ?? app;
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  const at = `http://127.0.0.1:${server.address().port}/api/`;
+  try {
+    const chat = createChat(loadConfig(), { cwd: dir });
+    const sent = await fetch(`${at}chats/${chat.id}/send`, { method: 'POST', headers: { 'x-acm-token': 't', 'content-type': 'application/json' }, body: JSON.stringify({ text: 'chào' }) });
+    await sent.text();
+    const until = async (n) => { for (let i = 0; seen.length < n && i < 500; i += 1) await new Promise((r) => { setTimeout(r, 20); }); };
+    await until(1);
+    for (let i = 0; i < 500 && loadChat(loadConfig(), chat.id).pendingTurn; i += 1) await new Promise((r) => { setTimeout(r, 20); });
+    const c = loadChat(loadConfig(), chat.id);
+    c.schedules = [{ id: 's1', prompt: 'xem', kind: 'interval', every: 60, enabled: true, nextAt: 1 }];
+    saveChat(loadConfig(), c);
+    for (let i = 0; i < 500 && !app.tickSchedules().length; i += 1) await new Promise((r) => { setTimeout(r, 20); });
+    await until(2);
+    assert.deepEqual(seen, [[false, false], [true, true]]);
+  } finally { await app.stopAll?.(); server.closeAllConnections?.(); server.close(); }
 });

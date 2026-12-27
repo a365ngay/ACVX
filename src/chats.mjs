@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, linkSync, readdirSync, readFi
 import { basename, dirname, join } from 'node:path';
 
 import { copyOf, ensureDir, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
-import { addLines, cutName, leaveBeside, leftIds, settle, stateOf, unsettled, waiting } from './history-journal.mjs';
+import { addLines, cutName, leaveBeside, leftIds, settle, stateOf, unsettled, waiting, withdraw } from './history-journal.mjs';
 import { movesOf, movesSince, remapPath, seenMoves } from './path-map.mjs';
 import { aloneSync } from './store-lock.mjs';
 
@@ -145,6 +145,15 @@ function keepForNext() {
 export const isUnsaved = (cfg, id) => { const p = chatPaths(cfg, id); return unsaved.has(p.meta) || unsaved.has(p.transcript); };
 export const anyUnsaved = () => unsaved.size > 0;
 
+/**
+ * For who is about to take the chat away: what is only in memory goes to the disk first. Throws when it cannot, before
+ * anything is changed: this program is the only place that has it, so the chat stays, and it is tried again.
+ */
+export function mustBeSaved(cfg, id) {
+  if (isUnsaved(cfg, id)) writeUnsaved();
+  if (isUnsaved(cfg, id)) throw Object.assign(new Error(`Chat ${id} còn tin chưa ghi được xuống đĩa nên chưa xoá. Tin đó vẫn được giữ. Giải phóng dung lượng ổ đĩa rồi thử lại`), { status: 409 });
+}
+
 /** saveChat for what a turn leaves. Not before its history: until then the disk says the turn is not over. */
 export function keepChat(cfg, chat) {
   const p = chatPaths(cfg, chat.id);
@@ -194,10 +203,10 @@ export function listChats(cfg) {
  */
 export function deleteChat(cfg, id) {
   const chat = loadChat(cfg, id);
+  mustBeSaved(cfg, chat.id); // before the first thing that changes: refused, all is as it was
   blockSource(cfg, chat.id);
   const trash = ensureDir(join(cfg.hub, 'trash', 'chats'));
   const p = chatPaths(cfg, chat.id);
-  if (isUnsaved(cfg, chat.id)) writeUnsaved(); // into the trash with the rest
   // a cut that was broken off may have left the history a second name: a deleted chat keeps none
   bringIn(cfg, chat.id);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -206,10 +215,6 @@ export function deleteChat(cfg, id) {
   for (const f of [p.meta, p.transcript, p.rewound]) { // what Thử lại / Sửa took out of it goes along
     if (existsSync(f)) renameSync(f, join(trash, `${stamp}-${f.split(/[\\/]/).pop()}`));
   }
-  unsaved.delete(p.meta);
-  // what still cannot be written into it waits beside it, and goes in should the chat come back
-  if (unsaved.has(p.transcript)) try { putBeside(p.transcript, unsaved.get(p.transcript).lines); } catch { /* nothing can be written there at all */ }
-  unsaved.delete(p.transcript);
   if (existsSync(join(cfg.hub, 'chat-copies'))) try { writeFileSync(trashedMark(cfg, chat.id), ''); } catch { /* the next look at the copies finds it in the trash */ }
   rmSync(copyOf(p.meta), { force: true });
   rmSync(p.run, { force: true });
@@ -365,6 +370,31 @@ export function readChatTail(cfg, id, synced = 0) {
   return kept.length ? { entries: [...entries, ...structuredClone(kept.slice(Math.max(0, synced - total)))], total: total + kept.length } : { entries, total };
 }
 
+/** What the entries of one turn are: from your message, which has the turn's mark, until your next one (one you added while it ran is not that). */
+function ofTurn(all, turn) {
+  const at = all.findIndex((e) => e?.turn === turn);
+  if (at < 0) return [];
+  const next = all.findIndex((e, i) => i > at && e && (e.turn ? e.turn !== turn : e.role !== 'assistant' && !e.injected));
+  return all.slice(at, next < 0 ? undefined : next);
+}
+
+/**
+ * What the history has of a turn, wherever it is: { entries, whole }. Each turn ends with a reply, also one that failed
+ * or was stopped. Not whole: there is none, or a line that was cut short comes after the last one. An ACVX up to 2.1.5
+ * wrote a turn straight into the history and could end in the middle of that.
+ */
+export function turnInHistory(cfg, id, turn) {
+  const entries = ofTurn(readChatTranscript(cfg, id), turn);
+  if (!entries.length) return { entries, whole: false };
+  let raw = '';
+  try { raw = readFileSync(chatPaths(cfg, id).transcript, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  // null: a line cut short
+  const lines = ofTurn(raw.split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } }), turn);
+  // not in the file yet: it is beside the history or in memory, where it is whole
+  const last = (lines.length ? lines : entries).findLast((e) => !e?.imported && !e?.external);
+  return { entries, whole: last?.role === 'assistant' };
+}
+
 function readTail(file, synced) {
   const stamp = version(file);
   if (!stamp) return { entries: [], total: 0 };
@@ -493,6 +523,24 @@ export function wholeForPack(cfg, ids, { all = false } = {}) {
   if (all) for (const id of leftIds(cfg.hub)) if (!ids.includes(id) && listTrash(cfg).some((t) => t.id === id)) throw Object.assign(new Error(`Chat ${id} trong thùng rác còn tin chưa ghi được vào lịch sử nên chưa đóng gói. Khôi phục chat đó rồi xuất lại`), { status: 409 });
 }
 
+/**
+ * How everything of these chats is now, for a pack that has them all as they were at one moment (transfer.mjs): it changes
+ * with every write to one of them, also one that leaves the size as it was, with what lies beside them and what is only
+ * in memory. `ids` null: all there are, so also with a chat that comes or goes.
+ */
+export function stateForPack(cfg, ids = null) {
+  const dir = chatsDir(cfg);
+  const mine = (name) => !ids || ids.includes(name.slice(0, 8));
+  const list = (d) => { try { return readdirSync(d).filter(mine).sort(); } catch (error) { if (error.code !== 'ENOENT') throw error; return []; } };
+  const files = list(dir).filter((f) => /^[0-9a-f]{8}\.jsonl?$/.test(f));
+  const left = join(cfg.hub, 'chat-left');
+  return JSON.stringify([
+    files.map((f) => [f, version(join(dir, f))?.key]),
+    [left, join(left, 'put'), join(left, 'doubt')].map((d) => list(d).filter((n) => /^[0-9a-f]{8}\./.test(n))),
+    [...unsaved.keys()].map((f) => basename(f)).filter(mine).sort(),
+  ]);
+}
+
 /** Copies a chat's two files into `dir`, as they are at one moment. Returns their paths there: { json, jsonl } (jsonl null: it has no history). */
 export function copyForPack(cfg, id, dir) {
   const p = chatPaths(cfg, id);
@@ -608,10 +656,27 @@ function appendLines(file, what) {
   });
 }
 
+/**
+ * A turn goes in whole, wherever this program ends: its lines lie beside the history first, in one file that is there
+ * whole or not at all, and are brought in from there (settle). A turn whose first line is in the history is then over,
+ * which is what the next start goes by (recover.mjs). Returns how many bytes went in; null: they could not go in now
+ * and could not be taken back either, so they stay beside it, are shown from there and go in later.
+ */
+function appendTurn(file, entries, size) {
+  const name = putBeside(file, [{ entries }]);
+  try { settle(file); } catch (error) {
+    if (withdraw(file, name, size)) throw error; // nothing of it anywhere: who asked keeps it, as before
+    return null;
+  }
+  return Number(version(file).size - size);
+}
+
 function appendNow(file, { cfg, entries, learning }) {
   const prior = cursors.get(file);
   const before = version(file); // null: there was none
-  const bytes = addLines(file, textOf(entries), before?.size ?? 0n);
+  const size = before?.size ?? 0n;
+  const bytes = entries.some((e) => e.turn) ? appendTurn(file, entries, size) : addLines(file, textOf(entries), size);
+  if (bytes === null) return;
   if (learning) recordTurn(cfg, learning, Number(before?.size ?? 0), bytes);
   const carried = before && compared.get(file) === before.key;
   const followed = before && comparing.get(file) === before.key;

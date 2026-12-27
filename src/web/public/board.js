@@ -9,6 +9,7 @@ import { S, $, h, api, ago, baseName, guard } from './ui.js';
 import { tr, tf } from './i18n.js';
 import { icon, toolIcon } from './icons.js';
 import { STATES, WHYS } from './verdict.js';
+import { initBrief } from './brief.js';
 
 const OPEN_MS = 2500;
 const HIDDEN = 'acm.board.hidden'; // rows you put away: kind + chat -> when it was asked
@@ -27,6 +28,8 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
   let timer = null;
   let project = ''; // '' = all
   let told = null; // approvals already announced
+  const brief = initBrief({ openChat });
+  let briefed = ''; // what waited when the brief was read last
   const cards = new Map(); // approval id -> { el, card, open }
   const count = h('span', { class: 'board-count', hidden: true });
   button.append(count);
@@ -44,7 +47,11 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     const asks = d.waiting.filter((x) => x.kind === 'approval');
     if (told) for (const x of asks) if (!told.has(x.id)) onWaiting(x);
     told = new Set(asks.map((x) => x.id));
-    if ($('#board').open) draw();
+    if ($('#board').open) {
+      draw();
+      const key = JSON.stringify([d.waiting.map(keyOf), d.running.map((x) => x.chat)]);
+      if (key !== briefed) { briefed = key; brief.refresh().catch(() => {}); }
+    }
   }
 
   const go = (x) => { $('#board').close(); guard(() => openChat(x.chat)); };
@@ -165,6 +172,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
   async function open() {
     const dlg = $('#board');
     cards.clear();
+    briefed = ''; // read anew each time it is opened
     $('#board-approvals').replaceChildren();
     if (!dlg.open) dlg.showModal();
     if (data) draw();
@@ -172,7 +180,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     clearInterval(timer);
     timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, OPEN_MS);
   }
-  $('#board').addEventListener('close', () => { clearInterval(timer); timer = null; });
+  $('#board').addEventListener('close', () => { clearInterval(timer); timer = null; brief.reset(); });
   $('#board-close').addEventListener('click', () => $('#board').close());
   $('#board-project').addEventListener('change', (e) => { project = e.target.value; redraw(); });
   button.addEventListener('click', open);

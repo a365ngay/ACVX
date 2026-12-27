@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto';
 export const MAX_SCHEDULES = 5;
 const MIN_EVERY = 15; // minutes
 
-const hhmm = (s) => {
+export const hhmm = (s) => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(s ?? '').trim());
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
   return `${m[1].padStart(2, '0')}:${m[2]}`;

@@ -42,7 +42,8 @@ export function followChecks(cfg, cwd) {
   };
 }
 
-export function createChecks({ cfg, env, busy }) {
+/** `onResult(chat, cp, run)`: the project's own check gave a result, and it is kept with the chat. */
+export function createChecks({ cfg, env, busy, onResult = () => {} }) {
   const active = new Map(); // folder -> { chat, cp, at, tail, ctl, done }
   const printed = new Map(); // `${chat}/${cp}` -> output
   const looked = new Map(); // chat -> { cp, at, stale, looking }: for the phone
@@ -68,6 +69,7 @@ export function createChecks({ cfg, env, busy }) {
     if (!fresh.cp) return kept; // taken out meanwhile
     fresh.cp.checks = [...(fresh.cp.checks ?? []).filter((x) => x.by !== 'acvx'), kept];
     saveChat(c, fresh.chat);
+    onResult(fresh.chat, fresh.cp, kept);
     return kept;
   }
 

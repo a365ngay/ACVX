@@ -392,7 +392,7 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
       res = await runTurn({
         cfg, profile, settings, vendorSessionId: resume,
         prompt: interrupted ? `(Lần chạy trước bị ngắt vì tài khoản hết quota. Kiểm tra phần đã làm dở rồi làm tiếp.)\n${[stepNote({ done: ranSteps }), said ? `Agent trước đã viết (phần cuối):\n${said.slice(-1500)}` : ''].filter(Boolean).map((x) => `${x}\n\n`).join('')}${task}` : task,
-        cwd: cwd ?? chat.cwd, signal, onEvent: ownSession(cfg, chat, (ev) => { if (ev?.type === 'tool') acted = true; steps.event(ev, signal?.aborted); onEvent?.(ev); }), attachments: ctx.attachments ?? [],
+        cwd: cwd ?? chat.cwd, signal, onEvent: ownSession(cfg, chat, (ev) => { if (ev?.type === 'tool') acted = true; steps.event(ev, signal?.aborted); onEvent?.(ev); }), attachments: ctx.attachments ?? [], ...(ctx.unattended ? { unattended: true } : {}),
         // edits and commands outside the role's list are asked on acm's card (never for read-only roles)
         ...(readOnly || !ctx.approval ? {} : { approval: ctx.approval }),
       });
@@ -645,10 +645,10 @@ function runTasks(tasks, parallel, runOne, clash) {
  * auto: the planner may answer {"simple":true}; then nothing runs and { simple: true } comes back,
  * for the caller to send the message to one agent instead.
  */
-export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false, learning = true, permission = null } = {}) {
+export async function runTeam(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false, learning = true, permission = null, unattended = false } = {}) {
   const team = normalizeTeam(chat.team, cfg);
   const { state, refresh, save } = openState(env);
-  const ctx = { cfg, chat, overrides: () => (permission ? { ...chat.overrides, permission, ceiling: undefined } : chat.overrides), state, refresh, save, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval, attempts: [], spend: spending(team.limits) };
+  const ctx = { cfg, chat, overrides: () => (permission ? { ...chat.overrides, permission, ceiling: undefined } : chat.overrides), state, refresh, save, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval, unattended, attempts: [], spend: spending(team.limits) };
   const emit = (ev) => ui.event?.({ type: 'team', ...ev });
   const checks = checkWatcher();
   const tagged = (task, lane = task) => (ev) => { checks.event(lane, ev); ui.event?.({ ...ev, task }); };

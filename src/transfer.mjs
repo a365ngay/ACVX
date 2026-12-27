@@ -9,13 +9,14 @@
  * groups and chats line up again.
  */
 import { DatabaseSync } from 'node:sqlite';
-import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
-import { copyForPack, wholeForPack } from './chats.mjs';
+import { copyForPack, stateForPack, wholeForPack } from './chats.mjs';
 import { listProfiles } from './config.mjs';
 import { readJsonOr } from './fsx.mjs';
+import { doubts } from './history-journal.mjs';
 import { claudeDirName, claudePlace, cleanRoot, movesOf, normalizeMap, remapPath, textRemapper, winLike } from './path-map.mjs';
 import { normCwd, readMeta } from './projects.mjs';
 import { geminiFiles } from './history/indexer.mjs';
@@ -169,6 +170,15 @@ function rootsOf(folders, home) {
   return [...roots.values()].sort((a, b) => b.folders - a.folders);
 }
 
+/**
+ * Of these chats (null: of all, also those in the trash), what may or may not have been in the history already: nobody but
+ * you can tell, so it goes along, byte for byte, and is kept apart on the other computer as it is here. Never in a chat by itself.
+ */
+export const doubtEntries = (cfg, ids = null) => doubts(cfg.hub).filter((d) => !ids || ids.includes(d.id)).map(({ name, file }) => {
+  const st = statSync(file);
+  return { name: `acm/chat-left/doubt/${name}`, file, size: st.size, mtimeMs: st.mtimeMs };
+});
+
 /** Everything that would go in the pack: { entries, manifest } (nothing is written). */
 export function planExport(cfg, { native = false } = {}) {
   const hub = cfg.hub;
@@ -184,6 +194,7 @@ export function planExport(cfg, { native = false } = {}) {
   entries.push(...chatFiles());
   entries.push(...walk(join(hub, 'attachments'), 'acm/attachments', []));
   entries.push(...walk(join(hub, 'trash', 'chats'), 'acm/trash/chats', []).filter((e) => !e.name.endsWith('.moves'))); // which are about this computer
+  entries.push(...doubtEntries(cfg));
   let claudeDirs = {};
   const counts = { chats: entries.filter((e) => e.name.startsWith('acm/chats/') && e.name.endsWith('.json')).length, attachments: entries.filter((e) => e.name.startsWith('acm/attachments/')).length, trash: entries.filter((e) => e.name.startsWith('acm/trash/') && e.name.endsWith('.json')).length, claude: 0, codex: 0, gemini: 0 };
   if (native) {
@@ -235,7 +246,8 @@ export function planExport(cfg, { native = false } = {}) {
 
 /**
  * The chats as they are at one moment each, in a folder of their own: { entries, bytes, drop }. A turn may end, or a chat
- * be taken back, while a large pack is written. What was planned gives only which chats go.
+ * be taken back, while a large pack is written. What was planned gives only which chats go. That it is the same moment
+ * for all of them is seen to by who calls this (atOneMoment).
  */
 async function snapshotChats(cfg, planned) {
   const dir = mkdtempSync(join(tmpdir(), 'acvx-pack-'));
@@ -247,8 +259,13 @@ async function snapshotChats(cfg, planned) {
     const put = (name, file) => { const st = statSync(file); entries.push({ name, file, size: st.size, mtimeMs: st.mtimeMs, sure: true }); };
     for (const e of planned) {
       const [, id, ext] = at.exec(e.name) ?? [];
+      // one small file that ACVX writes at any time
+      if (e.name === 'acm/projects.json' && e.file) { const data = readFileSync(e.file); entries.push({ name: e.name, data, size: data.length, mtimeMs: e.mtimeMs }); continue; }
       if (!id || !e.file) { entries.push(e.name.startsWith('acm/') ? { ...e, sure: true } : e); continue; }
-      if (ext === 'jsonl') { if (!copies.has(id) && existsSync(e.file)) entries.push(e); continue; } // a history whose chat is gone goes as it is
+      if (ext === 'jsonl') { // a history whose chat is gone goes as it is
+        if (!copies.has(id) && existsSync(e.file)) { const to = join(dir, `${id}.jsonl`); copyFileSync(e.file, to); put(e.name, to); }
+        continue;
+      }
       const got = copyForPack(cfg, id, dir);
       copies.set(id, got);
       put(e.name, got.json);
@@ -259,16 +276,42 @@ async function snapshotChats(cfg, planned) {
   } catch (error) { drop(); throw error; }
 }
 
-/** Write the pack. onProgress({ files, totalFiles, bytes, totalBytes, file }). */
-export async function exportPack(cfg, out, { native = false, overwrite = false, plan = null, onProgress = () => {} } = {}) {
+const PACK_TRIES = 5;
+/**
+ * What goes in the pack, all chats as they were at one and the same moment: what one chat says of another is then in the
+ * pack too. Each is copied by itself, and turns go on meanwhile; so how all of them are is taken before the first is even
+ * listed and compared after the last is copied. Was anything written in between, all of it is done again, a few times;
+ * then you are told, and there is no pack. `chats()`: the ids of the chats it is about; null: all.
+ */
+async function atOneMoment(cfg, plan, chats) {
+  const files = (ids) => (ids ? ids.map((id) => join(cfg.hub, 'attachments', id)) : [join(cfg.hub, 'attachments'), join(cfg.hub, 'trash', 'chats')])
+    .flatMap((dir) => walk(dir, dir, []).map((e) => [e.name, e.size, e.mtimeMs]));
+  const now = () => { const ids = chats?.() ?? null; return JSON.stringify([ids, stateForPack(cfg, ids), files(ids)]); };
+  for (let tries = 1; ; tries += 1) {
+    const ids = chats?.() ?? null;
+    // what lies beside the histories goes in first: that writes to them
+    wholeForPack(cfg, ids ?? readdirSync(join(cfg.hub, 'chats')).flatMap((f) => /^([0-9a-f]{8})\.json$/.exec(f)?.[1] ?? []), { all: !ids });
+    const was = now();
+    const planned = plan();
+    const taken = await snapshotChats(cfg, planned.entries);
+    let same = false;
+    try { same = now() === was; } catch (error) { taken.drop(); throw error; }
+    if (same) return { planned, ...taken };
+    taken.drop();
+    if (tries >= PACK_TRIES) throw Object.assign(new Error('Các chat liên tục được ghi thêm trong lúc đóng gói nên chưa có gói nào. Đợi các lượt đang chạy xong rồi xuất lại'), { status: 409 });
+    await new Promise((ok) => { setTimeout(ok, 100 * tries); });
+  }
+}
+
+/** Write the pack. `plan()`: what goes in, when that is not everything, and `chats()` whose. onProgress({ files, totalFiles, bytes, totalBytes, file }). */
+export async function exportPack(cfg, out, { native = false, overwrite = false, plan = null, chats = null, onProgress = () => {} } = {}) {
   let target = resolve(String(out ?? '').trim().replace(/^"(.*)"$/, '$1'));
   if (!/\.(tar\.gz|tgz)$/i.test(target)) target += PACK_EXT;
   const hubReal = realpathSync(cfg.hub).toLowerCase();
   if (target.toLowerCase().startsWith(`${hubReal}${sep}`)) throw new Error('Không lưu file xuất vào trong thư mục dữ liệu của ACVX');
   if (!existsSync(dirname(target))) throw new Error(`Không có thư mục ${dirname(target)}`);
   if (existsSync(target) && !overwrite) throw new Error(`Đã có file ${target}`);
-  const planned = plan ?? planExport(cfg, { native });
-  const { entries, bytes, drop } = await snapshotChats(cfg, planned.entries);
+  const { planned, entries, bytes, drop } = await atOneMoment(cfg, plan ?? (() => planExport(cfg, { native })), chats);
   const manifest = Object.assign(planned.manifest, { files: entries.length, bytes });
   const all = [{ name: MANIFEST, data: Buffer.from(JSON.stringify(manifest, null, 2)), mtimeMs: Date.now() }, ...entries];
   const progress = { files: 0, totalFiles: entries.length, bytes: 0, totalBytes: manifest.bytes, file: null };

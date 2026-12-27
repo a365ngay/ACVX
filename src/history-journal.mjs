@@ -43,11 +43,21 @@ export function leftOf(transcript) {
     .map(([name, cut, add]) => ({ name, file: join(dir, name), ...(cut ? { cut: Number(cut) } : { add: Number(add) }), noted: (cut ?? add).length === DIGITS }));
 }
 
-/** The chats that have something there. */
+/** The chats that have something there. Not a file that a program was still writing when it died: it never got its name, and nothing reads it. */
 export function leftIds(hub) {
   let names;
   try { names = readdirSync(join(hub, 'chat-left')); } catch { return []; }
-  return [...new Set(names.map((n) => /^([^.]+)\.(?:cut|add)-/.exec(n)?.[1]).filter(Boolean))];
+  return [...new Set(names.map((n) => /^([^.]+)\.(?:cut-\d+|add-\d+-[0-9a-f]+)$/.exec(n)?.[1]).filter(Boolean))];
+}
+
+/** The name of one that is kept in doubt: whose it is, and what it was called; a second one of that name has more behind it. */
+export const DOUBT = /^([0-9a-f]{8})\.(?:cut-\d+|add-\d+-[0-9a-f]+)(?:\.[0-9a-f]{8})?$/;
+/** What is kept because nobody can be sure whether it was in the history already: [{ id, name, file }]. Only you can tell. */
+export function doubts(hub) {
+  const dir = join(hub, 'chat-left', 'doubt');
+  let names;
+  try { names = readdirSync(dir); } catch (error) { if (error.code !== 'ENOENT') throw error; return []; }
+  return names.flatMap((name) => { const id = DOUBT.exec(name)?.[1]; return id ? [{ id, name, file: join(dir, name) }] : []; });
 }
 
 function readNote(left) {
@@ -228,10 +238,26 @@ export function waiting(transcript) {
   });
 }
 
-/** Leaves lines beside the history, behind what others left. With the lock for that (chats.mjs), where locks work. */
+/** Leaves lines beside the history, behind what others left. With the lock for that (chats.mjs), where locks work. Returns the name they have there. */
 export function leaveBeside(transcript, lines) {
   const n = Math.max(0, ...leftOf(transcript).map((l) => l.add ?? 0)) + 1;
-  writeFileAtomic(join(leftDir(transcript), `${basename(transcript, '.jsonl')}.add-${padded(n)}-${randomUUID().slice(0, 8)}`), lines);
+  const name = `${basename(transcript, '.jsonl')}.add-${padded(n)}-${randomUUID().slice(0, 8)}`;
+  writeFileAtomic(join(leftDir(transcript), name), lines);
+  return name;
+}
+
+/**
+ * Takes back what was just left beside the history and could not go in, so that who left it can keep it and try again.
+ * Only when nothing of it is in: the history is as long as it was. false: it stays there. Only with the history's lock.
+ */
+export function withdraw(transcript, name, size) {
+  const left = { name, file: join(leftDir(transcript), name) };
+  try {
+    if ((statSync(transcript, { bigint: true, throwIfNoEntry: false })?.size ?? 0n) !== size) return false;
+    rmSync(left.file, { force: true });
+  } catch { return false; }
+  try { rmSync(noteOf(left), { force: true }); } catch { /* it is about a file that is gone (dropNotes) */ }
+  return true;
 }
 
 /** The second name the old file keeps while a history is cut. */

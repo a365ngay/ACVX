@@ -30,6 +30,7 @@ import { ATTACHMENT_ID } from './attachments.mjs';
 import { bringIn, isBeside, isUnsaved, listChats } from './chats.mjs';
 import { ceilingOf, listProfiles, saveConfig } from './config.mjs';
 import { ensureDir, readJson, readJsonOr, renameOver, writeJsonAtomic } from './fsx.mjs';
+import { DOUBT } from './history-journal.mjs';
 import { readTranscript, sessionIdFromFile } from './history/parse.mjs';
 import { claudeDirName, claudePlace, foldersBefore, movedPath, movesOf, movingNow, normalizeMap, remapPath, textRemapper, within } from './path-map.mjs';
 import { addProfile, keyState } from './profiles.mjs';
@@ -307,6 +308,8 @@ function kindOf(name, parts, only) {
     if (/^\p{Default_Ignorable_Code_Point}*\./u.test(parts[3].normalize('NFKC'))) return null;
     return { kind: 'file', id: parts[2], rel: parts.slice(3) };
   }
+  // kept apart, as it was there, and never put into a chat (history-journal.mjs)
+  if (top === 'acm' && kind === 'chat-left' && parts[2] === 'doubt' && parts.length === 4) return DOUBT.test(parts[3]) ? { kind: 'doubt', id: DOUBT.exec(parts[3])[1], rel: parts[3] } : null;
   if (!only && top === 'acm' && kind === 'trash' && parts[2] === 'chats' && parts.length === 4) return { kind: 'trash', rel: parts[3], text, ...(name.endsWith('.json') ? { doc: DOC } : {}) };
   if (top !== 'native') return null;
   if (kind === 'claude' && parts[2] === 'projects' && parts.length >= 5) return !only || CARRIED.test(name) ? { kind: 'claude', rel: parts.slice(3), text } : null;
@@ -429,7 +432,7 @@ async function plan(cfg, stage, manifest, { got, skipped }, { pairs, only, nativ
   const j = {
     version: 1, at: new Date().toISOString(), file: manifest.file, pairs, only, taken, accounts: accountsFor(cfg, manifest, only),
     native: { included: Boolean(manifest.native), imported: Boolean(manifest.native && native) },
-    chats: [], loose: [], trash: [], markers: [], sessions: [], lines: [], projects: null, skipped, incomplete: 0, tamed: 0,
+    chats: [], loose: [], trash: [], doubts: [], markers: [], sessions: [], lines: [], projects: null, skipped, incomplete: 0, tamed: 0,
   };
   const acct = accountOf(cfg, j);
   const all = (kind) => got.filter((e) => e.kind === kind);
@@ -470,6 +473,8 @@ async function plan(cfg, stage, manifest, { got, skipped }, { pairs, only, nativ
     for (const c of next) { placed.add(c.op.id); j.chats.push(c.op); }
     rest = rest.filter((c) => !next.includes(c));
   }
+
+  for (const e of all('doubt')) if (!only || ids.has(e.id)) j.doubts.push({ n: e.n, id: e.id, rel: e.rel }); else j.skipped += 1;
 
   for (const e of all('trash')) {
     if (!e.rel.endsWith('.json')) { j.trash.push({ n: e.n, rel: e.rel }); continue; }
@@ -612,7 +617,7 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
   const report = {
     file: j.file, map: pairs, conflictsDir: null,
     chats: { added: 0, updated: 0, same: 0, both: 0, incomplete: j.incomplete, tamed: j.tamed }, twins: [],
-    attachments: { added: 0, same: 0, keptAside: 0 }, trash: { added: 0, same: 0 },
+    attachments: { added: 0, same: 0, keptAside: 0 }, trash: { added: 0, same: 0 }, doubts: { added: 0, same: 0, keptAside: 0 },
     native: { ...j.native, added: 0, updated: 0, same: 0, keptAside: 0, merged: 0 },
     profiles: { created: [], mapped: j.accounts.mapped, skipped: [], needsKey: [] }, projects: { added: 0, merged: 0 }, skipped: j.skipped,
   };
@@ -794,6 +799,8 @@ async function commit(cfg, stage, { env = process.env, busy = () => false, at = 
   };
   for (const c of j.chats) { settleChat(c); await tick(); }
   for (const f of j.loose) tell('attachments', settle(`file ${f.n}`, f.n, ['attachments', ...f.rel], 1));
+  // to the chat the pack's became here. One that differs from what is there goes aside, like any other file (none in a journal of 2.1.5)
+  for (const d of j.doubts ?? []) tell('doubts', settle(`doubt ${d.n}`, d.n, ['chat-left', 'doubt', `${became.get(d.id) ?? d.id}${d.rel.slice(d.id.length)}`], 1));
   for (const t of j.trash) {
     const k = `trash ${t.n}`;
     const dest = place(['trash', 'chats', t.rel], 2);

@@ -1745,6 +1745,17 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
 .board-end.bad, .board-what.warn { color: var(--bad-ink); }
 .board-what { margin: 2px 0 0; font-size: 12.5px; color: var(--ink-soft); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .board-what.one { -webkit-line-clamp: 1; }
+.brief-head { display: flex; align-items: center; gap: 8px; margin: 16px 0 8px; }
+.board-body .brief-head h3 { margin: 0; }
+.brief-head button { margin-left: auto; }
+.brief-sum { margin: 0 0 4px; }
+.brief-form { display: grid; gap: 10px; margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.brief-form fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.brief-form legend { padding: 0; margin-bottom: 4px; font-size: 12.5px; color: var(--ink-soft); }
+.brief-form select { max-width: 260px; }
+.brief-projects { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 132px; overflow: auto; }
+.brief-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.brief-sample:empty { display: none; }
 .board-shared, .cp-shared { color: var(--warn-ink); font-size: 12.5px; }
 .board-shared { margin: 12px 0 0; padding: 8px 12px 8px 26px; background: var(--warn-bg); border-radius: var(--radius); }
 .cp-shared { margin: 0; padding: 0 12px 6px; overflow-wrap: anywhere; }

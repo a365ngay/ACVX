@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { join, parse } from 'node:path';
 
-import { deleteChat, listChats, readChatTranscript } from './chats.mjs';
+import { deleteChat, isUnsaved, listChats, readChatTranscript } from './chats.mjs';
 import { checkedInputs } from './check-inputs.mjs';
 import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
 import { PERMISSION_MODES } from './config.mjs';
@@ -576,7 +576,7 @@ export function dropDuplicateChats(cfg, { running = new Set() } = {}) {
   const dropped = [];
   for (const dup of chats) {
     const id = dup.imported?.id;
-    if (!id || running.has(dup.id) || dup.turnAt || dup.pendingTurn || dup.pinned) continue;
+    if (!id || running.has(dup.id) || dup.turnAt || dup.pendingTurn || dup.pinned || isUnsaved(cfg, dup.id)) continue;
     const owner = chats.find((c) => c.id !== dup.id && !dropped.includes(c.id) && !c.imported?.id?.startsWith(id)
       && String(c.createdAt) < String(dup.createdAt) && owned(c).has(id));
     if (!owner) continue;

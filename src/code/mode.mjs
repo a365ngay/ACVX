@@ -5,6 +5,10 @@
  * That tool reads the project without asking. Where you have told the agent not to read something, or to ask first,
  * it would go round what you said: such a rule belongs to the agent's own file tools and is not known to an MCP
  * server. So there the turn runs without it, also when the settings that would say so cannot be read.
+ *
+ * Nor does a turn have it that you did not start here yourself (`unattended`: a schedule, a phone, a workflow's next
+ * step, one that goes on after ACVX was closed): node:vm is no security boundary, says Node itself, and nobody is there
+ * to see what such a turn reads.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -61,15 +65,17 @@ const system = (name) => {
 /** Arguments of its own command line that may limit it; asking for no limit at all is none. */
 const limiting = (provider, args) => args.some((a) => !/^--(allow-)?dangerously-/.test(a)
   && (/^--.*tools|setting|permission|profile|policy|deny/i.test(a) || (provider === 'codex' && /^-p/.test(a))));
+/** What an administrator has set for the whole computer. A test of the rules gives its own: what this computer has is not known there. */
+const COMPUTER = { claudePolicy: policyClaude, claudeFiles: managedClaude, dir: system };
 const RULES = {
-  claude: (home, cwd) => policyClaude() || [...managedClaude(), join(home, 'settings.json'), join(home, 'remote-settings.json'), ...upwards(cwd).flatMap((d) => ['settings.json', 'settings.local.json'].map((f) => join(d, '.claude', f)))].some((f) => claudeRules(json(f))),
+  claude: (home, cwd, computer) => computer.claudePolicy() || [...computer.claudeFiles(), join(home, 'settings.json'), join(home, 'remote-settings.json'), ...upwards(cwd).flatMap((d) => ['settings.json', 'settings.local.json'].map((f) => join(d, '.claude', f)))].some((f) => claudeRules(json(f))),
   // its permission profiles, however they are written, and what an administrator requires
-  codex: (home, cwd) => [home, system('Codex'), ...upwards(cwd).map((d) => join(d, '.codex'))].some((d) => ['config.toml', 'managed_config.toml', 'requirements.toml']
+  codex: (home, cwd, computer) => [home, computer.dir('Codex'), ...upwards(cwd).map((d) => join(d, '.codex'))].some((d) => ['config.toml', 'managed_config.toml', 'requirements.toml']
     .some((f) => /permissions|deny_read|denied_read/.test((read(join(d, f)) ?? '').replace(/^\s*#.*$/gm, '')))),
-  gemini: (home, cwd) => upwards(cwd).some((d) => ['.geminiignore', '.aiexclude'].some((f) => existsSync(join(d, f))))
+  gemini: (home, cwd, computer) => upwards(cwd).some((d) => ['.geminiignore', '.aiexclude'].some((f) => existsSync(join(d, f))))
     // policies are not read here: that there are any is enough
-    || [home, system('Gemini'), ...upwards(cwd).map((d) => join(d, '.gemini'))].some((d) => existsSync(join(d, 'policies')) && readdirSync(join(d, 'policies')).some((f) => f.endsWith('.toml')))
-    || [join(home, 'settings.json'), ...['settings.json', 'system-defaults.json'].map((f) => join(system('Gemini'), f)), ...upwards(cwd).map((d) => join(d, '.gemini', 'settings.json'))].some((f) => {
+    || [home, computer.dir('Gemini'), ...upwards(cwd).map((d) => join(d, '.gemini'))].some((d) => existsSync(join(d, 'policies')) && readdirSync(join(d, 'policies')).some((f) => f.endsWith('.toml')))
+    || [join(home, 'settings.json'), ...['settings.json', 'system-defaults.json'].map((f) => join(computer.dir('Gemini'), f)), ...upwards(cwd).map((d) => join(d, '.gemini', 'settings.json'))].some((f) => {
       const s = json(f);
       if (s.policyPaths?.length || s.adminPolicyPaths?.length || s.hooks?.BeforeTool?.length) return true;
       if ([s.tools?.core, s.coreTools].some((l) => Array.isArray(l) && !l.includes('read_file'))) return true;
@@ -92,13 +98,13 @@ const told = new Set();
  * What the turn's agent gets: { mcpName, mcp } or null. `home`: the account's own folder. `warn(text)`: called once
  * for a folder where it is on and still not given.
  */
-export function codeModeFor({ cfg, profile, settings = {}, cwd }, home, warn = () => {}) {
-  if (cfg?.codeMode?.on !== true || !takesCode(profile.provider) || !cwd) return null;
+export function codeModeFor({ cfg, profile, settings = {}, cwd, unattended = false }, home, warn = () => {}, computer = COMPUTER) {
+  if (cfg?.codeMode?.on !== true || unattended || !takesCode(profile.provider) || !cwd) return null;
   let why = null;
   if (tooWide(cwd)) why = 'thư mục của chat quá rộng';
   else {
     // the account's own command line may say what it may read, too
-    try { if (limiting(profile.provider, settings.extraArgs ?? []) || RULES[profile.provider](home, cwd)) why = 'có quy tắc giới hạn việc đọc tệp'; } catch { why = 'không đọc được cài đặt của agent'; }
+    try { if (limiting(profile.provider, settings.extraArgs ?? []) || RULES[profile.provider](home, cwd, computer)) why = 'có quy tắc giới hạn việc đọc tệp'; } catch { why = 'không đọc được cài đặt của agent'; }
   }
   if (!why) return { mcpName: CODE_MCP_NAME, mcp: { command: process.execPath, args: [SCRIPT, resolve(cwd)] } };
   const key = `${profile.name}\n${cwd}\n${why}`;

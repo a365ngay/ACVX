@@ -60,6 +60,8 @@ import { apiAccounts } from './api-accounts.mjs';
 import { apiBrowsers } from './api-browsers.mjs';
 import { apiClis } from './api-clis.mjs';
 import { apiStorage } from './api-storage.mjs';
+import { createBrief } from './api-brief.mjs';
+import { verdict } from '../verify.mjs';
 import { apiMobiles } from './api-mobiles.mjs';
 import { apiTeams } from './api-teams.mjs';
 import { apiProjects } from './api-projects.mjs';
@@ -115,7 +117,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     browser: chat.browser ?? null,
     mobile: chat.mobile ?? null,
   });
-  const checks = createChecks({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)) });
+  const checks = createChecks({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)),
+    onResult: (chat, cp, run) => brief.record(chat, { turn: cp.id, kind: 'check', revision: run.at, state: verdict([run]).state, tree: run.tree ?? null }) });
   const EXT_WAIT_MS = 35_000; // an idle extension reconnects within its 30 s alarm
   const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
   /** A linked Claude/Codex session is being written outside acm right now (app, terminal). */
@@ -274,7 +277,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const files = (own ? own.files : askedChange(tool, input, chat?.cwd ?? '.'))?.map((f) => (f.diff ? { ...f, diff: visible(f.diff) } : f));
     const id = randomBytes(6).toString('hex');
     return new Promise((done) => {
-      const timer = setTimeout(() => finish({ allow: false, message: 'Hết thời gian chờ duyệt (30 phút).' }), approvalMs);
+      let expired = false;
+      const timer = setTimeout(() => { expired = true; finish({ allow: false, message: 'Hết thời gian chờ duyệt (30 phút).' }); }, approvalMs);
       const gone = () => finish({ allow: false, message: 'Lượt đã kết thúc.' });
       signal.addEventListener('abort', gone, { once: true });
       function finish(d) {
@@ -286,6 +290,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (!d.allow && body.tool_use_id) turn.approval?.denied?.add(String(body.tool_use_id)); // its step was refused, it did not fail
         turn.emit({ type: 'approval-done', id, allow: !!d.allow });
         done(d);
+        if (chat) brief.record(chat, { turn: turns.get(turn.chatId)?.id ?? id, kind: 'approval', revision: id, state: expired ? 'expired' : d.allow ? 'allowed' : 'denied' });
       }
       const full = JSON.stringify({ ...input, ...(more.outside ? { outsideSandbox: true } : {}), ...(more.reason ? { reason: more.reason } : {}) });
       const ev = { type: 'approval', id, tool, detail, rule, ...more, ...(files ? { files } : { input: JSON.stringify(input).slice(0, 6000) }) };
@@ -470,6 +475,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     },
     resume: (id) => { const port = server.address()?.port; return resumeInterrupted(id, `127.0.0.1:${port}`, port); } });
   const board = createBoard({ cfg, turns, approvals, checkOf: checks.quick, flowOf: flows.view });
+  const brief = createBrief({ cfg, env, board: board.view, accounts: poolProfiles });
   const remote = createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, resumeInterrupted, checkOf: checks.quick, port: () => server.address().port });
 
   async function api(req, res, url) {
@@ -944,6 +950,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let changedBy = null; // the change this turn left
     let finished = false;
     let ended = { ok: false, error: '' }; // for the workflow this turn is a step of
+    let unsure = false; // a team's own review could not tell
     const sayUnsaved = () => {
       if (!isUnsaved(c, chat.id) && isBeside(c, chat.id)) emit({ type: 'warn', text: 'Chưa nhập được lượt này vào lịch sử chat vì tệp khoá trong thư mục dữ liệu của ACVX không mở được. Lượt này đã nằm trong một tệp riêng cạnh lịch sử và ACVX sẽ nhập khi khoá dùng được. Đừng mở hai ACVX cùng lúc.' });
       if (isUnsaved(c, chat.id)) emit({ type: 'warn', text: 'Chưa ghi được lượt này vào thư mục dữ liệu của ACVX (ổ đĩa đầy hoặc tệp đang bị khoá). ACVX đang giữ nó trong bộ nhớ và sẽ ghi ngay khi ghi được. Hãy giải phóng dung lượng và đừng tắt ACVX lúc này.' }); };
@@ -1077,7 +1084,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         ...(typeof a.other === 'string' && a.other.trim() ? { other: a.other.trim().slice(0, 2000) } : {}),
       } : null)) : null;
       turn.pre = pre;
-      const opts = { learning: Boolean(res || req.localLearning), ui, signal: controller.signal, env, approval, browser, browserIssue, ...android, answers, attachments, inject, ...(flow ? { permission: flow.permission } : {}), ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
+      const opts = { learning: Boolean(res || req.localLearning), ...(res || req.localLearning ? {} : { unattended: true }), ui, signal: controller.signal, env, approval, browser, browserIssue, ...android, answers, attachments, inject, ...(flow ? { permission: flow.permission } : {}), ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
       if (how.mode !== 'solo') keepPending((p) => { p.team = true; });
       teamAlone = how.mode !== 'solo' && Boolean(chat.mobile);
       // the agent is not called before it is on disk that it has been: else the record still says
@@ -1090,7 +1097,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         else {
           const ts = new Date().toISOString();
           const files = attachments.map(({ id, name, mime, size, image, path, folder, files: count }) => ({ id, name, mime, size, image, path, ...(folder ? { folder, files: count } : {}) }));
-          keepChatTranscript(c, chat.id, [{ ts, role: 'user', text, ...(flow ? { step: flow } : {}), ...(files.length ? { attachments: files } : {}) }, { ts, role: 'assistant', text: '', cut: 'failed', error: LEDGER_UNSTARTED }]);
+          keepChatTranscript(c, chat.id, [{ ts, role: 'user', text, turn: turn.id, ...(flow ? { step: flow } : {}), ...(files.length ? { attachments: files } : {}) }, { ts, role: 'assistant', text: '', cut: 'failed', error: LEDGER_UNSTARTED }]);
         }
         fresh.title ??= titleFrom(text);
         keepChat(c, fresh);
@@ -1119,6 +1126,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
       finished = result?.ok || !controller.signal.aborted;
       ended = { ok: Boolean(result?.ok), error: result?.error?.message ?? '' };
+      unsure = result?.outcome === 'unverified';
       await recordCheckpoint(result?.ok, result?.outcome);
       sayUnsaved();
       emit({ type: 'done', result });
@@ -1169,6 +1177,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // the next step, unless a message of yours went first; closing for an update, it waits (flows.recover)
       if (controller.signal.reason !== updateAbort) flows.turnOver(chat.id, flow, { ...ended, stopped: controller.signal.aborted, asked: Boolean(asks), seen: Boolean(pre) });
       if (changedBy?.ok && !controller.signal.aborted && !running.has(chat.id)) checks.auto(chat.id, changedBy.id);
+      // for the daily brief, now that the chat has it all; closing for an update, the turn is not over
+      if (controller.signal.reason !== updateAbort) {
+        brief.record(chat, { turn: turn.id, kind: 'turn', state: controller.signal.aborted ? 'stopped' : unsure ? 'unverified' : ended.ok ? 'ok' : 'failed' });
+        if (changedBy?.checks?.length) brief.record(chat, { turn: changedBy.id, kind: 'check', state: verdict(changedBy.checks).state, tree: changedBy.post ?? null });
+      }
       turn.over = true;
       clis.tick(); // an update you asked for was waiting for this
       copies.touched(chat.id);
@@ -1226,6 +1239,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     apiMobiles({ mobiles }),
     apiClis({ cfg, clis, env }),
     apiStorage({ cfg, copies, upkeep, env }),
+    brief.route,
     apiTeams({ cfg, env, flows, overview, turns }),
     projectsApi,
     apiChat({
@@ -1341,6 +1355,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   server.keepAliveTimeout = 10 * 60_000;
   server.on('close', remote.close);
   server.on('close', checks.close);
+  server.on('close', brief.close);
   const stopLearning=startLearning(() => ({...cfg(),historyHub}));
   server.on('close', stopLearning);
   const status = () => {
@@ -1368,6 +1383,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const until = performance.now() + waitMs;
     while (running.size && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
     await Promise.race([tidied, new Promise((r) => setTimeout(r, 5000).unref())]);
+    brief.close(); // the turns that ended are in it
     await treesStopped(); // a few seconds at most
     const updating = clis.working();
     if (updating && !updating.theirs) await Promise.race([updating.done, new Promise((r) => setTimeout(r, 60_000).unref())]); // not half a program
@@ -1433,7 +1449,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     try { if (cfg().ui?.cliAutoUpdate === true) clis.check().catch(() => {}); } catch { /* the settings cannot be read right now */ }
     clis.tick();
   }
-  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, recoverClis: clis.recover, tickClis, tickSchedules, tickUpkeep: () => { upkeep.tick(); }, tickCopies: copies.tick, goOnImport: projectsApi.goOnImport, remoteAutostart: () => remote.autostart() };
+  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, recoverClis: clis.recover, tickClis, tickSchedules, tickBrief: brief.tick, tickUpkeep: () => { upkeep.tick(); }, tickCopies: copies.tick, goOnImport: projectsApi.goOnImport, remoteAutostart: () => remote.autostart() };
 }
 
 /** What a resumed turn shows as your message: the request itself is already in the history. */
@@ -1442,7 +1458,7 @@ export { recordCutChanges, recoverInterrupted };
 
 export async function startWebUi({ port = 4317, env = process.env } = {}) {
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
-  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, recoverClis, tickClis, tickSchedules, tickUpkeep, tickCopies, goOnImport, remoteAutostart } = createAcmServer({ env });
+  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, recoverClis, tickClis, tickSchedules, tickBrief, tickUpkeep, tickCopies, goOnImport, remoteAutostart } = createAcmServer({ env });
   try { const c = loadConfig(env); if (c) { securePrivateFiles(c, env); placeKeys(() => loadConfig(env)).catch(() => {}); } } catch { /* best effort */ }
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
@@ -1494,6 +1510,9 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
   // scheduled messages: check every 30 s (a run missed while acm was closed goes now, once)
   setTimeout(() => tickSchedules(), 5000).unref();
   setInterval(() => tickSchedules(), 30_000).unref();
+  // the daily brief: off, this does nothing; it starts no turn and does not keep ACVX open
+  tickBrief();
+  setInterval(tickBrief, 30_000).unref();
   const upkeepTick = () => { try { tickUpkeep(); } catch { /* the settings cannot be read right now */ } };
   upkeepTick(); // no round this early: it settles what the setting is
   setInterval(upkeepTick, 5 * 60_000).unref();

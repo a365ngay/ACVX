@@ -471,7 +471,7 @@ function keepFailed(cfg, chat, { entries, message }, userText) {
   saveTurnChat(cfg, chat);
 }
 
-async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, mobile = null, mobileIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true, permission = null } = {}) {
+async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, mobile = null, mobileIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true, permission = null, unattended = false } = {}) {
   const { state, save } = openState(env);
   // `permission`: of this turn alone (a workflow's step), whatever the chat is set to. A workflow you start is your own
   // choice of what each step may do: the ceiling a chat has from doing an earlier step again is for its other turns.
@@ -582,7 +582,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     // Stop pressed while the turn was being prepared: no CLI is started either, and your message is kept as stopped
     const called = !signal?.aborted;
     const res = !called ? { ok: false, text: '', vendorSessionId: null, error: { kind: 'aborted', message: 'Đã dừng' } }
-      : await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, onPreview: ui.preview, signal, approval, browser, mobile: phone, plan: cfg.ui?.planCards !== false, attachments, attachDir: attachmentsDir(cfg, chat.id), inject, ...(vendor?.rewind ? { rewind: vendor.rewind } : {}) });
+      : await runTurn({ cfg, profile, settings, vendorSessionId: vendor?.id ?? null, prompt, cwd: chat.cwd, onEvent, onPreview: ui.preview, signal, approval, browser, mobile: phone, plan: cfg.ui?.planCards !== false, attachments, attachDir: attachmentsDir(cfg, chat.id), inject, ...(unattended ? { unattended } : {}), ...(vendor?.rewind ? { rewind: vendor.rewind } : {}) });
 
     if (res.rateLimit?.utilization != null) {
       const ps = profileState(state, profile.name);

@@ -3,7 +3,7 @@
  */
 import { isAbsolute } from 'node:path';
 
-import { deleteChat, listChats } from '../chats.mjs';
+import { deleteChat, listChats, mustBeSaved } from '../chats.mjs';
 import {
   addProject, createFolder, deleteFolder, listFolders, listProjects, normCwd, projectCheck, projectItems, setFolderOrder, setHidden,
   setProjectAccounts, setProjectCheck, setProjectFolder, setProjectName, setProjectOrder, updateFolder,
@@ -79,8 +79,9 @@ export function apiProjects({ cfg, env, externalOf, folderBusy, relay, runIndex,
         // hiding a group can also delete its acm chats (moved to the trash, restorable)
         if (body.cwd && body.hidden && body.deleteChats) {
           const key = normCwd(str(body.cwd, 1000));
-          for (const ch of listChats(c).filter((x) => normCwd(x.cwd) === key)) {
-            if (running.has(ch.id)) continue;
+          const free = listChats(c).filter((x) => normCwd(x.cwd) === key && !running.has(x.id));
+          for (const ch of free) mustBeSaved(c, ch.id); // all of them, before the first one goes
+          for (const ch of free) {
             deleteChat(c, ch.id);
             relay.forget(ch.id);
             removed++;

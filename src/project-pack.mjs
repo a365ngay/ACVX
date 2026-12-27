@@ -17,12 +17,14 @@ import { claudeDirName, cleanRoot, claudePlace, foldersBefore, movesOf, remapPat
 import { normCwd, readMeta } from './projects.mjs';
 import { indexPath, openHubIndex } from './sessions.mjs';
 import { importPack, markPack } from './take-in.mjs';
-import { CARRIED, FORMAT, PACK_EXT, VERSION, claudeShare, exportPack, inspectPack, walk } from './transfer.mjs';
+import { CARRIED, FORMAT, PACK_EXT, VERSION, claudeShare, doubtEntries, exportPack, inspectPack, walk } from './transfer.mjs';
 
 export const PACK_DIR = '.acvx';
 export const packFile = (folder) => join(folder, PACK_DIR, `lich-su${PACK_EXT}`);
 
 const entry = (name, file) => { const st = statSync(file); return { name, file, size: st.size, mtimeMs: st.mtimeMs }; };
+
+const chatsIn = (cfg, folder) => listChats(cfg).filter((c) => within(c.cwd, cleanRoot(folder)));
 
 /** What would go: { entries, manifest }, like planExport's for everything. */
 export function planProject(cfg, folder) {
@@ -30,7 +32,7 @@ export function planProject(cfg, folder) {
   const hub = cfg.hub;
   const entries = [];
   const counts = { chats: 0, attachments: 0, trash: 0, claude: 0, codex: 0, gemini: 0 };
-  const chats = listChats(cfg).filter((c) => within(c.cwd, root));
+  const chats = chatsIn(cfg, folder);
   for (const { id } of chats) {
     // the .json before the .jsonl: import decides on the chat before its transcript
     for (const ext of ['json', 'jsonl']) { const f = join(hub, 'chats', `${id}.${ext}`); if (existsSync(f)) entries.push(entry(`acm/chats/${id}.${ext}`, f)); }
@@ -38,6 +40,7 @@ export function planProject(cfg, folder) {
     entries.push(...files);
     counts.attachments += files.length;
   }
+  entries.push(...doubtEntries(cfg, chats.map((c) => c.id)));
   counts.chats = chats.length;
 
   const { groups } = readMeta(cfg);
@@ -113,8 +116,7 @@ export function planProject(cfg, folder) {
 
 export async function packProject(cfg, folder, { onProgress } = {}) {
   if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Không tìm thấy thư mục ${folder}`);
-  const plan = planProject(cfg, folder);
-  const { chats, claude, codex, gemini } = plan.manifest.counts;
+  const { chats, claude, codex, gemini } = planProject(cfg, folder).manifest.counts;
   if (!(chats + claude + codex + gemini)) throw new Error('Dự án này chưa có lịch sử nào để mang đi');
   // a project from somebody else may have a link there, to a file of yours that would be written over
   const link = (p) => lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink();
@@ -122,8 +124,8 @@ export async function packProject(cfg, folder, { onProgress } = {}) {
   const dir = ensureDir(join(folder, PACK_DIR));
   for (const f of [join(dir, '.gitignore'), packFile(folder), `${packFile(folder)}.part`]) if (link(f)) rmSync(f);
   writeFileSync(join(dir, '.gitignore'), '# ACVX: your conversations, not for git\n*\n');
-  const r = await exportPack(cfg, packFile(folder), { plan, overwrite: true, onProgress });
-  markPack(cfg, folder, plan.manifest.createdAt);
+  const r = await exportPack(cfg, packFile(folder), { plan: () => planProject(cfg, folder), chats: () => chatsIn(cfg, folder).map((c) => c.id).sort(), overwrite: true, onProgress });
+  markPack(cfg, folder, r.manifest.createdAt);
   return r;
 }
 
