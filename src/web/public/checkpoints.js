@@ -5,6 +5,7 @@ import { tr, tf } from './i18n.js';
 import { icon } from './icons.js';
 import { diffRows } from './changes.js';
 import { checksPart } from './checks.js';
+import { reviewButton } from './review.js';
 
 const getStatus = () => ({ A: [tr('mới'), 'add'], M: [tr('sửa'), 'mod'], D: [tr('xoá'), 'del'] });
 
@@ -96,7 +97,7 @@ export function checkpointCard(cp, chatId = S.chat?.id) {
     h('summary', {}, icon('chevronRight', { size: 12 }), icon('file', { size: 14 }), head, stat, state, checked.chip, h('span', { class: 'cp-spacer' }), undoBtn),
     cp.concurrent ? h('p', { class: 'hint' }, tr('Nhiều chat cùng sửa thư mục. Đã khóa hoàn tác.')) : null,
     cp.shared ? h('p', { class: 'cp-shared' }, tf`Chat khác cũng sửa trong lúc lượt này chạy, nên xem lại: ${cp.shared.map((s) => `${s.path} (${s.chats.join(', ')})`).join(', ')}`) : null,
-    cp.cut ? h('p', { class: 'hint' }, tr(CUT)) : null, checked.body, list);
+    cp.cut ? h('p', { class: 'hint' }, tr(CUT)) : null, checked.body, reviewButton(cp, chatId), list);
   card.mark = (undone) => { card.classList.add('undone'); undoBtn.disabled = true; state.textContent = undone; };
   return card;
 }

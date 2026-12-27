@@ -3,6 +3,7 @@
  *   chat-left/<id>.cut-<size>       the file a history was before it was cut, which was read up to <size>
  *   chat-left/<id>.add-<n>-<hex>    messages a program could not write into the history; <n> goes up in each chat
  *   chat-left/put/<either name>     how far bringing that one in has got (below)
+ *   chat-left/aside/<that name>.<hex>  one of those that you did not want back. Nothing reads it either
  *   chat-left/doubt/<either name>   one of which nobody can be sure whether it was in already. Nothing reads it: it is
  *                                   there so that no message is gone for good by a wrong guess
  *
@@ -58,6 +59,39 @@ export function doubts(hub) {
   let names;
   try { names = readdirSync(dir); } catch (error) { if (error.code !== 'ENOENT') throw error; return []; }
   return names.flatMap((name) => { const id = DOUBT.exec(name)?.[1]; return id ? [{ id, name, file: join(dir, name) }] : []; });
+}
+
+/** The file of one kept in doubt, by its name; null when there is none for this chat. */
+function doubtOf(transcript, name) {
+  const is = DOUBT.exec(name);
+  const file = join(leftDir(transcript), 'doubt', name);
+  if (is?.[1] !== basename(transcript, '.jsonl') || !existsSync(file)) return null;
+  const [, kind, n] = /^[0-9a-f]{8}\.(cut|add)-(\d+)/.exec(name);
+  return { file, kind, n: Number(n), data: () => bytesOf(file).subarray(kind === 'cut' ? Number(n) : 0) };
+}
+/** What one of them has: { sha, entries, broken }. `broken`: lines that are no message. null: it is not there any more. */
+export function readDoubt(transcript, name) {
+  const of = doubtOf(transcript, name);
+  if (!of) return null;
+  const data = of.data();
+  let broken = 0;
+  const entries = data.toString('utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { broken += 1; return []; } });
+  return { sha: sum(data), entries, broken };
+}
+/**
+ * You decided on one of them. `back`: it is left beside the history once more, whole, under a name that says that nothing
+ * of it is in, and settle() brings it in, behind all there is; one rename, so it is in one place or the other wherever this
+ * program ends. Else it is put aside: kept, and not asked about again. Only with the history's lock.
+ */
+export function decideDoubt(transcript, name, back) {
+  const of = doubtOf(transcript, name);
+  const dir = leftDir(transcript);
+  const n = Math.max(0, ...leftOf(transcript).map((l) => l.add ?? 0)) + 1;
+  const to = !back ? join(ensureDir(join(dir, 'aside')), `${name}.${randomUUID().slice(0, 8)}`)
+    : join(dir, `${basename(transcript, '.jsonl')}.${of.kind === 'cut' ? `cut-${padded(of.n)}` : `add-${padded(n)}-${randomUUID().slice(0, 8)}`}`);
+  if (existsSync(to)) throw Object.assign(new Error(`${name}: ${to} is there`), { code: 'EEXIST' });
+  if (back) rmSync(join(dir, 'put', basename(to)), { force: true }); // a note about an earlier file of that name
+  renameSync(of.file, to);
 }
 
 function readNote(left) {

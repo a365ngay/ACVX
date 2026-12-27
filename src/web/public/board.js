@@ -10,12 +10,14 @@ import { tr, tf } from './i18n.js';
 import { icon, toolIcon } from './icons.js';
 import { STATES, WHYS } from './verdict.js';
 import { initBrief } from './brief.js';
+import { openDoubts } from './doubts.js';
+import { initReviews, openReview } from './review.js';
 
 const OPEN_MS = 2500;
 const HIDDEN = 'acm.board.hidden'; // rows you put away: kind + chat -> when it was asked
 
 const hidden = () => { try { return JSON.parse(localStorage.getItem(HIDDEN)) ?? {}; } catch { return {}; } };
-const keyOf = (x) => (x.kind === 'approval' ? `approval:${x.id}` : `${x.kind}:${x.chat}`);
+const keyOf = (x) => (['approval', 'review'].includes(x.kind) ? `${x.kind}:${x.id}` : `${x.kind}:${x.chat}`);
 const nameOf = (x) => x.title || tr('Chat chưa đặt tên');
 /** The names two folders are told apart by: "api", or "shop/api" when there is another "api". */
 function projectNames(folders) {
@@ -29,6 +31,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
   let project = ''; // '' = all
   let told = null; // approvals already announced
   const brief = initBrief({ openChat });
+  const reviews = initReviews({ openChat });
   let briefed = ''; // what waited when the brief was read last
   const cards = new Map(); // approval id -> { el, card, open }
   const count = h('span', { class: 'board-count', hidden: true });
@@ -50,7 +53,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     if ($('#board').open) {
       draw();
       const key = JSON.stringify([d.waiting.map(keyOf), d.running.map((x) => x.chat)]);
-      if (key !== briefed) { briefed = key; brief.refresh().catch(() => {}); }
+      if (key !== briefed) { briefed = key; brief.refresh().catch(() => {}); reviews.refresh().catch(() => {}); }
     }
   }
 
@@ -90,12 +93,16 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     cut: (x) => [x.ask ? tr('Lượt bị ngắt, có bước chưa rõ đã chạy hay chưa') : tr('Lượt bị ngắt, chưa tiếp tục'), x.text],
     delivery: (x) => [tf`${x.n} tin chưa rõ agent đã nhận chưa`, ''],
     flow: (x) => [tf`Quy trình chờ bạn ở bước ${x.flow.at}/${x.flow.of}`, [`${x.flow.name} · ${x.flow.title}`, HELD[x.why] ? tr(HELD[x.why]) : ''].filter(Boolean).join(': ')],
+    doubt: (x) => [tr('Có tin chưa rõ đã vào lịch sử chưa'), tf`${x.n} phần được giữ riêng`],
+    review: () => [tr('Gói duyệt chờ bạn quyết định'), ''],
     failed: (x) => [tr('Kiểm tra thất bại'), x.files ? tf`${x.files} tệp đã đổi` : ''],
   };
   function waitingRow(x, names) {
     const [what, text] = WAITS[x.kind](x);
     return h('li', { class: 'board-item' },
       h('div', { class: 'board-line' }, chatLink(x, names), h('span', { class: 'board-when' }, ago(x.at)),
+        x.kind === 'review' ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `${keyOf(x)}/open`, onclick: () => openReview(x.id, openChat) }, tr('Xem gói')) : null,
+        x.kind === 'doubt' ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `${keyOf(x)}/open`, onclick: () => openDoubts(x, () => refresh().catch(() => {})) }, tr('Xem các tin')) : null,
         h('button', { type: 'button', class: 'btn ghost icon small', 'data-focus-key': `${keyOf(x)}/hide`, title: tr('Ẩn tới khi chat này có gì mới'), 'aria-label': tr('Ẩn tới khi chat này có gì mới'), onclick: () => {
           const put = hidden();
           for (const k of Object.keys(put)) if (!data.waiting.some((w) => keyOf(w) === k)) delete put[k];

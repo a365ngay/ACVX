@@ -7,7 +7,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { copyAttachments, linkAttachments, saveAttachmentStream, saveFolderFileStream, startFolder } from '../attachments.mjs';
-import { branchChat, chatPaths, deleteChat, loadChat, placeChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
+import { branchChat, chatDoubts, chatPaths, decideChatDoubt, deleteChat, loadChat, placeChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
 import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, undo as cpUndo } from '../checkpoint.mjs';
 import { allBrowsers } from '../chrome.mjs';
 import { PERMISSION_MODES, ceilingWith, loadState, narrower, widestMode } from '../config.mjs';
@@ -128,6 +128,15 @@ export function apiChat({
         const gone = deleteChat(c, chat.id); // refused while part of it is only in memory: the chat stays as it is
         relay.forget(chat.id);
         return sendJson(res, 200, gone);
+      }
+      if (c2 === 'doubts') {
+        if (method === 'POST') {
+          const { name, sha, back } = await readBody(req) ?? {};
+          if (typeof name !== 'string' || typeof sha !== 'string' || typeof back !== 'boolean') throw new HttpError(400, 'Quyết định không hợp lệ');
+          if (running.has(chat.id)) throw new HttpError(409, 'Chat đang chạy, dừng nó trước');
+          decideChatDoubt(c, chat.id, name, { sha, back });
+        }
+        return sendJson(res, 200, { parts: chatDoubts(c, chat.id) });
       }
       if (c2 === 'branch' && method === 'POST') {
         // Rẽ nhánh / Thử lại / Sửa tin: a new chat with the messages before (or up to the end of the reply

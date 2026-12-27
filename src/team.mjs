@@ -430,6 +430,8 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
       ui.warn?.(`${label}: ${profile.name} ${kind === 'auth' ? 'mất đăng nhập' : 'hết quota'}, chuyển tài khoản khác`);
       continue;
     }
+    // it answered, then ended with an error (runners.mjs): the task may be done, so it is not given again before you looked
+    if (kind === 'unconfirmed') return { ok: false, uncertain: true, steps: [], why: kind, profile: profile.name, text: res.text ?? '', error: res.error };
     return { ok: false, profile: profile.name, error: res.error };
   }
 }

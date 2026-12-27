@@ -54,6 +54,8 @@ export function defaultConfig(env = process.env) {
     codeMode: { on: false },
     // the daily brief on the board (proactive/brief.mjs): nothing is written down for it until you turn it on
     brief: { on: false },
+    // review packages (review/service.mjs): a turn's change, checked on a clean copy, for you to approve or return
+    review: { on: false },
   };
 }
 

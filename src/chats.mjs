@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, linkSync, readdirSync, readFi
 import { basename, dirname, join } from 'node:path';
 
 import { copyOf, ensureDir, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
-import { addLines, cutName, leaveBeside, leftIds, settle, stateOf, unsettled, waiting, withdraw } from './history-journal.mjs';
+import { addLines, cutName, decideDoubt, doubts, leaveBeside, leftIds, readDoubt, settle, stateOf, unsettled, waiting, withdraw } from './history-journal.mjs';
 import { movesOf, movesSince, remapPath, seenMoves } from './path-map.mjs';
 import { aloneSync } from './store-lock.mjs';
 
@@ -504,6 +504,30 @@ export const isBeside = (cfg, id) => { try { return unsettled(chatPaths(cfg, id)
 const textOf = (entries) => entries.map((e) => `${JSON.stringify(e)}\n`).join('');
 /** Leaves these lines beside the history, one after another over all processes. */
 const putBeside = (file, lines) => alone(file, () => leaveBeside(file, textOf(lines.flatMap((l) => l.entries))), { of: 'left' });
+
+/* What nobody can be sure of was in a history already (history-journal.mjs): you look, and say. Nothing goes in by itself. */
+const sameMessage = (m) => JSON.stringify([m.role, m.text]);
+/** [{ name, sha, broken, messages: [{ role, text, ts, there }] }]. `there`: the history has one with the same words, which may be another. */
+export function chatDoubts(cfg, id) {
+  const { transcript } = chatPaths(cfg, id);
+  const mine = doubts(cfg.hub).filter((d) => d.id === id).map((d) => ({ name: d.name, ...readDoubt(transcript, d.name) })).filter((d) => d.sha);
+  if (!mine.length) return [];
+  const has = new Set(readChatTranscript(cfg, id).map(sameMessage));
+  return mine.map(({ entries, ...d }) => ({ ...d, messages: entries.map((m) => ({ role: m.role, text: String(m.text ?? '').slice(0, 4000), ts: m.ts ?? null, there: has.has(sameMessage(m)) })) }));
+}
+/** `sha`: of what you saw. `back`: to the end of the history; else it is kept aside and not asked about again. */
+export function decideChatDoubt(cfg, id, name, { sha, back }) {
+  const { transcript } = chatPaths(cfg, id);
+  alone(transcript, (held) => {
+    if (!held) throw Object.assign(new Error('Lịch sử chat này đang được một ACVX khác dùng hoặc không khoá được. Chưa có gì thay đổi, thử lại sau giây lát'), { status: 409 });
+    const now = readDoubt(transcript, name);
+    if (!now || now.sha !== sha) throw Object.assign(new Error('Phần này vừa được xử lý ở nơi khác. Mở lại để xem'), { status: 409 });
+    if (back && !now.entries.length) throw Object.assign(new Error('Phần này không có tin nào đọc được nên không đưa lại vào chat'), { status: 409 });
+    if (back) settle(transcript); // what waited before goes before
+    decideDoubt(transcript, name, back);
+    if (back) try { settle(transcript); } catch { /* it lies beside the history, is shown from there and goes in later */ }
+  });
+}
 
 /*
  * A pack for another computer (transfer.mjs, project-pack.mjs) has whole chats or is not made: what is only in memory or

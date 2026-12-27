@@ -75,7 +75,7 @@ const cannotRewind = ({ vendorSessionId = null }) => ({ ok: false, text: '', ven
 /** What a turn began with in its session (`mark`), and whether the session was taken back for it (`rewound`). */
 const withMark = (res, { mark = null, rewound = false } = {}) => ({ ...res, ...(mark ? { mark } : {}), ...(rewound ? { rewound: true } : {}) });
 
-function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, costEstimated, tokens, aborted, context }) {
+function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, costEstimated, tokens, aborted, context, unconfirmed }) {
   // a run that failed or was stopped was paid for too
   const used = { ...(Number.isFinite(cost) ? { cost, ...(costEstimated ? { costEstimated } : {}) } : {}), ...(tokens ? { tokens } : {}) };
   if (ok && !aborted && limitReply(text, rateLimit)) {
@@ -84,6 +84,11 @@ function finish({ ok, text, vendorSessionId, errText, rateLimit, cost, costEstim
   }
   if (ok) return { ok: true, text, vendorSessionId, cost, ...(costEstimated ? { costEstimated } : {}), tokens: tokens ?? null, rateLimit, context };
   if (aborted) return { ok: false, text, vendorSessionId, ...used, error: { kind: 'aborted', message: 'Đã dừng' } };
+  // It answered and said that it was done, then ended with an error. Whatever that error says, the work may be done: the
+  // turn is not given to another account and not to a new session, which would do it again without a word.
+  if (unconfirmed && text && !limitReply(text, rateLimit)) {
+    return { ok: false, text, vendorSessionId, rateLimit, ...used, error: { kind: 'unconfirmed', message: `Đã có phản hồi, chưa xác nhận kết thúc: ${unconfirmed}. ACVX không tự chạy lại; xem kết quả rồi quyết định` } };
+  }
   let kind = RESUME_MISSING.test(errText) ? 'resume-missing' : classifyFailure(errText) ?? 'error';
   let resetAt = parseResetAt(errText);
   if (rateLimit?.rejected) {
@@ -1067,6 +1072,7 @@ function runGeminiProcess({ cfg, profile, settings, vendorSessionId, prompt, cwd
       vendorSessionId: reported,
       errText: failed && /unknown argument.*admin-?policy/i.test(errText) ? 'Gemini CLI trên máy quá cũ nên ACVX không giữ được nó trong chế độ quyền bạn chọn. Cập nhật: npm install -g @google/gemini-cli'
         : failed && !errText ? `gemini thoát với mã ${code}` : errText,
+      unconfirmed: code !== 0 && result?.status === 'success' && `gemini thoát với mã ${code} sau khi trả lời`,
       tokens: turnTokens('gemini', stats),
       aborted: signal?.aborted,
       context: stats?.input_tokens ? { used: stats.input_tokens + (stats.output_tokens ?? 0), window: cfg.providers.gemini?.contextWindow ?? 1_000_000, approx: true } : null,

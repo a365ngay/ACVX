@@ -7,7 +7,7 @@ import { locale, tf, tr } from './i18n.js';
 import { STATES } from './verdict.js';
 
 const WHAT = {
-  approval: 'Chờ bạn duyệt', ask: 'Agent hỏi bạn', cut: 'Lượt bị ngắt, chưa tiếp tục', delivery: 'Có tin chưa rõ agent đã nhận chưa', flow: 'Quy trình chờ bạn',
+  approval: 'Chờ bạn duyệt', ask: 'Agent hỏi bạn', cut: 'Lượt bị ngắt, chưa tiếp tục', delivery: 'Có tin chưa rõ agent đã nhận chưa', flow: 'Quy trình chờ bạn', review: 'Gói duyệt chờ bạn quyết định', doubt: 'Có tin chưa rõ đã vào lịch sử chưa',
   expired: 'Hết giờ chờ bạn duyệt, bước đó đã bị từ chối', failed: 'Kiểm tra thất bại', 'turn-failed': 'Lượt kết thúc với lỗi', 'old-failed': 'Kiểm tra từng thất bại, kết quả đã cũ',
   unverified: STATES.unverified, done: 'đã xong',
 };

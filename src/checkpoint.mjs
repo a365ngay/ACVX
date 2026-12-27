@@ -20,7 +20,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, constants as FS, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { lstat } from 'node:fs/promises';
+import { lstat, readdir } from 'node:fs/promises';
 import { constants, homedir, setPriority } from 'node:os';
 import { dirname, join, parse, resolve, sep } from 'node:path';
 
@@ -139,8 +139,62 @@ async function ensureRepo(gitDir, cwd, env) {
   ensureDir(gitDir);
   await git(['init', '-q', '--bare', gitDir], { gitDir, cwd, env, bare: true });
   await git(['config', 'core.bare', 'false'], { gitDir, cwd, env });
-  writeFileSync(join(ensureDir(join(gitDir, 'info')), 'exclude'), `${EXCLUDES.join('\n')}\n`);
+  leaveOut(gitDir, []);
   writeFileSync(join(gitDir, 'acvx-folder'), resolve(cwd));
+}
+
+/** What no snapshot has: the usual, and these paths. */
+function leaveOut(gitDir, paths) {
+  const as = (p) => `/${p.replace(/[\\[\]*?!# ]/g, '\\$&')}`;
+  writeFileSync(join(ensureDir(join(gitDir, 'info')), 'exclude'), `${[...EXCLUDES, ...paths.map(as)].join('\n')}\n`);
+}
+
+/*
+ * git goes through a junction of Windows like through a folder. One that leads to a folder the project itself is in leads
+ * back to the junction, and git goes round until its time is up, while a turn waits. So those are left out. Looking for them
+ * takes a walk of its own, so it is done only once git takes long; what was found is kept in the store and looked at each
+ * time, as a real folder of that name belongs in a snapshot.
+ */
+const ROUND_MS = 4000;
+const loopsFile = (gitDir) => join(gitDir, 'acvx-loops');
+function goesRound(cwd, path) {
+  try {
+    if (!lstatSync(join(cwd, path)).isSymbolicLink()) return false;
+    const to = realpathSync.native(join(cwd, path)).toLowerCase();
+    const at = realpathSync.native(cwd).toLowerCase();
+    return at === to || at.startsWith(to.endsWith(sep) ? to : to + sep);
+  } catch { return false; }
+}
+async function findLoops(cwd, signal) {
+  const found = [];
+  for (const dirs = ['']; dirs.length && !signal.aborted;) {
+    const dir = dirs.pop();
+    for (const e of await readdir(join(cwd, dir), { withFileTypes: true }).catch(() => [])) {
+      const path = dir ? `${dir}/${e.name}` : e.name;
+      if (e.isSymbolicLink()) { if (goesRound(cwd, path)) found.push(path); } else if (e.isDirectory() && !['.git', 'node_modules'].includes(e.name)) dirs.push(path);
+    }
+  }
+  return found;
+}
+/** Runs `look(signal)`, which has git go through the whole project; again without the links that go round, when it takes long because of them. */
+async function goingThrough(gitDir, cwd, look, { round = ROUND_MS } = {}) {
+  if (process.platform !== 'win32') return look();
+  const file = loopsFile(gitDir);
+  if (existsSync(file)) {
+    let known = []; try { known = JSON.parse(readFileSync(file, 'utf8')); } catch { /* looked for again */ }
+    const still = known.filter((p) => goesRound(cwd, p));
+    if (still.length !== known.length || !known.length) { leaveOut(gitDir, still); if (still.length) writeFileSync(file, JSON.stringify(still)); else rmSync(file, { force: true }); }
+  }
+  const ctl = new AbortController();
+  const over = new AbortController();
+  let loops = [];
+  const timer = setTimeout(() => { findLoops(cwd, over.signal).then((found) => { if (found.length && !over.signal.aborted) { loops = found; ctl.abort(); } }, () => {}); }, round);
+  try { return await look(ctl.signal); } catch (e) {
+    if (!loops.length) throw e;
+    leaveOut(gitDir, loops);
+    writeFileSync(file, JSON.stringify(loops));
+    return await look();
+  } finally { clearTimeout(timer); over.abort(); }
 }
 
 // Chats sharing a project also share a shadow index. Keep add/write-tree pairs together.
@@ -284,7 +338,7 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only }) {
   // the first time every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
   // Only where they are put differs; the same content gets the same names.
   const first = !existsSync(join(gitDir, 'index'));
-  const large = await tooLarge(run, cwd, first, limits);
+  const large = await goingThrough(gitDir, cwd, (signal) => tooLarge((args, more) => run(args, { ...more, signal }), cwd, first, limits));
   const add = [...(first ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
   const but = large.map((f) => `:(top,exclude,literal)${f.path}\0`).join('');
   let missed = false;
@@ -342,6 +396,16 @@ async function named(gitDir, cwd, env, ids) {
 const SHA = /^[0-9a-f]{40,64}$/;
 function checkSha(...ids) {
   for (const id of ids) if (!SHA.test(String(id))) throw new Error('Mã snapshot không hợp lệ');
+}
+
+/** Where one snapshot is, for who copies it out: { gitDir, id, large }. `large`: the files that are only a note there. Nothing is written. */
+export async function gitDirOf(cfg, cwd, id, { env = process.env } = {}) {
+  checkSha(id);
+  const { gitDir } = await storeOf(cfg, cwd, env, [id]);
+  const [now] = await named(gitDir, cwd, env, [id]);
+  const noted = [...await notedIn(gitDir, cwd, env, [now])];
+  const there = noted.length ? new Set((await git(['ls-tree', '-r', '-z', '--name-only', now], { gitDir, cwd, env })).toString('utf8').split('\0')) : null;
+  return { gitDir, id: now, large: noted.filter((f) => there.has(f)) };
 }
 
 /** Files that differ between two snapshots: [{ status: 'A'|'M'|'D', path, add, del, binary }]; `large`: its content was not recorded. */

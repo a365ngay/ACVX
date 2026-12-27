@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 
 import { ensureDir, isLink, linkDir, readJson, removeLink, writeJsonAtomic } from './fsx.mjs';
 
-const LINK_DIRS = ['node_modules', '.venv', 'venv', 'vendor', 'packages'];
+export const LINK_DIRS = ['node_modules', '.venv', 'venv', 'vendor', 'packages'];
 const MAX_COPY = 2000;
 const BASE = 'acm: task base';
 const ID = { GIT_AUTHOR_NAME: 'acm', GIT_AUTHOR_EMAIL: 'acm@localhost', GIT_COMMITTER_NAME: 'acm', GIT_COMMITTER_EMAIL: 'acm@localhost' };

@@ -5,10 +5,11 @@
  * It only reads. A step is allowed or refused through the approval itself (server.mjs), and shows
  * here exactly as it does in its chat.
  */
-import { closeSync, fstatSync, openSync, readSync, readdirSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 import { chatPaths, listChats, loadChat, readQueue } from '../chats.mjs';
+import { doubts } from '../history-journal.mjs';
 import { sameFolder } from '../projects.mjs';
 import { EDITS } from '../team-evidence.mjs';
 import { fileLedger, followEdits, inProject } from '../team-files.mjs';
@@ -48,7 +49,7 @@ export function asked(e) {
   return text ? text.slice(0, 300) : null;
 }
 
-export function createBoard({ cfg, turns, approvals, checkOf, flowOf = () => null }) {
+export function createBoard({ cfg, turns, approvals, checkOf, flowOf = () => null, reviewsOf = () => [] }) {
   const tails = new Map(); // chat -> what lastEntry() found
   // which turn changed which file: of every folder, so nested projects meet too
   let ledger = fileLedger();
@@ -90,6 +91,12 @@ export function createBoard({ cfg, turns, approvals, checkOf, flowOf = () => nul
       const x = byId.get(a.chatId);
       if (x) waiting.push({ kind: 'approval', id, ...where(x), at: a.at, account: x.current ?? null, ev: a.ev });
     }
+    // a review package you have not decided on (review/service.mjs); whether its check still counts, the package itself tells
+    for (const r of reviewsOf()) if (byId.has(r.chat) && !r.running) waiting.push({ kind: 'review', id: r.id, ...where(byId.get(r.chat)), at: r.at });
+    // messages kept because nobody can be sure whether the history had them (history-journal.mjs)
+    const kept = new Map();
+    try { for (const d of doubts(c.hub)) if (byId.has(d.id)) { const k = kept.get(d.id) ?? { n: 0, at: 0 }; kept.set(d.id, { n: k.n + 1, at: Math.max(k.at, statSync(d.file).mtimeMs) }); } } catch { /* decided on this moment, or not to be read: next time */ }
+    for (const [id, k] of kept) waiting.push({ kind: 'doubt', ...where(byId.get(id)), at: Math.round(k.at), n: k.n });
     let files = [];
     try { files = readdirSync(resolve(chatPaths(c, 'x').queue, '..')); } catch { /* no chats yet */ }
     const ids = (kind) => files.filter((f) => f.endsWith(kind)).map((f) => f.slice(0, -kind.length));

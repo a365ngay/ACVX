@@ -1756,6 +1756,20 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
 .brief-projects { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 132px; overflow: auto; }
 .brief-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .brief-sample:empty { display: none; }
+.review-dialog { width: min(760px, calc(100vw - 32px)); max-height: 88vh; overflow: auto; }
+.review-dialog .dialog-form { grid-template-columns: minmax(0, 1fr); }
+.review-dialog .dialog-actions { flex-wrap: wrap; }
+.review-dialog h3 { margin: 4px 0 0; font-size: 13px; color: var(--ink-soft); }
+.doubt-list, .doubt-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.doubt-part + .doubt-part { padding-top: 12px; border-top: 1px solid var(--line); }
+.doubt-part ol { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.doubt-part p { margin: 0; }
+.doubt-part .missing { color: var(--warn-ink); }
+.doubt-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14em; overflow: auto; }
+.review-state { margin: 0; overflow-wrap: anywhere; }
+.review-state.ok > b:first-child { color: var(--ok); }
+.review-state.bad > b:first-child { color: var(--bad-ink); }
+.review-state.old { padding: 8px 12px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-ink); }
 .board-shared, .cp-shared { color: var(--warn-ink); font-size: 12.5px; }
 .board-shared { margin: 12px 0 0; padding: 8px 12px 8px 26px; background: var(--warn-bg); border-radius: var(--radius); }
 .cp-shared { margin: 0; padding: 0 12px 6px; overflow-wrap: anywhere; }

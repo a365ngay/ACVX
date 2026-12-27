@@ -98,7 +98,7 @@ const latestBy = (list, key) => { const out = new Map(); for (const e of list) {
 /** The part of the board that is about these projects. */
 const mineOf = (view, mine) => ({ waiting: view.waiting.filter((x) => mine(x.cwd)), running: new Set(view.running.filter((x) => mine(x.cwd)).map((x) => x.chat)) });
 
-const WAITS = ['approval', 'delivery', 'ask', 'cut', 'flow', 'expired'];
+const WAITS = ['approval', 'delivery', 'ask', 'cut', 'flow', 'review', 'doubt', 'expired'];
 const FAILS = ['failed', 'turn-failed'];
 function count(rows) {
   const n = (kinds) => rows.filter((r) => kinds.includes(r.kind)).length;

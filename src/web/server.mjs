@@ -54,6 +54,7 @@ import { snapshot as cpSnapshot, snapshotAllowed, turnChanges } from '../checkpo
 import { officePart } from '../office.mjs';
 import { createBrowserLog } from '../browser-log.mjs';
 import { createRelay } from '../cdp-relay.mjs';
+import { createReviews } from '../review/service.mjs';
 import { createExtHub, extensionDir, writeExtension } from '../ext-hub.mjs';
 import { listTabs, newTab, setExtHub } from '../cdp.mjs';
 import { apiAccounts } from './api-accounts.mjs';
@@ -61,6 +62,7 @@ import { apiBrowsers } from './api-browsers.mjs';
 import { apiClis } from './api-clis.mjs';
 import { apiStorage } from './api-storage.mjs';
 import { createBrief } from './api-brief.mjs';
+import { apiReviews } from './api-reviews.mjs';
 import { verdict } from '../verify.mjs';
 import { apiMobiles } from './api-mobiles.mjs';
 import { apiTeams } from './api-teams.mjs';
@@ -435,6 +437,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       tokenSaver: c.tokenSaver ?? { mode: 'balanced' },
       nextSuggest: c.ui?.nextSuggest !== false,
       codeMode: c.codeMode?.on === true,
+      review: c.review?.on === true,
       secretStore: sealsKeys(c),
       keysInFiles: keysLeftInFiles(c),
       learningWeek: learningSnapshot(c)?.weekly,
@@ -474,7 +477,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       return running.has(id);
     },
     resume: (id) => { const port = server.address()?.port; return resumeInterrupted(id, `127.0.0.1:${port}`, port); } });
-  const board = createBoard({ cfg, turns, approvals, checkOf: checks.quick, flowOf: flows.view });
+  const board = createBoard({ cfg, turns, approvals, checkOf: checks.quick, flowOf: flows.view, reviewsOf: () => reviews.waiting() });
+  const reviews = createReviews({ cfg, env, busy: (cwd) => [...turns.values()].some((t) => sameFolder(t.cwd, cwd)) });
   const brief = createBrief({ cfg, env, board: board.view, accounts: poolProfiles });
   const remote = createRemote({ env, cfg, running, turns, sendAfterStop, approvals, enqueue, queueChanged, flushQueue, resendItem, resumeInterrupted, checkOf: checks.quick, port: () => server.address().port });
 
@@ -1242,6 +1246,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     apiClis({ cfg, clis, env }),
     apiStorage({ cfg, copies, upkeep, env }),
     brief.route,
+    apiReviews({ cfg, env, reviews }),
     apiTeams({ cfg, env, flows, overview, turns }),
     projectsApi,
     apiChat({
@@ -1358,6 +1363,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   server.on('close', remote.close);
   server.on('close', checks.close);
   server.on('close', brief.end);
+  server.on('close', reviews.close);
   const stopLearning=startLearning(() => ({...cfg(),historyHub}));
   server.on('close', stopLearning);
   const status = () => {
@@ -1378,6 +1384,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   async function stopAll(waitMs = 10_000, { forUpdate = false } = {}) {
     clis.close(); // the turns that end now must not start one
     checks.close();
+    reviews.end();
     const tidied = Promise.all([upkeep.close(), copies.close()]);
     closeWarmCodex();
     closeWarmClaude();
@@ -1386,6 +1393,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     while (running.size && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
     await Promise.race([tidied, new Promise((r) => setTimeout(r, 5000).unref())]);
     brief.end(); // the turns that ended are in it
+    await Promise.race([reviews.idle(), new Promise((r) => setTimeout(r, 5000).unref())]); // its copy goes with it
+    reviews.close();
     await treesStopped(); // a few seconds at most
     const updating = clis.working();
     if (updating && !updating.theirs) await Promise.race([updating.done, new Promise((r) => setTimeout(r, 60_000).unref())]); // not half a program
