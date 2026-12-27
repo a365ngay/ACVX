@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v2.1.6](https://github.com/a365ngay/ACVX/releases/tag/v2.1.6)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.2.0](https://github.com/a365ngay/ACVX/releases/tag/v2.2.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -62,6 +62,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 - **Bảng việc:** những gì đang chờ bạn ở mọi dự án, đang chạy và vừa xong. Cho phép hoặc từ chối ngay tại đó. Hai chat cùng sửa một tệp trong lúc chạy đều được báo.
 - **Bản tin hằng ngày (mặc định tắt):** mỗi ngày một lần, ngay trên Bảng việc: việc chờ bạn, việc lỗi và số lượt đã xong của các dự án bạn chọn. Chỉ được làm khi ACVX đang mở, không dùng AI và không gửi gì đi.
+- **Gói duyệt (mặc định tắt):** ACVX chạy lệnh kiểm tra của dự án trên một bản sao sạch của đúng các tệp mà một lượt đã đổi. Bạn xem thay đổi, lệnh, kết quả và kết quả đó còn đúng không, rồi duyệt hoặc trả lại. Kết quả đã cũ thì không duyệt được. Quyết định chỉ được ghi lại: không commit, không push.
 - Gom chat ACVX và lịch sử từ Claude, Codex, Gemini, Antigravity, ZCode, VS Code (Copilot Chat) và Cursor theo thư mục dự án.
 - Tìm kiếm toàn văn không cần dấu, cập nhật chỉ mục, mở lại phiên hoặc chuyển ngữ cảnh sang agent khác. Khả năng tiếp tục phiên gốc phụ thuộc provider.
 - **Đổi thư mục của dự án** sau khi đã chuyển hoặc đổi tên thư mục: chat, tên, tài khoản, mốc hoàn tác, bài học và lịch sử Claude, Codex, Gemini đi theo.
