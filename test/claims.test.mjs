@@ -69,6 +69,8 @@ test('files it says it changed', () => {
   assert.deepEqual(only('Updated `src/a.js` to read the list.', cwd), ['edit', 'backed', undefined]);
   assert.deepEqual(only('Đã sửa `a.js`.', cwd), ['edit', 'backed', undefined]);
   assert.deepEqual(only('Đã sửa `a.js` để khi mở lại sẽ nhớ chỗ cũ.', cwd), ['edit', 'backed', undefined], 'why it was changed is no plan');
+  assert.deepEqual(only('Đã sửa `a.js`, nhưng chưa chạy được `npm test`: bạn đã từ chối lệnh.', cwd), ['edit', 'backed', undefined], 'what was not done is another thing');
+  assert.deepEqual(say('Updated `b.js` is not what I did.', cwd)?.claims ?? [], []);
   assert.deepEqual(only('I also updated `src/b.js`.', cwd), ['edit', 'unbacked', 'untouched']);
   assert.deepEqual(only('Đã thêm test vào `test/b.test.js`.', { ...cwd, fresh: () => null }), ['edit', 'unbacked', 'nofile']);
   assert.deepEqual(only('- `src/b.js`: added the check', cwd), ['edit', 'unbacked', 'untouched']);

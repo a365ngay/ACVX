@@ -250,19 +250,20 @@ export function checkClaims({ reply, ask = '', steps = [], runs: checks = [], ch
       if (t && !SOME.test(part)) add('tests', ALL.test(part) ? 'all' : t.groups?.n ?? '', s, judgeCheck('tests', seen, { all: ALL.test(part), n: Number(t.groups?.n) || null }));
       if (find(BUILD, part)) add('build', '', s, judgeCheck('build', seen, {}));
     });
-    if (NOT.test(s)) continue;
     if (find(WORKS, s) && !claims.some((c) => c.text === stepDetail(s.replaceAll('`', ''), TEXT_MAX))) add('works', '', s, judgeWorks(seen));
     const ran = RAN.exec(s);
-    if (ran && !HEDGE.test(s.slice(0, ran.index)) && /\s/.test(ran.groups.cmd.trim())) add('run', ran.groups.cmd.trim(), s, judgeRan(ran.groups.cmd.trim(), seen));
+    if (ran && !HEDGE.test(s.slice(0, ran.index)) && !NOT.test(s) && /\s/.test(ran.groups.cmd.trim())) add('run', ran.groups.cmd.trim(), s, judgeRan(ran.groups.cmd.trim(), seen));
     const bare = s.replaceAll('`', '');
     const files = pathsIn(bare);
     if (!files.length || HEDGE.test(bare.slice(0, files[0].at))) continue; // what comes after the file is only why it was changed
+    // "updated a.js, but did not run it": the "not" is about something else
+    const denied = (f) => NOT.test(bare.slice(0, f.at) + clauses(bare.slice(f.at + f.path.length))[0]);
     const did = DID.exec(bare);
     const led = !did && files[0].at === 0 && LED.test(bare.slice(files[0].path.length).replace(/^[\s:–—(-]+/, ''));
-    if (led) add('edit', files[0].path, s, judgeFile(files[0].path, seen));
+    if (led && !denied(files[0])) add('edit', files[0].path, s, judgeFile(files[0].path, seen));
     if (!did) continue;
     for (const f of files) {
-      if (f.at < did[0].length) continue;
+      if (f.at < did[0].length || denied(f)) continue;
       if (APART.test(bare.slice(did[0].length, f.at))) break; // the rest of the sentence is about something else
       add('edit', f.path, s, judgeFile(f.path, seen));
     }
