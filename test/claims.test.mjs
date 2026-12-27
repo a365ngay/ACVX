@@ -14,7 +14,7 @@ const only = (reply, more) => { const c = say(reply, more)?.claims ?? []; assert
 
 test('"the tests pass" in many words, with no test run behind it', () => {
   for (const s of ['All tests pass.', 'All 42 tests are passing.', '42/42 passed', 'Tests: 42 passed', 'The full test suite is green.', 'It passes all the tests.', '- ✅ **All tests pass**', 'Done, and the unit tests now pass, with no failures.',
-    'Tất cả test đều đạt.', 'Đã chạy 42 test đều qua.', 'Toàn bộ test đã pass.', 'Test: 42/42 đạt', 'Bộ test chạy thành công.', 'Đã sửa xong, test xanh.']) {
+    'Tất cả test đều đạt.', 'Đã chạy 42 test đều qua.', 'Toàn bộ test đã pass.', 'Test: 42/42 đạt', 'Bộ test chạy thành công.', 'Chạy lại với `node --test --test-isolation=none`: **2/2 test đạt**, gồm “nhân số lượng”.', 'Đã sửa xong, test xanh.']) {
     assert.deepEqual(only(s), ['tests', 'unbacked', 'notests'], s);
     assert.equal(say(s, { runs: [pass()] }).claims[0].state, 'backed', s);
     assert.equal(say(s, { runs: [pass({ exit: 1, counts: { passed: 40, failed: 2 } })] }).claims[0].state, 'contradicted', s);

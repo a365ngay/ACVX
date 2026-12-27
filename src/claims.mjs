@@ -125,9 +125,10 @@ const sentences = (text) => spoken(text).split(/\r?\n/).filter((l) => !/^\s*\|?\
 const clauses = (s) => s.split(/[,;]\s+|:\s+(?!\d)|\s+(?:but|however|though|nhưng|tuy nhiên|còn)\s+/iu);
 
 function find(rules, clause) {
+  const own = clause.replace(/`[^`]*`/g, (c) => ' '.repeat(c.length)); // a word of a command ("--isolation=none") denies nothing
   for (const r of rules) {
     const m = r.exec(clause);
-    if (m && !NOT.test(clause.slice(0, m.index + m[0].length)) && !HEDGE.test(clause.slice(0, m.index))) return m;
+    if (m && !NOT.test(own.slice(0, m.index + m[0].length)) && !HEDGE.test(own.slice(0, m.index))) return m;
   }
   return null;
 }
