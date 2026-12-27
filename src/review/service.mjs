@@ -74,7 +74,7 @@ export function createReviews({ cfg, env = process.env, busy = () => false, now 
       command: commandOf(check),
       run: r.run ? { state: r.run.state, at: r.run.at, command: stepDetail(r.run.command, 200), ...(r.run.result ? { result } : {}) } : null,
       running: job ? { ms: now() - job.since, tail: job.tail } : null,
-      output: job ? '' : (printed.get(r.id) ?? '').slice(-8000),
+      output: job || !r.run ? '' : (printed.get(r.id) ?? '').slice(-8000),
       // the server decides on it once more
       canApprove: r.state === 'open' && ENOUGH.includes(is.state) && !busy(chat.cwd),
     };

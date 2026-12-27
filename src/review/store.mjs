@@ -86,7 +86,9 @@ export function openReviews({ dir, now = Date.now, at = () => {} }) {
         if (there && get(there.id).state !== 'replaced') return get(there.id);
         const id = there?.id ?? randomBytes(8).toString('hex');
         db.prepare("UPDATE reviews SET state='replaced', version=version+1, decided=? WHERE chat=? AND state='open'").run(now(), chat);
-        if (there) db.prepare("UPDATE reviews SET state='open', version=version+1, decided=NULL, at=? WHERE id=?").run(now(), id);
+        // what was known of it is from before it was replaced: only a check that still runs may say something about it
+        if (there) db.prepare("DELETE FROM runs WHERE review=? AND state<>'running'").run(id);
+        if (there) db.prepare("UPDATE reviews SET state='open', version=version+1, decided=NULL, evidence=NULL, at=? WHERE id=?").run(now(), id);
         else db.prepare("INSERT INTO reviews(id,chat,change,base,tree,state,version,at) VALUES(?,?,?,?,?,'open',1,?)").run(id, chat, change, base, tree, now());
         return get(id);
       });
