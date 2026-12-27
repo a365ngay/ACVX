@@ -208,6 +208,23 @@ test('turned off while you decide: refused, and the file is let go; one that was
   assert.equal((await s.view(a.id)).state, 'open');
 });
 
+test('replaced and asked for again: what was checked before does not count, it is checked anew', async (t) => {
+  const s = service(t);
+  const p = await project();
+  const { id } = s.create(p.chat, p.change);
+  s.run(id); await s.idle();
+  assert.equal((await s.view(id)).canApprove, true);
+  const chat = loadChat(cfg, p.chat);
+  chat.checkpoints.push({ ...chat.checkpoints[0], id: 'khac' }); saveChat(cfg, chat);
+  s.create(p.chat, 'khac');
+  s.create(p.chat, p.change);
+  const v = await s.view(id);
+  assert.deepEqual([v.state, v.canApprove, v.run, v.output], ['open', false, null, '']);
+  await assert.rejects(s.decide(id, { decision: 'approve', version: v.version }), /Chưa có kết quả kiểm tra đạt/);
+  s.run(id); await s.idle();
+  assert.equal((await s.view(id)).canApprove, true);
+});
+
 test('while a turn runs there, or a check runs: not approved; stopped: no result', async (t) => {
   let busy = false;
   const s = service(t, { busy: () => busy });

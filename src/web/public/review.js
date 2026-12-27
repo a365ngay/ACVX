@@ -3,7 +3,7 @@
  * The list and the switch are on the board; a package opens in a window of its own. What the check is worth now the server
  * says each time (review/evidence.mjs); an old result is called old and cannot be approved.
  */
-import { S, $, api, app, askYes, baseName, fmtTime, guard, h } from './ui.js';
+import { S, $, api, app, askYes, baseName, fmtTime, guard, h, toast } from './ui.js';
 import { tf, tr } from './i18n.js';
 import { icon } from './icons.js';
 import { diffEl } from './checkpoints.js';
@@ -24,6 +24,7 @@ export async function openReview(id, openChat) {
   let v = await guard(() => api(`reviews/${encodeURIComponent(id)}`));
   if (!v) return;
   let timer = null;
+  let missed = 0; // times in a row that ACVX did not answer
   const files = h('ul', { class: 'cp-files' });
   const state = h('p', { class: 'review-state', role: 'status' });
   const facts = h('p', { class: 'hint' });
@@ -34,9 +35,12 @@ export async function openReview(id, openChat) {
 
   async function refresh() {
     clearTimeout(timer);
-    const now = await guard(() => api(`reviews/${encodeURIComponent(id)}`));
-    if (!now) return; // turned off, or its chat is gone: said once, not every time
-    v = now;
+    try { v = await api(`reviews/${encodeURIComponent(id)}`); missed = 0; } catch (error) {
+      // while a check runs, a few more times; then it is said once: turned off, or its chat is gone
+      if (v.running && dlg.isConnected && (missed += 1) < 5) timer = setTimeout(refresh, LOOK_MS);
+      else toast(error.message, true);
+      return;
+    }
     if (dlg.isConnected) draw();
     changed();
   }
