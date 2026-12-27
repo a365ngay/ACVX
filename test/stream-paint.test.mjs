@@ -232,6 +232,25 @@ test('the browser moving the view a little as content comes does not hide that i
   assert.equal(b.view.scrollTop, up);
 });
 
+test('a long message further up folds as something comes under the card you just went to: the card stays', (t) => {
+  let changed;
+  globalThis.MutationObserver = class { constructor(fn) { changed = fn; } observe() {} };
+  t.after(() => { delete globalThis.MutationObserver; });
+  // as in the real window at 200 %: 200 px more below, 262 px less above, and the browser takes the view 279 px back
+  const at = (go) => {
+    const b = scrollBox();
+    b.size(5000); b.follow.toEnd(); b.event();
+    const was = b.view.scrollTop;
+    go(b);
+    b.card = was - 440;
+    b.size(4938); b.user(was - 279);
+    changed(); nextFrame(); nextFrame();
+    return b.view.scrollTop - was;
+  };
+  assert.equal(at((b) => b.follow.acts()), -440, 'Alt+A, then the browser: the card is in sight');
+  assert.equal(at((b) => { b.follow.acts(); b.wheel(b.view.scrollTop); }), -279, 'a wheel after Alt+A: the reader stays where they went');
+});
+
 test('one block taller than the screen does not stop following', () => {
   const b = scrollBox();
   b.size(5000);
