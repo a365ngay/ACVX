@@ -7,7 +7,9 @@
  *   { type: 'tool-output', id, text }              it printed this (only what a page can follow)
  *   { type: 'tool-stop', id, stop }               it can be stopped on its own (task-stop.mjs)
  *   { type: 'tool-end', id, status, ms?, exit?,    the same step is over
- *     output?, cut?, cutAt?, files? }              what it printed and changed (tool-output.mjs)
+ *     output?, cut?, cutAt?, files?,               what it printed and changed (tool-output.mjs)
+ *     said? }                                      `said`: tests counted in what it printed, of a command whose exit
+ *                                                  code tells nothing of them, as behind a pipe (claims.mjs)
  *
  * status: ok, error, refused (not allowed to run), stopped (cut off), or unknown (the CLI never said).
  * Every step that started gets exactly one end, at the latest when the turn is over. Ids are made
@@ -16,7 +18,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { commandMark, isReadStep } from './step-ledger.mjs';
-import { checkScope } from './team-evidence.mjs';
+import { MAYBE_TESTS, checkScope } from './team-evidence.mjs';
 import { testCounts } from './test-counts.mjs';
 import { commandShell, commandText, keepChanges, keepOutput, plainText } from './tool-output.mjs';
 
@@ -42,8 +44,9 @@ export function toolTracker(onEvent) {
     const id = `${run}-${n += 1}`;
     // judged on the command as it was written: `detail` is one line, and cut short
     const check = command == null ? null : checkScope(command);
-    open.set(k, { id, name, at: Date.now(), check });
-    onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}), ...(command != null && isReadStep(name, command, shell) ? { look: true } : {}), ...(command == null ? {} : { check, mark: commandMark(command) }) });
+    const look = command != null && isReadStep(name, command, shell);
+    open.set(k, { id, name, at: Date.now(), check, maybe: command != null && !check && !look && MAYBE_TESTS.test(command) });
+    onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}), ...(look ? { look: true } : {}), ...(command == null ? {} : { check, mark: commandMark(command) }) });
   }
 
   /** A running step printed something: passed on a few times a second, up to a limit. */
@@ -90,9 +93,11 @@ export function toolTracker(onEvent) {
     open.delete(k);
     clearTimeout(t.printed?.timer);
     // how many tests ran, where the CLI tells what was printed
-    const counts = t.check?.kind === 'tests' ? testCounts(said ?? text ?? (t.printed ? t.printed.head + t.printed.tail : '')) : null;
+    const read = () => testCounts(said ?? text ?? (t.printed ? t.printed.head + t.printed.tail : ''));
+    const counts = t.check?.kind === 'tests' ? read() : null;
+    const heard = t.maybe && status !== 'refused' ? read() : null;
     const took = Number.isFinite(ms) ? ms : ms === null ? null : Date.now() - t.at;
-    onEvent?.({ type: 'tool-end', id: t.id, status, ...(took == null ? {} : { ms: Math.max(0, Math.round(took)) }), ...(Number.isInteger(exit) ? { exit } : {}), ...(counts ? { counts } : {}), ...kept(t, text, changes) });
+    onEvent?.({ type: 'tool-end', id: t.id, status, ...(took == null ? {} : { ms: Math.max(0, Math.round(took)) }), ...(Number.isInteger(exit) ? { exit } : {}), ...(counts ? { counts } : {}), ...(heard ? { said: heard } : {}), ...kept(t, text, changes) });
   }
 
   return {

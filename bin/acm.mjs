@@ -5,6 +5,9 @@ import { resolve } from 'node:path';
 
 import { runChat } from '../src/chat.mjs';
 import { startChrome } from '../src/chrome.mjs';
+import { listChats, loadChat } from '../src/chats.mjs';
+import { verifyLog } from '../src/claim-log.mjs';
+import { LOG_WHYS } from '../src/web/public/claim-words.js';
 import { getProfile, listProfiles, loadState, requireConfig, saveConfig, saveState } from '../src/config.mjs';
 import { indexAll, indexStats, recentSessions, searchMessages } from '../src/history/indexer.mjs';
 import { readTranscript } from '../src/history/parse.mjs';
@@ -38,6 +41,7 @@ Khởi tạo
   acm profile set <tên> model=<m> effort=<e> priority=<n>
   acm login <tên> [--device-auth]          đăng nhập qua trình duyệt (claude / codex / agy / zcli); Gemini chỉ dùng API key: acm profile key
   acm doctor                               kiểm tra link lịch sử và đăng nhập
+  acm claims [id chat]                     kiểm tra nhật ký đối chiếu lời agent có bị sửa sau đó không
 
 Chat (một cửa duy nhất)
   acm app                                  mở app (cửa sổ riêng, server chạy ngầm, tự tắt khi đóng)
@@ -573,6 +577,21 @@ async function main(argv) {
       for (const s of ok) log(c.green(`✓ ${s}`));
       for (const s of problems) log(c.yellow(`! ${s}`));
       return problems.length ? 1 : 0;
+    }
+    case 'claims': {
+      const cfg = requireConfig();
+      const all = pos[0] ? [loadChat(cfg, pos[0])] : listChats(cfg);
+      let n = 0;
+      let bad = 0;
+      for (const chat of all) {
+        const r = verifyLog(cfg, chat);
+        if (r.ok && !r.n) continue;
+        n += 1;
+        if (r.ok) log(c.green(`✓ ${chat.id}  ${r.n} bản ghi, chuỗi còn nguyên  ${chat.title ?? ''}`));
+        else { bad += 1; log(c.red(`✗ ${chat.id}  ${LOG_WHYS[r.why]}${r.line ? ` (dòng ${r.line})` : ''}  ${chat.title ?? ''}`)); }
+      }
+      if (!n) log('Chưa có nhật ký đối chiếu nào.');
+      return bad ? 1 : 0;
     }
     case 'chat':
       return runChat({ chatId: flags.chat, profileName: flags.profile, cwd: flags.cwd, resumeId: flags.resume, once: flags.message });

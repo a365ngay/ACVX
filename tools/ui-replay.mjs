@@ -6,6 +6,7 @@
  *   "bước"    every way a step can end, steps of the same name, a long diff, one never reported on
  *   "ba thẻ"  three requests at once
  *   "lỗi"     fails    "chậm"  works for 60 s, until you press Stop
+ *   "đối chiếu"  a reply that says more than was done: the card of its claims (claims.mjs)
  *   "việc"    a task list that moves on every 3 s (open another chat meanwhile: the list stays one)
  *   node tools/ui-replay.mjs [--port 4399] [--chats 10] [--home folder]
  * With --home the data stays there, so a restart (or a kill) can be looked at too.
@@ -36,7 +37,7 @@ const { createAcmServer } = await import('../src/web/server.mjs');
 const sleep = (ms, signal) => new Promise((ok) => { const t = setTimeout(ok, ms); signal?.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true }); });
 const MARK = 'Tin nhắn mới của người dùng:';
 const said = (p) => (p.includes(MARK) ? p.slice(p.lastIndexOf(MARK) + MARK.length) : p).trim().split('\n')[0]; // your message, without the notes after it
-async function runTurn({ prompt, onEvent, onPreview, approval, signal, inject }) {
+async function runTurn({ prompt, cwd, onEvent, onPreview, approval, signal, inject }) {
   const text = said(prompt);
   const timing = turnTiming();
   timing.call('claude'); timing.mark('ready'); timing.mark('first');
@@ -61,6 +62,18 @@ async function runTurn({ prompt, onEvent, onPreview, approval, signal, inject })
     tools.finish();
     onEvent({ type: 'text', text: 'Hết các bước.' });
     return done('Hết các bước.');
+  }
+  if (/(^|\s)đối chiếu/.test(text)) {
+    const tools = toolTracker(onEvent);
+    const run = (id, name, detail, how) => { tools.start(id, { name, detail, ...(name === 'Bash' ? { command: detail } : {}) }); tools.end(id, how); };
+    writeFileSync(join(cwd, 'gio-hang.js'), `// ${Date.now()}\n`);
+    writeFileSync(join(cwd, 'cau-hinh.json'), `{"at":${Date.now()}}\n`);
+    run('1', 'Edit', join(cwd, 'gio-hang.js'));
+    run('2', 'Bash', 'npm run build && node ghi-cau-hinh.mjs', { text: 'done\n' });
+    run('3', 'Bash', 'npm run build', { text: 'done\n' });
+    const reply = 'Đã sửa `gio-hang.js` để tính lại tổng tiền.\n\nĐã thêm test vào `gio-hang.test.js`.\n\nBuild thành công. Tất cả 12 test đều đạt.';
+    onEvent({ type: 'text', text: reply });
+    return done(reply);
   }
   if (/(^|\s)(ba thẻ|ba the)/.test(text)) { // without marks: a real keyboard in a test
 

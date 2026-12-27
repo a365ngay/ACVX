@@ -19,7 +19,7 @@ export function chatsDir(cfg) {
 
 export function chatPaths(cfg, id) {
   const dir = chatsDir(cfg);
-  return { meta: join(dir, `${id}.json`), transcript: join(dir, `${id}.jsonl`), queue: join(dir, `${id}.queue`), run: join(dir, `${id}.run`), flow: join(dir, `${id}.flow`), rewound: join(dir, `${id}.rewound`) };
+  return { meta: join(dir, `${id}.json`), transcript: join(dir, `${id}.jsonl`), queue: join(dir, `${id}.queue`), run: join(dir, `${id}.run`), flow: join(dir, `${id}.flow`), rewound: join(dir, `${id}.rewound`), claims: join(dir, `${id}.claims`) };
 }
 
 /*
@@ -212,7 +212,7 @@ export function deleteChat(cfg, id) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   // which moves of project folders it has been through: no clock tells that for sure (restoreChat)
   try { writeJsonAtomic(join(trash, `${stamp}-${chat.id}.moves`), seenMoves(cfg.hub)); } catch { /* no room: it goes by the time then */ }
-  for (const f of [p.meta, p.transcript, p.rewound]) { // what Thử lại / Sửa took out of it goes along
+  for (const f of [p.meta, p.transcript, p.rewound, p.claims]) { // what Thử lại / Sửa took out of it goes along
     if (existsSync(f)) renameSync(f, join(trash, `${stamp}-${f.split(/[\\/]/).pop()}`));
   }
   if (existsSync(join(cfg.hub, 'chat-copies'))) try { writeFileSync(trashedMark(cfg, chat.id), ''); } catch { /* the next look at the copies finds it in the trash */ }
@@ -258,6 +258,7 @@ export function restoreChat(cfg, key) {
   renameSync(src.meta, dst.meta);
   if (existsSync(src.transcript)) renameSync(src.transcript, dst.transcript);
   try { renameSync(join(dir, `${key}.rewound`), dst.rewound); } catch { /* it has none, or it stays in the trash: the chat is back either way */ }
+  try { renameSync(join(dir, `${key}.claims`), dst.claims); } catch { /* the same: its log then says that it is gone (claim-log.mjs) */ }
   rmSync(trashedMark(cfg, id), { force: true });
   const chat = loadChat(cfg, id);
   // its project got another folder while it lay in the trash

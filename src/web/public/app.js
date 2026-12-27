@@ -20,6 +20,7 @@ import { normQuestions, extractAsk, answersFor, askCard } from './ask.js';
 import { leftOpen } from './todos.js';
 import { modePicker, saveChatSaver } from './saver.js';
 import { checkpointCard, undoTurns } from './checkpoints.js';
+import { claimsCard } from './claims.js';
 import { editProjectCheck } from './checks.js';
 import { drawTasks } from './tasks.js';
 import { money, tokNum, tok, tokTitle } from './stats.js';
@@ -621,6 +622,7 @@ function renderTranscript() {
   let prevSrc = null;
   const cps = new Map();
   for (const cp of S.chat.checkpoints ?? []) cps.set(cp.idx, [...(cps.get(cp.idx) ?? []), cp]);
+  const claims = new Map((S.chat.claims ?? []).map((x) => [x.idx, x]));
   const out = box;
   box = document.createDocumentFragment(); // build off-DOM, attach once
   for (let at = start; at < all.length; at++) {
@@ -649,6 +651,8 @@ function renderTranscript() {
     if (e.memory?.length) box.append(h('details', { class: 'relay info' }, h('summary', {}, tf`Đã gửi agent ${e.memory.length} điều trong bộ nhớ của bạn`), h('ul', {}, e.memory.map((t) => h('li', {}, t)))));
     place(messageEl(e, { last: at === all.length - 1, reply: next?.role === 'user' ? next : null, todosOpen: leftOpen(all, at), at }));
     for (const cp of cps.get(at) ?? []) box.append(checkpointCard(cp));
+    const said = claims.has(at) && claimsCard(claims.get(at), S.chat.id);
+    if (said) box.append(said);
     if (e.role === 'assistant') lastAgent = src === 'acm' ? e.profile : 'imported';
   }
   out.append(box);
@@ -1439,11 +1443,12 @@ async function send({ answers = null, attach = false, again = null } = {}) {
     autosize();
   }
   // Sent again from where it stood: the chat shows what stays, at once. `was` comes back if the server says no.
-  const was = again ? { transcript: S.transcript, checkpoints: S.chat.checkpoints } : null;
+  const was = again ? { transcript: S.transcript, checkpoints: S.chat.checkpoints, claims: S.chat.claims } : null;
   let accepted = false; // the server took the message: the turn is under way
   if (again) {
     S.transcript = S.transcript.slice(0, again.at);
     if (S.chat.checkpoints) S.chat.checkpoints = S.chat.checkpoints.filter((cp) => !(cp.idx >= again.at));
+    if (S.chat.claims) S.chat.claims = S.chat.claims.filter((x) => !(x.idx >= again.at));
     renderTranscript();
     renderTurnBar();
   }
@@ -1577,6 +1582,7 @@ async function send({ answers = null, attach = false, again = null } = {}) {
       if (here() && S.transcript.length > ev.at) {
         S.transcript = S.transcript.slice(0, ev.at);
         if (S.chat.checkpoints) S.chat.checkpoints = S.chat.checkpoints.filter((cp) => !(cp.idx >= ev.at));
+        if (S.chat.claims) S.chat.claims = S.chat.claims.filter((x) => !(x.idx >= ev.at));
         renderMessages();
         renderTurnBar();
       }
@@ -1710,6 +1716,10 @@ async function send({ answers = null, attach = false, again = null } = {}) {
         renderTurnBar();
       }
       box.append(checkpointCard(ev.checkpoint, chatId));
+    } else if (ev.type === 'claims') {
+      if (S.chat?.id === chatId && !S.chat.claims?.some((x) => x.id === ev.claims.id)) (S.chat.claims ??= []).push(ev.claims);
+      const card = claimsCard(ev.claims, chatId);
+      if (card) box.append(card);
     } else if (ev.type === 'note') {
       box.append(h('div', { class: 'relay info' }, serverText(ev.text)));
     } else if (ev.type === 'done') {
@@ -1772,7 +1782,7 @@ async function send({ answers = null, attach = false, again = null } = {}) {
     if (again && !accepted) {
       // not sent again: the chat is as it was (drawn again below, from what the server has), and what you changed is not lost
       box.drop(mine);
-      if (here()) { S.transcript = was.transcript; S.chat.checkpoints = was.checkpoints; renderMessages(); renderTurnBar(); }
+      if (here()) { S.transcript = was.transcript; S.chat.checkpoints = was.checkpoints; S.chat.claims = was.claims; renderMessages(); renderTurnBar(); }
       if (again.edited && here() && !input.value.trim()) { input.value = again.text; autosize(); }
       toast(error.message, true);
     } else box.append(h('div', { class: 'relay bad' }, error.message));

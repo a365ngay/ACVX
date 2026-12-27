@@ -269,7 +269,7 @@ function plainChat(chat, id) {
  * what would start by itself here: a turn that was running when the pack was made, a schedule (kept, switched off).
  */
 function carriedChat(chat, id) {
-  const { pendingTurn, turnAt, cutTurn, permission, allowRules, browser, browserTab, mobile, twin, ...kept } = chat;
+  const { pendingTurn, turnAt, cutTurn, permission, allowRules, browser, browserTab, mobile, twin, claims, claimLog, ...kept } = chat; // the log of its claims stayed there
   const { permission: full, byProvider, ...overrides } = chat.overrides && typeof chat.overrides === 'object' ? chat.overrides : {};
   const arg = (x) => typeof x === 'string' && /^[^\s-][^\s\0-\x1f]{0,199}$/.test(x);
   const hash = (x) => x == null || /^[0-9a-f]{40,64}$/.test(x);

@@ -153,6 +153,7 @@ dialog#picker::backdrop { background:#0009 }
 .cp-files { list-style:none; margin:0; padding:0 8px 8px; display:grid; gap:4px }
 .cp-file { display:flex; gap:8px; align-items:center; width:100%; text-align:left; font-weight:400; font-size:13px; min-height:40px; padding:6px 8px; background:#1a2121 }
 .cp-file:disabled { opacity:1; cursor:default }
+.doubts { margin:6px 0 0; font-size:13px; color:#ffb3ab }
 .cp-badge { flex:none; font-size:11px; padding:0 6px; border-radius:5px; background:#243030 } .cp-badge.add { color:#9be3b3 } .cp-badge.del { color:#ffb3ab } .cp-badge.mod { color:#f2d27a }
 .cp-path { flex:1; min-width:0; overflow-wrap:anywhere; font-family:ui-monospace,Consolas,monospace }
 .cp-diff { margin-top:4px; border:1px solid var(--line); border-radius:8px; background:#0d1111; overflow:hidden }

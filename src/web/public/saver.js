@@ -59,6 +59,23 @@ export function settingsSaver(body) {
   body.append(h('section', { class: 'saver-chat' }, h('h3', {}, tr('Code mode (thử nghiệm)')),
     h('label', { class: 'check' }, code, tr('Cho agent viết một đoạn mã để đọc và tìm trong nhiều tệp cùng lúc')),
     h('p', { class: 'hint' }, tr('Chỉ đọc tệp trong dự án, không hỏi trước, không có mạng, bỏ qua tệp có thể chứa bí mật. Dùng cho Claude, Codex và Gemini, từ lượt tiếp theo. Dự án có quy tắc hạn chế agent đọc tệp thì không dùng.'))));
+  const setClaims = (key, box) => guard(async () => {
+    box.disabled = true;
+    try {
+      await api('token-saver', { method: 'PUT', body: { claims: { [key]: box.checked } } });
+      S.ov.claims = { ...S.ov.claims, [key]: box.checked };
+    } finally {
+      check.checked = S.ov.claims?.on !== false; gate.checked = S.ov.claims?.gate === true;
+      check.disabled = false; gate.disabled = !check.checked;
+    }
+  });
+  const check = h('input', { type: 'checkbox', checked: S.ov.claims?.on !== false, onchange: () => setClaims('on', check) });
+  const gate = h('input', { type: 'checkbox', checked: S.ov.claims?.gate === true, disabled: S.ov.claims?.on === false, onchange: () => setClaims('gate', gate) });
+  body.append(h('section', { class: 'saver-chat' }, h('h3', {}, tr('Đối chiếu lời agent')),
+    h('label', { class: 'check' }, check, tr('Sau mỗi lượt, so lời agent nói với những gì thật sự đã chạy và đã đổi')),
+    h('p', { class: 'hint' }, tr('Không tốn token. Đọc được câu trả lời tiếng Việt và tiếng Anh.')),
+    h('label', { class: 'check' }, gate, tr('Khi có ý không khớp, tự hỏi lại agent một lần để chứng minh')),
+    h('p', { class: 'hint' }, tr('Mỗi lần hỏi là thêm một lượt, có tính vào quota. Chỉ áp dụng cho lượt bạn gửi từ máy này, không áp dụng cho nhóm agent và quy trình.'))));
   body.append(h('details', { class: 'saver-routing' },
     h('summary', {}, tr('Model nhẹ theo tài khoản')),
     h('p', { class: 'hint' }, tr('Không dùng ở chế độ Bình thường, chỉ khi gửi yêu cầu ngắn dạng “Dịch: …”, “Viết lại: …”, “Rút gọn: …” hoặc “Tóm tắt: …”. Model chọn riêng trong chat luôn được ưu tiên.')),

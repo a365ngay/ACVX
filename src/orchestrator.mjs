@@ -430,7 +430,7 @@ function noteTurnSession(chat, profile, id) {
  * Save the chat at the end of (part of) a turn without undoing what you changed meanwhile in the
  * app: "always allow" rules, permission mode, browser, Android, model, account pin, title, team.
  */
-const USER_FIELDS = ['allowRules', 'browser', 'browserTab', 'mobile', 'overrides', 'team', 'pinned', 'title', 'checkpoints', 'schedules'];
+const USER_FIELDS = ['allowRules', 'browser', 'browserTab', 'mobile', 'overrides', 'team', 'pinned', 'title', 'checkpoints', 'claims', 'claimLog', 'schedules'];
 function saveTurnChat(cfg, chat) {
   let disk = null;
   try { disk = loadChat(cfg, chat.id); } catch { /* gone */ }

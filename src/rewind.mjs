@@ -71,14 +71,16 @@ export function rewoundVendors(vendors, removed, at) {
 export function rewindChat(cfg, chat, { at, ts }) {
   if (!Number.isSafeInteger(at) || at < 0 || typeof ts !== 'string') throw changed();
   const lost = (chat.checkpoints ?? []).filter((cp) => cp.idx >= at);
+  const claims = (chat.claims ?? []).filter((x) => x.idx >= at);
   const { removed } = cutChatTranscript(cfg, chat.id, at, {
     check: (e) => { if (e?.role !== 'user' || e.ts !== ts) throw changed(); },
-    more: { ...(lost.length ? { checkpoints: lost } : {}), vendors: chat.vendors ?? {} },
+    more: { ...(lost.length ? { checkpoints: lost } : {}), ...(claims.length ? { claims } : {}), vendors: chat.vendors ?? {} },
   });
   const [entry] = removed;
   chat.vendors = rewoundVendors(chat.vendors, removed, at);
   // what the turns that are gone changed in the folder is theirs no longer: it has no place in the chat to show at
   if (chat.checkpoints) chat.checkpoints = chat.checkpoints.filter((cp) => !(cp.idx >= at));
+  if (claims.length) chat.claims = chat.claims.filter((x) => !(x.idx >= at)); // their log keeps them (claim-log.mjs)
   if (chat.cutTurn?.idx >= at) delete chat.cutTurn;
   delete chat.interrupted; // the turn that was to go on is among them
   delete chat.context; // how full the agent's window was after them
