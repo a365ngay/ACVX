@@ -713,6 +713,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     for (const item of readQueue(c, chat.id)) {
       if (isUnknown(item)) return;
       if (isSending(item)) continue;
+      if (item.remoteInput && t.code) return; // from the phone: not into a turn with code mode, it is the next one
       // files go in as their paths (the agent reads them itself), like at the start of a turn;
       // the chat shows your text and the files, not that note
       const files = keptFiles(c, chat.id, item.attachments);
@@ -1084,6 +1085,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         ...(typeof a.other === 'string' && a.other.trim() ? { other: a.other.trim().slice(0, 2000) } : {}),
       } : null)) : null;
       turn.pre = pre;
+      turn.code = Boolean(res || req.localLearning) && c.codeMode?.on === true;
       const opts = { learning: Boolean(res || req.localLearning), ...(res || req.localLearning ? {} : { unattended: true }), ui, signal: controller.signal, env, approval, browser, browserIssue, ...android, answers, attachments, inject, ...(flow ? { permission: flow.permission } : {}), ...(req.acmResume?.shown ? { shownText: req.acmResume.shown } : {}), ...(runTurn ? { runTurn } : {}) };
       if (how.mode !== 'solo') keepPending((p) => { p.team = true; });
       teamAlone = how.mode !== 'solo' && Boolean(chat.mobile);
@@ -1355,7 +1357,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   server.keepAliveTimeout = 10 * 60_000;
   server.on('close', remote.close);
   server.on('close', checks.close);
-  server.on('close', brief.close);
+  server.on('close', brief.end);
   const stopLearning=startLearning(() => ({...cfg(),historyHub}));
   server.on('close', stopLearning);
   const status = () => {
@@ -1383,7 +1385,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const until = performance.now() + waitMs;
     while (running.size && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
     await Promise.race([tidied, new Promise((r) => setTimeout(r, 5000).unref())]);
-    brief.close(); // the turns that ended are in it
+    brief.end(); // the turns that ended are in it
     await treesStopped(); // a few seconds at most
     const updating = clis.working();
     if (updating && !updating.theirs) await Promise.race([updating.done, new Promise((r) => setTimeout(r, 60_000).unref())]); // not half a program

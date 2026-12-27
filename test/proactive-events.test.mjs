@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -147,6 +147,22 @@ test('projects: one that is chosen later has no past; none chosen, no past at al
   e.watch([]);
   assert.equal(e.since(), null);
   e.close();
+});
+
+test('closed for good: nothing opens the file again, neither the timer nor a turn that ends late', async () => {
+  const { createBrief } = await import('../src/web/api-brief.mjs');
+  const { eventsFile } = await import('../src/proactive/events.mjs');
+  const hub = mkdtempSync(join(tmpdir(), 'acm-brief-end-'));
+  const c = { hub, brief: { on: true, projects: [hub] } };
+  const brief = createBrief({ cfg: () => c, env: { ACM_HOME: hub }, board: () => ({ waiting: [], running: [], done: [] }), accounts: () => [] });
+  brief.tick();
+  assert.ok(existsSync(eventsFile(hub)));
+  brief.end();
+  rmSync(eventsFile(hub));
+  brief.tick();
+  brief.record({ id: 'c1', cwd: hub }, { turn: 't', kind: 'turn', state: 'ok' });
+  assert.equal(existsSync(eventsFile(hub)), false);
+  rmSync(hub, { recursive: true, force: true });
 });
 
 test('in ACVX: off, no file; on, turns of the chosen projects only; a broken file harms no chat; in no export', async (t) => {

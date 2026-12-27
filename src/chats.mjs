@@ -381,18 +381,22 @@ function ofTurn(all, turn) {
 /**
  * What the history has of a turn, wherever it is: { entries, whole }. Each turn ends with a reply, also one that failed
  * or was stopped. Not whole: there is none, or a line that was cut short comes after the last one. An ACVX up to 2.1.5
- * wrote a turn straight into the history and could end in the middle of that.
+ * wrote a turn straight into the history and could end in the middle of that. `added`: how many messages the agent
+ * took in meanwhile; each is in a whole turn, with a reply after it. `cut`: a line cut short is
+ * where the turn would begin (or just before what was said of it at an earlier start): it may have been its first.
  */
-export function turnInHistory(cfg, id, turn) {
+export function turnInHistory(cfg, id, turn, added = 0) {
   const entries = ofTurn(readChatTranscript(cfg, id), turn);
-  if (!entries.length) return { entries, whole: false };
   let raw = '';
   try { raw = readFileSync(chatPaths(cfg, id).transcript, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   // null: a line cut short
-  const lines = ofTurn(raw.split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } }), turn);
+  const all = raw.split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } });
+  if (!entries.length) return { entries, whole: false, cut: all.length > 0 && all.at(-1) === null };
+  const first = all.findIndex((e) => e?.turn === turn);
+  const lines = ofTurn(all, turn);
   // not in the file yet: it is beside the history or in memory, where it is whole
   const last = (lines.length ? lines : entries).findLast((e) => !e?.imported && !e?.external);
-  return { entries, whole: last?.role === 'assistant' };
+  return { entries, whole: last?.role === 'assistant' && entries.filter((e) => e.injected).length >= added, cut: first > 0 && all[first - 1] === null };
 }
 
 function readTail(file, synced) {

@@ -21,6 +21,7 @@ const DAY = 86_400_000;
 /** `board()`: what the board shows now. `accounts(cfg)`: those that may be used. */
 export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
   let events = null;
+  let ended = false; // ACVX is closing: the file is not opened again
   const settingsOf = (c) => normalizeBrief({}, c.brief);
 
   /** Is a folder of one of these projects? One that ACVX moved is still the same project. */
@@ -35,7 +36,7 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
     };
   }
   const store = (c) => { events ??= createEvents({ file: eventsFile(c.hub), now }); return events; };
-  const chatsOf = (c) => new Map(listChats(c).map((x) => [x.id, x.cwd]));
+  const chatsOf = (list) => new Map(list.map((x) => [x.id, x.cwd]));
   const quotaOf = (c) => {
     let profiles = {};
     try { profiles = loadState(env).profiles; } catch { /* then nobody knows */ }
@@ -44,6 +45,7 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
 
   /** Something has taken place in a chat: { turn, kind, revision, state, tree }. It never throws: no chat depends on it. */
   function record(chat, event) {
+    if (ended) return;
     try {
       const c = cfg();
       if (c.brief?.on !== true || !among(c, settingsOf(c).projects)(chat.cwd)) return;
@@ -53,6 +55,7 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
 
   /** From the timer: makes the brief when its time has come. Returns it when one was made. */
   function tick() {
+    if (ended) return null;
     try {
       const c = cfg();
       const s = settingsOf(c);
@@ -69,19 +72,20 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
       const last = made.filter((x) => x.at <= t).reduce((m, x) => Math.max(m, x.at), since.first);
       const told = e.between(Math.max(last, t - 7 * DAY), t);
       if (!told) return null;
-      const body = makeBrief({ now: t, from: last, since: since.last, view: board(), mine: among(c, s.projects), chats: chatsOf(c), ...told, quota: quotaOf(c) });
+      const body = makeBrief({ now: t, from: last, since: since.last, view: board(), mine: among(c, s.projects), chats: chatsOf(listChats(c)), ...told, quota: quotaOf(c) });
       return e.keep({ day, zone: s.zone ?? computerZone(), at: t, body }) ? body : null;
     } catch { return null; /* with the next round; the board shows the same things meanwhile */ }
   }
 
   /** The names and folders are put in here, for the page: the brief itself has only ids. */
-  const named = (c, b) => { const all = new Map(listChats(c).map((x) => [x.id, x])); return { ...b, rows: b.rows.map((r) => ({ ...r, title: all.get(r.chat)?.title ?? null, cwd: all.get(r.chat)?.cwd ?? '' })) }; };
+  const named = (list, b) => { const all = new Map(list.map((x) => [x.id, x])); return { ...b, rows: b.rows.map((r) => ({ ...r, title: all.get(r.chat)?.title ?? null, cwd: all.get(r.chat)?.cwd ?? '' })) }; };
 
   function view() {
     const c = cfg();
     const s = settingsOf(c);
     const seen = new Map();
-    for (const x of listChats(c)) if (!seen.has(normCwd(x.cwd))) seen.set(normCwd(x.cwd), x.cwd);
+    const list = listChats(c); // read once for one answer
+    for (const x of list) if (!seen.has(normCwd(x.cwd))) seen.set(normCwd(x.cwd), x.cwd);
     const out = { settings: s, zone: computerZone(), folders: [...new Set([...s.projects, ...[...seen.values()].filter((p) => !s.projects.some((q) => normCwd(q) === normCwd(p)))])], brief: null, trouble: null, next: null };
     if (!s.on) return out;
     out.next = slot(s, now(), true)?.at ?? null;
@@ -89,7 +93,7 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
     const last = e.latest(now() + CLOCK_WRONG);
     if (last) {
       const after = new Set((e.between(last.at, Math.max(now(), last.at))?.events ?? []).filter((x) => x.kind === 'turn').map((x) => x.chat));
-      out.brief = named(c, standingBrief(last, { view: board(), mine: among(c, s.projects), chats: chatsOf(c), after }));
+      out.brief = named(list, standingBrief(last, { view: board(), mine: among(c, s.projects), chats: chatsOf(list), after }));
     }
     out.trouble = e.trouble();
     return out;
@@ -102,7 +106,8 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
     const t = now();
     const e = c.brief?.on === true ? store(c) : null;
     const told = e?.between(t - DAY, t) ?? { events: [], gaps: [] };
-    return named(c, makeBrief({ now: t, from: t - DAY, since: e?.since()?.last ?? t, view: board(), mine: among(c, s.projects), chats: chatsOf(c), ...told, quota: quotaOf(c) }));
+    const list = listChats(c);
+    return named(list, makeBrief({ now: t, from: t - DAY, since: e?.since()?.last ?? t, view: board(), mine: among(c, s.projects), chats: chatsOf(list), ...told, quota: quotaOf(c) }));
   }
 
   function set(input) {
@@ -118,6 +123,8 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
     }
   }
   function close() { events?.close(); events = null; }
+  /** For good: a timer or a turn that ends late does not open the file again. */
+  function end() { ended = true; close(); }
 
   async function route(req, res, { a, b, method }) {
     if (a !== 'brief') return false;
@@ -129,5 +136,5 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
     return sendJson(res, 200, looks ? { sample: looks } : view());
   }
 
-  return { record, tick, view, route, close };
+  return { record, tick, view, route, end };
 }

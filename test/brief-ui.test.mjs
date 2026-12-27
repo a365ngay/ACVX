@@ -98,7 +98,7 @@ test('its time comes: one brief, no turn, not a byte of a chat or a queue change
   let clock = Date.parse('2031-03-03T07:00:00Z');
   const board = createBoard({ cfg: loadConfig, turns: new Map(), approvals: new Map(), checkOf: () => null });
   const brief = createBrief({ cfg: loadConfig, env: process.env, board: board.view, accounts: () => [], now: () => clock });
-  t.after(() => brief.close());
+  t.after(() => brief.end());
   const respond = () => { const out = {}; return Object.assign(out, { writeHead(s) { out.status = s; }, end(b) { out.body = JSON.parse(b); } }); };
   const set = async (body) => { const res = respond(); await brief.route((async function* () { yield Buffer.from(JSON.stringify(body)); })(), res, { a: 'brief', b: 'settings', method: 'POST' }); return res; };
   assert.equal((await set({ on: true, projects: [A] })).status, 200);

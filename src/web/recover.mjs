@@ -121,15 +121,16 @@ async function recoverOne(c, chat, now) {
   let steps = [];
   if (p) {
     // ACVX ended after the turn was in the history: it is over
-    const { entries: told, whole } = p.turn ? turnInHistory(c, chat.id, p.turn) : { entries: [], whole: false };
+    const { entries: told, whole, cut } = p.turn ? turnInHistory(c, chat.id, p.turn, p.added?.length) : { entries: [], whole: false };
     // only the beginning of it is there: what the agent answered and did is not known. Nothing is written over that,
     // nothing is said twice, and it never goes on by itself: you are asked
     const torn = told.length > 0 && !whole;
+    // `cut`: not even its first line is whole. The turn was over then: its work is not done a second time by itself
     // the updater stopped it, or an earlier start got no further than its history: that has it as far as it got, and it goes on
     const toGoOn = !p.stopped && told.some((e) => ['stopped', 'crashed'].includes(e.cut) || (p.update && e.cut));
     if (!told.length || toGoOn || torn) {
       ({ ask, steps } = whyAsk(c, chat, p));
-      if (torn) ask ??= resumeDecision({ known: false });
+      if (torn || cut) ask ??= resumeDecision({ known: false });
       if (!told.length) try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
       const { session, turn, queueIds, update, pre, concurrent, ...rest } = p;
       if (!p.stopped || torn) full.interrupted = { ...rest, stoppedAt: now, ...(ask ? { ask } : {}), ...(ask && steps.length ? { steps } : {}) };

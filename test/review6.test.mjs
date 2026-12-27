@@ -148,6 +148,40 @@ test('R6-02: a turn left half written stays one to ask about: stopped, with mess
   }
 });
 
+test('R6-02: an older ACVX cut off in the first line of a turn, or before a message you added: asked about, never done again by itself', async () => {
+  const mine = { id: 'm1', text: 'thêm', at: Date.now() };
+  // [what is in the file, the messages added, how much of it is said after]
+  for (const [bytes, added, over] of [
+    [LINES.subarray(0, 1), [], false],
+    [LINES.subarray(0, LINES.indexOf(10) - 1), [], false],
+    [LINES.subarray(0, LINES.indexOf(10, LINES.indexOf(10) + 1) + 1), [mine], false], // after the first reply, at a line's end
+    [LINES, [mine], true],
+  ]) {
+    const id = fresh();
+    turnOf(id, 'r6', { added });
+    writeFileSync(chatPaths(cfg, id).run, JSON.stringify({ turn: 'r6', phase: 'run', open: [] }));
+    writeFileSync(history(id), Buffer.concat([Buffer.from(`${JSON.stringify(say('cũ'))}\n${JSON.stringify(reply('cũ'))}\n`), bytes]));
+    for (let i = 0; i < 2; i += 1) {
+      assert.deepEqual(await recoverInterrupted(cfg), [], `${bytes.length} bytes, start ${i + 1}`);
+      assert.equal(Boolean(loadChat(cfg, id).interrupted?.ask), !over, `${bytes.length} bytes, start ${i + 1}`);
+    }
+    assert.ok(readFileSync(history(id)).includes(bytes), 'the bytes stay');
+    if (!over) { // ended again after the history, before the chat was written: the next start asks as well
+      const { interrupted, ...chat } = loadChat(cfg, id);
+      saveChat(cfg, { ...chat, turnAt: Date.now(), pendingTurn: { turn: 'r6', text: interrupted.text, at: interrupted.at, auto: 0, added } });
+      writeFileSync(chatPaths(cfg, id).run, JSON.stringify({ turn: 'r6', phase: 'run', open: [] }));
+      assert.deepEqual(await recoverInterrupted(cfg), [], `${bytes.length} bytes, ended in between`);
+    }
+    assert.ok(over || loadChat(cfg, id).interrupted.text, 'your request is kept');
+  }
+  // the end of an earlier line that was cut, with whole ones after it, says nothing about this turn
+  const id = fresh();
+  turnOf(id, 'r6');
+  writeFileSync(chatPaths(cfg, id).run, JSON.stringify({ turn: 'r6', phase: 'run', open: [] }));
+  writeFileSync(history(id), `{"ts":"x","ro\n${JSON.stringify(say('cũ'))}\n${JSON.stringify(reply('cũ'))}\n`);
+  assert.deepEqual(await recoverInterrupted(cfg), [id]);
+});
+
 /** A child that ends itself at its `kill`-th step at the chats' files, half of a write done. Resolves with whether it did; null: another had the lock. */
 const url = (f) => JSON.stringify(new URL(`../src/${f}`, import.meta.url).href);
 async function dieAt(kill, id) {

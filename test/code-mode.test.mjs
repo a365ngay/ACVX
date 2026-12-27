@@ -8,12 +8,12 @@ import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { createChat, loadChat, saveChat } from '../src/chats.mjs';
+import { createChat, loadChat, readChatTranscript, saveChat, writeQueue } from '../src/chats.mjs';
 import { gitProgram, inside, projectCalls } from '../src/code/files.mjs';
 import { codeModeFor } from '../src/code/mode.mjs';
 import { GUARD, OUT_MAX, runCode, SANDBOX_ARGS } from '../src/code/run.mjs';
 import { closeWarmCodex } from '../src/codex-server.mjs';
-import { loadConfig } from '../src/config.mjs';
+import { loadConfig, saveConfig } from '../src/config.mjs';
 import { addProfile, initAcm } from '../src/profiles.mjs';
 import { runTurn } from '../src/runners.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
@@ -349,7 +349,7 @@ test('the switch in Settings is kept, and only takes on or off', async () => {
   } finally { server.closeAllConnections?.(); server.close(); }
 });
 
-test('a turn that nobody here started does not have it: a schedule; one you send does', async () => {
+test('a turn that nobody here started does not have it: a schedule; one you send does', { timeout: 120_000 }, async () => {
   const seen = [];
   const app = createAcmServer({ token: 't', runTurn: async ({ prompt, unattended }) => { seen.push([/Lịch hẹn/.test(prompt), Boolean(unattended)]); return { ok: true, text: 'ok', vendorSessionId: 's' }; } });
   const server = app.server ?? app;
@@ -365,8 +365,42 @@ test('a turn that nobody here started does not have it: a schedule; one you send
     const c = loadChat(loadConfig(), chat.id);
     c.schedules = [{ id: 's1', prompt: 'xem', kind: 'interval', every: 60, enabled: true, nextAt: 1 }];
     saveChat(loadConfig(), c);
-    for (let i = 0; i < 500 && !app.tickSchedules().length; i += 1) await new Promise((r) => { setTimeout(r, 20); });
-    await until(2);
-    assert.deepEqual(seen, [[false, false], [true, true]]);
+    // until the turn is over, however long this computer takes; then the chat tells what became of it
+    while (!app.tickSchedules().length) await new Promise((r) => { setTimeout(r, 20); });
+    while (app.status().turns) await new Promise((r) => { setTimeout(r, 20); });
+    assert.deepEqual(seen, [[false, false], [true, true]], JSON.stringify([loadChat(loadConfig(), chat.id), readChatTranscript(loadConfig(), chat.id)]));
   } finally { await app.stopAll?.(); server.closeAllConnections?.(); server.close(); }
+});
+
+test('a message from the phone does not go into a turn that has code mode: it is the next turn, which has none; off, it goes in', async () => {
+  for (const on of [true, false]) {
+    const cfg = loadConfig(); cfg.codeMode = { on }; saveConfig(cfg);
+    const seen = [];
+    let go = null;
+    const app = createAcmServer({ token: 't', runTurn: async ({ prompt, unattended, inject, onEvent }) => {
+      const turn = { unattended: Boolean(unattended), phone: /từ điện thoại/.test(prompt), took: [] };
+      seen.push(turn);
+      if (seen.length === 1) {
+        inject.fn = (text, id) => { turn.took.push(text); onEvent({ type: 'inject', id, text }); return true; };
+        await new Promise((r) => { go = r; });
+        inject.fn = null;
+      }
+      return { ok: true, text: 'ok', vendorSessionId: 's' };
+    } });
+    await new Promise((r) => { app.server.listen(0, '127.0.0.1', r); });
+    const post = (path, text) => fetch(`http://127.0.0.1:${app.server.address().port}/api/chats/${path}`, { method: 'POST', headers: { 'x-acm-token': 't', 'content-type': 'application/json' }, body: JSON.stringify({ text }) }).then((r) => r.text());
+    const until = async (is) => { for (let i = 0; !is() && i < 1000; i += 1) await new Promise((r) => { setTimeout(r, 20); }); assert.ok(is()); };
+    try {
+      const { id } = createChat(loadConfig(), { cwd: dir });
+      const first = post(`${id}/send`, 'chào');
+      await until(() => go);
+      // as remote-view.mjs puts it there; the next message from here hands over all that wait
+      writeQueue(loadConfig(), id, [{ id: 'p1', text: 'từ điện thoại', at: new Date().toISOString(), remoteInput: true }]);
+      await post(`${id}/queue`, 'từ PC');
+      assert.deepEqual(seen[0].took, on ? [] : ['từ điện thoại', 'từ PC'], 'none goes ahead of another');
+      go();
+      await first;
+      if (on) { await until(() => seen.length === 2); assert.deepEqual([seen[1].unattended, seen[1].phone], [true, true]); }
+    } finally { go?.(); await app.stopAll?.(); app.server.closeAllConnections?.(); app.server.close(); }
+  }
 });
