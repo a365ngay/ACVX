@@ -35,6 +35,11 @@ put('.env', 'KEY=hidden-value\n');
 put('keys/auth.json', '{"k":"hidden-value"}');
 put('bin.dat', 'TODO\0');
 writeFileSync(join(root, 'outside.txt'), 'hidden-value');
+/**
+ * A project for whole turns. Not `dir`: the tests above leave links in it, one to a folder above it, and before a turn
+ * ACVX has git look through the project, which goes through such a link of Windows and into ACVX's own data behind it.
+ */
+const plain = () => { const at = mkdtempSync(join(root, 'turns-')); writeFileSync(join(at, 'a.txt'), 'one\n'); return at; };
 const run = async (code, opts) => runCode(dir, code, opts);
 const value = async (code) => { const r = await run(code); assert.equal(r.error, false, r.text); return r.text; };
 
@@ -356,7 +361,7 @@ test('a turn that nobody here started does not have it: a schedule; one you send
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   const at = `http://127.0.0.1:${server.address().port}/api/`;
   try {
-    const chat = createChat(loadConfig(), { cwd: dir });
+    const chat = createChat(loadConfig(), { cwd: plain() });
     const sent = await fetch(`${at}chats/${chat.id}/send`, { method: 'POST', headers: { 'x-acm-token': 't', 'content-type': 'application/json' }, body: JSON.stringify({ text: 'chào' }) });
     await sent.text();
     const until = async (n) => { for (let i = 0; seen.length < n && i < 500; i += 1) await new Promise((r) => { setTimeout(r, 20); }); };
@@ -391,7 +396,7 @@ test('a message from the phone does not go into a turn that has code mode: it is
     const post = (path, text) => fetch(`http://127.0.0.1:${app.server.address().port}/api/chats/${path}`, { method: 'POST', headers: { 'x-acm-token': 't', 'content-type': 'application/json' }, body: JSON.stringify({ text }) }).then((r) => r.text());
     const until = async (is) => { for (let i = 0; !is() && i < 1000; i += 1) await new Promise((r) => { setTimeout(r, 20); }); assert.ok(is()); };
     try {
-      const { id } = createChat(loadConfig(), { cwd: dir });
+      const { id } = createChat(loadConfig(), { cwd: plain() });
       const first = post(`${id}/send`, 'chào');
       await until(() => go);
       // as remote-view.mjs puts it there; the next message from here hands over all that wait
