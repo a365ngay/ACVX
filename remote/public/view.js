@@ -297,7 +297,7 @@ export function createView({ send, notice, query }) {
       const ask = m.role === 'assistant' ? extractAsk(m.text) : { clean: m.text, questions: null };
       if (last) next = canAnswer ? ask.next : null;
       const active = last && canAnswer && Boolean(ask.questions);
-      const key = [scope, m.role, active, (m.files ?? []).join(','), (m.docs ?? []).join('/'), m.text, m.steps ? JSON.stringify(m.steps) : '', m.checkpoints ? JSON.stringify(m.checkpoints) + control + running : ''].join('\u0000');
+      const key = [scope, m.role, active, (m.files ?? []).join(','), (m.docs ?? []).join('/'), m.text, m.steps ? JSON.stringify(m.steps) : '', m.checkpoints ? JSON.stringify(m.checkpoints) + control + running : '', m.doubts ?? ''].join('\u0000');
       seen.add(key);
       let row = nodes.get(key);
       if (!row) {
@@ -309,6 +309,7 @@ export function createView({ send, notice, query }) {
         if (ask.questions) row.append(askCard(ask.questions, active));
         if (ask.clean) row.append(copyEl(ask.clean));
         for (const cp of m.checkpoints ?? []) row.append(checkpointEl(cp, { control, running }));
+        if (Number.isInteger(m.doubts)) row.append(el('p', { className: 'doubts', textContent: tf`${m.doubts} ý chưa khớp với bằng chứng. Xem trên máy tính.` }));
         nodes.set(key, row);
       }
       return row;

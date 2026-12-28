@@ -16,7 +16,7 @@ const PIECE = 64 * 1024; // read back from the file at once
 /** Each of these replaces the one before it (per team task). */
 const LATEST = new Set(['todos', 'background', 'queue', 'status', 'rate', 'warn', 'note']);
 /** Nothing later stands in for these. Only few per turn, or (text) the reply itself. */
-const ALWAYS = new Set(['user', 'inject', 'ask', 'team', 'checkpoint', 'approval', 'approval-done', 'done']);
+const ALWAYS = new Set(['user', 'inject', 'ask', 'team', 'checkpoint', 'claims', 'approval', 'approval-done', 'done']);
 /** Stay in memory whatever their age: a page must be able to answer. */
 const AT_HAND = new Set(['approval', 'approval-done', 'ask']);
 

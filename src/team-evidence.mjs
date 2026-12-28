@@ -52,6 +52,9 @@ export function checkScope(command) {
   return { kind, dir, family: verb ? `${family} ${verb}` : family, wide, text: step };
 }
 
+/** Names a test runner somewhere: only good for reading what it printed, the exit code may be of another command. */
+export const MAYBE_TESTS = /(?<![a-z])(tests?|specs?|pytest|jest|vitest|mocha|playwright|phpunit|rspec|unittest|ctest|junit|verify|check)(?![a-z])/i;
+
 export const EDITS = /^(edit|write|multiedit|notebookedit|apply_patch|filechange|file_change|write_file|replace|replace_file_content|write_to_file|create_file)$/i;
 
 /**

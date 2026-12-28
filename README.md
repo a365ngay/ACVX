@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.2.0](https://github.com/a365ngay/ACVX/releases/tag/v2.2.0)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.2.1](https://github.com/a365ngay/ACVX/releases/tag/v2.2.1)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -55,6 +55,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 - Attach up to 10 items, drag folders (up to 5,000 files each), use `@` for project files and `/` for skills.
 - Inspect unified or side-by-side diffs, open files in VS Code and undo eligible files or turns through separate checkpoints. Delete idle chats to recoverable Trash.
 - **Verified or not:** each change card says whether the result was checked, from tests or builds that really ran and not from what the agent says: verified, partly passed, not verified or check failed. Set a check command per project.
+- **What the agent says, checked:** below a reply, ACVX holds claims such as "all tests pass" or "updated `a.js`" against the steps, exit codes, test counts and files it saw itself. It also names changed files the reply left out, tests that failed without a word, and parts of your list that may be missing. Fixed rules, no AI and no tokens; it reads Vietnamese and English and can miss things. Optionally it asks the agent once to prove what does not hold (off by default, one more turn). Results go into a hash-chained log per chat: `acm claims` tells whether it was changed afterwards (it is not signed).
 - Closing the window need not stop a turn. Recover eligible interrupted work and ask for confirmation when recovery is uncertain. Windows notifications for completion, failure or approval.
 - When a turn is cut off (ACVX closed, quota used up, signed out), a step that may already have run is never run again by itself: ACVX names it and waits for you. The next account is told which steps are done.
 

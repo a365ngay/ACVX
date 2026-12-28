@@ -19,6 +19,7 @@ import { PROVIDERS, normalizeEffort } from '../providers.mjs';
 import { learnUndone } from './undone.mjs';
 import { leftOpen } from './public/todos.js';
 import { STATES, WHYS } from './public/verdict.js';
+import { alarms } from '../claims.mjs';
 
 // Remote phones: inline pictures and videos only, sent in chunks that fit the Relay's 2 MB frame
 // limit after base64 and encryption (and stay under its 3 MB/s per-connection budget).
@@ -176,6 +177,8 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
           list: (cp.list ?? []).slice(0, 30).map(f => ({ path: String(f.path).slice(-200), status: f.status, add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}), ...(f.large ? { large: true } : {}) })) };
         changed.set(cp.idx, [...(changed.get(cp.idx) ?? []), card]);
       }
+      // how many things of a reply do not hold (claims.mjs); the list itself is on the computer
+      const doubts = new Map((chat.claims ?? []).slice(-20).map((x) => [x.idx, alarms(x).length]));
       function add(role, text, attachments, flow, idx, todosOpen) {
         // Only ids of this chat's own picture attachments; names and paths stay on the PC.
         const ids = role === 'user' && Array.isArray(attachments) ? attachments.map(a => (typeof a === 'string' ? a : a?.id))
@@ -192,7 +195,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
         const checkpoints = changed.get(idx) ?? [];
         if (!['user', 'assistant'].includes(role) || typeof text !== 'string' || (!text && !files.length && !docs.length && !steps.length && !checkpoints.length) || !left || messages.length >= 60) return;
         const part = text.slice(-left);
-        messages.unshift({ role, text: part.length < text.length ? '…' + part : part, ...(files.length ? { files } : {}), ...(docs.length ? { docs } : {}), ...(steps.length ? { steps } : {}), ...(checkpoints.length ? { checkpoints } : {}) });
+        messages.unshift({ role, text: part.length < text.length ? '…' + part : part, ...(files.length ? { files } : {}), ...(docs.length ? { docs } : {}), ...(steps.length ? { steps } : {}), ...(checkpoints.length ? { checkpoints } : {}), ...(role === 'assistant' && doubts.get(idx) ? { doubts: doubts.get(idx) } : {}) });
         left -= part.length;
       }
       // The running turn, grouped like the desktop: each message you sent, then one reply with its steps.

@@ -21,6 +21,7 @@ const LEDGER_UNSTARTED = 'Chưa chạy: ACVX không ghi được trạng thái l
 import { isSending, isUnknown, markItem, readyItems, settleSending, turnMessage } from '../delivery.mjs';
 import { createRemote } from './remote-view.mjs';
 import { createChecks, followChecks } from './checks.mjs';
+import { claimsOf, followSteps, keepClaims, proofFor } from './claim-check.mjs';
 import { movingNow, within } from '../path-map.mjs';
 import { recoverMove } from '../relocate.mjs';
 import { treesStopped } from '../proc-tree.mjs';
@@ -439,6 +440,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       tokenSaver: c.tokenSaver ?? { mode: 'balanced' },
       nextSuggest: c.ui?.nextSuggest !== false,
       codeMode: c.codeMode?.on === true,
+      claims: { on: c.claims?.on !== false, gate: c.claims?.gate === true },
       review: c.review?.on === true,
       secretStore: sealsKeys(c),
       keysInFiles: keysLeftInFiles(c),
@@ -521,7 +523,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     }
     if (a === 'overview' && method === 'GET') return sendJson(res, 200, overview());
     if (a === 'token-saver' && method === 'PUT') {
-      const { mode, profile, model, nextSuggest, codeMode } = await readBody(req);
+      const { mode, profile, model, nextSuggest, codeMode, claims } = await readBody(req);
       const c = cfg();
       c.tokenSaver ??= { mode: 'balanced' };
       if (nextSuggest !== undefined) {
@@ -530,6 +532,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       } else if (codeMode !== undefined) {
         if (typeof codeMode !== 'boolean') throw new HttpError(400, 'Invalid codeMode');
         c.codeMode = { ...c.codeMode, on: codeMode };
+      } else if (claims !== undefined) {
+        if (!claims || typeof claims !== 'object' || !['on', 'gate'].some((k) => Object.hasOwn(claims, k)) || Object.entries(claims).some(([k, v]) => !['on', 'gate'].includes(k) || typeof v !== 'boolean')) throw new HttpError(400, 'Invalid claims');
+        c.claims = { ...c.claims, ...claims };
       } else if (profile !== undefined) {
         if (typeof profile !== 'string' || !Object.hasOwn(c.profiles, profile) ||
             (model !== null && (typeof model !== 'string' || !/^[a-z0-9][a-z0-9_./:@[\]-]{0,159}$/i.test(model)))) throw new HttpError(400, 'Invalid profile or model');
@@ -930,6 +935,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         }
         run.event(ev, controller.signal.aborted);
         watched?.event(ev);
+        said.event(ev);
         emit(ev);
         if (teamAlone && ev?.type === 'team' && ev.phase === 'plan' && ['task', 'done'].includes(ev.status)) { // a team it is
           teamAlone = false;
@@ -959,6 +965,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     // Checkpoint: the folder before the turn, so its changes can be shown and undone afterwards.
     let pre = null;
     let watched = null; // the tests and builds the agent runs (checks.mjs)
+    const said = followSteps(); // every step, to hold what the agent says against (claims.mjs)
+    let ranChecks = [];
+    let seenAfter = false; // the folder was looked at before and after
+    let doubts = null; // what of the reply does not hold
     let changedBy = null; // the change this turn left
     let finished = false;
     let ended = { ok: false, error: '' }; // for the workflow this turn is a step of
@@ -970,9 +980,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (!pre) return;
       try {
         const post = await cpSnapshot(c, chat.cwd, `acm: sau lượt ở chat ${chat.id}`);
+        if (!outcome) ranChecks = await watched.finish(post);
         const cp = await turnChanges(c, chat.cwd, pre, post, {
-          ok: Boolean(ok), ...(outcome ? { outcome } : { checks: await watched.finish(post) }), idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(turn.concurrent),
+          ok: Boolean(ok), ...(outcome ? { outcome } : { checks: ranChecks }), idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(turn.concurrent),
         });
+        seenAfter = true;
         if (!cp) return;
         const shared = board.sharedBy(chat, turn).filter((s) => cp.list?.some((f) => f.path === s.path));
         if (shared.length) cp.shared = shared.slice(0, 20);
@@ -983,6 +995,20 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         emit({ type: 'checkpoint', checkpoint: cp });
       } catch (e) {
         emit({ type: 'note', text: `Không ghi được thay đổi của lượt này: ${e.message}` });
+      }
+    };
+    /** What the agent said it did, against what was seen: kept with the chat, in its log, and shown below the reply. */
+    const recordClaims = () => {
+      try {
+        const fresh = loadChat(c, chat.id);
+        const record = claimsOf({ chat: fresh, entries: readChatTranscript(c, chat.id), steps: said.steps(), checks: ranChecks, cp: changedBy, seen: seenAfter, concurrent: Boolean(turn.concurrent), startedAt: turn.startedAt, turn: turn.id, proof: Boolean(req.proof) });
+        if (!record) return;
+        const { problem } = keepClaims(c, fresh, record);
+        emit({ type: 'claims', claims: record });
+        if (problem) emit({ type: 'note', text: `Không ghi được nhật ký đối chiếu của lượt này: ${problem}` });
+        if (!asked(readChatTranscript(c, chat.id).at(-1) ?? {})) doubts = record; // it waits for an answer of yours: not the moment to ask it something
+      } catch (e) {
+        emit({ type: 'note', text: `Không đối chiếu được câu trả lời của lượt này: ${e.message}` });
       }
     };
     try {
@@ -1141,6 +1167,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       ended = { ok: Boolean(result?.ok), error: result?.error?.message ?? '' };
       unsure = result?.outcome === 'unverified';
       await recordCheckpoint(result?.ok, result?.outcome);
+      // a team has its own evidence and review; a turn that was cut off said nothing final
+      if (result?.ok && !result.team && !controller.signal.aborted && c.claims?.on !== false) recordClaims();
       sayUnsaved();
       emit({ type: 'done', result });
       if (!controller.signal.aborted) remote.notify(chat, result?.ok ? 'done' : result?.outcome === 'unverified' ? 'unverified' : 'failed');
@@ -1189,6 +1217,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (sendNow || !controller.signal.aborted) flushQueue(chat.id, String(req.headers?.host), req.socket?.localPort, sendNow ? flow : null);
       // the next step, unless a message of yours went first; closing for an update, it waits (flows.recover)
       if (controller.signal.reason !== updateAbort) flows.turnOver(chat.id, flow, { ...ended, stopped: controller.signal.aborted, asked: Boolean(asks), seen: Boolean(pre) });
+      // The gate: once for a message of yours, and only when nothing else is going on in the chat. Its answer is not asked about again.
+      const ask = doubts && !req.proof && !flow && (res || req.localLearning) && !controller.signal.aborted && !running.has(chat.id) ? proofFor(cfg(), chat, doubts, { text, busy: isOpen(flows.view(chat.id)) || readQueue(cfg(), chat.id).length > 0 }) : null;
+      if (ask) streamTurn({ proof: true, acmBody: { text: ask }, headers: { host: String(req.headers?.host) }, socket: { localPort: req.socket?.localPort } }, null, cfg(), loadChat(cfg(), chat.id)).catch(() => {});
       if (changedBy?.ok && !controller.signal.aborted && !running.has(chat.id)) checks.auto(chat.id, changedBy.id);
       // for the daily brief, now that the chat has it all; closing for an update, the turn is not over
       if (controller.signal.reason !== updateAbort) {

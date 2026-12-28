@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { copyAttachments, linkAttachments, saveAttachmentStream, saveFolderFileStream, startFolder } from '../attachments.mjs';
+import { verifyLog } from '../claim-log.mjs';
 import { branchChat, chatDoubts, chatPaths, decideChatDoubt, deleteChat, loadChat, placeChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
 import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, undo as cpUndo } from '../checkpoint.mjs';
 import { allBrowsers } from '../chrome.mjs';
@@ -308,6 +309,7 @@ export function apiChat({
           throw new HttpError(/lớn hơn|quá \d+ tệp/.test(e.message) ? 413 : 400, e.message);
         }
       }
+      if (c2 === 'claims' && method === 'GET') return sendJson(res, 200, verifyLog(c, chat));
       if (c2 === 'checkpoints' && parts[3]) {
         const turn = turns.get(chat.id);
         if (parts[3] === 'preview' && method === 'POST') {

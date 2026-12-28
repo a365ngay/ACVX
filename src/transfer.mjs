@@ -193,7 +193,7 @@ export function planExport(cfg, { native = false } = {}) {
   // a chat's .json sorts before its .jsonl: import decides on the chat before its transcript
   entries.push(...chatFiles());
   entries.push(...walk(join(hub, 'attachments'), 'acm/attachments', []));
-  entries.push(...walk(join(hub, 'trash', 'chats'), 'acm/trash/chats', []).filter((e) => !e.name.endsWith('.moves'))); // which are about this computer
+  entries.push(...walk(join(hub, 'trash', 'chats'), 'acm/trash/chats', []).filter((e) => !/\.(?:moves|claims)$/.test(e.name))); // which are about this computer
   entries.push(...doubtEntries(cfg));
   let claudeDirs = {};
   const counts = { chats: entries.filter((e) => e.name.startsWith('acm/chats/') && e.name.endsWith('.json')).length, attachments: entries.filter((e) => e.name.startsWith('acm/attachments/')).length, trash: entries.filter((e) => e.name.startsWith('acm/trash/') && e.name.endsWith('.json')).length, claude: 0, codex: 0, gemini: 0 };

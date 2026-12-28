@@ -281,6 +281,8 @@ const TEXTS = [
   ['Chưa gửi lại được: tệp lịch sử của chat này đang được mở ở nơi khác nên chưa thay được ({}). Chờ vài giây rồi bấm lại.', 'Not sent again: the history file of this chat is open somewhere else and could not be replaced yet ({}). Wait a few seconds, then press it again.'],
   ['Tệp của chat bị hỏng: {}', 'The file of this chat is damaged: {}'],
   ['Không ghi được thay đổi của lượt này: {}', 'Could not record what this turn changed: {}'],
+  ['Không ghi được nhật ký đối chiếu của lượt này: {}', 'Could not write the log of this turn’s claims: {}'],
+  ['Không đối chiếu được câu trả lời của lượt này: {}', 'Could not check the claims of this turn’s reply: {}'],
   ['Không chụp được trạng thái thư mục (sẽ không hoàn tác được lượt này): {}', 'Could not record the folder (this turn cannot be undone): {}'],
   // installing a CLI
   ['Không có winget để cài {}. Cài "App Installer" từ Microsoft Store, hoặc cài {} theo hướng dẫn của hãng.', 'winget is missing, so {} cannot be installed. Install "App Installer" from the Microsoft Store, or install {} as its maker describes.'],

@@ -56,8 +56,11 @@ export function defaultConfig(env = process.env) {
     brief: { on: false },
     // review packages (review/service.mjs): a turn's change, checked on a clean copy, for you to approve or return
     review: { on: false },
-    // the Telegram bot (channels/bot.mjs): only tells you things. Its token is never in here
+    // the Telegram bot (channels/bot.mjs). Its token is never in here
     telegram: { on: false },
+    // what an agent says it did, held against what ACVX saw (claims.mjs). `gate`: it is asked, once, to prove what
+    // does not hold: a turn more, so only when you turn it on
+    claims: { on: true, gate: false },
   };
 }
 

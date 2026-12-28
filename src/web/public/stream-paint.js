@@ -73,7 +73,9 @@ export function followBottom(view, near, card = () => null) {
       held = null;
       const grew = view.scrollHeight !== height;
       if (grew) again = 0;
-      if (now < top && on && !dragging && performance.now() - hand > 1000 && (near(view) ? again < (top - now <= 24 ? 8 : 2) : grew)) { const n = again + 1; follow(); again = n; return; }
+      // after a key that goes to a card nobody has scrolled yet: what moves the view then is the browser, as a long
+      // message further up folds to its guessed height
+      if (now < top && on && !dragging && (jumped || performance.now() - hand > 1000) && (near(view) ? again < (top - now <= 24 ? 8 : 2) : grew)) { const n = again + 1; follow(); again = n; return; }
       if (now < top) on = on && near(view);
       else if (near(view)) on = true;
     }
