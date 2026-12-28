@@ -7,7 +7,7 @@ import { runChat } from '../src/chat.mjs';
 import { startChrome } from '../src/chrome.mjs';
 import { listChats, loadChat } from '../src/chats.mjs';
 import { verifyLog } from '../src/claim-log.mjs';
-import { LOG_WHYS } from '../src/web/public/claim-words.js';
+import { LOG_NOTES, LOG_WHYS } from '../src/web/public/claim-words.js';
 import { getProfile, listProfiles, loadState, requireConfig, saveConfig, saveState } from '../src/config.mjs';
 import { indexAll, indexStats, recentSessions, searchMessages } from '../src/history/indexer.mjs';
 import { readTranscript } from '../src/history/parse.mjs';
@@ -585,9 +585,12 @@ async function main(argv) {
       let bad = 0;
       for (const chat of all) {
         const r = verifyLog(cfg, chat);
-        if (r.ok && !r.n) continue;
+        if (r.ok && !r.n && !r.torn) continue;
         n += 1;
-        if (r.ok) log(c.green(`✓ ${chat.id}  ${r.n} bản ghi, chuỗi còn nguyên  ${chat.title ?? ''}`));
+        if (r.ok) {
+          log(c.green(`✓ ${chat.id}  ${r.n} bản ghi, chuỗi còn nguyên  ${chat.title ?? ''}`));
+          for (const k of Object.keys(LOG_NOTES)) if (r[k]) log(c.yellow(`  ${LOG_NOTES[k]}`));
+        }
         else { bad += 1; log(c.red(`✗ ${chat.id}  ${LOG_WHYS[r.why]}${r.line ? ` (dòng ${r.line})` : ''}  ${chat.title ?? ''}`)); }
       }
       if (!n) log('Chưa có nhật ký đối chiếu nào.');

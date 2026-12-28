@@ -141,7 +141,7 @@ export const isReadStep = (name, command = null, shell = name) => READS.test(Str
   || (SHELLS.test(String(name ?? '')) && command != null && readOnlyCommand(command, { powershell: /^(powershell|pwsh)(\.exe)?$/i.test(String(shell ?? '')) }));
 
 /** Tells the same command line again, without its text. Where its output goes on screen makes no difference. */
-export const commandMark = (command) => createHash('sha256').update(String(command ?? '').trim().replace(/\s+2>&1$/, '')).digest('hex').slice(0, 16);
+export const commandMark = (command) => createHash('sha256').update(String(command ?? '').trim().replace(/(?<!\s)\s+2>&1$/, '')).digest('hex').slice(0, 16);
 
 const SECRET = /(sk-[\w-]{8,}|gh[pousr]_[\w]{8,}|xox[abpr]-[\w-]{8,}|AKIA[\w]{12,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|\b(?:bearer|token|apikey|api_key|password|passwd|secret)\b\s*[:=]?\s*["']?[^\s"']{6,})/gi;
 

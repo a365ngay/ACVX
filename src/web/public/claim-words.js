@@ -20,6 +20,7 @@ export const CLAIM_WHYS = {
   exit: 'lệnh có chạy nhưng báo lỗi',
   norun: 'không thấy lệnh này trong lượt',
   nostep: 'cả lượt không có bước nào ngoài sửa tệp',
+  otherkind: 'mới chạy lệnh kiểm tra loại khác',
   lookonly: 'mới đọc hoặc tìm trong mã, chưa chạy gì',
 };
 
@@ -30,5 +31,12 @@ export const LOG_WHYS = {
   order: 'có bản ghi bị xoá, chèn thêm hoặc đổi chỗ',
   cut: 'các bản ghi cuối đã bị cắt mất',
   other: 'bản ghi cuối không phải bản ghi mà chat đã lưu',
+  extra: 'có bản ghi thêm vào mà chat không biết',
+  card: 'thẻ trong chat khác với bản ghi',
   gone: 'tệp nhật ký không còn',
+};
+/** No damage by itself, but told: { torn } and { extra } of a log that holds. */
+export const LOG_NOTES = {
+  torn: 'Có dòng ghi dở vì ACVX tắt giữa chừng; dòng đó không được tính.',
+  extra: 'Bản ghi cuối không có trong chat: ACVX tắt giữa lúc lưu, hoặc có ai đó thêm vào.',
 };
