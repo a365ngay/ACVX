@@ -59,10 +59,12 @@ export async function telegramSettings(box) {
           if (box_.checked && !await askYes(tr('Ai dùng được tài khoản Telegram của bạn sẽ giao việc được cho agent trên máy này, với quyền mà từng chat đang có.\nTin nhắn, tên chat và câu trả lời đi qua máy chủ Telegram, không mã hoá đầu cuối.\nBật?'))) { box_.checked = false; return; }
           change({ control: box_.checked });
         }, { id: 'tg-control' }),
-        h('p', { class: 'hint' }, tr('Trong Telegram: /chats để chọn chat, rồi nhắn như bình thường. /new tạo chat mới, /stop dừng lượt. Duyệt từng bước vẫn làm ở đây hoặc trên trang điện thoại.'))),
+        h('p', { class: 'hint' }, tr('Trong Telegram: /chats để chọn chat, rồi nhắn như bình thường. /new tạo chat mới, /stop dừng lượt. Duyệt từng bước vẫn làm ở đây hoặc trên trang điện thoại.')),
+        h('p', { class: 'hint' }, tr('Khi bật, câu hỏi của agent trong các dự án đã chọn cũng được gửi tới Telegram cùng nút để chọn, kể cả câu hỏi từ việc bạn giao trên máy tính. Muốn trả lời khác, dùng Trả lời (Reply) trên tin đó.'))),
       h('section', {}, h('h3', {}, tr('Báo những gì')),
         h('div', { class: 'tg-kinds' }, Object.entries(KINDS).map(([k, label]) => check(v.kinds.includes(k), tr(label), (x) => change({ kinds: set(v.kinds, k, x.checked) })))),
         h('p', { class: 'hint' }, tr('Tin báo chỉ có loại việc và số lượng, không có nội dung chat. Quá 5 tin trong 24 giờ thì gộp lại, mỗi giờ một tin.')),
+        v.control ? h('p', { class: 'hint' }, tr('Khi cho phép giao việc, câu hỏi của agent là ngoại lệ: gửi cả nội dung và không chờ gộp.')) : null,
         check(v.names, tr('Ghi thêm tên thư mục dự án'), (x) => change({ names: x.checked })),
         check(Boolean(v.quiet), tr('Giờ yên lặng'), (x) => change({ quiet: x.checked ? { from: from.value || '22:00', to: to.value || '07:00' } : null })),
         v.quiet ? h('div', { class: 'tg-row' }, from, '–', to) : null),

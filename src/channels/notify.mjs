@@ -1,7 +1,7 @@
 /*
  * What the bot says by itself, and when. Only that something happened and how often: never a word of a chat, its title, a
  * file, a command, an account or an address. The name of the project's folder goes along only when you turned that on.
- * What it answers when you give orders through it is another thing, with a switch of its own: orders.mjs.
+ * What it answers when you give orders through it is another thing, with a switch of its own: orders.mjs, questions.mjs.
  */
 import { basename } from 'node:path';
 
@@ -65,6 +65,8 @@ const SAY = {
     lost: 'ACVX vừa bị ngắt khi đang nhận tin cuối của bạn. Tin đó có thể đã tới agent hoặc chưa: gửi /status, hoặc xem trên máy tính trước khi gửi lại.',
     overFailed: 'Lượt kết thúc với lỗi. Xem chi tiết trên máy tính.', overStopped: 'Lượt đã dừng.', overUnverified: 'Xong nhưng chưa kiểm chứng.', overEmpty: 'Lượt đã xong, không có câu trả lời.',
     waitsFor: 'Agent đang chờ bạn duyệt một bước. Duyệt trên máy tính hoặc trang điện thoại.',
+    pick: 'Bấm để chọn. Muốn trả lời khác: dùng Trả lời (Reply) trên tin này.', reply: 'Dùng Trả lời (Reply) trên tin này để trả lời.', several: '(chọn được nhiều)', sendIt: 'Gửi trả lời',
+    pickAll: 'Chọn đủ cho từng câu rồi mới gửi.', askOver: 'Câu hỏi này không còn chờ trả lời.', tapLate: 'Lần bấm vừa rồi tới ACVX quá muộn nên chưa được thực hiện. Bấm lại nếu vẫn cần.', chose: (a, n) => `Đã trả lời ${n}:\n${a}\n\nTin tiếp theo của bạn cũng vào chat này. Xong sẽ trả lời ở đây.`,
     menu: { chats: 'Chọn chat', new: 'Chat mới cùng dự án', stop: 'Dừng lượt đang chạy', status: 'Chat đang chọn', mute: 'Tạm ngừng báo tin', unmute: 'Báo tin lại', help: 'Cách dùng' },
   },
   en: {
@@ -82,6 +84,8 @@ const SAY = {
     lost: 'ACVX was cut off while it took your last message. It may or may not have reached the agent: send /status, or look on your computer before you send it again.',
     overFailed: 'The turn ended with an error. See your computer for more.', overStopped: 'The turn was stopped.', overUnverified: 'Done, but not verified.', overEmpty: 'The turn is done, without a reply.',
     waitsFor: 'The agent waits for your permission. Allow it on your computer or the phone page.',
+    pick: 'Tap to choose. For another answer, use Reply on this message.', reply: 'Use Reply on this message to answer.', several: '(more than one is possible)', sendIt: 'Send the answer',
+    pickAll: 'Choose an answer to each question first.', askOver: 'This question no longer waits for an answer.', tapLate: 'That tap reached ACVX too late, so nothing was done. Tap again if you still need it.', chose: (a, n) => `Answered ${n}:\n${a}\n\nYour next message goes to this chat too. The reply comes here.`,
     menu: { chats: 'Choose a chat', new: 'New chat in the same project', stop: 'Stop the running turn', status: 'The chosen chat', mute: 'Be silent', unmute: 'Speak again', help: 'How it works' },
   },
 };

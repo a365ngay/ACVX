@@ -4,7 +4,7 @@ import http from 'node:http';
 export const TOKEN = '123456789:AAcanary_canary_canary_canary_canary1';
 
 export async function fakeTelegram(t) {
-  const tg = { token: TOKEN, calls: [], sent: [], menus: [], updates: [], fail: {}, webhook: '', seq: 100, polls: 0, holding: new Set() };
+  const tg = { token: TOKEN, calls: [], sent: [], menus: [], toasts: [], edits: [], updates: [], fail: {}, webhook: '', seq: 100, polls: 0, holding: new Set() };
   const me = () => ({ id: Number(tg.token.split(':')[0]), is_bot: true, username: `acvx_${tg.token.split(':')[0]}_bot` });
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const d of req) raw += d;
@@ -22,9 +22,12 @@ export async function fakeTelegram(t) {
     if (method === 'getWebhookInfo') return say(200, { ok: true, result: { url: tg.webhook } });
     if (method === 'sendMessage') { tg.sent.push({ ...p, at: performance.now() }); return say(200, { ok: true, result: { message_id: tg.sent.length } }); }
     if (method === 'setMyCommands') { tg.menus.push(p); return say(200, { ok: true, result: true }); }
+    if (method === 'answerCallbackQuery') { tg.toasts.push(p); return say(200, { ok: true, result: true }); }
+    if (method === 'editMessageReplyMarkup') { tg.edits.push(p); const m = tg.sent[p.message_id - 1]; if (m) m.reply_markup = p.reply_markup; return say(200, { ok: true, result: {} }); }
     if (method !== 'getUpdates') return no(404, 'Not Found');
     tg.polls += 1;
-    const pick = () => (p.offset < 0 ? tg.updates.slice(p.offset) : tg.updates.filter((u) => u.update_id >= (p.offset ?? 0)));
+    const takes = (u) => (p.allowed_updates ?? ['message']).some((k) => u[k]);
+    const pick = () => (p.offset < 0 ? tg.updates.slice(p.offset) : tg.updates.filter((u) => u.update_id >= (p.offset ?? 0))).filter(takes);
     const until = performance.now() + (p.timeout ?? 0) * 1000;
     const look = () => { const got = pick(); if (got.length || performance.now() >= until || res.destroyed) say(200, { ok: true, result: got }); else setTimeout(look, 10); };
     look();
@@ -42,6 +45,13 @@ export async function fakeTelegram(t) {
     const update_id = update ?? (tg.seq += 1);
     tg.updates.push({ update_id, message: { message_id: update_id, date: Math.floor(at / 1000), from: { id, is_bot: false, first_name: name }, chat: { id: type === 'private' ? id : -100, type }, ...(text === null ? { photo: [{}] } : { text }), ...more } });
     return update_id;
+  };
+  /** Somebody taps a button of a message the bot sent; `label`: a part of its words, or its data as it is. */
+  tg.tap = (message, label, { id = 42, data, update } = {}) => {
+    const update_id = update ?? (tg.seq += 1);
+    const key = data ?? message.reply_markup.inline_keyboard.flat().find((b) => b.text.includes(label)).callback_data;
+    tg.updates.push({ update_id, callback_query: { id: `cb${update_id}`, from: { id, is_bot: false, first_name: 'An' }, message: { message_id: tg.sent.indexOf(message) + 1, chat: { id, type: 'private' } }, data: key } });
+    return { update: update_id, data: key };
   };
   return tg;
 }

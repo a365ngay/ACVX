@@ -13,7 +13,7 @@ const TITLE = 60;
 const LISTED = 10;
 
 const short = (t) => String(t ?? '').replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ').trim().slice(0, TITLE);
-const nameOf = (c, lang) => `${short(c.title) || say(lang, 'untitled')} (${plainName(c.cwd)})`;
+export const nameOf = (c, lang) => `${short(c.title) || say(lang, 'untitled')} (${plainName(c.cwd)})`;
 /** What the bot offers in Telegram's own menu. */
 export const COMMANDS = ['chats', 'new', 'stop', 'status', 'mute', 'unmute', 'help'];
 
@@ -48,13 +48,14 @@ export async function order(text, { chats, current, lang }) {
   return { say: say(lang, how === 'started' ? 'sent' : how === 'running' ? 'added' : 'held', nameOf(here, lang)), current, sent: how !== 'held' };
 }
 
-/** A reply as plain text: ACVX's own blocks are taken out, and what they ask is written below. */
-export function readable(entry, lang) {
+/** A reply as plain text: ACVX's own blocks are taken out, and what they ask is written below unless `apart`. */
+export function readable(entry, lang, { apart = false } = {}) {
   const asks = (entry?.flow ?? []).filter((f) => f?.k === 'ask').flatMap((f) => f.questions ?? []);
   const text = String(entry?.text ?? '').replace(/```acm-([a-z]+)[^\n]*\n([\s\S]*?)(?:```|$)/g, (_, kind, body) => {
     if (kind === 'ask') try { const j = JSON.parse(body); asks.push(...[j.questions ?? j].flat()); } catch { /* not a question */ }
     return '';
   }).trim();
+  if (apart) return text;
   const seen = new Set();
   const questions = asks.filter((q) => q?.question && !seen.has(q.question) && seen.add(q.question)).map((q) => [`❓ ${q.question}`, ...(Array.isArray(q.options) ? q.options : []).map((o) => `- ${o?.label ?? o}`)].join('\n'));
   return [text, ...questions, ...(questions.length ? [say(lang, 'answer')] : [])].filter(Boolean).join('\n\n');

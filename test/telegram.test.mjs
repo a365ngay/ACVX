@@ -3,7 +3,7 @@
  * it does when an answer does not come, orders for agents, and that the token is nowhere to be found.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { rmSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { createBot } from '../src/channels/bot.mjs';
 import { normalizeTelegram, quietUntil, textOf } from '../src/channels/notify.mjs';
 import { pieces, readable } from '../src/channels/orders.mjs';
+import { buttons, openQuestion, questionText } from '../src/channels/questions.mjs';
 import { channelsFile, openChannels } from '../src/channels/store.mjs';
 import { createChat, loadChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../src/chats.mjs';
 import { loadConfig } from '../src/config.mjs';
@@ -294,6 +295,97 @@ test('orders: off until you turn them on; then a message goes into the chosen ch
   tg.write(null); await said(/chỉ nhận tin chữ/);
   tg.write('/rm -rf'); await said(/Gửi tin thường/);
   assert.equal(got.length, 2);
+});
+
+const ASK = (...questions) => `Kịch bản đã xong.\n\n\`\`\`acm-ask\n${JSON.stringify({ questions })}\n\`\`\``;
+const DRAFT = { question: 'Duyệt kịch bản chứ?', header: 'Kịch bản', options: [{ label: 'Duyệt, dựng tập 18 trước', description: 'Xem tập kết trước' }, { label: 'Sửa thêm' }] };
+const keys = (m) => m.reply_markup?.inline_keyboard.flat().map((b) => b.text) ?? [];
+async function asking(t, reply, more = {}) {
+  const tg = await fakeTelegram(t);
+  const got = [];
+  rmSync(join(cfg.hub, 'channels-v1'), { recursive: true, force: true }); // a bot of its own: not what the test before still had to tell, nor its messages of today
+  const x = await acvx(t, tg, async ({ prompt }) => { got.push(prompt); return { ok: true, text: got.length === 1 ? reply : 'Đã làm theo lựa chọn.' }; });
+  const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Dựng phim' });
+  await x.call('telegram/settings', { control: true, ...more });
+  const users = () => readChatTranscript(cfg, id).filter((e) => e.role === 'user').map((e) => e.text);
+  return { ...x, tg, got, id, users };
+}
+
+test('a question from a turn at the computer comes with its choices; one tap answers it, once, and the reply comes back', async (t) => {
+  const { tg, got, id, call, said, users } = await asking(t, ASK(DRAFT));
+  await call(`chats/${id}/queue`, { text: 'viết kịch bản' });
+  const q = await said(/Duyệt kịch bản chứ/);
+  assert.match(q.text, /Dựng phim/); assert.match(q.text, /Xem tập kết trước/);
+  assert.equal(q.text.includes('Kịch bản đã xong'), false, 'the question, not the reply of a turn you did not give it');
+  assert.deepEqual(keys(q), ['1. Duyệt, dựng tập 18 trước', '2. Sửa thêm']);
+  assert.ok(q.reply_markup.inline_keyboard.flat().every((b) => Buffer.byteLength(b.callback_data) <= 64));
+  tg.tap(q, 'Duyệt', { id: 7 }); await nap(150); // somebody else
+  assert.equal(got.length, 1);
+  const { data } = tg.tap(q, 'Duyệt'); tg.tap(q, 'Sửa thêm'); // twice, quickly
+  await said(/Đã làm theo lựa chọn/); await said(/Đã trả lời Dựng phim/);
+  assert.deepEqual(users(), ['viết kịch bản', 'Duyệt, dựng tập 18 trước']);
+  assert.deepEqual(keys(q), [], 'its buttons are gone');
+  tg.tap(q, '', { data }); await until(() => tg.toasts.at(-1)?.text?.includes('không còn chờ'));
+  assert.equal(got.length, 2);
+  tg.write('làm tiếp nhé'); await until(() => got.length === 3); // the chat you answered is the one you write to
+  assert.equal(users().at(-1), 'làm tiếp nhé');
+});
+
+test('several questions: chosen one by one, sent when each has an answer; a reply to the message answers in your own words', async (t) => {
+  const { tg, got, id, call, said, users } = await asking(t, ASK(DRAFT, { question: 'Kèm gì?', multiSelect: true, options: ['Nhạc', 'Phụ đề', 'Bìa'] }));
+  await call(`chats/${id}/queue`, { text: 'bắt đầu' });
+  const q = await said(/Kèm gì/);
+  tg.tap(q, 'Gửi trả lời'); await until(() => tg.toasts.at(-1)?.text?.includes('Chọn đủ'));
+  for (const l of ['Bìa', 'Nhạc', 'Phụ đề', 'Phụ đề', 'Duyệt', 'Sửa thêm']) { const n = tg.edits.length; tg.tap(q, l); await until(() => tg.edits.length > n); }
+  assert.deepEqual(keys(q).filter((k) => k.startsWith('✓')), ['✓ 1.2. Sửa thêm', '✓ 2.1. Nhạc', '✓ 2.3. Bìa']);
+  assert.equal(got.length, 1);
+  tg.tap(q, 'Gửi trả lời'); await said(/Đã làm theo lựa chọn/);
+  assert.equal(users().at(-1), 'Kịch bản: Sửa thêm\nKèm gì?: Nhạc; Bìa');
+});
+
+test('a question to what you gave the bot: the reply first, then its buttons; in your own words by a reply, into that chat', async (t) => {
+  const { tg, id, said, users } = await asking(t, ASK(DRAFT));
+  const other = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Chat khác' });
+  tg.write(`/c_${id}`); await said(/Đang nhắn với: Dựng phim/);
+  tg.write('viết đi');
+  const q = await said(/Duyệt kịch bản chứ/);
+  const first = tg.sent.findIndex((m) => m.text === 'Kịch bản đã xong.');
+  assert.ok(first >= 0 && first < tg.sent.indexOf(q)); assert.equal(keys(q).length, 2);
+  assert.equal(tg.sent.filter((m) => m.text.includes('Duyệt kịch bản chứ')).length, 1);
+  tg.write(`/c_${other.id}`); await said(/Đang nhắn với: Chat khác/);
+  tg.write('Bỏ tập 3 rồi duyệt', { reply_to_message: { message_id: tg.sent.indexOf(q) + 1 } });
+  await said(/Đã làm theo lựa chọn/);
+  assert.equal(users().at(-1), 'Bỏ tập 3 rồi duyệt'); assert.equal(readChatTranscript(cfg, other.id).length, 0);
+  tg.write('lần nữa', { reply_to_message: { message_id: tg.sent.indexOf(q) + 1 } }); await said(/không còn chờ trả lời/);
+  assert.equal(users().length, 2);
+});
+
+test('a question: not its words while orders are off; answered at the computer, or tapped too long ago: nothing is done', async (t) => {
+  const { tg, got, id, call, said } = await asking(t, ASK(DRAFT), { control: false });
+  await call(`chats/${id}/queue`, { text: 'viết' });
+  const n = await said(/agent hỏi bạn/);
+  assert.equal(n.reply_markup, undefined); assert.equal(tg.sent.some((m) => /Duyệt|Dựng phim/.test(m.text)), false);
+  await call('telegram/settings', { control: true });
+  got.length = 0; await call(`chats/${id}/queue`, { text: 'viết lại' });
+  const q = await said(/Duyệt kịch bản chứ/);
+  tg.fail.answerCallbackQuery = [{ code: 400, text: 'query is too old' }];
+  tg.tap(q, 'Duyệt'); await said(/Bấm lại nếu vẫn cần/);
+  assert.equal(got.length, 1); assert.equal(keys(q).length, 2, 'it can still be answered');
+  await call(`chats/${id}/queue`, { text: 'tôi trả lời ở máy tính' }); await until(() => got.length === 2);
+  tg.tap(q, 'Duyệt'); await until(() => tg.toasts.at(-1)?.text?.includes('không còn chờ'));
+  await nap(150); assert.equal(got.length, 2);
+  await call('telegram/settings', { control: false });
+  tg.tap(q, '', { data: 'q:x' }); await until(() => tg.toasts.at(-1)?.text?.includes('Chưa bật nhận lệnh'));
+});
+
+test('a question of any size stays within what Telegram takes; without choices it asks for a reply', () => {
+  const long = { questions: Array.from({ length: 6 }, (_, i) => ({ question: `${i}${'😀'.repeat(900)}`, header: null, multi: true, options: Array.from({ length: 6 }, (_, k) => ({ label: `${k}${'x'.repeat(500)}`, description: 'y'.repeat(900) })) })), id: 'a'.repeat(10) };
+  const text = questionText('Tên', long, 'vi');
+  assert.ok(text.length <= 4096); assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(text), false); assert.match(text, /Bấm để chọn/);
+  assert.equal(buttons('aaaaaaaa', long, [], 'vi').inline_keyboard.length, 37);
+  const open = openQuestion([{ role: 'user', text: 'a' }, { role: 'assistant', text: '```acm-ask\n{"question":"Tên gì?"}\n```' }]);
+  assert.equal(buttons('aaaaaaaa', open, [], 'vi'), null); assert.match(questionText('Tên', open, 'vi'), /Trả lời \(Reply\)/);
+  assert.equal(openQuestion([{ role: 'assistant', text: ASK(DRAFT) }, { role: 'user', text: 'rồi' }]), null);
 });
 
 test('an order from when ACVX did not run is not carried out; one told twice is carried out once; past what waits: no', async (t) => {

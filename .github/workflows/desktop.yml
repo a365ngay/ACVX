@@ -38,7 +38,8 @@ jobs:
             bundles: nsis
           - os: macos-latest
             bundles: app
-          - os: ubuntu-24.04
+          # the oldest Ubuntu still supported: a package needs the C library of the system it was made on, or a newer one
+          - os: ubuntu-22.04
             bundles: deb,appimage
     runs-on: ${{ matrix.os }}
     steps:
@@ -58,13 +59,36 @@ jobs:
         run: tar -czf ACVX.app.tar.gz ACVX.app
       - uses: actions/upload-artifact@v4
         with:
-          name: ACVX-${{ matrix.os }}
+          name: ACVX-${{ runner.os }}
           if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/macos/ACVX.app.tar.gz
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
+
+  # do both Linux packages open on what people have, older and newer than where they were made? Without network, as a start must
+  open:
+    name: open (${{ matrix.base }})
+    needs: package
+    if: always() && (inputs.run_id != '' || needs.package.result == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'debian:13']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: ACVX-Linux
+          path: new
+          run-id: ${{ inputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: bash tools/linux-open/run.sh new "${{ matrix.base }}" deb appimage
 
   # the packages on a computer that never had ACVX: install, upgrade, way back, remove, and the real window
   check:
@@ -94,7 +118,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v5
         with:
-          name: ACVX-${{ matrix.os }}
+          name: ACVX-${{ runner.os }}
           path: new
           run-id: ${{ inputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
