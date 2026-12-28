@@ -189,12 +189,42 @@ function readMeta(file) {
 }
 
 export function listChats(cfg) {
+  return chatFiles(cfg).map((c) => c.own()).filter(Boolean).sort(newestFirst);
+}
+
+/** listChats for who only looks: the same objects every time, frozen, so asking again costs next to nothing. */
+export function viewChats(cfg) {
+  return chatFiles(cfg).map((c) => c.shared()).filter(Boolean).sort(newestFirst);
+}
+
+const newestFirst = (a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt));
+const freeze = (o) => { if (o && typeof o === 'object') Object.values(Object.freeze(o)).forEach(freeze); return o; };
+
+/*
+ * The window asks for the list of chats several times whenever an agent writes. A chat's file is read again only when it
+ * is another one than was read (`version`): every save puts a new file in its place, whichever program saves.
+ */
+const metas = new Map(); // folder → Map(file name → { key, text, chat })
+
+function chatFiles(cfg) {
   const dir = chatsDir(cfg);
-  return readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
-    .map((f) => structuredClone(unsaved.get(join(dir, f))?.chat) ?? readJsonOr(join(dir, f))) // one damaged file does not hide the others
-    .filter(Boolean)
-    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  const before = metas.get(dir);
+  const now = new Map(); // a chat that is gone is not kept
+  metas.set(dir, now);
+  return readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => {
+    const file = join(dir, f);
+    const waiting = unsaved.get(file)?.chat;
+    if (waiting) return { own: () => structuredClone(waiting), shared: () => freeze(structuredClone(waiting)) };
+    const key = version(file)?.key; // before it is read: one that is replaced meanwhile is read again next time
+    let hit = before?.get(f);
+    if (!key || hit?.key !== key) {
+      hit = null;
+      try { const text = readFileSync(file, 'utf8'); hit = { key, text, chat: freeze(JSON.parse(text)) }; } catch { /* gone, damaged or held: as below */ }
+    }
+    if (!hit) { const chat = readJsonOr(file); return { own: () => chat, shared: () => freeze(chat) }; } // one damaged file does not hide the others
+    if (key) now.set(f, hit);
+    return { own: () => JSON.parse(hit.text), shared: () => hit.chat };
+  });
 }
 
 /**

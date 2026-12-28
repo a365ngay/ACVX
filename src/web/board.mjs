@@ -8,7 +8,7 @@
 import { closeSync, fstatSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
-import { chatPaths, listChats, loadChat, readQueue } from '../chats.mjs';
+import { chatPaths, viewChats, loadChat, readQueue } from '../chats.mjs';
 import { doubts } from '../history-journal.mjs';
 import { sameFolder } from '../projects.mjs';
 import { EDITS } from '../team-evidence.mjs';
@@ -83,7 +83,7 @@ export function createBoard({ cfg, turns, approvals, checkOf, flowOf = () => nul
   function view() {
     const c = cfg();
     const now = Date.now();
-    const all = listChats(c);
+    const all = viewChats(c);
     const byId = new Map(all.map((x) => [x.id, x]));
     const where = (x) => ({ chat: x.id, title: x.title ?? null, cwd: x.cwd });
     const waiting = [];

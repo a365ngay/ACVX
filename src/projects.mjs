@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { join, parse } from 'node:path';
 
-import { deleteChat, isUnsaved, listChats, readChatTranscript } from './chats.mjs';
+import { deleteChat, isUnsaved, listChats, readChatTranscript, viewChats } from './chats.mjs';
 import { checkedInputs } from './check-inputs.mjs';
 import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
 import { PERMISSION_MODES } from './config.mjs';
@@ -429,6 +429,7 @@ function withIndex(cfg, fn, fallback) {
   if (!existsSync(indexPath(cfg))) return fallback;
   const db = openHubIndex(cfg);
   try {
+    db.exec('PRAGMA cache_size = -16000'); // each list goes over the sessions several times: with SQLite's own 2 MB it reads them from the disk every time
     return fn(db);
   } finally {
     db.close();
@@ -465,7 +466,7 @@ export function listProjects(cfg, { includeTemp = false, includeHidden = false }
   const bump = (g, ts) => { if (ts && (!g.last || ts > g.last)) g.last = ts; };
 
   const linked = new Set();
-  for (const chat of listChats(cfg)) {
+  for (const chat of viewChats(cfg)) {
     const g = group(chat.cwd);
     if (!g) continue;
     g.chats += 1;
@@ -531,7 +532,7 @@ export function projectItems(cfg, cwd, { limit = 300, includeHidden = false } = 
   const hiddenSessions = new Set(readMeta(cfg).hidden.sessions);
   const key = normCwd(cwd);
   if (!key) throw new Error('Thiếu thư mục');
-  const chats = listChats(cfg).filter((c) => normCwd(c.cwd) === key);
+  const chats = viewChats(cfg).filter((c) => normCwd(c.cwd) === key);
   const byNative = new Map();
   for (const c of chats) for (const id of chatLinks(c)) byNative.set(id, c.id);
 

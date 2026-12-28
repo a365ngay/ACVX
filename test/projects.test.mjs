@@ -86,6 +86,20 @@ test('sessions show the title the Claude desktop app gave them', async () => {
   resetClaudeAppTitles();
   const it = projectItems(cfg, 'D:\\work\\app').items.find((i) => i.type === 'session');
   assert.equal(it.title, 'Sửa đăng nhập admin');
+  // another name of the same length is seen; a file that is gone or cannot be read hides nothing else
+  writeFileSync(join(dir, 'local_x.json'), JSON.stringify({ cliSessionId: '11111111-2222-3333-4444-555555555555', title: 'Sửa đăng nhập ADMIN', titleSource: 'auto', lastActivityAt: '1' }));
+  writeFileSync(join(dir, 'local_y.json'), '{ half');
+  resetClaudeAppTitles();
+  const title = () => projectItems(cfg, 'D:\\work\\app').items.find((i) => i.type === 'session').title;
+  assert.equal(title(), 'Sửa đăng nhập ADMIN');
+  resetClaudeAppTitles();
+  assert.equal(title(), 'Sửa đăng nhập ADMIN'); // kept: the file did not change
+  rmSync(join(dir, 'local_x.json'));
+  resetClaudeAppTitles();
+  assert.notEqual(title(), 'Sửa đăng nhập ADMIN');
+  writeFileSync(join(dir, 'local_x.json'), JSON.stringify({ cliSessionId: '11111111-2222-3333-4444-555555555555', title: 'Sửa đăng nhập admin', titleSource: 'auto', lastActivityAt: '1' }));
+  rmSync(join(dir, 'local_y.json'));
+  resetClaudeAppTitles();
 });
 
 test('groups take the name set in the Claude app sidebar; an acm name wins', async () => {

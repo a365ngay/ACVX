@@ -20,11 +20,24 @@ function appDataRoots(env) {
 }
 
 let cache = { at: 0, map: new Map() };
+let files = new Map(); // session file -> { stamp, said }: hundreds of files, over 100 MB, few of which change
+
+/** What one session file says, or null. Read again only when the file changed. */
+function sessionTitle(file, before) {
+  const s = statSync(file, { bigint: true });
+  const stamp = [s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
+  const hit = before.get(file);
+  if (hit?.stamp === stamp) return hit;
+  const j = JSON.parse(readFileSync(file, 'utf8'));
+  const named = j.cliSessionId && typeof j.title === 'string' && j.title.trim();
+  return { stamp, said: named ? { id: j.cliSessionId, title: named.slice(0, 200), source: j.titleSource ?? null, at: Number(j.lastActivityAt) || Number(s.mtimeMs) } : null };
+}
 
 /** Map: Claude session id -> { title, source }. Cached for 30 s. */
 export function claudeAppTitles(env = process.env, { maxAgeMs = 30_000 } = {}) {
   if (Date.now() - cache.at < maxAgeMs) return cache.map;
   const map = new Map();
+  const seen = new Map();
   for (const root of appDataRoots(env)) {
     const sessions = join(root, 'claude-code-sessions');
     if (!existsSync(sessions)) continue;
@@ -36,17 +49,19 @@ export function claudeAppTitles(env = process.env, { maxAgeMs = 30_000 } = {}) {
         if (e.isDirectory() && depth < 3) walk(p, depth + 1);
         else if (e.isFile() && e.name.startsWith('local_') && e.name.endsWith('.json')) {
           try {
-            const j = JSON.parse(readFileSync(p, 'utf8'));
-            if (!j.cliSessionId || typeof j.title !== 'string' || !j.title.trim()) continue;
-            const prev = map.get(j.cliSessionId);
-            const at = Number(j.lastActivityAt) || statSync(p).mtimeMs;
-            if (!prev || at > prev.at) map.set(j.cliSessionId, { title: j.title.trim().slice(0, 200), source: j.titleSource ?? null, at });
+            const read = sessionTitle(p, files);
+            seen.set(p, read);
+            if (!read.said) continue;
+            const { id, title, source, at } = read.said;
+            const prev = map.get(id);
+            if (!prev || at > prev.at) map.set(id, { title, source, at });
           } catch { /* a file being written: next refresh */ }
         }
       }
     };
     walk(sessions, 0);
   }
+  files = seen;
   cache = { at: Date.now(), map };
   return map;
 }
