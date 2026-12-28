@@ -3,7 +3,7 @@
  * Review packages on made-up projects, in a data folder of its own that is removed at the end. No AI, no account,
  * nothing sent; the checks are real commands (node --test) on real copies.
  *   node tools/review-bench.mjs           twelve packages against their labels: 3 passed, 3 failed, 3 old, 3 cut off
- *   node tools/review-bench.mjs --serve   ACVX's page with six changes to judge, until Ctrl+C. See docs/review-pilot.vi.md
+ *   node tools/review-bench.mjs --serve   ACVX's page with six changes to judge, until Ctrl+C.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

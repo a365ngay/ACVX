@@ -114,7 +114,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 - **Data safety:** when the disk fills up or the data folder is locked during a turn, the reply is kept and written later. When a power cut damages a file, accounts, settings, projects and the chat list come back from their last copy and the other chats still open. The messages of a chat get a second copy once you turn on **Copy chats after each turn** in Settings → Data & migration: a chat whose file is damaged or gone is brought back from it as a new chat. The copy is on the same disk, so it does not replace a backup elsewhere, and it is off until you turn it on. A copy counts as compared only once it is written; **Check the copy** compares each part with the chat and says when the copy differs. A copy written by 2.1.0 and not compared since is written again at the next copy.
 - Optional OS secret storage (DPAPI, Keychain, Linux keyring), off by default; API keys are excluded from transfers.
 - Local diagnostics exclude chat content, keys, paths and account names.
-- The [support matrix](docs/acvx-support-matrix.vi.md) (in Vietnamese) lists what was tried on which system and CLI version. With real accounts: Claude, Codex and Antigravity on Windows. On macOS and Linux only the CLIs' options and protocol are checked, and turns use simulated agents. Not tried: Gemini with an API key, screen readers, sleep/wake. See [Releases](https://github.com/a365ngay/ACVX/releases) for version history.
+- What was tried with real accounts: Claude, Codex and Antigravity on Windows. On macOS and Linux only the CLIs' options and protocol are checked, and turns use simulated agents. Not tried: Gemini with an API key, screen readers, sleep/wake. See [Releases](https://github.com/a365ngay/ACVX/releases) for version history.
 
 ## Screenshots
 
@@ -217,7 +217,7 @@ node bin/acm.mjs install-app     # creates an "ACVX" shortcut in the Start Menu 
   interrupted within the last 24 hours resumes once by itself (the agent is told to check what was done and finish),
   unless a step may or may not have run: then ACVX names it and waits. Those and older ones show a **Resume interrupted turn** button. Disable: `acm config set resumeInterrupted false`.
 - **Appearance** (⚙ Settings › Appearance): system / dark / light mode, 7 palettes (Graphite, Midnight, Ink, Amber,
-  Paper, Mist, Classic — see `outputs/theme/palettes.json`), accent colour, text size, density, reduced motion.
+  Paper, Mist, Classic), accent colour, text size, density, reduced motion.
   Saved per machine, applied before first paint (no flash), synced across open windows.
 
 No Electron, nothing to install. Run by hand with `node bin/acm.mjs app` (app) or `node bin/acm.mjs ui` (server only).

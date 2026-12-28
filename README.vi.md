@@ -114,7 +114,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 - **An toàn dữ liệu:** ổ đĩa đầy hoặc thư mục dữ liệu bị khóa giữa lượt thì câu trả lời vẫn được giữ và ghi lại sau. Mất điện làm hỏng một tệp thì tài khoản, cấu hình, dự án và danh sách chat được lấy lại từ bản sao gần nhất, các chat khác vẫn mở được. Nội dung tin nhắn của một chat có bản sao thứ hai khi bạn bật **Chép nội dung chat sau mỗi lượt** trong Cài đặt → Dữ liệu & chuyển máy: chat có tệp bị hỏng hoặc mất được lấy lại từ đó thành một chat mới. Bản sao nằm trên cùng ổ đĩa nên không thay được bản sao lưu ở nơi khác, và tắt cho tới khi bạn bật. Một bản sao chỉ được coi là đã đối chiếu khi đã ghi xong; **Kiểm tra bản sao** so từng phần với chat và báo khi bản sao khác nội dung. Bản sao do 2.1.0 ghi chưa được đối chiếu lại thì được chép lại ở lượt chép kế tiếp.
 - Kho bí mật hệ điều hành tùy chọn (DPAPI, Keychain, Linux keyring), mặc định tắt; không xuất API key khi chuyển máy.
 - Báo cáo chẩn đoán tại máy không chứa nội dung chat, key, đường dẫn hoặc tên tài khoản.
-- [Ma trận hỗ trợ](docs/acvx-support-matrix.vi.md) ghi rõ đã thử gì trên hệ điều hành và phiên bản CLI nào. Với tài khoản thật: Claude, Codex và Antigravity trên Windows. Trên macOS và Linux mới kiểm tham số và giao thức của CLI, còn lượt chạy dùng agent giả. Chưa thử: Gemini bằng API key, trình đọc màn hình, ngủ rồi thức. Xem [Releases](https://github.com/a365ngay/ACVX/releases) để biết lịch sử phiên bản.
+- Đã thử với tài khoản thật: Claude, Codex và Antigravity trên Windows. Trên macOS và Linux mới kiểm tham số và giao thức của CLI, còn lượt chạy dùng agent giả. Chưa thử: Gemini bằng API key, trình đọc màn hình, ngủ rồi thức. Xem [Releases](https://github.com/a365ngay/ACVX/releases) để biết lịch sử phiên bản.
 
 ## Ảnh giao diện
 
@@ -240,7 +240,7 @@ Không cần Electron hay cài thư viện. Có thể chạy tay: `node bin/acm.
 Giao diện gồm: danh sách chat + tìm trong toàn bộ lịch sử (bên trái), khung chat có dòng báo chuyển tài khoản
 (giữa), thẻ tài khoản với thanh quota 5 giờ/tuần, giờ reset, nút Reset/Đăng nhập/Tắt và model/effort riêng cho chat (bên phải),
 ⚙ Cài đặt: model/effort theo nền tảng và tài khoản, thứ tự ưu tiên, cách chuyển, MCP, Chrome.
-**⚙ Cài đặt › Giao diện**: chế độ Theo hệ thống/Tối/Sáng, 7 chủ đề (Than chì, Đêm xanh, Mực tím, Hổ phách, Giấy, Sương, Cổ điển; bảng màu trong `outputs/theme/palettes.json`), màu nhấn, cỡ chữ, mật độ, giảm chuyển động. Lưu theo máy, áp dụng trước khi trang vẽ (không nháy), các cửa sổ acm tự đồng bộ.
+**⚙ Cài đặt › Giao diện**: chế độ Theo hệ thống/Tối/Sáng, 7 chủ đề (Than chì, Đêm xanh, Mực tím, Hổ phách, Giấy, Sương, Cổ điển), màu nhấn, cỡ chữ, mật độ, giảm chuyển động. Lưu theo máy, áp dụng trước khi trang vẽ (không nháy), các cửa sổ acm tự đồng bộ.
 
 ### Code mode (thử nghiệm)
 

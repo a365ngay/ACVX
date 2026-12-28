@@ -1,5 +1,5 @@
 /*
- * G1/G2 (docs/acvx-upgrade-status.vi.md): a turn cut off (ACVX killed, the account out of quota or
+ * G1/G2: a turn cut off (ACVX killed, the account out of quota or
  * signed out) must not do again, by itself, a step whose result is not known, and whoever goes on
  * must hear what is done. The agent is a stand-in that counts what it "does" in a file outside the
  * project, so a step done twice shows as 2 there, whatever the history says.

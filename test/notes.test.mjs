@@ -27,7 +27,7 @@ const API = folder({ 'main.go': '', 'pkg/db.go': '', 'node_modules/x/index.html'
 const WEB = folder({ 'package.json': '{}', 'src/app/App.tsx': '' });
 
 test('the estimate is near the one real measurement there is', () => {
-  // docs/acvx-roadmap-status.vi.md, 2026-12-20: the notes then, mostly Vietnamese, 2,100 characters, about 1,090 tokens
+  // 2026-12-20: the notes then, mostly Vietnamese, 2,100 characters, about 1,090 tokens
   const perChar = estimateTokens(PLAN_NOTE) / PLAN_NOTE.length;
   assert.ok(perChar > 0.38 && perChar < 0.6, String(perChar));
   assert.equal(estimateTokens(''), 0);

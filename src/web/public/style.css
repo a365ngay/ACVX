@@ -1406,7 +1406,7 @@ dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
 body { font-size: var(--ui-size); }
 html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after { transition: none !important; }
 
-/* --- palettes (surfaces/ink/status from outputs/theme/palettes.json, designed by Codex; WCAG AA checked) --- */
+/* --- palettes (surfaces/ink/status designed by Codex; WCAG AA checked) --- */
 /* derived surfaces, shared by every palette except "classic" (the original look, kept in :root) */
 html[data-theme]:not([data-theme="classic"]) {
   --inset: color-mix(in srgb, var(--panel) 60%, var(--desk));

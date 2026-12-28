@@ -27,7 +27,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      # the versions ACVX was tried with by hand (docs/acvx-support-matrix.vi.md)
+      # the versions ACVX was tried with by hand
       PACKAGES: ${{ matrix.versions == 'latest' && '@anthropic-ai/claude-code@latest @openai/codex@latest @google/gemini-cli@latest' || '@anthropic-ai/claude-code@2.1.336 @openai/codex@0.177.1 @google/gemini-cli@0.74.0' }}
     steps:
       - uses: actions/checkout@v5

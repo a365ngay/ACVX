@@ -5,7 +5,7 @@
  *   node tools/brief-bench.mjs                 the twelve situations against their labels, and the time with 100 chats
  *   node tools/brief-bench.mjs --try [--order board|brief] [--save <file>]
  *        one person finds what needs them, half of the situations with the board alone and half with the brief. The
- *        times and the answers are shown, and kept only in the file you name. See docs/brief-pilot.vi.md
+ *        times and the answers are shown, and kept only in the file you name.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, release, tmpdir } from 'node:os';
