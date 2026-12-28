@@ -64,7 +64,14 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
 
 export function toast(text, bad = false) {
   const el = h('div', { class: `toast${bad ? ' bad' : ''}` }, text);
-  $('#toasts').append(el);
+  const all = $('#toasts');
+  all.append(el);
+  // an open dialog covers everything else on the page, whatever its z-index: put over it, anew each time
+  if (all.showPopover) {
+    all.popover = 'manual';
+    if (all.matches(':popover-open')) all.hidePopover();
+    all.showPopover();
+  }
   setTimeout(() => el.remove(), bad ? 6000 : 3000);
 }
 

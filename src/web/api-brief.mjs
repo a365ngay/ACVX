@@ -18,23 +18,31 @@ import { HttpError, readBody, sendJson } from './http.mjs';
 
 const DAY = 86_400_000;
 
+/** Is a folder of one of these projects? One that ACVX moved is still the same project. */
+export function amongProjects(c, projects) {
+  const moves = movesOf(c.hub);
+  const here = projects.map((p) => (existsSync(p) ? p : moves.reduce((q, m) => remapPath(q, [m]), p)));
+  const keys = new Set(here.map(normCwd));
+  const known = new Map();
+  return (cwd) => {
+    if (!known.has(cwd)) known.set(cwd, keys.has(normCwd(cwd)) || here.some((p) => sameFolder(p, cwd)));
+    return known.get(cwd);
+  };
+}
+/** The folders to choose from: those chosen already, then those of the chats. `list`: the chats, when they were read already. */
+export function projectFolders(c, chosen, list = listChats(c)) {
+  const seen = new Map();
+  for (const x of list) if (!seen.has(normCwd(x.cwd))) seen.set(normCwd(x.cwd), x.cwd);
+  return [...new Set([...chosen, ...[...seen.values()].filter((p) => !chosen.some((q) => normCwd(q) === normCwd(p)))])];
+}
+
 /** `board()`: what the board shows now. `accounts(cfg)`: those that may be used. */
-export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
+export function createBrief({ cfg, env, board, accounts, now = Date.now, made: tellMade = () => {} }) {
   let events = null;
   let ended = false; // ACVX is closing: the file is not opened again
   const settingsOf = (c) => normalizeBrief({}, c.brief);
 
-  /** Is a folder of one of these projects? One that ACVX moved is still the same project. */
-  function among(c, projects) {
-    const moves = movesOf(c.hub);
-    const here = projects.map((p) => (existsSync(p) ? p : moves.reduce((q, m) => remapPath(q, [m]), p)));
-    const keys = new Set(here.map(normCwd));
-    const known = new Map();
-    return (cwd) => {
-      if (!known.has(cwd)) known.set(cwd, keys.has(normCwd(cwd)) || here.some((p) => sameFolder(p, cwd)));
-      return known.get(cwd);
-    };
-  }
+  const among = amongProjects;
   const store = (c) => { events ??= createEvents({ file: eventsFile(c.hub), now }); return events; };
   const chatsOf = (list) => new Map(list.map((x) => [x.id, x.cwd]));
   const quotaOf = (c) => {
@@ -73,7 +81,9 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
       const told = e.between(Math.max(last, t - 7 * DAY), t);
       if (!told) return null;
       const body = makeBrief({ now: t, from: last, since: since.last, view: board(), mine: among(c, s.projects), chats: chatsOf(listChats(c)), ...told, quota: quotaOf(c) });
-      return e.keep({ day, zone: s.zone ?? computerZone(), at: t, body }) ? body : null;
+      if (!e.keep({ day, zone: s.zone ?? computerZone(), at: t, body })) return null;
+      tellMade(day, body.counts);
+      return body;
     } catch { return null; /* with the next round; the board shows the same things meanwhile */ }
   }
 
@@ -83,10 +93,8 @@ export function createBrief({ cfg, env, board, accounts, now = Date.now }) {
   function view() {
     const c = cfg();
     const s = settingsOf(c);
-    const seen = new Map();
     const list = listChats(c); // read once for one answer
-    for (const x of list) if (!seen.has(normCwd(x.cwd))) seen.set(normCwd(x.cwd), x.cwd);
-    const out = { settings: s, zone: computerZone(), folders: [...new Set([...s.projects, ...[...seen.values()].filter((p) => !s.projects.some((q) => normCwd(q) === normCwd(p)))])], brief: null, trouble: null, next: null };
+    const out = { settings: s, zone: computerZone(), folders: projectFolders(c, s.projects, list), brief: null, trouble: null, next: null };
     if (!s.on) return out;
     out.next = slot(s, now(), true)?.at ?? null;
     const e = store(c);

@@ -1,0 +1,47 @@
+/* Telegram's bot API as far as ACVX uses it, on this computer. Only `fetchImpl` leads here: ACVX has no setting for another address. */
+import http from 'node:http';
+
+export const TOKEN = '123456789:AAcanary_canary_canary_canary_canary1';
+
+export async function fakeTelegram(t) {
+  const tg = { token: TOKEN, calls: [], sent: [], menus: [], updates: [], fail: {}, webhook: '', seq: 100, polls: 0, holding: new Set() };
+  const me = () => ({ id: Number(tg.token.split(':')[0]), is_bot: true, username: `acvx_${tg.token.split(':')[0]}_bot` });
+  const server = http.createServer(async (req, res) => {
+    let raw = ''; for await (const d of req) raw += d;
+    const [, token, method] = /^\/bot([^/]+)\/(\w+)$/.exec(req.url) ?? [];
+    const p = raw ? JSON.parse(raw) : {};
+    const say = (status, body) => { if (!res.destroyed) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); } };
+    const no = (code, description, parameters) => say(code, { ok: false, error_code: code, description: `${description} ${token}`, ...(parameters ? { parameters } : {}) });
+    tg.calls.push({ method, at: performance.now() });
+    if (token !== tg.token) return no(401, 'Unauthorized');
+    const bad = tg.fail[method]?.shift?.();
+    if (bad === 'cut') return req.socket.destroy(); // it was asked, and no answer comes
+    if (bad === 'after') { tg.sent.push({ ...p, at: performance.now() }); return req.socket.destroy(); }
+    if (bad) return no(bad.code, bad.text ?? 'no', bad.retry && { retry_after: bad.retry });
+    if (method === 'getMe') return say(200, { ok: true, result: me() });
+    if (method === 'getWebhookInfo') return say(200, { ok: true, result: { url: tg.webhook } });
+    if (method === 'sendMessage') { tg.sent.push({ ...p, at: performance.now() }); return say(200, { ok: true, result: { message_id: tg.sent.length } }); }
+    if (method === 'setMyCommands') { tg.menus.push(p); return say(200, { ok: true, result: true }); }
+    if (method !== 'getUpdates') return no(404, 'Not Found');
+    tg.polls += 1;
+    const pick = () => (p.offset < 0 ? tg.updates.slice(p.offset) : tg.updates.filter((u) => u.update_id >= (p.offset ?? 0)));
+    const until = performance.now() + (p.timeout ?? 0) * 1000;
+    const look = () => { const got = pick(); if (got.length || performance.now() >= until || res.destroyed) say(200, { ok: true, result: got }); else setTimeout(look, 10); };
+    look();
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  tg.fetchImpl = (url, init) => {
+    const u = new URL(url);
+    if (u.origin !== 'https://api.telegram.org') throw new Error(`not Telegram: ${u.origin}`);
+    if (tg.down) return Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND', message: String(url) } }));
+    return fetch(`http://127.0.0.1:${server.address().port}${u.pathname}`, init);
+  };
+  /** Somebody writes to the bot. */
+  tg.write = (text, { id = 42, type = 'private', name = 'An', at = Date.now(), update, ...more } = {}) => {
+    const update_id = update ?? (tg.seq += 1);
+    tg.updates.push({ update_id, message: { message_id: update_id, date: Math.floor(at / 1000), from: { id, is_bot: false, first_name: name }, chat: { id: type === 'private' ? id : -100, type }, ...(text === null ? { photo: [{}] } : { text }), ...more } });
+    return update_id;
+  };
+  return tg;
+}

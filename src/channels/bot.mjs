@@ -1,0 +1,416 @@
+/*
+ * The Telegram bot of one ACVX: it tells its owner that something waits, failed or is done. Of what is written to it, it
+ * understands the pairing code while the pairing is open on this computer; from its owner alone /mute and /unmute, and,
+ * when that is turned on, orders for agents (orders.mjs). Everybody else gets no answer.
+ *
+ * An order is done at most once: that it was taken is written down before it is carried out. One that was sent while
+ * ACVX did not run is not carried out hours later: it is told so.
+ *
+ * You make the bot (@BotFather) and give ACVX its token here; the token goes into the operating system's own secret
+ * store or nowhere. Off, no file is opened and Telegram is not asked anything.
+ */
+import { randomInt } from 'node:crypto';
+import { existsSync } from 'node:fs';
+
+import { forgetSecret, nextPlace, openSecret, preopen, sealSecret } from '../secret-store.mjs';
+import { COMMANDS, order, pieces, readable } from './orders.mjs';
+import { GAP_MS, normalizeTelegram, OLD_MS, PER_DAY, quietUntil, say, textOf, THEN_MS, WAIT_MS } from './notify.mjs';
+import { channelsFile, openChannels } from './store.mjs';
+import { askTelegram, TelegramError, TOKEN } from './telegram.mjs';
+
+const PAIR_MS = 5 * 60_000;
+const PAIR_TRIES = 5;
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // none that looks like another
+const POLL_S = 25;
+const LOOK_MS = 30_000; // the clock may be put forward, the computer may sleep: looked at again at least this often
+const CONFLICTS = 3; // one can be a request of this ACVX before it was started anew
+const DAY = 86_400_000;
+const QUIET_MS = 6 * DAY;
+const LATE_MS = 10 * 60_000; // an order older than this is not carried out
+
+export class ChannelError extends Error {
+  constructor(message, status = 409) { super(message); this.status = status; }
+}
+const SAYS = {
+  token: 'Telegram không nhận token này. Kiểm tra lại, hoặc tạo token mới bằng @BotFather.',
+  conflict: 'Bot này đang được một chương trình khác dùng. Mỗi máy cần một bot riêng.',
+  limit: 'Telegram yêu cầu chờ một lát rồi thử lại', blocked: 'Không gửi được: bạn đã chặn bot hoặc đã xoá cuộc trò chuyện với bot.',
+  offline: 'Không kết nối được tới Telegram', unknown: 'Telegram không trả lời rõ ràng. Tin có thể đã tới hoặc chưa.',
+  refused: 'Telegram từ chối yêu cầu này', aborted: 'Đã dừng',
+};
+const STORE = { damaged: 'Tệp dữ liệu Telegram bị hỏng. ACVX giữ nguyên tệp đó.', newer: 'Dữ liệu Telegram do bản ACVX mới hơn ghi. ACVX giữ nguyên tệp đó.', busy: 'Một ACVX khác đang dùng bot này', io: 'Không mở được dữ liệu Telegram' };
+
+/**
+ * `settings()`: the settings as they are now; `save(settings)`: keeps them. `chatOf(id)`: a chat, or null when it is gone.
+ * `asks(chatId)`: does a request for permission wait there. `among(projects)`: tells whether a folder is of one of them.
+ * `chats`: what orders may do (orders.mjs), and `entries(id)`: the messages of a chat.
+ */
+export function createBot({ hub, settings, save, chatOf, asks, among, chats = null, now = Date.now, fetchImpl, waits = WAIT_MS, gapMs = GAP_MS, pollS = POLL_S, backoffMs = 5000, storeAt }) {
+  let store = null;
+  let ended = false;
+  let trouble = null; // a kind of TelegramError that ends it until you do something, or why the store does not open
+  let pairing = null; // { code, until, tries, candidate }: only in memory
+  let life = null; // AbortController of all that is asked of Telegram for this owner and token
+  let polling = false;
+  let pumping = null;
+  let timer = null;
+  let last = 0; // when something was sent, by the monotonic clock
+  let retryAt = 0; let failures = 0;
+  let line = Promise.resolve(); // one message after the other
+  let turn = Promise.resolve(); // what you do on the page, one after the other
+  const inTurn = (job) => { const p = turn.then(() => { if (ended) throw new ChannelError(SAYS.aborted); return job(); }); turn = p.catch(() => {}); return p; };
+
+  const there = () => existsSync(channelsFile(hub()));
+  function open() {
+    if (ended) throw new ChannelError(SAYS.aborted);
+    if (store) return store;
+    try { store = openChannels({ file: channelsFile(hub()), now, at: storeAt }); } catch (e) { trouble = e.why; throw new ChannelError(STORE[e.why]); }
+    if (STORE[trouble]) trouble = null;
+    if (store.get('doing')) store.set({ doing: null, lost: true });
+    // a token that was being put away when ACVX ended, or could not be taken out: again
+    const left = store.get('placing');
+    if (left) forgetSecret(left).then((gone) => { if (gone && store?.get('placing')?.id === left.id) store.set({ placing: null }); }, () => {});
+    return store;
+  }
+  const quietly = (job, otherwise = null) => { try { return job(); } catch { return otherwise; } };
+  const signal = () => (life ??= new AbortController()).signal;
+  const cut = () => { life?.abort(); life = null; };
+  const ask = (method, params, more = {}) => askTelegram(openSecret(open().get('bot').sealed), method, params, { fetchImpl, signal: signal(), ...more });
+  const nap = (ms, sig) => new Promise((ok) => { const t = setTimeout(done, ms); t.unref?.(); function done() { clearTimeout(t); sig.removeEventListener('abort', done); ok(); } sig.addEventListener('abort', done, { once: true }); if (sig.aborted) done(); });
+  const told = (e) => (e instanceof TelegramError ? new ChannelError(SAYS[e.kind], 502) : e);
+
+  /* ---------------- what is written to the bot ---------------- */
+
+  const openPairing = () => pairing && pairing.until > now() && !pairing.candidate;
+  const wanted = () => !ended && !trouble && store?.get('bot') && ((settings().on && store.get('peer')) || openPairing());
+
+  async function poll() {
+    if (polling || !quietly(wanted)) return;
+    polling = true;
+    const sig = signal();
+    let conflicts = 0; let backoff = 0;
+    try {
+      while (!sig.aborted && wanted()) {
+        try {
+          // after a week without a message Telegram begins at another number, which may be a lower one
+          const next = Math.abs(now() - (store.get('heard') ?? 0)) > QUIET_MS ? 0 : store.get('next') ?? 0;
+          const got = await ask('getUpdates', { offset: next, timeout: pollS, allowed_updates: ['message'] }, { signal: sig, timeoutMs: (pollS + 15) * 1000 });
+          if (sig.aborted) return;
+          const after = got.reduce((m, u) => Math.max(m, u.update_id + 1), next);
+          let from = next;
+          for (const u of got) {
+            if (sig.aborted) return;
+            if (u.update_id < from) continue; // told twice
+            from = u.update_id + 1;
+            await hear(u.message, sig, u.update_id);
+          }
+          if (sig.aborted) return;
+          if (got.length) store.set({ next: after, heard: now() });
+          conflicts = 0; backoff = 0;
+        } catch (e) {
+          if (sig.aborted || !(e instanceof TelegramError)) return;
+          if (e.kind === 'token' || (e.kind === 'conflict' && (conflicts += 1) >= CONFLICTS)) { trouble = e.kind; return; }
+          backoff = Math.min(Math.max(backoff * 2, backoffMs), 5 * 60_000);
+          await nap(Math.max(backoff, e.retryMs), sig);
+        }
+      }
+    } catch { /* the store or the secret cannot be read right now: with the next round */ } finally {
+      polling = false;
+      if (sig.aborted) queueMicrotask(poll); // cut for a change of settings: it listens again at once
+    }
+  }
+
+  async function hear(m, sig, update) {
+    const from = m?.from;
+    if (!from || from.is_bot || m.chat?.type !== 'private' || m.chat.id !== from.id || m.forward_origin || m.forward_date || m.via_bot || m.sender_chat) return;
+    const whole = typeof m.text === 'string' ? m.text.trim() : '';
+    const text = whole.length <= 100 ? whole : '';
+    const user = String(from.id);
+    if (openPairing()) {
+      const code = /^(?:\/start(?:@\w+)?\s+)?([A-Za-z0-9]{8})$/.exec(text)?.[1]?.toUpperCase();
+      if (code === pairing.code) {
+        pairing.code = null; // once
+        pairing.candidate = { user, name: [from.first_name, from.last_name].filter(Boolean).join(' ').replace(/\p{C}/gu, '').slice(0, 60), username: String(from.username ?? '').slice(0, 40) };
+        return;
+      }
+      if (code && (pairing.tries += 1) >= PAIR_TRIES) pairing = null;
+    }
+    const peer = store.get('peer');
+    if (!peer || peer.user !== user || !settings().on) return;
+    const [, off, hours] = /^\/(mute|unmute)(?:@\w+)?(?:\s+(\d{1,3}))?$/i.exec(text) ?? [];
+    if (!off) { await take(m, whole, sig, update); return; }
+    const silent = off.toLowerCase() === 'mute';
+    const h = Math.min(Math.max(Number(hours) || 8, 1), 168);
+    // from when it was written, not from when this computer woke up and read it
+    store.set({ muted: silent ? Math.min(Number(m.date) * 1000 || now(), now()) + h * 3_600_000 : null });
+    await send(silent ? say(settings().lang, 'muted', h) : say(settings().lang, 'unmuted'), [], sig).catch(() => {});
+    wake();
+  }
+
+  /** An order of the owner. */
+  async function take(m, text, sig, update) {
+    const { control, lang, projects } = settings();
+    const answer = (t) => send(t, [], sig).catch(() => {});
+    if (!control || !chats) { await answer(say(lang, 'noOrders')); return; }
+    if (!text) { await answer(say(lang, 'onlyText')); return; }
+    if (!(now() - Number(m.date) * 1000 <= LATE_MS) && !/^\/(chats|status|help|start)\b/i.test(text)) { await answer(say(lang, 'late')); return; }
+    const mine = projects ? among(projects) : () => true;
+    const seen = { ...chats, list: () => chats.list().filter((c) => mine(c.cwd)), find: (id) => { const c = chats.find(id); return c && mine(c.cwd) ? c : null; },
+      send(id, t) {
+        const { how, item } = chats.send(id, t);
+        // by the message's own number: its turn may be the next one, or go on after ACVX was started anew
+        if (how !== 'held') store.set({ awaits: [...(store.get('awaits') ?? []), item].slice(-200) });
+        return how;
+      } };
+    store.set({ next: update + 1, heard: now(), doing: true });
+    let done;
+    try { done = await order(text, { chats: seen, current: store.get('chat'), lang }); } catch { done = { say: say(lang, 'notSent'), current: store.get('chat') }; }
+    store.set({ doing: null, chat: done.current ?? null });
+    await answer(done.say);
+  }
+
+  /**
+   * A turn ended in a chat. When it took a message you sent through the bot (`took`: the numbers of those it had), its
+   * reply is told here, and nothing else about that turn. Returns whether it was. The words are read again from the chat when they go out: they are not kept twice.
+   */
+  const ours = (took) => (store.get('awaits') ?? []).some((x) => took?.includes(x));
+  function replied(chat, id, state, took) {
+    if (!ours(took)) return false;
+    store.set({ awaits: store.get('awaits').filter((x) => !took.includes(x)) });
+    const note = { state, turn: id };
+    const n = Math.max(1, partsOf({ chat, note }).length);
+    for (let part = 0; part < n; part += 1) store.add({ key: `reply:${chat}:${id}:${part}`, kind: 'reply', chat, note: { ...note, part } });
+    wake();
+    return true;
+  }
+  function partsOf({ chat, note }) {
+    const { lang } = settings();
+    const over = { failed: 'overFailed', stopped: 'overStopped', unverified: 'overUnverified' }[note.state];
+    // found by its turn, not by its place: the chat may have been taken back meanwhile
+    const all = chats.entries(chat);
+    const from = all.findLastIndex((e) => e?.role === 'user' && e.turn === note.turn);
+    const next = all.findIndex((e, i) => i > from && e?.role === 'user' && !e.injected);
+    const reply = from < 0 ? null : all.slice(from, next < 0 ? undefined : next).findLast((e) => e?.role === 'assistant');
+    const text = reply ? readable(reply, lang) : '';
+    return pieces([text, over ? say(lang, over) : text ? '' : say(lang, 'overEmpty')].filter(Boolean).join('\n\n'), lang);
+  }
+
+  /* ---------------- what it tells ---------------- */
+
+  /** One message to the owner. Throws a TelegramError; what became of it is written down either way. */
+  function send(text, keys, sig) {
+    const p = line.then(() => sendNow(text, keys, sig));
+    line = p.catch(() => {});
+    return p;
+  }
+  async function sendNow(text, keys, sig) {
+    await nap(Math.max(0, last + gapMs - performance.now()), sig);
+    if (sig.aborted) throw new TelegramError('aborted');
+    last = performance.now();
+    const s = store;
+    const peer = s.get('peer');
+    const id = s.begin(keys);
+    try {
+      await ask('sendMessage', { chat_id: Number(peer.user), text, link_preview_options: { is_disabled: true } }, { signal: sig });
+      quietly(() => s.end(id, 'sent'));
+    } catch (e) {
+      // ended while it was asked: nobody knows. Everything Telegram said no to surely did not go out
+      quietly(() => s.end(id, !(e instanceof TelegramError) ? 'waiting' : ['aborted', 'unknown'].includes(e.kind) ? 'unknown' : ['refused', 'blocked'].includes(e.kind) ? 'dropped' : 'waiting'));
+      throw e;
+    } finally { last = performance.now(); }
+  }
+
+  /** Not before this time: a mute, the quiet hours, too many already, Telegram's own wish. */
+  function heldUntil(s, t) {
+    const { n, last: at } = store.since(t - DAY);
+    return Math.max(store.get('muted') ?? 0, quietUntil(s.quiet, t), n >= PER_DAY ? at + THEN_MS : 0, retryAt);
+  }
+  function wake(ms = 0) {
+    clearTimeout(timer);
+    if (ended) return;
+    timer = setTimeout(() => { pump(); }, Math.min(Math.max(ms, 0), LOOK_MS));
+    timer.unref?.();
+  }
+  const pump = () => (pumping ??= flush().catch(() => {}).finally(() => { pumping = null; }));
+  async function flush() {
+    const sig = signal();
+    while (!ended && !sig.aborted && !trouble) {
+      const s = settings();
+      if (!s.on || !store?.get('peer') || !store.get('bot')) return;
+      const t = now();
+      const mine = s.projects ? among(s.projects) : () => true;
+      const rows = []; const gone = [];
+      for (const r of store.waiting()) {
+        const chat = r.chat && chatOf(r.chat);
+        const answers = r.kind === 'reply' || r.kind === 'step';
+        const over = t - r.at > OLD_MS || !(answers ? s.control : s.kinds.includes(r.kind)) || (r.chat && (!chat || !mine(chat.cwd))) || (['approval', 'step'].includes(r.kind) && !asks(r.chat));
+        if (over) gone.push(r.key); else rows.push({ ...r, cwd: chat?.cwd });
+      }
+      store.drop(gone);
+      if (!rows.length) return;
+      // what you asked for comes at once, at any hour, one by one; only Telegram's own wish holds it up
+      const first = rows.find((r) => r.kind === 'reply' || r.kind === 'step');
+      if (first && retryAt <= t) {
+        const text = first.kind === 'step' ? say(s.lang, 'waitsFor') : partsOf(first)[first.note.part];
+        if (!text) { store.drop([first.key]); continue; } // the chat was changed meanwhile
+        if (!await deliver(text, [first.key], sig)) return;
+        continue;
+      }
+      const dueAt = (r) => r.at + (waits[r.kind] ?? 0);
+      const ready = first ? [first] : rows.filter((r) => dueAt(r) <= t || r.at > t); // from a time to come: the clock was put back
+      const until = first ? retryAt : ready.length ? heldUntil(s, t) : Math.min(...rows.map(dueAt));
+      if (until > t) { wake(until - t); return; }
+      if (!await deliver(textOf(ready, s), ready.map((r) => r.key), sig)) return;
+    }
+  }
+  /** Sends; what failed for now is tried again later. False: it is over. */
+  async function deliver(text, keys, sig) {
+    try { await send(text, keys, sig); failures = 0; retryAt = 0; return true; } catch (e) {
+      if (sig.aborted) return false;
+      if (['token', 'blocked'].includes(e.kind)) { trouble = e.kind; return false; }
+      failures += 1;
+      retryAt = now() + Math.max(e.retryMs ?? 0, Math.min(backoffMs * 2 ** failures, 5 * 60_000));
+      return true;
+    }
+  }
+
+  /** Something took place: { key, kind, chat, note }. It never throws: no chat depends on it. */
+  function tell(event) {
+    if (ended) return;
+    try {
+      const s = settings();
+      if (!s.on || !there()) return;
+      if (event.turn && s.control && open().get('peer')) {
+        // about what you sent through the bot: the reply itself, not that there is one
+        if (event.waits) { if (ours(event.took)) { if (store.add({ ...event, key: `step:${event.key}`, kind: 'step' })) wake(); return; } }
+        else if (replied(event.chat, event.turn, event.state, event.took)) return;
+      }
+      if (!s.kinds.includes(event.kind)) return;
+      if (event.chat && s.projects && !among(s.projects)(event.cwd)) return;
+      if (!open().get('peer')) return;
+      if (open().add(event)) wake();
+    } catch { /* it cannot be written down: the board shows it */ }
+  }
+  /** Messages that were to go out with a new turn, which did not start: they still wait in the chat. */
+  function unsent(ids) {
+    if (ended || !store) return;
+    quietly(() => { if (settings().control && ours(ids)) send(say(settings().lang, 'notSent'), [], signal()).catch(() => {}); });
+  }
+  /** From the timer, and when ACVX starts. */
+  function tick() {
+    if (ended) return;
+    try {
+      if (!settings().on) { if (store && !pairing && !pumping) shut(); return; }
+      if (!there()) return;
+      const sealed = open().get('bot')?.sealed;
+      if (!sealed) return;
+      preopen(sealed).then(() => {
+        poll(); wake();
+        if (store?.get('lost') && store.get('peer')) { store.set({ lost: null }); send(say(settings().lang, 'lost'), [], signal()).catch(() => {}); }
+      }).catch(() => {});
+    } catch { /* with the next round */ }
+  }
+  function shut() { cut(); clearTimeout(timer); store?.close(); store = null; }
+
+  /* ---------------- what you do on the page ---------------- */
+
+  function view() {
+    const s = settings();
+    const out = { ...s, bot: null, peer: null, pairing: null, muted: null, trouble: null, sent: null };
+    if (there()) quietly(open);
+    if (store) {
+      const bot = store.get('bot');
+      const muted = store.get('muted');
+      const { n, last: at, unknown } = store.since(now() - DAY);
+      Object.assign(out, { bot: bot && { id: bot.id, username: bot.username }, peer: store.get('peer'), muted: muted > now() ? muted : null, sent: { n, last: at, unknown, waiting: store.waiting().length } });
+      if (pairing && pairing.until <= now()) pairing = null;
+      if (pairing) out.pairing = { code: pairing.code, until: pairing.until, candidate: pairing.candidate, link: pairing.code && `https://t.me/${bot.username}?start=${pairing.code}` };
+    }
+    if (trouble) out.trouble = STORE[trouble] ?? SAYS[trouble];
+    return out;
+  }
+
+  const setToken = (input) => inTurn(async () => {
+    const token = String(input ?? '').trim();
+    if (!TOKEN.test(token)) throw new ChannelError('Đây không phải token của bot Telegram. Token có dạng 123456789:AA…', 400);
+    const once = { fetchImpl };
+    let me; let next = 0;
+    try {
+      me = await askTelegram(token, 'getMe', {}, once);
+      // it belongs to another program, which would no longer get its messages: never taken away
+      if ((await askTelegram(token, 'getWebhookInfo', {}, once)).url) throw new TelegramError('conflict');
+      // what was written to it before now is not for this ACVX
+      next = (await askTelegram(token, 'getUpdates', { offset: -1, timeout: 0, allowed_updates: ['message'] }, once)).reduce((m, u) => Math.max(m, u.update_id + 1), 0);
+    } catch (e) { throw told(e); }
+    if (!me?.is_bot || String(me.id) !== token.split(':')[0] || !/^\w{3,40}$/.test(me.username ?? '')) throw new ChannelError(SAYS.unknown, 502);
+    const s = open();
+    const place = nextPlace();
+    if (place) s.set({ placing: place });
+    const sealed = await sealSecret(token, place?.id);
+    const before = s.get('bot');
+    const same = before?.id === String(me.id);
+    cut(); pairing = null; trouble = null; retryAt = 0; failures = 0;
+    s[same ? 'set' : 'turnOver']({ bot: { id: String(me.id), username: me.username, sealed }, placing: null, next, heard: now(), ...(same ? {} : { peer: null, muted: null, chat: null, awaits: null, lost: null }) });
+    if (before?.sealed) await letGo(before.sealed);
+    tick();
+  });
+  /** Out of the store; when it does not answer, it is asked again the next time the file is opened. */
+  async function letGo(sealed) {
+    if (!(await forgetSecret(sealed)) && sealed.id) store?.set({ placing: sealed });
+  }
+  const pair = () => inTurn(async () => {
+    if (!open().get('bot')) throw new ChannelError('Nhập token của bot trước');
+    if (trouble) { trouble = null; cut(); }
+    pairing = { code: Array.from({ length: 8 }, () => LETTERS[randomInt(LETTERS.length)]).join(''), until: now() + PAIR_MS, tries: 0, candidate: null };
+    await preopen(store.get('bot').sealed);
+    poll();
+  });
+  const unpair = () => inTurn(() => { pairing = null; });
+  /** `user`: whom you saw on the page. */
+  const confirm = (user) => inTurn(async () => {
+    const who = pairing && pairing.until > now() ? pairing.candidate : null;
+    if (!who || who.user !== user) throw new ChannelError('Phần ghép đã hết hạn. Tạo mã mới.');
+    pairing = null;
+    cut(); trouble = null;
+    open().turnOver({ peer: { ...who, at: now() }, muted: null, chat: null, awaits: null, lost: null });
+    save({ ...settings(), on: true, control: false }); // orders: each time by a switch of its own
+    tick();
+    try { await send(say(settings().lang, 'hello'), [], signal()); } catch (e) { throw told(e); }
+  });
+  const change = (input) => inTurn(() => {
+    const s = normalizeTelegram(input, settings());
+    if (s.on && !(there() && open().get('peer'))) throw new ChannelError('Ghép Telegram của bạn trước khi bật');
+    if (input.on !== undefined) { cut(); trouble = null; retryAt = 0; failures = 0; }
+    // switched off: what was still to be told is let go, not told when it is on again
+    if (!s.on && store) store.drop(store.waiting().map((r) => r.key));
+    save(s);
+    if (input.control !== undefined && s.on && store) {
+      if (!s.control) { store.set({ awaits: null, chat: null }); }
+      const menu = Object.entries(say(s.lang, 'menu')).filter(([c]) => s.control ? COMMANDS.includes(c) : ['mute', 'unmute'].includes(c)).map(([command, description]) => ({ command, description }));
+      ask('setMyCommands', { commands: menu, scope: { type: 'chat', chat_id: Number(store.get('peer').user) } }).catch(() => {}); // only a help
+    }
+    if (s.on) tick(); else if (!pairing) shut();
+  });
+  const test = () => inTurn(async () => {
+    if (!there() || !open().get('peer')) throw new ChannelError('Ghép Telegram của bạn trước khi bật');
+    try { await preopen(store.get('bot').sealed); await send(say(settings().lang, 'test'), [], signal()); trouble = null; } catch (e) { throw told(e); }
+  });
+  /** Everything goes: the pairing, what was still to be told, the token. */
+  const revoke = () => inTurn(async () => {
+    cut(); pairing = null; trouble = null;
+    save({ ...settings(), on: false, control: false });
+    if (!there()) return;
+    const sealed = open().get('bot')?.sealed;
+    store.turnOver({ bot: null, peer: null, next: null, muted: null, chat: null, awaits: null, doing: null, lost: null });
+    if (sealed) await letGo(sealed);
+    shut();
+  });
+
+  return {
+    tell, unsent, tick, view, setToken, pair, unpair, confirm, change, test, revoke,
+    /** ACVX closes: at once, for good. */
+    end() { ended = true; shut(); },
+    /** For tests: when nothing is under way. */
+    idle: async () => { await turn; await pumping; },
+  };
+}

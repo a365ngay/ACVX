@@ -1216,7 +1216,8 @@ dialog { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
 .choices .path { flex: 1 1 100%; justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; height: auto; }
 
 /* toasts: above drawers, never over the composer */
-.toasts { top: 14px; bottom: auto; left: auto; right: 16px; transform: none; z-index: 60; width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+.toasts { top: 14px; bottom: auto; left: auto; right: 16px; transform: none; z-index: 60; width: min(380px, calc(100vw - 32px)); pointer-events: none;
+  margin: 0; border: 0; padding: 0; background: none; color: inherit; overflow: visible; }
 .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 8px; border-radius: var(--radius); padding: 10px 14px; box-shadow: var(--shadow-pop); border-left: 3px solid var(--accent-ink); overflow-wrap: anywhere; animation: toast-in .16s ease-out; }
 .toast.bad { border-left-color: var(--bad); background: var(--bad-bg); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }
@@ -1808,3 +1809,12 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
 .flow-tools { display: flex; grid-column: -2; }
 .fs-flows > .btn { justify-self: start; }
 @media (max-width: 700px) { .flow-row { grid-template-columns: minmax(0, 1fr); } .flow-tools { grid-column: auto; } }
+
+/* Settings → Telegram */
+.fs-telegram section { display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.fs-telegram :is(p, h3) { margin: 0; overflow-wrap: anywhere; }
+.tg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tg-row input[type=password] { width: min(420px, 100%); }
+.tg-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 4px 16px; width: 100%; }
+.tg-code { font-size: 16px; letter-spacing: 1px; user-select: all; }
+form.tg-row { width: 100%; }

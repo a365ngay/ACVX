@@ -1,0 +1,386 @@
+/*
+ * The Telegram bot against a stand-in for Telegram on this computer: whom it listens to, what it says and how often, what
+ * it does when an answer does not come, orders for agents, and that the token is nowhere to be found.
+ */
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { createBot } from '../src/channels/bot.mjs';
+import { normalizeTelegram, quietUntil, textOf } from '../src/channels/notify.mjs';
+import { pieces, readable } from '../src/channels/orders.mjs';
+import { channelsFile, openChannels } from '../src/channels/store.mjs';
+import { createChat, loadChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../src/chats.mjs';
+import { loadConfig } from '../src/config.mjs';
+import { initAcm } from '../src/profiles.mjs';
+import { useStore } from '../src/secret-store.mjs';
+import { planExport } from '../src/transfer.mjs';
+import { recoverInterrupted } from '../src/web/recover.mjs';
+import { createAcmServer } from '../src/web/server.mjs';
+import { fakeTelegram, TOKEN } from './fake-telegram.mjs';
+import { makeSandbox, silent } from './helpers.mjs';
+
+makeSandbox();
+initAcm({ log: silent });
+const cfg = loadConfig();
+
+/** A secret store that keeps what it is given in a program's memory, not on the disk. */
+const kept = new Map();
+const node = (code) => ({ cmd: process.execPath, args: ['-e', code] });
+function secrets(t, more = {}) {
+  kept.clear();
+  // the secret goes through a pipe and comes back "sealed": turned round, so that a search for it finds nothing
+  const flip = "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write([...s].reverse().join('')))";
+  useStore({
+    by: 'keychain',
+    seal: (secret, id) => ({ ...node("process.stdin.resume().on('end',()=>process.exit(0))"), input: '', read: () => { kept.set(id, [...secret].reverse().join('')); return { by: 'keychain', id }; } }),
+    open: ({ id }) => ({ ...node(flip), input: kept.get(id) ?? '', read: (s) => s }),
+    forget: ({ id }) => ({ ...node("process.exit(0)"), read: () => { kept.delete(id); return 'x'; } }),
+    ...more,
+  });
+  t.after(() => useStore(null));
+}
+const until = async (what, ms = 15_000) => { const end = performance.now() + ms; for (;;) { const v = await what(); if (v) return v; if (performance.now() > end) throw new Error(`never: ${what}`); await new Promise((r) => setTimeout(r, 15)); } };
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function bot(t, tg, more = {}) {
+  const hub = more.hub ?? mkdtempSync(join(tmpdir(), 'acm-tg-'));
+  let s = normalizeTelegram({ quiet: null });
+  const world = { chats: new Map([['aaaaaaaa', { id: 'aaaaaaaa', cwd: '/w/kho-hang', title: 'BÍ MẬT' }]]), approvals: new Set(), saved: () => s };
+  const make = (extra = {}) => createBot({ hub: () => hub, settings: () => s, save: (x) => { s = x; }, chatOf: (id) => world.chats.get(id) ?? null, asks: (id) => world.approvals.has(id), among: (p) => (cwd) => p.includes(cwd), fetchImpl: tg.fetchImpl, waits: {}, gapMs: 5, pollS: 1, backoffMs: 20, ...more, ...extra });
+  const b = make();
+  t.after(() => b.end());
+  return { b, world, hub, make, set: (x) => { s = normalizeTelegram(x, s); } };
+}
+async function paired(t, tg, more) {
+  const x = bot(t, tg, more);
+  await x.b.setToken(TOKEN); await x.b.pair();
+  tg.write(x.b.view().pairing.code);
+  await until(() => x.b.view().pairing?.candidate);
+  await x.b.confirm('42');
+  tg.sent.length = 0;
+  return x;
+}
+
+test('settings, quiet hours over midnight, and what is said: no word of a chat', () => {
+  for (const bad of [{ on: 1 }, { kinds: ['x'] }, { quiet: { from: '25:00', to: '07:00' } }, { quiet: { from: '07:00', to: '07:00' } }, { projects: [''] }, { control: 'yes' }]) assert.throws(() => normalizeTelegram(bad), /Telegram/);
+  const s = normalizeTelegram({});
+  assert.deepEqual([s.on, s.control, s.names, s.quiet], [false, false, false, { from: '22:00', to: '07:00' }]);
+  const at = (h, m = 0, d = 10) => new Date(2026, 11, d, h, m).getTime();
+  assert.deepEqual([at(23), at(3), at(7), at(21, 59)].map((x) => quietUntil(s.quiet, x)), [at(7, 0, 11), at(7), 0, 0]);
+  assert.deepEqual([at(13), at(15)].map((x) => quietUntil({ from: '12:00', to: '14:00' }, x)), [at(14), 0]);
+  const rows = [{ kind: 'approval', cwd: '/x/kho\u202Ehang' }, { kind: 'approval', cwd: '/x/kho\u202Ehang' }, { kind: 'failed', cwd: '/y/web' }];
+  assert.equal(textOf(rows, { lang: 'vi', names: false }), 'ACVX\n• chờ bạn duyệt một bước (2)\n• lượt kết thúc với lỗi\nMở ACVX trên máy tính để xem.');
+  assert.match(textOf(rows, { lang: 'en', names: true }), /• khohang: a step waits for your permission \(2\)\n• web: a turn ended/);
+  assert.ok(textOf(Array.from({ length: 3000 }, (_, i) => ({ kind: 'done', cwd: `/x/${'d'.repeat(50)}${i}` })), { lang: 'vi', names: true }).length <= 3500);
+});
+
+test('the token: checked, only in the secret store, never in an answer, a file or an error', async (t) => {
+  secrets(t);
+  const tg = await fakeTelegram(t);
+  const { b, hub } = bot(t, tg);
+  await assert.rejects(b.setToken('abc'), (e) => e.status === 400);
+  await assert.rejects(b.setToken(TOKEN.replace('123456789', '987654321')), (e) => /không nhận token/.test(e.message) && !e.message.includes('AAcanary'));
+  assert.equal(existsSync(channelsFile(hub)), false, 'nothing is kept of a token that is not right');
+  tg.webhook = 'https://x.example';
+  await assert.rejects(b.setToken(TOKEN), /chương trình khác/);
+  assert.equal(tg.calls.some((c) => /delete|setWebhook/i.test(c.method)), false);
+  tg.webhook = ''; tg.down = true;
+  await assert.rejects(b.setToken(TOKEN), (e) => /Không kết nối/.test(e.message) && !JSON.stringify(e, Object.getOwnPropertyNames(e)).includes('AAcanary'));
+  tg.down = false;
+  await b.setToken(` ${TOKEN}\n`);
+  assert.equal(b.view().bot.username, 'acvx_123456789_bot');
+  assert.equal(JSON.stringify(b.view()).includes('AAcanary'), false);
+  for (const f of readdirSync(hub, { recursive: true }).map((x) => join(hub, x)).filter((x) => statSync(x).isFile())) assert.equal(readFileSync(f).includes('AAcanary'), false, f);
+  await b.revoke();
+  assert.deepEqual([kept.size, b.view().bot, b.view().on], [0, null, false]);
+});
+
+test('without a secret store there is no bot: nothing falls back to a file', async (t) => {
+  secrets(t, { open: () => ({ ...node('process.exit(1)'), read: (s) => s }) });
+  const tg = await fakeTelegram(t);
+  const { b } = bot(t, tg);
+  await assert.rejects(b.setToken(TOKEN), /Kho bí mật/);
+  assert.equal(b.view().bot, null);
+});
+
+test('pairing: only with the code, in a private chat, by a person, while it is open; and you confirm whom', async (t) => {
+  secrets(t);
+  const tg = await fakeTelegram(t);
+  tg.write('cũ, trước khi có ACVX');
+  const { b, set } = bot(t, tg);
+  await assert.rejects(b.pair(), /token/);
+  await b.setToken(TOKEN); await b.pair();
+  const { code, link } = b.view().pairing;
+  assert.equal(link, `https://t.me/acvx_123456789_bot?start=${code}`);
+  tg.write(code, { type: 'group' }); tg.write(code, { forward_date: 1 }); tg.write(code, { via_bot: { id: 1 } }); tg.write('ABCDEFGH', { id: 7 });
+  const last = tg.write('xin chào', { id: 7 });
+  await until(() => tg.updates.at(-1).update_id === last && tg.calls.filter((c) => c.method === 'getUpdates').length > 3);
+  await nap(100);
+  assert.equal(b.view().pairing.candidate, null);
+  tg.write(`/start ${code}`, { name: 'An\u202E' });
+  const { candidate } = await until(() => b.view().pairing?.candidate && b.view().pairing);
+  assert.deepEqual([candidate.user, candidate.name, b.view().pairing.code], ['42', 'An', null]);
+  tg.write(code, { id: 7 }); // a second one, too late
+  await assert.rejects(b.confirm('7'), /hết hạn/);
+  assert.equal(tg.sent.length, 0, 'nobody got an answer before you confirmed');
+  await b.confirm('42');
+  assert.deepEqual([b.view().peer.user, b.view().on, tg.sent.map((m) => m.chat_id)], ['42', true, [42]]);
+  assert.equal(tg.sent[0].text.includes('Đã ghép'), true);
+  // five wrong ones close it
+  await b.pair();
+  for (let i = 0; i < 5; i += 1) tg.write('WRNGCDEF', { id: 9 });
+  await until(() => !b.view().pairing);
+  set({});
+});
+
+test('one thing is told once; many at once are one message; more than five in a day wait; a mute holds', async (t) => {
+  secrets(t);
+  const tg = await fakeTelegram(t);
+  let clock = Date.now();
+  const { b, world } = await paired(t, tg, { now: () => clock });
+  clock += 86_400_001; // the greeting is not of today
+  for (let i = 0; i < 1000; i += 1) b.tell({ key: `turn:aaaaaaaa:${i % 100}`, kind: 'failed', chat: 'aaaaaaaa', cwd: '/w/kho-hang' });
+  await until(() => tg.sent.length); await b.idle();
+  assert.deepEqual([tg.sent.length, tg.sent[0].text.match(/\((\d+)\)/)[1], b.view().sent.waiting], [1, '100', 0]);
+  assert.equal(/BÍ MẬT|kho-hang/.test(JSON.stringify(tg.sent)), false);
+  for (let i = 0; i < 8; i += 1) { b.tell({ key: `n${i}`, kind: 'failed', chat: 'aaaaaaaa', cwd: '/w/kho-hang' }); await nap(40); await b.idle(); }
+  assert.deepEqual([tg.sent.length, b.view().sent.waiting], [5, 4]);
+  clock += 61 * 60_000; b.tick();
+  await until(() => tg.sent.length === 6);
+  tg.write('/mute 3', { at: clock }); tg.write('/mute 9', { id: 7, at: clock });
+  await until(() => b.view().muted);
+  assert.ok(Math.abs(b.view().muted - clock - 3 * 3_600_000) < 2000);
+  // what is answered meanwhile is not told any more
+  world.approvals.add('aaaaaaaa');
+  b.tell({ key: 'a1', kind: 'approval', chat: 'aaaaaaaa', cwd: '/w/kho-hang' });
+  await nap(80); assert.equal(b.view().sent.waiting, 1);
+  world.approvals.clear(); clock += 4 * 3_600_000; b.tick();
+  await until(() => b.view().sent.waiting === 0);
+  assert.equal(tg.sent.some((m) => m.text.includes('duyệt một bước')), false);
+  assert.equal(tg.sent.every((m) => m.chat_id === 42), true);
+});
+
+test('Telegram says wait, does not answer, or is not there: later, never twice, or not at all', async (t) => {
+  secrets(t);
+  const tg = await fakeTelegram(t);
+  const { b } = await paired(t, tg);
+  const tell = (key) => b.tell({ key, kind: 'failed', chat: 'aaaaaaaa', cwd: '/w/kho-hang' });
+  tg.fail.sendMessage = [{ code: 429, retry: 1 }];
+  const from = performance.now();
+  tell('một'); b.tick();
+  await until(() => tg.sent.length === 1);
+  assert.ok(performance.now() - from >= 950, 'as long as it was told');
+  tg.fail.sendMessage = ['after']; // it arrived, and the answer was lost
+  tell('hai'); await until(() => tg.sent.length === 2);
+  await nap(150); b.tick(); await nap(150);
+  assert.deepEqual([tg.sent.length, b.view().sent.unknown, b.view().sent.waiting], [2, 1, 0]);
+  tg.down = true; tell('ba'); await nap(100);
+  assert.equal(b.view().sent.waiting, 1);
+  tg.down = false; await until(() => tg.sent.length === 3);
+  tg.fail.sendMessage = [{ code: 403, text: 'Forbidden: bot was blocked by the user' }];
+  tell('bốn'); await until(() => b.view().trouble);
+  assert.match(b.view().trouble, /chặn bot/);
+});
+
+test('another program asks for the same bot: it stops and says so; the token is no longer good: the same', async (t) => {
+  secrets(t);
+  const tg = await fakeTelegram(t);
+  const { b } = await paired(t, tg);
+  tg.fail.getUpdates = Array(9).fill({ code: 409 });
+  tg.write('/unmute'); b.tick();
+  await until(() => b.view().trouble);
+  assert.match(b.view().trouble, /chương trình khác/);
+  const { polls } = tg; await nap(150); b.tick(); await nap(100);
+  assert.equal(tg.polls, polls, 'it does not fight for it');
+  tg.fail = {}; await b.change({ on: true });
+  assert.equal(b.view().trouble, null);
+  tg.token = '123456789:BBother_other_other_other_other_other1';
+  await until(() => /không nhận token/.test(b.view().trouble ?? ''));
+});
+
+test('after a week without a word Telegram counts from another number: it still hears you', async (t) => {
+  secrets(t);
+  const tg = await fakeTelegram(t);
+  let clock = Date.now();
+  const { b } = await paired(t, tg, { now: () => clock });
+  tg.updates.length = 0; tg.seq = 3; clock += 8 * 86_400_000;
+  await nap(1200);
+  tg.write('/mute 1', { at: clock });
+  await until(() => b.view().muted);
+});
+
+test('revoked, or another owner: what still waited goes to nobody', async (t) => {
+  secrets(t);
+  const tg = await fakeTelegram(t);
+  const { b } = await paired(t, tg);
+  tg.down = true;
+  for (let i = 0; i < 20; i += 1) b.tell({ key: `r${i}`, kind: 'failed', chat: 'aaaaaaaa', cwd: '/w/kho-hang' });
+  await nap(60);
+  await b.revoke(); tg.down = false; await nap(200); b.tick(); await nap(100);
+  assert.deepEqual([tg.sent.length, b.view().peer], [0, null]);
+});
+
+test('ended while a message is sent: unknown, not sent again; a store that is damaged is left alone', async (t) => {
+  secrets(t);
+  const file = channelsFile(mkdtempSync(join(tmpdir(), 'acm-tg-')));
+  let s = openChannels({ file });
+  s.turnOver({ peer: { user: '42' } });
+  s.add({ key: 'a', kind: 'failed', chat: 'x' }); s.add({ key: 'b', kind: 'failed', chat: 'x' });
+  s.begin(['a']); s.close();
+  s = openChannels({ file });
+  assert.deepEqual([s.waiting().map((r) => r.key), s.since(0).unknown], [['b'], 1]);
+  assert.equal(s.add({ key: 'a', kind: 'failed', chat: 'x' }), false);
+  assert.throws(() => openChannels({ file }), (e) => e.why === 'busy');
+  s.close();
+  assert.equal(JSON.stringify(planExport(cfg)).includes('channels-v1'), false);
+});
+
+test('a reply as text: ACVX’s blocks become questions, a long one comes in pieces that lose nothing', () => {
+  const ask = '```acm-ask\n{"questions":[{"question":"Chọn màu?","options":[{"label":"Đỏ"},{"label":"Xanh"}]}]}\n```';
+  assert.equal(readable({ text: `Xong phần một.\n\n${ask}\n\`\`\`acm-next\nlàm tiếp\n\`\`\`` }, 'vi'), 'Xong phần một.\n\n❓ Chọn màu?\n- Đỏ\n- Xanh\n\nTrả lời bằng một tin nhắn.');
+  const long = Array.from({ length: 2000 }, (_, i) => `từ${i}`).join(' ');
+  const p = pieces(long, 'vi');
+  assert.equal(p.join(' '), long); assert.ok(p.every((x) => x.length <= 4096));
+  assert.match(pieces('x'.repeat(50_000), 'vi').at(-1), /còn 34800 ký tự/);
+  assert.equal(pieces('😀'.repeat(3000), 'vi').join('').includes('\uFFFD') || pieces('a' + '😀'.repeat(3000), 'vi').some((x) => /[\uD800-\uDBFF]$/.test(x)), false);
+});
+
+/* ---------------- orders, through the whole of ACVX ---------------- */
+
+async function acvx(t, tg, runTurn) {
+  secrets(t);
+  const app = createAcmServer({ token: 't', ensure: async (_, b) => b, runTurn, fetchImpl: tg.fetchImpl });
+  await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok));
+  t.after(async () => { await app.stopAll(200); app.server.closeAllConnections(); await new Promise((ok) => app.server.close(ok)); });
+  const call = async (path, body) => {
+    const r = await fetch(`http://127.0.0.1:${app.server.address().port}/api/${path}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-acm-token': 't' }, body: body && JSON.stringify(body) });
+    const j = await r.json(); if (!r.ok) throw Object.assign(new Error(j.error), { status: r.status }); return j;
+  };
+  await call('telegram/token', { token: TOKEN });
+  const { pairing } = await call('telegram/pair', {});
+  tg.write(pairing.code);
+  await until(async () => (await call('telegram')).pairing?.candidate);
+  await call('telegram/confirm', { user: '42' });
+  await call('telegram/settings', { quiet: null });
+  const said = (re) => until(() => tg.sent.find((m) => re.test(m.text)));
+  return { app, call, said };
+}
+
+test('orders: off until you turn them on; then a message goes into the chosen chat and its reply comes back', async (t) => {
+  const tg = await fakeTelegram(t);
+  const got = [];
+  const { call, said } = await acvx(t, tg, async ({ prompt }) => { got.push(prompt); return { ok: true, text: 'Đã làm xong phần được giao.' }; });
+  const dir = mkdtempSync(join(tmpdir(), 'acm-tg-du-an-'));
+  const { id } = createChat(cfg, { cwd: dir, title: 'Sửa kho' });
+  tg.write('làm giúp việc này'); await said(/Chưa bật nhận lệnh/);
+  assert.equal((await call('telegram')).control, false);
+  await call('telegram/settings', { control: true });
+  tg.write('/chats'); const list = await said(/Sửa kho/);
+  assert.match(list.text, new RegExp(`/c_${id} Sửa kho`));
+  tg.write('/c_' + id, { id: 7 }); tg.write('chạy đi', { id: 7 }); // somebody else
+  tg.write('/c_' + id); await said(/Đang nhắn với: Sửa kho/);
+  tg.write('thêm nút Lưu'); await said(/Đã làm xong phần được giao/);
+  assert.equal(got.length, 1); assert.match(got[0], /thêm nút Lưu/);
+  assert.equal(readChatTranscript(cfg, id).filter((e) => e.role === 'user').length, 1);
+  await nap(100);
+  assert.equal(tg.sent.some((m) => m.text.startsWith('ACVX\n')), false, 'the reply says it: no notice beside it');
+  assert.equal(tg.sent.every((m) => m.chat_id === 42), true);
+  tg.write('/new'); await said(/Đã tạo chat mới/);
+  tg.write('việc khác'); await until(() => got.length === 2);
+  assert.equal(readChatTranscript(cfg, id).filter((e) => e.role === 'user').length, 1, 'into the new chat, not the old one');
+  tg.write(null); await said(/chỉ nhận tin chữ/);
+  tg.write('/rm -rf'); await said(/Gửi tin thường/);
+  assert.equal(got.length, 2);
+});
+
+test('an order from when ACVX did not run is not carried out; one told twice is carried out once; past what waits: no', async (t) => {
+  const tg = await fakeTelegram(t);
+  const got = [];
+  const { call, said } = await acvx(t, tg, async ({ prompt }) => { got.push(prompt); return { ok: true, text: 'rồi' }; });
+  const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Muộn' });
+  await call('telegram/settings', { control: true });
+  tg.write(`/c_${id}`); await said(/Đang nhắn với: Muộn/);
+  tg.write('xoá bản cũ', { at: Date.now() - 3_600_000 }); await said(/chưa được thực hiện/);
+  const n = tg.write('một lần'); tg.write('một lần', { update: n });
+  await said(/^rồi$/); await nap(300);
+  assert.equal(got.length, 1);
+  writeQueue(cfg, id, [{ id: 'q', text: 'chưa rõ', at: new Date().toISOString(), state: 'unknown' }]);
+  tg.write('chen vào'); await said(/có việc đang chờ bạn/);
+  assert.deepEqual([got.length, readQueue(cfg, id).map((q) => q.id)], [1, ['q']]);
+});
+
+test('a reply goes with the message it answers: not with a turn from the computer, not with the turn before', async (t) => {
+  const tg = await fakeTelegram(t);
+  const turns = [];
+  const { call, said } = await acvx(t, tg, ({ prompt, signal }) => new Promise((ok) => {
+    turns.push({ prompt, end: (text) => ok({ ok: true, text }) });
+    signal.addEventListener('abort', () => ok({ ok: false, text: '', error: { kind: 'aborted', message: 'Đã dừng' } }), { once: true });
+  }));
+  const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Ghép', permission: 'plan' });
+  await call('telegram/settings', { control: true });
+  tg.write(`/c_${id}`); await said(/Đang nhắn với: Ghép/);
+  await call(`chats/${id}/queue`, { text: 'việc ok của máy tính' });
+  await until(() => turns.length === 1);
+  tg.write('ok'); await said(/Đã gửi thêm vào lượt/);
+  turns[0].end('BÍ MẬT CỦA MÁY TÍNH');
+  await until(() => turns.length === 2);
+  turns[1].end('trả lời cho bot'); await said(/^trả lời cho bot$/);
+  // and one from the computer after it
+  await until(async () => !(await call('board')).running.length);
+  await call(`chats/${id}/queue`, { text: 'ok' }); await until(() => turns.length === 3);
+  turns[2].end('BÍ MẬT KHÁC'); await nap(300);
+  assert.equal(tg.sent.some((m) => m.text.includes('BÍ MẬT')), false);
+  // beside a chat that may only read, a new one may only read
+  tg.write('/new'); await said(/Đã tạo chat mới/);
+  tg.write('/status'); await said(/Chat chưa đặt tên/);
+  tg.write('/chats'); const list = await said(/✓ Chat chưa đặt tên/);
+  assert.equal(loadChat(cfg, /\/c_(\w{8}) ✓/.exec(list.text)[1]).overrides.permission, 'plan');
+  // a chat whose project is at an unknown place takes nothing: told, and nothing is left in it
+  const c = loadChat(cfg, id); c.placeAsk = { x: 1 }; saveChat(cfg, c);
+  tg.write(`/c_${id}`); await nap(200); tg.write('đi'); await said(/Chưa gửi: Ghép/);
+  assert.deepEqual([turns.length, readQueue(cfg, id).length], [3, 0]);
+});
+
+test('ACVX is updated in the middle of your turn: it goes on after the start, and its reply still comes to you', async (t) => {
+  const tg = await fakeTelegram(t);
+  let begun = false;
+  const { app, call, said } = await acvx(t, tg, ({ signal }) => new Promise((ok) => { begun = true; signal.addEventListener('abort', () => ok({ ok: false, text: '', error: { kind: 'aborted', message: 'Đã dừng' } }), { once: true }); }));
+  const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Tiếp' });
+  await call('telegram/settings', { control: true });
+  tg.write(`/c_${id}`); await said(/Đang nhắn với: Tiếp/);
+  tg.write('việc dài'); await until(() => begun); await said(/Đã gửi vào Tiếp/);
+  await app.stopAll(5000, { forUpdate: true });
+  assert.deepEqual(await recoverInterrupted(loadConfig()), [id]);
+  const again = createAcmServer({ token: 't', ensure: async (_, b) => b, runTurn: async () => ({ ok: true, text: 'xong sau khi mở lại' }), fetchImpl: tg.fetchImpl });
+  await new Promise((ok) => again.server.listen(0, '127.0.0.1', ok));
+  t.after(async () => { await again.stopAll(200); again.server.closeAllConnections(); again.server.close(); });
+  again.tickTelegram();
+  const { port } = again.server.address();
+  assert.equal(again.resumeInterrupted(id, `127.0.0.1:${port}`, port), true);
+  await said(/^xong sau khi mở lại$/);
+  assert.equal(tg.sent.some((m) => /Lượt đã dừng|bị ngắt/.test(m.text)), false);
+});
+
+test('/stop ends the turn; a step that needs permission is told, and cannot be allowed from there', async (t) => {
+  const tg = await fakeTelegram(t);
+  let asked; let answered = null;
+  const { call, said } = await acvx(t, tg, ({ signal, approval }) => new Promise((ok) => {
+    asked = approval;
+    approval?.ask?.({ tool: 'Bash', detail: 'rm x', input: { command: 'rm x' } }, signal)?.then?.((r) => { answered = r; });
+    signal.addEventListener('abort', () => ok({ ok: false, text: '', error: { kind: 'aborted', message: 'Đã dừng' } }), { once: true });
+  }));
+  const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Dừng' });
+  await call('telegram/settings', { control: true });
+  tg.write(`/c_${id}`); await said(/Đang nhắn với: Dừng/);
+  tg.write('chạy lâu'); await said(/Đã gửi vào Dừng/);
+  if (asked?.ask) await said(/đang chờ bạn duyệt/);
+  tg.write('/yes'); await said(/Gửi tin thường/);
+  assert.equal(answered, null);
+  tg.write('/stop'); await said(/Đang dừng/); await said(/^Lượt đã dừng/);
+  await until(async () => !(await call('board')).running.length);
+  tg.write('/stop'); await said(/không có lượt nào/);
+  assert.equal(loadChat(cfg, id).id, id);
+});

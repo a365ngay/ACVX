@@ -13,6 +13,7 @@ import { remoteSettings } from './remote.js';
 import { settingsSaver } from './saver.js';
 import { serverText } from './server-text.js';
 import { renderStats } from './stats.js';
+import { telegramSettings } from './telegram.js';
 import { renderTeamCopies } from './team-copies.js';
 import { presetName, teamEditor, teamFlow } from './team.js';
 import { settingsTransfer } from './transfer.js';
@@ -38,6 +39,7 @@ const SETTINGS_TABS = [
   { id: 'library', label: 'Skill & MCP', icon: 'plug', adv: true },
   { id: 'browsers', label: 'Trình duyệt', icon: 'globe', adv: true },
   { id: 'remote', label: 'Điện thoại', icon: 'phone', adv: true },
+  { id: 'telegram', label: 'Telegram', icon: 'bell', adv: true },
   { id: 'learning', label: 'Tự học', icon: 'brain', adv: true },
 ];
 
@@ -122,6 +124,14 @@ export function renderSettings() {
     const panel = h('div', { class: 'fs-inner fs-flows' });
     body.replaceChildren(panel);
     guard(() => app.flows.settings(panel));
+    return;
+  }
+  if (tab.id === 'telegram') {
+    if (body.dataset.tab === 'telegram' && body.firstElementChild?.childElementCount && $('#settings').open) return; // what you are typing stays
+    body.dataset.tab = 'telegram';
+    const panel = h('div', { class: 'fs-inner fs-telegram' });
+    body.replaceChildren(panel);
+    guard(() => telegramSettings(panel));
     return;
   }
   if (tab.id === 'remote') {
