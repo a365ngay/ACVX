@@ -20,8 +20,9 @@ export function openHubIndex(cfg) {
 /**
  * Find a Claude/Codex transcript file by session id (or prefix), index first, then a disk scan.
  * `index`: the index, already open, for who looks up many at once (it stays open).
+ * `scan: false`: ask the index only. The scan goes over every session folder, seconds on a full disk.
  */
-export function locateTranscript(cfg, idPrefix, { index = null } = {}) {
+export function locateTranscript(cfg, idPrefix, { index = null, scan = true } = {}) {
   if (index || existsSync(indexPath(cfg))) {
     const db = index ?? openHubIndex(cfg);
     try {
@@ -34,6 +35,7 @@ export function locateTranscript(cfg, idPrefix, { index = null } = {}) {
       if (!index) db.close();
     }
   }
+  if (!scan) return null;
   const claudeProjects = join(cfg.hub, 'claude', 'projects');
   if (existsSync(claudeProjects)) {
     const root = realpathSync(claudeProjects);
@@ -47,7 +49,7 @@ export function locateTranscript(cfg, idPrefix, { index = null } = {}) {
     const root = join(cfg.hub, 'codex', sub);
     if (!existsSync(root)) continue;
     for (const e of readdirSync(realpathSync(root), { recursive: true, withFileTypes: true })) {
-      if (e.isFile() && e.name.endsWith('.jsonl') && e.name.includes(idPrefix)) return { provider: 'codex', file: join(e.parentPath ?? e.path, e.name) };
+      if (e.isFile() && /\.jsonl(\.zst)?$/.test(e.name) && e.name.includes(idPrefix)) return { provider: 'codex', file: join(e.parentPath ?? e.path, e.name.replace(/\.zst$/, '')) };
     }
   }
   for (const file of geminiFiles(cfg.hub)) {

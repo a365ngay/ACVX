@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { join, parse } from 'node:path';
 
+import { onDisk } from './history/parse.mjs';
 import { deleteChat, isUnsaved, listChats, readChatTranscript, viewChats } from './chats.mjs';
 import { checkedInputs } from './check-inputs.mjs';
 import { claudeAppGroupNames, claudeAppTitles } from './claude-app.mjs';
@@ -442,7 +443,7 @@ function withIndex(cfg, fn, fallback) {
  * back as soon as the folder is. Where nobody can tell (a drive not plugged in, a network folder), it stays.
  */
 function nothingLeft({ key, cwd, names, files }) {
-  if (files.some((f) => existsSync(f))) return false;
+  if (files.some((f) => onDisk(f))) return false;
   const { root } = parse(cwd);
   const here = process.platform === 'win32' ? /^[a-z]:[\\/]$/i.test(root) : root === '/' && !/^\/(Volumes|media|mnt|run\/media)\//.test(cwd);
   // the project itself too (key): what is listed may have run in a worktree of it that is long removed

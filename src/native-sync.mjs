@@ -47,8 +47,8 @@ export function linkedSessionIds(chat) {
   return links(chat).map((l) => l.id);
 }
 
-/** Pull new native messages into one chat. Returns how many were added. `index`: () -> the open index, or null. */
-export async function syncChatFromNative(cfg, chat, { force = false, index = () => null } = {}) {
+/** Pull new native messages into one chat. Returns how many were added. `index`, `scan`: see locateTranscript; index is () -> the open index, or null. */
+export async function syncChatFromNative(cfg, chat, { force = false, index = () => null, scan = true } = {}) {
   if (chat.turnAt && Date.now() - chat.turnAt < TURN_GRACE_MS) return 0;
   let added = 0;
   let changed = false;
@@ -56,7 +56,7 @@ export async function syncChatFromNative(cfg, chat, { force = false, index = () 
   for (const link of links(chat)) {
     let file = link.file;
     if (link.provider === 'gemini' && file?.endsWith('.json') && existsSync(file + 'l')) file += 'l';
-    if (!transcriptExists(link.provider, file)) file = locateTranscript(cfg, link.id, { index: index() })?.file;
+    if (!transcriptExists(link.provider, file)) file = locateTranscript(cfg, link.id, { index: index(), scan })?.file;
     if (!file) continue;
     let stamp;
     let at;
@@ -90,6 +90,8 @@ export async function syncChatFromNative(cfg, chat, { force = false, index = () 
 export async function syncLinkedChats(cfg, { sessionIds = null, skip = new Set() } = {}) {
   const want = sessionIds ? new Set(sessionIds) : null;
   const result = [];
+  // The round over all chats does not search the disk for a session the index has no file for: one such
+  // session cost a scan of every folder each time, 56 of them kept the app from answering at all.
   // opened once for the whole round: this runs every few seconds, and opening it for each chat held up the app
   let db = null;
   const index = () => (db ??= existsSync(indexPath(cfg)) ? openHubIndex(cfg) : null);
@@ -99,7 +101,7 @@ export async function syncLinkedChats(cfg, { sessionIds = null, skip = new Set()
       const ids = linkedSessionIds(chat);
       if (!ids.length || (want && !ids.some((id) => want.has(id)))) continue;
       try {
-        const n = await syncChatFromNative(cfg, chat, { index });
+        const n = await syncChatFromNative(cfg, chat, { index, scan: Boolean(want) });
         if (n) result.push({ chat: chat.id, added: n });
       } catch { /* unreadable transcript: next round */ }
     }

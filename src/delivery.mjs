@@ -9,9 +9,9 @@
  * Accepted: it leaves the queue and is part of the turn. The same text twice is two messages; only
  * the message id counts. Messages after one that is unknown wait too, so the order stays yours.
  */
-import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 
+import { openTranscript } from './history/parse.mjs';
 import { keepChat, keepChatTranscript, loadChat, readChatTail, readQueue, writeQueue } from './chats.mjs';
 import { locateTranscript } from './sessions.mjs';
 
@@ -49,7 +49,7 @@ export async function findInSession(file, id, known = null) {
   if (!id) return 'unknown';
   let kept = false;
   let seen = false;
-  const lines = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
+  const lines = createInterface({ input: openTranscript(file), crlfDelay: Infinity });
   for await (const line of lines) {
     const mine = line.includes(id);
     if (!mine && !(known && !kept && line.includes(known))) continue;

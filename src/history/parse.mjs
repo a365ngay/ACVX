@@ -1,4 +1,6 @@
 import { createReadStream, readFileSync, openSync, readSync, closeSync, existsSync, statSync } from 'node:fs';
+import { pipeline } from 'node:stream';
+import { createZstdDecompress } from 'node:zlib';
 import { basename, dirname, join, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
@@ -190,7 +192,7 @@ export async function readTranscript(provider, file, { maxMessages = Infinity, n
     return { ...t, messages: t.messages.map((m) => ({ ...m, text: clip(m.text) })) };
   }
   if (native && (provider === 'claude' || provider === 'codex') &&
-      statSync(file).size >= 16 * 1024 * 1024 && existsSync(HISTORY_FILTER)) {
+      existsSync(file) && statSync(file).size >= 16 * 1024 * 1024 && existsSync(HISTORY_FILTER)) {
     try {
       const child = spawn(HISTORY_FILTER, [provider, file], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
       const done = new Promise((resolve) => {
@@ -205,7 +207,7 @@ export async function readTranscript(provider, file, { maxMessages = Infinity, n
       }
     } catch { /* Discard partial output and retry from the original file. */ }
   }
-  return collectTranscript(provider, file, maxMessages, createReadStream(file, { encoding: 'utf8' }));
+  return collectTranscript(provider, file, maxMessages, openTranscript(file));
 }
 
 async function collectTranscript(provider, file, maxMessages, input) {
@@ -235,15 +237,33 @@ async function collectTranscript(provider, file, maxMessages, input) {
   return out;
 }
 
+/**
+ * Where a session file is now: Codex (0.180) packs old sessions, x.jsonl becomes x.jsonl.zst. Everywhere else
+ * a session keeps its .jsonl name. null: neither is there.
+ */
+export function onDisk(file) {
+  if (existsSync(file)) return file;
+  return file.endsWith('.jsonl') && existsSync(`${file}.zst`) ? `${file}.zst` : null;
+}
+
+/** The text of a session file as a stream, packed or not. */
+export function openTranscript(file) {
+  const real = onDisk(file) ?? file;
+  if (!real.endsWith('.zst')) return createReadStream(real, { encoding: 'utf8' });
+  const text = createZstdDecompress();
+  pipeline(createReadStream(real), text, () => {}); // a failure reaches the reader through `text`
+  return text.setEncoding('utf8');
+}
+
 /** Whether a transcript can still be read (another app's chat: asked of its source). */
 export function transcriptExists(provider, file) {
   if (!file) return false;
-  return isExternal(provider) ? EXTERNAL[provider].exists(file) : existsSync(file);
+  return isExternal(provider) ? EXTERNAL[provider].exists(file) : onDisk(file) !== null;
 }
 
 /** What changes when a transcript gets new messages: "size:mtime" of a file, a source's own stamp. Throws when unreadable. */
 export function transcriptStamp(provider, file) {
   if (isExternal(provider)) return EXTERNAL[provider].stamp(file);
-  const st = statSync(file);
+  const st = statSync(onDisk(file) ?? file);
   return { stamp: `${st.size}:${st.mtimeMs}`, at: st.mtimeMs };
 }
