@@ -452,6 +452,18 @@ function chatStatusEl(chat) {
     running ? h('i', { class: 'pulse', 'aria-hidden': 'true' }) : null, label);
 }
 
+function resumeBtn(chat) {
+  return h('button', {
+    class: 'btn small primary resume-cut', type: 'button', title: tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
+    onclick: async (e) => {
+      e.currentTarget.disabled = true; // one resume per click
+      await guard(() => api(`chats/${encodeURIComponent(chat.id)}/resume`, { method: 'POST', body: {} }));
+      const d = await api(`chats/${encodeURIComponent(chat.id)}`).catch(() => null);
+      if (d && S.chat?.id === chat.id) { S.chat = d.chat; renderChatHead(); if (d.chat.running) attachTurn(chat.id); }
+    },
+  }, tr('Tiếp tục lượt bị ngắt'));
+}
+
 function renderChatHead() {
   const chat = S.chat;
   flows.render();
@@ -470,7 +482,12 @@ function renderChatHead() {
   next.replaceChildren();
   // team chats list every role: that row goes under the title instead of squeezing it
   next.classList.toggle('team-roles', chat.team?.effective === 'always');
+  const cut = Boolean(chat.interrupted?.text && !chat.running && !S.streaming);
+  next.classList.toggle('cut', cut);
   next.append(chatStatusEl(chat));
+  // a turn cut off because acm stopped mid-turn (not resumed by itself): offer to go on with it.
+  // Right after the status: what comes later in this row is cut when there is no room
+  if (cut) next.append(resumeBtn(chat));
   if (chat.team?.effective === 'auto') {
     // the next message may run as one agent or as a team: show both
     next.append(h('span', { class: 'chip', title: tr('Agent lập kế hoạch xem trước: việc nhỏ thì một agent làm, việc lớn thì cả nhóm. Gõ /team hoặc /solo ở đầu tin để tự chọn.') }, tr('Nhóm: tự quyết')));
@@ -488,18 +505,9 @@ function renderChatHead() {
     next.append(h('span', { class: 'state bad' }, chat.recovery ? tf`Hết quota · sớm nhất ${chat.recovery.profile} lúc ${fmtTime(chat.recovery.at)}` : tr('Không có tài khoản khả dụng')),
       h('button', { class: 'btn small', type: 'button', title: tr('Xem quota, bật hoặc thêm tài khoản'), onclick: () => openSettings('accounts') }, tr('Quản lý tài khoản')));
   }
-  // a turn cut off because acm stopped mid-turn (not resumed by itself): offer to go on with it
-  if (chat.interrupted?.text && !chat.running && !S.streaming) {
-    if (chat.interrupted.ask) next.append(h('span', { class: 'hint' }, `${chat.interrupted.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn')}${chat.interrupted.steps?.length ? `: ${chat.interrupted.steps.join(', ')}` : ''}`));
-    next.append(h('button', {
-      class: 'btn small primary', type: 'button', title: tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
-      onclick: async (e) => {
-        e.currentTarget.disabled = true; // one resume per click
-        await guard(() => api(`chats/${encodeURIComponent(chat.id)}/resume`, { method: 'POST', body: {} }));
-        const d = await api(`chats/${encodeURIComponent(chat.id)}`).catch(() => null);
-        if (d && S.chat?.id === chat.id) { S.chat = d.chat; renderChatHead(); if (d.chat.running) attachTurn(chat.id); }
-      },
-    }, tr('Tiếp tục lượt bị ngắt')));
+  if (cut && chat.interrupted.ask) {
+    const why = `${chat.interrupted.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn')}${chat.interrupted.steps?.length ? `: ${chat.interrupted.steps.join(', ')}` : ''}`;
+    next.append(h('span', { class: 'hint cut-why', title: why }, why));
   }
 }
 
