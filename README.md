@@ -14,13 +14,13 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.3.1](https://github.com/a365ngay/ACVX/releases/tag/v2.3.1)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.3.2](https://github.com/a365ngay/ACVX/releases/tag/v2.3.2)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
 - **One workspace, many agents:** switch tools without juggling terminals and applications.
 - **Account routing:** move to eligible accounts when quota or sign-in errors occur, with controlled context handoffs and permissions.
-- **Goes on by itself when there is quota again (off by default):** turn it on in **Settings → Coordination**. When every account is out of quota, the turn waits and goes on once an account can be used again; messages you send meanwhile go after it. ACVX keeps the computer from going to sleep by itself while it works and waits. It does not go on by itself when the wait is over 24 hours, when a step's result is not known, for team turns or for workflow steps.
+- **Goes on by itself when there is quota again (off by default):** turn it on in **Settings → Routing**. When every account is out of quota, the turn waits and goes on once an account can be used again; messages you send meanwhile go after it. ACVX keeps the computer from going to sleep by itself while it works and waits. It does not go on by itself when the wait is over 24 hours, when a step's result is not known, for team turns or for workflow steps.
 - **Project-centered history:** find conversations from multiple CLIs and IDEs and continue with a suitable agent.
 - **Control your code:** inspect diffs, approve tools, undo eligible changes and isolate team work with Git worktrees.
 - **Learning from feedback:** keep project-specific lessons that you can inspect, edit, disable or forget.
