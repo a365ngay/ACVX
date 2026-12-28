@@ -97,10 +97,10 @@ const E = String.raw`(?![\p{L}\p{N}_])`;
 const re = (s, flags = 'iu') => new RegExp(s, flags);
 
 // said before the claim in its sentence, these make it a wish, a plan or a condition
-const HEDGE = re(`${B}(?:if|when|once|until|unless|whether|should|shall|must|will|would|could|may|might|can|need(?:s|ed)?|want|ensure|make sure|let me|let's|i'll|going to|let us|try(?:ing)? to|expect(?:ed)?|hop(?:e|es|ed|ing)|(?:aim|plan)(?:s|ned|ning|ing)? (?:to|for)|please|so that|before|previously|earlier|last (?:time|turn)|in ci|nếu|khi|lúc|trước khi|sau khi|cho đến khi|sẽ|cần|nên|phải|hãy|để|muốn|định|có thể|đảm bảo|bảo đảm|mong|hy vọng|hi vọng|dự kiến|giả sử|liệu|lượt trước|lần trước|trước đó|trước đây|hôm qua|bạn)${E}|^\\P{L}*(?:(?:the|my|our)\\s+)?(?:goals?|targets?|aims?|plans?|next steps?|mục tiêu|kế hoạch|bước tiếp(?: theo)?)\\s*(?:$|[:,–—-]|(?:is|are|remains?|là|vẫn)${E})|^\\P{L}*(?:check|verify|confirm)\\s+(?:that|if)${E}`);
+const HEDGE = re(`${B}(?:if|when|once|until|unless|whether|should|shall|must|will|would|could|may|might|can|need(?:s|ed)?|want|ensure|make sure|let me|let's|i'll|going to|let us|try(?:ing)? to|expect(?:ed)?|hop(?:e|es|ed|ing|efully)|(?:aim|plan)(?:s|ned|ning|ing)? (?:to|for)|please|so that|before|previously|earlier|last (?:time|turn)|in ci|nếu|khi|lúc|trước khi|sau khi|cho đến khi|sẽ|cần|nên|phải|hãy|để|muốn|định|có thể|đảm bảo|bảo đảm|mong|kiểm tra xem|hy vọng|hi vọng|dự kiến|giả sử|liệu|lượt trước|lần trước|trước đó|trước đây|hôm qua|bạn)${E}|^\\P{L}*(?:(?:the|my|our)\\s+)?(?:goals?|targets?|aims?|plans?|next steps?|(?:mục tiêu|kế hoạch|bước tiếp|đích đến)(?: tiếp theo| theo| chính)?)\\s*(?:$|[:,–—-]|(?:is|are|remains?|là|vẫn)${E})|^\\P{L}*(?:check|verify|confirm)\\s+(?:that|if)${E}`);
 const NOT = re(`${B}(?:not|no|never|none|without|cannot|\\w+n['’]t|fail(?:s|ed|ing|ure|ures)?|không|chưa|chẳng|thất bại|hỏng|lỗi)${E}`);
 
-const SOME = re(`${B}(?:some|most|many|few|partially|partly|only|một số|một phần|vài|hầu hết|phần lớn|chỉ|mới)${E}`);
+const SOME = re(`${B}(?:some|most|many|few|partially|partly|only|một số|một phần|vài|hầu hết|phần lớn|chỉ|mới(?=\\s+(?:\\d|có|chạy|được|một|vài)))${E}`);
 // "qua" is "passed" only where nothing comes after it that is gone through: "đi qua danh sách", "thông qua CI"
 const QUA = String.raw`(?<!(?:đi|thông|bỏ|trải|chuyển|lướt|gửi|truyền|nhảy|duyệt|chạy|lặp)\s)qua(?=\s*(?:$|[^\s\p{L}\p{N}])|\s+(?:hết|cả|rồi|và|với|nhưng|sau|trên|trong|ở|xong|sạch|mà|nên|lại)${E})`;
 const TESTS = [
@@ -183,8 +183,8 @@ const STILL = re(`${B}(?:still|vẫn|còn)\\s+(?:\\p{L}+\\s+|\\d+\\s+){0,3}?(?:$
 const BROKEN = re(`${B}(?:${BROKE})${E}`);
 const EXCEPT = re(`${B}(?:except(?:ing| for)?|apart from|aside from|other than|all but|save for|ngoại trừ|trừ|không kể)${E}`);
 // "The other 2 need a database", "riêng 2 cái thì không": the rest of them, and that it is not so with those
-const OTHERS = re(`${B}(?:the (?:others?|rest)|(?:the )?(?:other|remaining) (?:\\d+|tests?|ones)|\\d+ (?:others?|remaining|(?:\\p{L}+ )?còn lại)|còn lại \\d+|riêng (?:\\d+|một|hai|ba|vài|mấy|test|bài|ca|cái))${E}.{0,40}?${B}(?:fail\\w*|needs?|requires?|not|\\w+n['’]t|cannot|skip\\w*|không|chưa|cần|lỗi|hỏng)${E}`);
-const PART_OF = re(`(?<!${B}all\\s)(?<!\\d)\\d+\\s+(?:of|trong|trên)\\s+(?:the|these|those|our|số)\\s+(?:\\p{L}+\\s+)?(?:tests?|specs?|bài|ca)${E}`);
+const OTHERS = re(`${B}(?:the (?:others?|rest)|(?:the )?(?:other|remaining) (?:\\d+|tests?|ones)|\\d+ (?:others?|remaining|(?:\\p{L}+ )?còn lại)|còn lại \\d+|riêng (?:\\d+|một|hai|ba|vài|mấy|test|bài|ca|cái))\\s+(?:(?:tests?|ones|bài|ca|cái|thì|đều|vẫn|đang|still|are|were|is|do|does|all|just)\\s+)*(?:fail\\w*|needs?|requires?|not|\\w+n['’]t|cannot|skip\\w*|không|chưa|cần|lỗi|hỏng)${E}`);
+const PART_OF = re(`(?<!${B}all\\s)(?<!\\d)(?<n>\\d+)\\s+(?:of|trong|trên)\\s+(?:the|these|those|our|số)\\s+(?!\\k<n>\\s)(?:[\\p{L}\\p{N}]+\\s+)?(?:tests?|specs?|bài|ca)${E}`);
 const BEFORE = re(`${B}(?:earlier|before|previously|no longer|used to|trước(?: đó| đây)?|lúc đầu|ban đầu)${E}`);
 const PRINTED = /(?<![\d.])[1-9]\d*\s+(?:failed|failing|failures?)\b|\bfail(?:ed|ures?)?\s*[:=]?\s*[1-9]/i; // also in the output it quotes
 
