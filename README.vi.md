@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v2.2.1](https://github.com/a365ngay/ACVX/releases/tag/v2.2.1)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.3.0](https://github.com/a365ngay/ACVX/releases/tag/v2.3.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -104,6 +104,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 - Điều khiển Android: chat dùng ngay máy ảo có sẵn trên máy bạn, với app và tài khoản đã đăng nhập trong đó; bạn xem và chạm ngay trong ACVX.
 - Điều khiển desktop Windows, macOS và Linux (X11) qua MCP (macOS và Linux là thử nghiệm, mặc định tắt) với lớp phủ và tạm dừng khi người dùng thao tác.
 - [ACVX Remote](remote/README.md) (thử nghiệm): ghép nối điện thoại, theo dõi chat, gửi tin/ảnh, dừng và duyệt công cụ theo quyền được cấp; Cloudflare tunnel hoặc relay riêng, thông báo đẩy tùy chọn.
+- **Bot Telegram (mặc định tắt):** nối bot của chính bạn ở **Cài đặt → Nâng cao → Telegram** rồi ghép tài khoản. Bot báo khi agent chờ bạn duyệt, hỏi bạn, gặp lỗi hoặc xong việc. Giao việc bằng tin nhắn có công tắc riêng: `/chats` chọn chat, `/new` tạo chat mới, `/stop` dừng lượt, câu trả lời quay về Telegram. Việc giao qua bot không có quyền rộng hơn chat đó, và duyệt từng bước vẫn làm trên máy tính hoặc trang điện thoại. Trên Linux cần kho mật khẩu của desktop và `secret-tool` (gói `libsecret-tools` trên Ubuntu và Debian, `libsecret` trên Fedora và Arch). ACVX phải đang mở; tin quá 10 phút không được thực hiện. Ai dùng được tài khoản Telegram của bạn thì giao việc được, và tin đi qua máy chủ Telegram, không mã hoá đầu cuối.
 
 ### 🔐 Local-first, bảo mật và trải nghiệm
 

@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.2.1](https://github.com/a365ngay/ACVX/releases/tag/v2.2.1)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.3.0](https://github.com/a365ngay/ACVX/releases/tag/v2.3.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -104,6 +104,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 - Android control: a chat works in the emulator you already have, with your own apps and sign-ins in it, and you watch and touch it in ACVX.
 - Desktop control on Windows, macOS and Linux (X11; both experimental, off by default) through MCP with a visible overlay and pausing when the user takes over.
 - [ACVX Remote](remote/README.md) (experimental): pair a phone, follow chats, send messages/images, stop turns and approve tools with separate grants; Cloudflare tunnel or dedicated relay, optional push notifications.
+- **Telegram bot (off by default):** connect your own bot in **Settings → Advanced → Telegram** and pair your account. It tells you when an agent waits for you, asks something, fails or finishes. Give it work by chat, with a separate switch: `/chats` chooses a chat, `/new` starts one, `/stop` stops the turn, and the reply comes back to Telegram. An order never gets more permission than its chat has, and steps are still approved on the computer or the phone page. On Linux it needs the desktop's keyring and `secret-tool` (package `libsecret-tools` on Ubuntu and Debian, `libsecret` on Fedora and Arch). ACVX must be running; an order older than 10 minutes is not carried out. Whoever can use your Telegram account can give orders, and messages pass through Telegram's servers without end-to-end encryption.
 
 ### 🔐 Local-first, security and experience
 
