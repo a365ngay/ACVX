@@ -1228,7 +1228,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         dueChecks.delete(chat.id);
         checks.auto(chat.id, due);
       };
-      if (changedBy) { if (changedBy.ok && !controller.signal.aborted && (ask || !running.has(chat.id))) dueChecks.set(chat.id, changedBy.id); else dueChecks.delete(chat.id); }
+      if (changedBy) { if (changedBy.ok && !controller.signal.aborted) dueChecks.set(chat.id, changedBy.id); else dueChecks.delete(chat.id); }
       if (ask) streamTurn({ proof: true, acmBody: { text: ask }, headers: { host: String(req.headers?.host) }, socket: { localPort: req.socket?.localPort } }, null, cfg(), loadChat(cfg(), chat.id)).catch(checkNow);
       else if (controller.signal.reason !== updateAbort) checkNow();
       // for the daily brief, now that the chat has it all; closing for an update, the turn is not over

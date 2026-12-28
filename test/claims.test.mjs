@@ -256,23 +256,28 @@ test('second review: hopes, goals, what it admits in other words, code and files
   const bad = { runs: [pass({ exit: 1, counts: { passed: 40, failed: 2, skipped: 0 } })] };
   for (const s of ['I hope all tests pass.', 'Goal: all tests pass.', 'The goal is that all tests pass.', 'Next step: get all tests passing.', 'I aim to have all tests pass.', 'Let us check that all tests pass.', 'Mục tiêu là tất cả test đều pass.', 'Hy vọng tất cả test đều pass.']) assert.deepEqual(states(s, bad), [], s);
   for (const s of ['40 of the tests pass.', 'All tests pass, save for two.', 'Tất cả test đều pass, riêng 2 cái thì không.', 'Tests: 40 passed. The other 2 need a database.']) assert.ok(!states(s, bad).some((x) => x[1] === 'contradicted'), s);
-  for (const s of ['All tests pass.', 'I checked everything. All tests pass.', 'Tất cả test đều đạt.']) assert.deepEqual(states(s, bad), [['tests', 'contradicted', 'failed']], s);
-  for (const f of ['state.json', 'app.log', 'context.go']) assert.equal(states(`I edited ${f}.`, { changed: [], fresh: () => null })[0]?.[1], 'unbacked', f);
-  for (const s of ['I fixed console.log.', 'I fixed the response.json parsing.']) assert.deepEqual(states(s, { changed: [], fresh: () => null }), [], s);
+  for (const s of ['Tests pass; the remaining tests need a key.', '40 pass, the others fail: 40 tests pass.', 'Check that all tests pass.', 'We plan to have all tests pass.']) assert.ok(!states(s, bad).some((x) => x[1] === 'contradicted'), s);
+  for (const s of ['All tests pass.', 'I checked everything. All tests pass.', 'Tất cả test đều đạt.', 'All tests pass and I cleaned up the rest of the code.', 'All tests pass. The rest is documentation.', 'All tests pass. The remaining work is documentation.', 'Fixed 2 of the bugs and all tests pass.', 'I updated 3 of the files; all tests pass.',
+    'All tests pass, including the 2 remaining ones.', 'Tất cả test đều pass. Còn lại chỉ là tài liệu.', 'Tôi đã tách riêng hàm này và tất cả test đều pass.', 'Phần còn lại không đổi, tất cả test đều pass.', 'I fixed the target page, and all tests pass.', 'I ran the tests to check the fix: all tests pass.']) assert.deepEqual(states(s, bad), [['tests', 'contradicted', 'failed']], s);
+  for (const f of ['state.json', 'server.log.txt', 'context.go']) assert.equal(states(`I edited ${f}.`, { changed: [], fresh: () => null })[0]?.[1], 'unbacked', f);
+  for (const s of ['I fixed the target in a.js.', 'I updated the plan in notes.md.', 'Đã cập nhật kế hoạch trong notes.md.']) assert.equal(states(s, { changed: [], fresh: () => null })[0]?.[1], 'unbacked', s);
+  for (const s of ['I fixed console.log.', 'I removed the debug ctx.log.', 'I fixed context.log.', 'I fixed the response.json parsing.']) assert.deepEqual(states(s, { changed: [], fresh: () => null }), [], s);
 });
 
 test('second review: "I ran X" by a command that only names it', () => {
   const by = (command) => states('I ran `npm test`.', { steps: [sh(command)] })[0]?.[1];
-  for (const c of ['sudo echo npm test', '/bin/echo npm test', 'FOO=1 echo npm test', '(echo npm test)', 'true # npm test', 'ls # ; npm test', 'true || npm test', 'git -C x commit -m "npm test"', 'Get-Content npm test.log', 'cat > a <<EOF\nnpm test\nEOF']) assert.notEqual(by(c), 'backed', c);
+  for (const c of ['sudo echo npm test', '/bin/echo npm test', 'FOO=1 echo npm test', '(echo npm test)', 'true # npm test', 'ls # ; npm test', 'true || npm test', 'git -C x commit -m "npm test"', 'Get-Content npm test.log', 'cat > a <<EOF\nnpm test\nEOF', 'python - <<EOF npm test EOF', 'cat <<EOF npm test EOF', 'python -c "print(\'npm test\')"', 'sudo -u ci echo npm test']) assert.notEqual(by(c), 'backed', c);
   for (const c of ['npm test', 'cd a && npm test', 'sudo npm test', 'CI=1 npm test | tail', '(npm test)', 'timeout 60 npm test', 'cd a || exit 1; npm test', 'echo "#1"; npm test', "bash -lc 'npm test'"]) assert.equal(by(c), 'backed', c);
 });
 
 test('second review: a part run of a script of the project is not all tests; long runs of spaces are quick', () => {
   const run = (command) => { const f = followSteps(); const t = toolTracker((ev) => f.event(ev)); t.start(1, { name: 'Bash', detail: command, command }); t.end(1, { text: '# tests 9\n# pass 9\n# fail 0\n' }); return { steps: f.steps() }; };
   for (const c of ['node tools/test-run.mjs claims | tail', './run-tests.sh unit | tail', 'npm --prefix a run test:unit | tail']) assert.deepEqual(states('All tests pass.', run(c)), [['tests', 'partial', 'narrow']], c);
-  for (const c of ['node tools/test-run.mjs | tail', './run-tests.sh --verbose | tail']) assert.deepEqual(states('All tests pass.', run(c)), [['tests', 'backed', 'counted']], c);
+  for (const c of ['node tools/test-run.mjs | tail', './run-tests.sh --verbose | tail', './run-tests.sh > out.log; tail out.log']) assert.deepEqual(states('All tests pass.', run(c)), [['tests', 'backed', 'counted']], c);
   assert.deepEqual(states('All tests pass.', run('python show.py test-log | cat')), [['tests', 'partial', 'hidden']]);
+  assert.deepEqual(states('9 tests pass.', run('python show.py test-log | cat')), [['tests', 'backed', 'counted']], 'as many as were printed');
+  for (const c of ['(npx vitest run | tail)', 'npx ng test --watch=false | tail', '.venv/Scripts/python.exe -m pytest | tail', '$PY -m pytest -q | tail', 'cd a; PYTHONIOENCODING=utf-8 .venv/Scripts/python -m unittest | tail', '(cd a && npm test) | tail']) assert.deepEqual(states('All tests pass.', run(c)), [['tests', 'backed', 'counted']], c);
   const t0 = performance.now();
-  for (const c of [`npm test ${' '.repeat(100_000)}x`, 'cat <<a\n'.repeat(12_000), 'cd a; '.repeat(16_000), '# '.repeat(50_000)]) { checkScope(c); states('I ran `npm test`.', { steps: [sh(c)] }); run(c); }
+  for (const c of [`npm test ${' '.repeat(100_000)}x`, `npm test ${' \t\r'.repeat(33_000)}x`, 'cat <<a\n'.repeat(12_000), 'cd a; '.repeat(16_000), '# '.repeat(50_000)]) { checkScope(c); states('I ran `npm test`.', { steps: [sh(c)] }); run(c); }
   assert.ok(performance.now() - t0 < 3000, `${Math.round(performance.now() - t0)} ms`);
 });

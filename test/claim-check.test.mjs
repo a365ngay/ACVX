@@ -232,7 +232,7 @@ test('M1: the project\'s own check runs after the gate\'s turn, for the change i
 
 test('second review: stopping the gate\'s turn, or writing meanwhile, keeps the project\'s own check', async () => {
   set({ on: true, gate: true });
-  for (const how of ['stop', 'queue']) {
+  for (const how of ['stop', 'queue', 'write']) {
     const cwd = folder();
     const { id } = createChat(cfg, { cwd });
     setProjectCheck(loadConfig(), cwd, { command: 'node -e "process.exit(0)"', auto: true });
@@ -242,7 +242,7 @@ test('second review: stopping the gate\'s turn, or writing meanwhile, keeps the 
     const written = new Promise((ok) => { free = ok; });
     await serving(async (n, tools, dir, signal) => {
       if (n === 1) { writeFileSync(join(cwd, 'a.js'), '1'); return 'Đã sửa `a.js`. Tất cả test đều đạt.'; }
-      if (n === 2) { go(); await Promise.race([written, new Promise((ok) => { signal?.addEventListener('abort', ok, { once: true }); })]); }
+      if (n === 2) { if (how === 'write') writeFileSync(join(cwd, 'b.js'), '1'); go(); await Promise.race([written, new Promise((ok) => { signal?.addEventListener('abort', ok, { once: true }); })]); }
       return 'Tôi chưa chạy test.';
     }, async ({ send, api, asked }) => {
       await send(id, 'sửa giúp');
@@ -251,8 +251,8 @@ test('second review: stopping the gate\'s turn, or writing meanwhile, keeps the 
       assert.ok(r.ok, `${how} ${r.status}`);
       free();
       const ran = () => (loadChat(cfg, id).checkpoints ?? []).map((x) => (x.checks ?? []).map((k) => k.by));
-      for (let i = 0; i < 300 && !ran()[0]?.length; i += 1) await new Promise((ok) => { setTimeout(ok, 50); });
-      assert.deepEqual(ran(), [['acvx']], how);
+      for (let i = 0; i < 300 && !ran().at(-1)?.length; i += 1) await new Promise((ok) => { setTimeout(ok, 50); });
+      assert.deepEqual(ran(), how === 'write' ? [[], ['acvx']] : [['acvx']], how); // the newest change
       assert.equal(asked.length, how === 'stop' ? 2 : 3);
     });
   }
