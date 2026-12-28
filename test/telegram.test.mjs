@@ -332,6 +332,7 @@ test('a question from a turn at the computer comes with its choices; one tap ans
 });
 
 test('the reply goes before its question, also when both are written down in the same moment', async (t) => {
+  secrets(t);
   const tg = await fakeTelegram(t);
   const at = Date.now();
   const entries = [{ role: 'user', text: 'viết', turn: 't1' }, { role: 'assistant', text: ASK(DRAFT) }];
