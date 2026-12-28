@@ -17,10 +17,13 @@ export function openHubIndex(cfg) {
   return openIndex(indexPath(cfg));
 }
 
-/** Find a Claude/Codex transcript file by session id (or prefix), index first, then a disk scan. */
-export function locateTranscript(cfg, idPrefix) {
-  if (existsSync(indexPath(cfg))) {
-    const db = openHubIndex(cfg);
+/**
+ * Find a Claude/Codex transcript file by session id (or prefix), index first, then a disk scan.
+ * `index`: the index, already open, for who looks up many at once (it stays open).
+ */
+export function locateTranscript(cfg, idPrefix, { index = null } = {}) {
+  if (index || existsSync(indexPath(cfg))) {
+    const db = index ?? openHubIndex(cfg);
     try {
       const row = findSession(db, idPrefix);
       if (row && row.provider === 'gemini' && row.file.endsWith('.json') && existsSync(row.file + 'l')) {
@@ -28,7 +31,7 @@ export function locateTranscript(cfg, idPrefix) {
       }
       if (row && transcriptExists(row.provider, row.file)) return { provider: row.provider, file: row.file };
     } finally {
-      db.close();
+      if (!index) db.close();
     }
   }
   const claudeProjects = join(cfg.hub, 'claude', 'projects');

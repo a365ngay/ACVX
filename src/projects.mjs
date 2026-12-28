@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { join, parse } from 'node:path';
 
@@ -357,26 +357,56 @@ const sameText = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
  */
 const isTeamAgentSession = (title) => /^\s*\[acm · nhóm agent\]/.test(String(title ?? ''));
 
+const firstPrompts = new Map(); // index file -> Map(session key -> { stamp, first })
+
+/**
+ * (row) -> what tells the first prompt of an indexed session apart (null: it has none). The project list asks this of
+ * about a thousand sessions, again for every open group and whenever an agent writes: it is kept until that session's
+ * file is indexed anew (`stamp`). `keep(rows)` forgets the sessions that are no longer asked about.
+ */
+function firstPromptsOf(db) {
+  const read = db.prepare("SELECT text FROM msgs WHERE key = ? AND role = 'user' ORDER BY seq LIMIT 1");
+  const at = db.location();
+  if (at && !firstPrompts.has(at)) firstPrompts.set(at, new Map());
+  const known = firstPrompts.get(at) ?? new Map();
+  const of = (r) => {
+    const stamp = `${r.file_size}:${r.file_mtime}`;
+    const hit = known.get(r.key);
+    if (hit?.stamp === stamp) return hit.first;
+    const text = sameText(read.get(r.key)?.text);
+    const first = text ? createHash('sha256').update(text).digest('base64') : null; // a prompt can be very long
+    known.set(r.key, { stamp, first });
+    return first;
+  };
+  const keep = (rows) => {
+    const asked = new Set(rows.map((r) => r.key));
+    for (const key of known.keys()) if (!asked.has(key)) known.delete(key);
+  };
+  return { of, keep };
+}
+
 /**
  * Codex rollouts that are copies of a Claude session (Codex's import of another agent's history):
  * Map codex id -> original Claude id. The copy is matched by folder and first prompt; when several
  * Claude sessions match, the one whose first message is closest to the copy's recorded start wins.
  */
 export function codexCopies(db) {
-  const firstUser = db.prepare("SELECT text FROM msgs WHERE key = ? AND role = 'user' ORDER BY seq LIMIT 1");
-  const copies = db.prepare("SELECT key, id, cwd, external_ts FROM sessions WHERE provider = 'codex' AND external_ts IS NOT NULL AND cwd IS NOT NULL").all();
+  const prompts = firstPromptsOf(db);
+  const copies = db.prepare("SELECT key, id, cwd, external_ts, file_size, file_mtime FROM sessions WHERE provider = 'codex' AND external_ts IS NOT NULL AND cwd IS NOT NULL").all();
   const out = new Map();
   if (!copies.length) return out;
   const folders = new Set(copies.map((c) => normCwd(c.cwd)));
   const variants = db.prepare("SELECT DISTINCT cwd FROM sessions WHERE provider = 'claude' AND cwd IS NOT NULL").all()
     .map((r) => r.cwd).filter((c) => folders.has(normCwd(c)));
   if (!variants.length) return out;
-  const originals = db.prepare(`SELECT key, id, cwd, first_ts FROM sessions
-    WHERE provider = 'claude' AND n_msgs > 0 AND cwd IN (${variants.map(() => '?').join(',')})`).all(...variants)
-    .map((r) => ({ ...r, folder: normCwd(r.cwd), first: sameText(firstUser.get(r.key)?.text) }))
+  const rows = db.prepare(`SELECT key, id, cwd, first_ts, file_size, file_mtime FROM sessions
+    WHERE provider = 'claude' AND n_msgs > 0 AND cwd IN (${variants.map(() => '?').join(',')})`).all(...variants);
+  prompts.keep([...rows, ...copies]);
+  const originals = rows
+    .map((r) => ({ ...r, folder: normCwd(r.cwd), first: prompts.of(r) }))
     .filter((r) => r.first);
   for (const c of copies) {
-    const first = sameText(firstUser.get(c.key)?.text);
+    const first = prompts.of(c);
     if (!first) continue;
     const folder = normCwd(c.cwd);
     const gap = (r) => (c.external_ts ? Math.abs(Date.parse(r.first_ts) / 1000 - c.external_ts) : 0) || 0;

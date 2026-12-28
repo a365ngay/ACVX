@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { createChat } from '../src/chats.mjs';
 import { indexAll } from '../src/history/indexer.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { chatForSession, isTempFolder, listProjects, normCwd, projectItems } from '../src/projects.mjs';
+import { chatForSession, codexCopies, isTempFolder, listProjects, normCwd, projectItems } from '../src/projects.mjs';
 import { importSession, openHubIndex } from '../src/sessions.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
@@ -206,6 +206,36 @@ test('a Codex copy of a Claude session is folded into the original, not listed a
   assert.ok(!items.some((i) => i.id === copyId));
   assert.equal(chatForSession(cfg, copyId).id, chat.id); // clicking the copy opens the same chat
   assert.equal(chatForSession(cfg, otherId), null);
+});
+
+test('first prompts are read once, and again for a session whose file was indexed anew', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const file = join(cfg.hub, 'claude', 'projects', 'D--work-copy', '77777777-2222-3333-4444-555555555555.jsonl');
+  const copyId = '88888888-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const kept = readFileSync(file, 'utf8');
+  const prepare = DatabaseSync.prototype.prepare;
+  let reads = 0;
+  DatabaseSync.prototype.prepare = function (sql) {
+    const statement = prepare.call(this, sql);
+    if (!sql.startsWith('SELECT text FROM msgs')) return statement;
+    return { get: (...args) => { reads += 1; return statement.get(...args); } };
+  };
+  const look = () => { reads = 0; const db = openHubIndex(cfg); try { return codexCopies(db).has(copyId); } finally { db.close(); } };
+  const index = async () => { const db = openHubIndex(cfg); try { await indexAll(db, cfg.hub); } finally { db.close(); } };
+  try {
+    assert.equal(look(), true);
+    assert.equal(look(), true);
+    assert.equal(reads, 0); // another connection, nothing changed
+    writeFileSync(file, kept.replace('đọc chat bên', 'một câu mở đầu khác, không phải'));
+    await index();
+    assert.equal(look(), false); // what is kept does not outlive the text it was read from
+    assert.equal(reads, 1); // only the session that changed
+    writeFileSync(file, kept);
+    await index();
+    assert.equal(look(), true);
+  } finally {
+    DatabaseSync.prototype.prepare = prepare;
+  }
 });
 
 test('nhóm: a user tree of folders (cha › con) holds projects; delete moves children up; loops are refused', async () => {

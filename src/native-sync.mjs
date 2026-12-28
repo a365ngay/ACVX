@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 
 import { keepChat, keepChatTranscript, listChats, readChatTranscript } from './chats.mjs';
 import { readTranscript, transcriptExists, transcriptStamp } from './history/parse.mjs';
-import { locateTranscript } from './sessions.mjs';
+import { indexPath, locateTranscript, openHubIndex } from './sessions.mjs';
 
 /*
  * Keep an acm chat in step with the native Claude/Codex sessions it is linked to. When you go on
@@ -47,8 +47,8 @@ export function linkedSessionIds(chat) {
   return links(chat).map((l) => l.id);
 }
 
-/** Pull new native messages into one chat. Returns how many were added. */
-export async function syncChatFromNative(cfg, chat, { force = false } = {}) {
+/** Pull new native messages into one chat. Returns how many were added. `index`: () -> the open index, or null. */
+export async function syncChatFromNative(cfg, chat, { force = false, index = () => null } = {}) {
   if (chat.turnAt && Date.now() - chat.turnAt < TURN_GRACE_MS) return 0;
   let added = 0;
   let changed = false;
@@ -56,7 +56,7 @@ export async function syncChatFromNative(cfg, chat, { force = false } = {}) {
   for (const link of links(chat)) {
     let file = link.file;
     if (link.provider === 'gemini' && file?.endsWith('.json') && existsSync(file + 'l')) file += 'l';
-    if (!transcriptExists(link.provider, file)) file = locateTranscript(cfg, link.id)?.file;
+    if (!transcriptExists(link.provider, file)) file = locateTranscript(cfg, link.id, { index: index() })?.file;
     if (!file) continue;
     let stamp;
     let at;
@@ -90,14 +90,21 @@ export async function syncChatFromNative(cfg, chat, { force = false } = {}) {
 export async function syncLinkedChats(cfg, { sessionIds = null, skip = new Set() } = {}) {
   const want = sessionIds ? new Set(sessionIds) : null;
   const result = [];
-  for (const chat of listChats(cfg)) {
-    if (skip.has(chat.id)) continue;
-    const ids = linkedSessionIds(chat);
-    if (!ids.length || (want && !ids.some((id) => want.has(id)))) continue;
-    try {
-      const n = await syncChatFromNative(cfg, chat);
-      if (n) result.push({ chat: chat.id, added: n });
-    } catch { /* unreadable transcript: next round */ }
+  // opened once for the whole round: this runs every few seconds, and opening it for each chat held up the app
+  let db = null;
+  const index = () => (db ??= existsSync(indexPath(cfg)) ? openHubIndex(cfg) : null);
+  try {
+    for (const chat of listChats(cfg)) {
+      if (skip.has(chat.id)) continue;
+      const ids = linkedSessionIds(chat);
+      if (!ids.length || (want && !ids.some((id) => want.has(id)))) continue;
+      try {
+        const n = await syncChatFromNative(cfg, chat, { index });
+        if (n) result.push({ chat: chat.id, added: n });
+      } catch { /* unreadable transcript: next round */ }
+    }
+  } finally {
+    db?.close();
   }
   return result;
 }

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
-import { loadChat, readChatTranscript } from '../src/chats.mjs';
+import { createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
 import { activeNativeChats, EXTERNAL_ACTIVE_MS, nativeActivity, syncChatFromNative, syncLinkedChats } from '../src/native-sync.mjs';
 import { sendMessage } from '../src/orchestrator.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { importSession } from '../src/sessions.mjs';
+import { importSession, openHubIndex } from '../src/sessions.mjs';
 
 import { makeSandbox, silent } from './helpers.mjs';
 
@@ -51,4 +52,25 @@ test('a turn acm itself ran in the native session is not copied back a second ti
   await syncChatFromNative(cfg, loadChat(cfg, chat.id));
   assert.equal(readChatTranscript(cfg, chat.id).length, before + 2);
   assert.equal(loadChat(cfg, chat.id).turnAt, undefined);
+});
+
+test('a round over many linked chats opens the index once, and closes it', async () => {
+  openHubIndex(cfg).close(); // it is there
+  for (let i = 0; i < 4; i += 1) {
+    const chat = createChat(cfg, { cwd: 'D:\\work\\app' });
+    chat.vendors.claude = { id: SID, synced: 0 }; // no file is known: it is looked up
+    saveChat(cfg, chat);
+  }
+  const { exec, close } = DatabaseSync.prototype;
+  let opened = 0;
+  let closed = 0;
+  DatabaseSync.prototype.exec = function (sql) { if (sql.includes('journal_mode = WAL')) opened += 1; return exec.call(this, sql); };
+  DatabaseSync.prototype.close = function () { closed += 1; return close.call(this); };
+  try {
+    await syncLinkedChats(cfg);
+  } finally {
+    Object.assign(DatabaseSync.prototype, { exec, close });
+  }
+  assert.equal(opened, 1);
+  assert.equal(closed, 1);
 });
