@@ -124,6 +124,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     onResult: (chat, cp, run) => brief.record(chat, { turn: cp.id, kind: 'check', revision: run.at, state: verdict([run]).state, tree: run.tree ?? null }) });
   const EXT_WAIT_MS = 35_000; // an idle extension reconnects within its 30 s alarm
   const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
+  const dueChecks = new Map(); // chat -> the change its project's own check is still to run on
   /** A linked Claude/Codex session is being written outside acm right now (app, terminal). */
   const externalOf = (chatId) => {
     if (running.has(chatId)) return null;
@@ -993,20 +994,22 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
     };
     /** What the agent said it did, against what was seen: kept with the chat, in its log, and shown below the reply. */
-    const recordClaims = async () => {
+    const recordClaims = async (over = true) => {
       try {
-        const earlier = await earlierRuns(c, loadChat(c, chat.id), pre);
+        const earlier = over ? await earlierRuns(c, loadChat(c, chat.id), pre) : [];
         const fresh = loadChat(c, chat.id);
-        const record = claimsOf({ chat: fresh, entries: readChatTranscript(c, chat.id), steps: said.steps(), checks: ranChecks, cp: changedBy, seen: seenAfter, tree: treeAfter, earlier, concurrent: Boolean(turn.concurrent), startedAt: turn.startedAt, turn: turn.id, proof: Boolean(req.proof) });
+        const record = claimsOf({ chat: fresh, entries: readChatTranscript(c, chat.id), steps: said.steps(), checks: ranChecks, cp: changedBy, seen: seenAfter, tree: treeAfter, earlier, concurrent: Boolean(turn.concurrent), startedAt: turn.startedAt, turn: turn.id, proof: Boolean(req.proof), over });
         if (!record) return;
         const { problem } = keepClaims(c, fresh, record);
-        emit({ type: 'claims', claims: record });
+        if (over) emit({ type: 'claims', claims: record });
         if (problem) emit({ type: 'note', text: `Không ghi được nhật ký đối chiếu của lượt này: ${problem}` });
-        if (!asked(readChatTranscript(c, chat.id).at(-1) ?? {})) doubts = record; // it waits for an answer of yours: not the moment to ask it something
+        if (over && !asked(readChatTranscript(c, chat.id).at(-1) ?? {})) doubts = record; // it waits for an answer of yours: not the moment to ask it something
       } catch (e) {
         emit({ type: 'note', text: `Không đối chiếu được câu trả lời của lượt này: ${e.message}` });
       }
     };
+    /** Of a turn that was cut off: tests that failed in it still count for what a later one says. */
+    const keepRuns = async () => { if (c.claims?.on !== false && controller.signal.reason !== updateAbort) await recordClaims(false); };
     try {
       const updating = clis.working();
       if (updating) {
@@ -1165,6 +1168,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       await recordCheckpoint(result?.ok, result?.outcome);
       // a team has its own evidence and review; a turn that was cut off said nothing final
       if (result?.ok && !result.team && !controller.signal.aborted && c.claims?.on !== false) await recordClaims();
+      else if (!result?.team) await keepRuns();
       sayUnsaved();
       emit({ type: 'done', result });
       if (!controller.signal.aborted) remote.notify(chat, result?.ok ? 'done' : result?.outcome === 'unverified' ? 'unverified' : 'failed');
@@ -1172,6 +1176,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       finished = !controller.signal.aborted;
       ended = { ok: false, error: error.message };
       await recordCheckpoint(false);
+      await keepRuns();
       sayUnsaved();
       emit({ type: 'done', result: { ok: false, error: { kind: 'error', message: error.message } } });
       if (!controller.signal.aborted) remote.notify(chat, 'failed');
@@ -1216,10 +1221,16 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // The gate: once for a message of yours, and only when nothing else is going on in the chat. Its answer is not asked about again.
       const ask = doubts && !req.proof && !flow && (res || req.localLearning) && !controller.signal.aborted && !running.has(chat.id) ? proofFor(cfg(), chat, doubts, { text, busy: isOpen(flows.view(chat.id)) || readQueue(cfg(), chat.id).length > 0 }) : null;
       // the project's own check, when you asked for one after each change; the gate's turn comes first and hands it on
-      const due = changedBy?.ok ? changedBy.id : req.due ?? null;
-      const checkNow = () => { if (due && !running.has(chat.id)) checks.auto(chat.id, due); };
-      if (ask) streamTurn({ proof: true, due, acmBody: { text: ask }, headers: { host: String(req.headers?.host) }, socket: { localPort: req.socket?.localPort } }, null, cfg(), loadChat(cfg(), chat.id)).catch(checkNow);
-      else if (!controller.signal.aborted) checkNow();
+      // to the next turn there is, also when you stop it or write something meanwhile
+      const checkNow = () => {
+        const due = dueChecks.get(chat.id);
+        if (!due || running.has(chat.id)) return;
+        dueChecks.delete(chat.id);
+        checks.auto(chat.id, due);
+      };
+      if (changedBy) { if (changedBy.ok && !controller.signal.aborted && (ask || !running.has(chat.id))) dueChecks.set(chat.id, changedBy.id); else dueChecks.delete(chat.id); }
+      if (ask) streamTurn({ proof: true, acmBody: { text: ask }, headers: { host: String(req.headers?.host) }, socket: { localPort: req.socket?.localPort } }, null, cfg(), loadChat(cfg(), chat.id)).catch(checkNow);
+      else if (controller.signal.reason !== updateAbort) checkNow();
       // for the daily brief, now that the chat has it all; closing for an update, the turn is not over
       if (controller.signal.reason !== updateAbort) {
         brief.record(chat, { turn: turn.id, kind: 'turn', state: controller.signal.aborted ? 'stopped' : unsure ? 'unverified' : ended.ok ? 'ok' : 'failed' });

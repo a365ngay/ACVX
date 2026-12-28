@@ -15,7 +15,7 @@
  *   missed   parts of a list you wrote that nothing in the turn seems to be about: a guess, and worded as one
  */
 import { stepDetail } from './step-ledger.mjs';
-import { EDITS, MAYBE_TESTS, checkScope, commandParts } from './team-evidence.mjs';
+import { EDITS, MAYBE_TESTS, checkScope, commandParts, withoutHeredocs } from './team-evidence.mjs';
 import { judgeRun } from './web/public/verdict.js';
 
 const TEXT_MAX = 200;
@@ -97,7 +97,7 @@ const E = String.raw`(?![\p{L}\p{N}_])`;
 const re = (s, flags = 'iu') => new RegExp(s, flags);
 
 // said before the claim in its sentence, these make it a wish, a plan or a condition
-const HEDGE = re(`${B}(?:if|when|once|until|unless|whether|should|shall|must|will|would|could|may|might|can|need(?:s|ed)?|want|ensure|make sure|let me|let's|i'll|going to|try(?:ing)? to|expect(?:ed)?|please|so that|before|previously|earlier|last (?:time|turn)|in ci|nếu|khi|lúc|trước khi|sau khi|cho đến khi|sẽ|cần|nên|phải|hãy|để|muốn|định|có thể|đảm bảo|bảo đảm|mong|dự kiến|giả sử|liệu|lượt trước|lần trước|trước đó|trước đây|hôm qua|bạn)${E}`);
+const HEDGE = re(`${B}(?:if|when|once|until|unless|whether|should|shall|must|will|would|could|may|might|can|need(?:s|ed)?|want|ensure|make sure|let me|let's|i'll|going to|let us|try(?:ing)? to|expect(?:ed)?|hop(?:e|es|ed|ing)|aim(?:s|ed|ing)?|goals?|targets?|next steps?|plan(?:s|ned|ning)?|to (?:have|get|see|make|check|verify|confirm)|check(?:ing)? (?:that|if)|verify(?:ing)? that|please|so that|before|previously|earlier|last (?:time|turn)|in ci|nếu|khi|lúc|trước khi|sau khi|cho đến khi|sẽ|cần|nên|phải|hãy|để|muốn|định|có thể|đảm bảo|bảo đảm|mong|hy vọng|hi vọng|mục tiêu|kế hoạch|bước tiếp theo|dự kiến|giả sử|liệu|lượt trước|lần trước|trước đó|trước đây|hôm qua|bạn)${E}`);
 const NOT = re(`${B}(?:not|no|never|none|without|cannot|\\w+n['’]t|fail(?:s|ed|ing|ure|ures)?|không|chưa|chẳng|thất bại|hỏng|lỗi)${E}`);
 
 const SOME = re(`${B}(?:some|most|many|few|partially|partly|only|một số|một phần|vài|hầu hết|phần lớn|chỉ|mới)${E}`);
@@ -181,7 +181,7 @@ const MENDED = re(`(?<!${B}(?:chưa|không|not|n['’]t)\\s)${B}(?:fix\\w*|handl
 const FAILED = re(`${B}(?:fail(?:s|ed|ing|ures?)?|not pass\\w*|(?:do|does|did|will|would)(?:n['’]t| not) pass|won['’]t pass|thất bại|trượt|rớt|(?:không|chưa) (?:đạt|qua|pass|chạy được)|exit code [1-9]\\d*|mã thoát [1-9]\\d*|\\d+\\s+(?:\\p{L}+\\s+)?(?:hỏng|lỗi|đỏ|errors?|broken|red))${E}`);
 const STILL = re(`${B}(?:still|vẫn|còn)\\s+(?:\\p{L}+\\s+|\\d+\\s+){0,3}?(?:${BROKE})${E}`);
 const BROKEN = re(`${B}(?:${BROKE})${E}`);
-const EXCEPT = re(`${B}(?:except(?:ing| for)?|apart from|aside from|other than|all but|ngoại trừ|trừ|không kể)${E}`);
+const EXCEPT = re(`${B}(?:except(?:ing| for)?|apart from|aside from|other than|all but|save for|the (?:others?|rest|remaining)|\\d+ (?:others?|remaining|còn lại)|ngoại trừ|trừ|riêng|không kể|còn lại)${E}`);
 const BEFORE = re(`${B}(?:earlier|before|previously|no longer|used to|trước(?: đó| đây)?|lúc đầu|ban đầu)${E}`);
 const PRINTED = /(?<![\d.])[1-9]\d*\s+(?:failed|failing|failures?)\b|\bfail(?:ed|ures?)?\s*[:=]?\s*[1-9]/i; // also in the output it quotes
 
@@ -204,7 +204,9 @@ function tellsFailure(reply, all) {
 function ownsShort(all, i, m) {
   if (m.groups?.m && Number(m.groups.n) < Number(m.groups.m)) return true;
   const s = all[i];
+  if (/(?<!\ball\s{1,3})(?<!\d)\d+\s+(?:of|trong|trên)\s+(?:the|these|those|our|số)\s/i.test(s.slice(0, Math.max(0, s.indexOf(m[0])) + m[0].length))) return true; // "40 of the tests pass"
   if (EXCEPT.test(s) || (ownsFailure(s) && !BEFORE.test(s))) return true;
+  if (all[i + 1] && /^(?:the (?:others?|rest|remaining)|\d+ (?:others?|remaining|test còn lại|còn lại)|còn lại)(?![\p{L}\p{N}])/iu.test(all[i + 1])) return true;
   return [all[i - 1], all[i + 1]].some((x) => x && ownsFailure(x) && !BEFORE.test(x) && !BUILD_WORD.test(x));
 }
 
@@ -272,6 +274,8 @@ function judgeCheck(kind, seen, { all = false, n = null, short = false, what = n
   // more tests than were counted: only where every run was counted
   if (n && mine.every((r) => r.counts) && n > mine.reduce((sum, r) => sum + (r.counts.passed ?? 0), 0)) return { state: 'partial', why: 'count', by };
   const best = judged.find((x) => x.state === 'passed') ?? judged.at(-1);
+  // counts that came out of a command nobody knows as one that runs tests
+  if (best.r.loose) return { state: 'partial', why: 'hidden', by: best.r.command };
   if (best.state === 'passed') return { state: 'backed', ...(best.r.heard ? { why: 'counted' } : {}), by: best.r.command };
   // "9 tests pass": those nine were seen, whatever else there is
   if (best.why === 'narrow' && n && !all && !best.r.counts?.skipped) return { state: 'backed', ...(best.r.heard ? { why: 'counted' } : {}), by: best.r.command };
@@ -302,16 +306,35 @@ function judgeFile(path, seen) {
   return { state: 'unbacked', why: fresh === null ? 'nofile' : 'untouched' };
 }
 
+const PARTS_MAX = 200; // commands of one step that are looked at
 const flat = (x) => x.replace(/["'`\s]+/g, ' ').trim().toLowerCase();
-const TELLS = /^(?:echo|printf|write-(?:host|output)|grep|egrep|rg|findstr|select-string|sls|cat|sed|awk|git\s+(?:commit|log|grep|tag|show))(?![\w-])/i; // it only writes or looks for the words
+const TELLS = /^(?:echo|printf|write-(?:host|output)|grep|egrep|rg|findstr|select-string|sls|cat|get-content|gc|type|head|tail|less|more|tee|set-content|out-file|add-content|sed|awk|git\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|log|grep|tag|show))(?![\w-])/i; // it only writes or looks for the words
+/** The command without its comments ("ls # npm test"); a "#" in quotes or in a word is none. */
+function noShellNotes(line) {
+  let out = '';
+  let quote = '';
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (quote) { if (c === quote) quote = ''; } else if (c === '"' || c === "'") quote = c;
+    else if (c === '#' && (!i || /[\s;(]/.test(line[i - 1]))) { const end = line.indexOf('\n', i); if (end < 0) break; i = end; }
+    out += line[i];
+  }
+  return out;
+}
+// what stands before the program itself
+const LEADS = /^(?:[({]\s*|[a-z_]\w*=\S*\s+|(?:sudo|env|time|nohup|command|exec)\s+)/i;
 /** Was this command one of those in the step, not a text in another one? */
 function ranIn(detail, command) {
   const want = flat(command);
-  const line = /^\S*(?:sh|shell)(?:\.exe)?["']?\s+(?:-\w+\s+)*-(?:l?c|command)\s+(["'])([\s\S]*)\1$/i.exec(detail.trim())?.[2] ?? detail;
-  return commandParts(line).some((p) => {
-    const rest = flat(line.slice(p.at)).replace(/^(?:[a-z_]\w*=\S+\s+)+/, '');
+  const line = noShellNotes(withoutHeredocs(/^\S*(?:sh|shell)(?:\.exe)?["']?\s+(?:-\w+\s+)*-(?:l?c|command)\s+(["'])([\s\S]*)\1$/i.exec(detail.trim())?.[2] ?? detail));
+  return commandParts(line).slice(0, PARTS_MAX).some((p) => {
+    if (/\|\|\s*$/.test(line.slice(Math.max(0, p.at - 5), p.at))) return false; // only when the one before it failed
+    let from = p.at;
+    for (let m; (m = LEADS.exec(line.slice(from, from + 300))); ) from += m[0].length;
+    const rest = flat(line.slice(from, from + 4 * command.length + 200));
     if (rest.startsWith(want) && !/^[\w-]/.test(rest.slice(want.length))) return true;
-    return !TELLS.test(p.text) && flat(p.text).includes(want);
+    const own = line.slice(from, p.at + p.text.length);
+    return !TELLS.test(own.replace(/^(?:[\w.:~-]*[\\/])+/, '')) && flat(own).includes(want);
   });
 }
 function judgeRan(command, seen) {
@@ -361,7 +384,7 @@ export const allRuns = (steps, checks) => [...checks, ...heardRuns(steps)].sort(
 
 // "console.log", "process.env", "response.json": a name in the code that ends as a file would
 const PROPERTY = /^[\p{L}\p{N}_$]+\.(?:log|env|json|html|lock|conf|xml|svg|diff|patch|c|h|r|go)$/iu;
-const OBJECT = /^(?:console|process|this|self|super|res|req|resp|response|request|reply|logger|window|document|ctx|context|app|axios|e|err|error|event|props|state|meta)\./i;
+const OBJECT = /^(?:console|process|this|self|super|res|req|resp|response|request|logger|window|document|axios|e|err|props)\./i;
 const CODE_AFTER = re(`^[^\\p{L}\\p{N}]{0,3}(?:calls?|reads?|helpers?|methods?|propert(?:y|ies)|fields?|parsing|lookups?|getters?|setters?|statements?|usages?)${E}`);
 const CODE_BEFORE = re(`${B}(?:hàm|lời gọi|lệnh|phương thức|thuộc tính|biến|method|function|calls? to|property)\\s+$`);
 const inCode = (text, f) => PROPERTY.test(f.path) && (OBJECT.test(f.path) || CODE_AFTER.test(text.slice(f.at + f.path.length)) || CODE_BEFORE.test(text.slice(0, f.at)));

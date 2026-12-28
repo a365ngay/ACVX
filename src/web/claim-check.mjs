@@ -48,12 +48,12 @@ export async function earlierRuns(cfg, chat, pre) {
   return out;
 }
 
-/** The record of a turn, or null when there is nothing to tell. `cp`: the change it left; `tree`: the folder after it. */
-export function claimsOf({ chat, entries, steps, checks, cp, seen, tree = null, earlier = [], concurrent, startedAt, turn, proof = false }) {
+/** The record of a turn, or null when there is nothing to tell. `cp`: the change it left; `tree`: the folder after it; `over` false: it was cut off, so only what its tests came to is kept. */
+export function claimsOf({ chat, entries, steps, checks, cp, seen, tree = null, earlier = [], concurrent, startedAt, turn, proof = false, over = true }) {
   const { ask, reply } = lastTurn(entries);
   const others = (chat.checkpoints ?? []).filter((x) => x.id !== cp?.id);
   const whole = !cp || cp.list.length === cp.files; // of a very large change the end is not listed
-  const found = checkClaims({
+  const found = !over ? null : checkClaims({
     reply, ask, steps, runs: checks, changed: seen ? (cp?.list ?? []).map((f) => f.path) : null,
     before: others.flatMap((x) => (x.list ?? []).map((f) => f.path)), earlier,
     alone: whole && !concurrent, root: chat.cwd, fresh: writtenSince(chat.cwd, startedAt),

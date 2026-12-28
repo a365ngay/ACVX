@@ -12,9 +12,12 @@ const BUILDS = new RegExp(START + String.raw`(?:(?:npm|pnpm|yarn|bun)\s+run\s+(?
 
 const SHELL_C = /^\S*(?:sh|shell)(?:\.exe)?["']?\s+(?:-\w+\s+)*-(?:l?c|command)\s+(["'])([\s\S]*)\1$/i; // bash -lc '…'
 
+/** Long runs of spaces would make the patterns slow. */
+const oneSpace = (command) => String(command ?? '').trim().replace(/[ \t]{2,}/g, ' ');
+
 /** 'tests' | 'build' | null for a command whose exit code tells how the check went. */
 export function checkKind(command) {
-  let s = String(command ?? '').trim();
+  let s = oneSpace(command);
   s = (SHELL_C.exec(s)?.[2].trim() ?? s).replace(/\\\r?\n/g, ' ');
   if (/<</.test(s)) return null;
   // of several lines, the exit code is the last one's
@@ -33,7 +36,7 @@ export function checkKind(command) {
 export function checkScope(command) {
   const kind = checkKind(command);
   if (!kind) return null;
-  let s = String(command).trim();
+  let s = oneSpace(command);
   s = (SHELL_C.exec(s)?.[2] ?? s).replace(/\s*\d?>&?\s*\S+/g, '').trim();
   const steps = s.split(/&&|\n/).map((x) => x.trim()).filter(Boolean);
   const dir = steps.map((x) => /^cd\s+(.+)$/.exec(x)?.[1]).filter(Boolean).join('/').replace(/["']/g, '');
@@ -70,7 +73,7 @@ export function commandParts(line) {
 
 /** checkScope of the tests somewhere in a longer command, as before a pipe. The widest of them; null when none is known. */
 export function heardScope(command) {
-  let s = String(command ?? '').trim();
+  let s = oneSpace(command);
   s = withoutHeredocs(SHELL_C.exec(s)?.[2].trim() ?? s).replace(/\\\r?\n/g, ' ');
   const parts = commandParts(s).map((p) => p.text);
   const dir = parts.map((x) => /^cd\s+(.+)$/.exec(x)?.[1]).filter(Boolean).join('/').replace(/["']/g, '');
@@ -83,11 +86,13 @@ export function heardScope(command) {
     const at = ownRunner(words);
     if (at < 0) continue;
     const rest = words.slice(at + 1).filter((w) => !/^\d?>/.test(w));
-    return { kind: 'tests', dir, family: words.slice(0, at + 1).join(' '), wide: !rest.some((w) => /[\w-][._](?:test|spec)\.\w|::/i.test(w)), text: [...words.slice(0, at + 1), ...rest].join(' ') };
+    return { kind: 'tests', dir, family: words.slice(0, at + 1).join(' '), // "run-tests.sh unit", "npm run test:unit": not all of them, as far as can be told
+      wide: !/(?:tests?|specs?):\w/i.test(words[at]) && rest.every((w) => WHOLE_FLAG.test(w)), text: [...words.slice(0, at + 1), ...rest].join(' ') };
   }
   return null;
 }
 
+const WHOLE_FLAG = /^(?:-[qv]|--(?:silent|coverage|ci|verbose|bail|runInBand|(?:test-)?(?:reporter|concurrency)=\S+)|--)$/;
 const STARTS = /^(?:time|npx|uv|poetry|run|node|bun|deno|python3?|bash|sh|pwsh|npm|pnpm|yarn|[A-Za-z_]\w*=.*)$/;
 const RUNS_TESTS = /(?:^|[-_:.])(?:run)?(?:tests?|specs?|verify|check|jest|vitest|pytest|mocha|playwright|phpunit)(?:$|[-_:.])/i;
 
@@ -109,7 +114,7 @@ function ownRunner(words) {
 }
 
 /** The command without the texts it only hands on ("cat > a.txt <<'E'"). */
-function withoutHeredocs(s) {
+export function withoutHeredocs(s) {
   if (!s.includes('<<')) return s;
   const kept = [];
   let end = null;

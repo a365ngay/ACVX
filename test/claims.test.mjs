@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { alarms, checkClaims, followSteps, namesPath, pathsIn, proofRequest, samePath } from '../src/claims.mjs';
+import { checkScope } from '../src/team-evidence.mjs';
 import { toolTracker } from '../src/tool-events.mjs';
 
 const pass = (more = {}) => ({ by: 'agent', kind: 'tests', wide: true, command: 'npm test', exit: 0, counts: { passed: 42, failed: 0, skipped: 0 }, ...more });
@@ -248,4 +249,30 @@ test('hard input ends quickly', () => {
   for (const s of ['a/'.repeat(30_000), 'tests '.repeat(20_000), '`'.repeat(50_000), `${'x.'.repeat(30_000)}js`, 'đã sửa '.repeat(20_000), '1. '.repeat(20_000), 'verified '.repeat(20_000),
     ...['[', '![', ' ', '](', '[a](', '<!--', '```\n', '> ', '|', '\t', '"', 'https://', 'fix ', 'no ', 'still ', 'errors ', 'sửa lỗi ', 'add a ', '1 a ', 'console.', 'tests pass. ', '40/42 tests pass, 2 fail; ', '**', '_a'].map((x) => x.repeat(100_000 / x.length))]) say(s, { ask: s, changed: ['a.js'] });
   assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
+});
+
+/* the second review (2026-12-28) */
+test('second review: hopes, goals, what it admits in other words, code and files', () => {
+  const bad = { runs: [pass({ exit: 1, counts: { passed: 40, failed: 2, skipped: 0 } })] };
+  for (const s of ['I hope all tests pass.', 'Goal: all tests pass.', 'The goal is that all tests pass.', 'Next step: get all tests passing.', 'I aim to have all tests pass.', 'Let us check that all tests pass.', 'Mục tiêu là tất cả test đều pass.', 'Hy vọng tất cả test đều pass.']) assert.deepEqual(states(s, bad), [], s);
+  for (const s of ['40 of the tests pass.', 'All tests pass, save for two.', 'Tất cả test đều pass, riêng 2 cái thì không.', 'Tests: 40 passed. The other 2 need a database.']) assert.ok(!states(s, bad).some((x) => x[1] === 'contradicted'), s);
+  for (const s of ['All tests pass.', 'I checked everything. All tests pass.', 'Tất cả test đều đạt.']) assert.deepEqual(states(s, bad), [['tests', 'contradicted', 'failed']], s);
+  for (const f of ['state.json', 'app.log', 'context.go']) assert.equal(states(`I edited ${f}.`, { changed: [], fresh: () => null })[0]?.[1], 'unbacked', f);
+  for (const s of ['I fixed console.log.', 'I fixed the response.json parsing.']) assert.deepEqual(states(s, { changed: [], fresh: () => null }), [], s);
+});
+
+test('second review: "I ran X" by a command that only names it', () => {
+  const by = (command) => states('I ran `npm test`.', { steps: [sh(command)] })[0]?.[1];
+  for (const c of ['sudo echo npm test', '/bin/echo npm test', 'FOO=1 echo npm test', '(echo npm test)', 'true # npm test', 'ls # ; npm test', 'true || npm test', 'git -C x commit -m "npm test"', 'Get-Content npm test.log', 'cat > a <<EOF\nnpm test\nEOF']) assert.notEqual(by(c), 'backed', c);
+  for (const c of ['npm test', 'cd a && npm test', 'sudo npm test', 'CI=1 npm test | tail', '(npm test)', 'timeout 60 npm test', 'cd a || exit 1; npm test', 'echo "#1"; npm test', "bash -lc 'npm test'"]) assert.equal(by(c), 'backed', c);
+});
+
+test('second review: a part run of a script of the project is not all tests; long runs of spaces are quick', () => {
+  const run = (command) => { const f = followSteps(); const t = toolTracker((ev) => f.event(ev)); t.start(1, { name: 'Bash', detail: command, command }); t.end(1, { text: '# tests 9\n# pass 9\n# fail 0\n' }); return { steps: f.steps() }; };
+  for (const c of ['node tools/test-run.mjs claims | tail', './run-tests.sh unit | tail', 'npm --prefix a run test:unit | tail']) assert.deepEqual(states('All tests pass.', run(c)), [['tests', 'partial', 'narrow']], c);
+  for (const c of ['node tools/test-run.mjs | tail', './run-tests.sh --verbose | tail']) assert.deepEqual(states('All tests pass.', run(c)), [['tests', 'backed', 'counted']], c);
+  assert.deepEqual(states('All tests pass.', run('python show.py test-log | cat')), [['tests', 'partial', 'hidden']]);
+  const t0 = performance.now();
+  for (const c of [`npm test ${' '.repeat(100_000)}x`, 'cat <<a\n'.repeat(12_000), 'cd a; '.repeat(16_000), '# '.repeat(50_000)]) { checkScope(c); states('I ran `npm test`.', { steps: [sh(c)] }); run(c); }
+  assert.ok(performance.now() - t0 < 3000, `${Math.round(performance.now() - t0)} ms`);
 });

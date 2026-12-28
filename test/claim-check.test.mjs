@@ -29,10 +29,10 @@ const set = (claims) => { const c = loadConfig(); c.claims = { ...c.claims, ...c
 /** A server whose agent does what `act` says: (turn number, tools, cwd) => its reply. */
 async function serving(act, fn) {
   const asked = [];
-  const { server } = createAcmServer({ spawnLogin() {}, ensure: async (_, b) => b, runTurn: async ({ prompt, cwd, onEvent }) => {
+  const { server } = createAcmServer({ spawnLogin() {}, ensure: async (_, b) => b, runTurn: async ({ prompt, cwd, onEvent, signal }) => {
     asked.push(prompt);
     const tools = toolTracker(onEvent);
-    const text = await act(asked.length, tools, cwd);
+    const text = await act(asked.length, tools, cwd, signal);
     onEvent({ type: 'text', text });
     return { ok: true, text, vendorSessionId: 'v', tokens: { input: 1, output: 1, total: 2 } };
   } });
@@ -228,6 +228,58 @@ test('M1: the project\'s own check runs after the gate\'s turn, for the change i
     assert.deepEqual(ran(), [['acvx']]);
   });
   set({ gate: false });
+});
+
+test('second review: stopping the gate\'s turn, or writing meanwhile, keeps the project\'s own check', async () => {
+  set({ on: true, gate: true });
+  for (const how of ['stop', 'queue']) {
+    const cwd = folder();
+    const { id } = createChat(cfg, { cwd });
+    setProjectCheck(loadConfig(), cwd, { command: 'node -e "process.exit(0)"', auto: true });
+    let go;
+    const inProof = new Promise((ok) => { go = ok; });
+    let free;
+    const written = new Promise((ok) => { free = ok; });
+    await serving(async (n, tools, dir, signal) => {
+      if (n === 1) { writeFileSync(join(cwd, 'a.js'), '1'); return 'Đã sửa `a.js`. Tất cả test đều đạt.'; }
+      if (n === 2) { go(); await Promise.race([written, new Promise((ok) => { signal?.addEventListener('abort', ok, { once: true }); })]); }
+      return 'Tôi chưa chạy test.';
+    }, async ({ send, api, asked }) => {
+      await send(id, 'sửa giúp');
+      await inProof;
+      const r = how === 'stop' ? await api(`chats/${id}/abort`, 'POST', {}) : await api(`chats/${id}/queue`, 'POST', { text: 'hỏi thêm' });
+      assert.ok(r.ok, `${how} ${r.status}`);
+      free();
+      const ran = () => (loadChat(cfg, id).checkpoints ?? []).map((x) => (x.checks ?? []).map((k) => k.by));
+      for (let i = 0; i < 300 && !ran()[0]?.length; i += 1) await new Promise((ok) => { setTimeout(ok, 50); });
+      assert.deepEqual(ran(), [['acvx']], how);
+      assert.equal(asked.length, how === 'stop' ? 2 : 3);
+    });
+  }
+  set({ gate: false });
+});
+
+test('second review: tests that failed in a turn that was stopped are not forgotten', async () => {
+  set({ on: true, gate: false });
+  const { id } = createChat(cfg, { cwd: folder() });
+  let go;
+  const there = new Promise((ok) => { go = ok; });
+  await serving(async (n, tools, dir, signal) => {
+    if (n === 1) { bash(tools, 't', 'npm test | tail', { text: '# tests 3\n# pass 3\n# fail 0\n' }); return 'Tất cả test đều đạt.'; }
+    if (n === 2) { bash(tools, 't', 'npm test | tail', { text: '# tests 3\n# pass 1\n# fail 2\n' }); go(); await new Promise((ok) => { signal.addEventListener('abort', ok, { once: true }); }); return ''; }
+    return 'Tất cả test đều đạt.';
+  }, async ({ send, api, quiet }) => {
+    await send(id, 'một');
+    const second = send(id, 'hai').catch(() => {});
+    await there;
+    await api(`chats/${id}/abort`, 'POST', {});
+    await second;
+    await quiet(id);
+    await send(id, 'ba');
+    const last = loadChat(cfg, id).claims.at(-1).claims[0];
+    assert.deepEqual([last.kind, last.state], ['tests', 'contradicted'], JSON.stringify(last));
+    assert.equal(verifyLog(cfg, loadChat(cfg, id)).ok, true);
+  });
 });
 
 test('every word of it is translated', () => {

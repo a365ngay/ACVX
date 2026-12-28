@@ -97,6 +97,6 @@ export function verifyLog(cfg, chat) {
   if (extra < 0) return open ? bad('unreadable', open) : bad('cut');
   if (known && head !== known.head) return bad('other', known.n);
   if (extra > 1) return bad('extra', lines.length - extra + 1);
-  if ((chat.claims ?? []).some((c) => !c.unlogged && bodies.get(c.id) !== bodyOf(c))) return bad('card');
+  if ((chat.claims ?? []).some((c) => (bodies.has(c.id) || !c.unlogged) && bodies.get(c.id) !== bodyOf(c))) return bad('card');
   return { ok: true, n, ...(n ? { head: prev } : {}), ...(torn ? { torn } : {}), ...(extra ? { extra } : {}) };
 }
