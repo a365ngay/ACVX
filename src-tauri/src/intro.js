@@ -3,8 +3,8 @@
   const title = '__ACVX_TITLE__';
   const key = 'acvx.desktop.release';
   const copy = {
-    vi: ["Có gì mới?", "ACVX 2.3.3. Bớt lag khi agent đang làm việc: danh sách dự án chỉ đọc lại những phiên vừa đổi, thay vì mọi phiên. Thấy rõ nhất khi bạn có nhiều phiên và mở nhiều nhóm dự án.", "Khi bạn đồng ý cập nhật, ACVX ngắt chat đang chạy và tự tiếp tục các lượt đủ điều kiện sau khi khởi động lại nếu đã bật tự khôi phục.", "Đã hiểu"],
-    en: ["What’s new?", "ACVX 2.3.3. Less lag while an agent works: the project list reads again only the sessions that changed, not all of them. You will notice it most with many sessions and several open project groups.", "Confirmed updates interrupt running chats. Eligible turns resume automatically after restart.", "Got it"],
+    vi: ["Có gì mới?", "ACVX 2.3.3. Bớt lag khi agent đang làm việc: danh sách dự án, danh sách chat và tên phiên lấy từ ứng dụng Claude chỉ đọc lại những gì vừa đổi, thay vì đọc lại tất cả. Thấy rõ nhất khi bạn có nhiều phiên và mở nhiều nhóm dự án.", "Khi bạn đồng ý cập nhật, ACVX ngắt chat đang chạy và tự tiếp tục các lượt đủ điều kiện sau khi khởi động lại nếu đã bật tự khôi phục.", "Đã hiểu"],
+    en: ["What’s new?", "ACVX 2.3.3. Less lag while an agent works: the project list, the chat list and the names from the Claude app read again only what changed, not everything. You will notice it most with many sessions and several open project groups.", "Confirmed updates interrupt running chats. Eligible turns resume automatically after restart.", "Got it"],
     zh: ["新功能", "ACVX 2.3.3。代理工作时卡顿更少：项目列表只重新读取有变化的会话，而不是全部会话。会话较多并展开多个项目组时最为明显。", "确认更新后，正在进行的聊天将中断。重启后自动恢复符合条件的对话。", "知道了"],
     ja: ["新機能", "ACVX 2.3.3。エージェントの作業中の引っかかりを減らしました。プロジェクト一覧は、すべてではなく変更のあったセッションだけを読み直します。セッションが多く、複数のプロジェクトを開いているときに特に効果があります。", "更新を承認するとチャットは中断され、再起動後に対象の会話が自動で再開します。", "閉じる"],
     ko: ["새로운 기능", "ACVX 2.3.3. 에이전트가 작업하는 동안 버벅임이 줄었습니다. 프로젝트 목록이 모든 세션이 아니라 변경된 세션만 다시 읽습니다. 세션이 많고 여러 프로젝트 그룹을 펼쳐 두었을 때 가장 잘 느껴집니다.", "업데이트를 승인하면 실행 중인 채팅이 중단되고 재시작 후 가능한 대화가 자동으로 재개됩니다.", "확인"],
