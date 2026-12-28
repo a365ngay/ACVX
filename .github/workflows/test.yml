@@ -67,7 +67,7 @@ jobs:
           node-version: 24
       - run: sudo apt-get update -q && sudo apt-get install -yq gnome-keyring libsecret-tools dbus-x11
       - run: |
-          dbus-run-session -- bash -c 'printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null && node tools/test-run.mjs test/secret-store.test.mjs test/diagnostics.test.mjs'
+          dbus-run-session -- bash -c 'printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null && node tools/test-run.mjs test/secret-store.test.mjs test/telegram-store.test.mjs test/diagnostics.test.mjs'
         env:
           ACVX_NEED_STORE: '1'
 

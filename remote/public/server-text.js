@@ -321,6 +321,8 @@ const TEXTS = [
   ['Không có tài khoản {}', 'There is no account {}'],
   ['{} đăng nhập qua trình duyệt, không dùng API key', '{} signs in through the browser, it has no API key'],
   ['{}. Chưa lưu key mới{}. Thử lại, hoặc tắt kho bí mật trong Cài đặt rồi lưu.', '{}. The new key was not saved{}. Try again, or turn the key store off in Settings and save.'],
+  ['thiếu chương trình secret-tool: cài gói libsecret-tools (Ubuntu, Debian) hoặc libsecret (Fedora, Arch)', 'the program secret-tool is missing: install the package libsecret-tools (Ubuntu, Debian) or libsecret (Fedora, Arch)'],
+  ['không có kho mật khẩu nào đang chạy và mở khoá, như GNOME Keyring hoặc KWallet', 'no password store is running and unlocked, such as GNOME Keyring or KWallet'],
   ['Kho bí mật của hệ điều hành không trả lời ({})', 'The operating system\'s key store does not answer ({})'],
   ['{} đăng nhập bằng API key: nhập key thay vì mở cửa sổ đăng nhập', '{} signs in with an API key: enter the key instead of opening a sign-in window'],
   ['{} đang đăng nhập, đổi tên sau khi xong', '{} is signing in, rename it afterwards'],

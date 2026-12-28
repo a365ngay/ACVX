@@ -48,6 +48,10 @@ const STORES = {
     forget: ({ id }) => ({ cmd: 'secret-tool', args: ['clear', 'service', SERVICE, 'account', id] }),
   },
 };
+/** What to do about it, where that is known: many Linux systems come without the program, a server without the keyring. */
+const TOOL = 'thiếu chương trình secret-tool: cài gói libsecret-tools (Ubuntu, Debian) hoặc libsecret (Fedora, Arch)';
+const KEYRING = 'không có kho mật khẩu nào đang chạy và mở khoá, như GNOME Keyring hoặc KWallet';
+const known = (step, why) => (step.cmd !== 'secret-tool' ? why : why === 'ENOENT' ? TOOL : step.args[0] === 'store' && why !== 'quá lâu' ? KEYRING : why);
 let instead = null;
 const store = () => instead ?? STORES[process.platform] ?? null;
 /** For tests: use this store; null: the system's again. */
@@ -58,7 +62,7 @@ const usable = (sealed) => Boolean(store() && sealed?.by === store().by && (seal
 // never the store's own words: they could carry what went in
 const failed = (why) => new Error(`Kho bí mật của hệ điều hành không trả lời (${why})`);
 const result = (step, { status, stdout, why }) => {
-  if (why || status !== 0) throw failed(why ?? `mã ${status}`);
+  if (why || status !== 0) throw failed(known(step, why ?? `mã ${status}`));
   const value = step.read ? step.read(stdout) : null;
   if (step.read && !value) throw failed('trống');
   return value;
@@ -71,7 +75,7 @@ function ask(step) {
     const timer = setTimeout(() => { child.kill(); no(failed('quá lâu')); }, step.timeoutMs ?? ASYNC_MS);
     child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
     child.stdin.on('error', () => {}); // it ended before reading: its exit code says so
-    child.on('error', (e) => { clearTimeout(timer); no(failed(e.code ?? 'không chạy được')); });
+    child.on('error', (e) => { clearTimeout(timer); no(failed(known(step, e.code ?? 'không chạy được'))); });
     child.on('close', (code) => { clearTimeout(timer); const status = code !== null && code === step.gone ? 0 : code; try { ok(result(step, { status, stdout })); } catch (e) { no(e); } });
     child.stdin.end(step.input ?? '');
   });
