@@ -8,8 +8,9 @@
  *   { type: 'tool-stop', id, stop }               it can be stopped on its own (task-stop.mjs)
  *   { type: 'tool-end', id, status, ms?, exit?,    the same step is over
  *     output?, cut?, cutAt?, files?,               what it printed and changed (tool-output.mjs)
- *     said? }                                      `said`: tests counted in what it printed, of a command whose exit
- *                                                  code tells nothing of them, as behind a pipe (claims.mjs)
+ *     said?,                                       `said`: tests counted in what it printed, of a command whose exit
+ *                                                  code tells nothing of them, as behind a pipe (claims.mjs);
+ *     scope? }                                     `scope`: what those looked at, where the command tells
  *
  * status: ok, error, refused (not allowed to run), stopped (cut off), or unknown (the CLI never said).
  * Every step that started gets exactly one end, at the latest when the turn is over. Ids are made
@@ -18,7 +19,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { commandMark, isReadStep } from './step-ledger.mjs';
-import { MAYBE_TESTS, checkScope } from './team-evidence.mjs';
+import { MAYBE_TESTS, checkScope, heardScope } from './team-evidence.mjs';
 import { testCounts } from './test-counts.mjs';
 import { commandShell, commandText, keepChanges, keepOutput, plainText } from './tool-output.mjs';
 
@@ -45,7 +46,7 @@ export function toolTracker(onEvent) {
     // judged on the command as it was written: `detail` is one line, and cut short
     const check = command == null ? null : checkScope(command);
     const look = command != null && isReadStep(name, command, shell);
-    open.set(k, { id, name, at: Date.now(), check, maybe: command != null && !check && !look && MAYBE_TESTS.test(command) });
+    open.set(k, { id, name, at: Date.now(), check, maybe: command != null && !check && !look && MAYBE_TESTS.test(command) ? { scope: heardScope(command) } : null });
     onEvent?.({ type: 'tool', id, name, detail, ...(sub ? { sub: true } : {}), ...(look ? { look: true } : {}), ...(command == null ? {} : { check, mark: commandMark(command) }) });
   }
 
@@ -97,7 +98,7 @@ export function toolTracker(onEvent) {
     const counts = t.check?.kind === 'tests' ? read() : null;
     const heard = t.maybe && status !== 'refused' ? read() : null;
     const took = Number.isFinite(ms) ? ms : ms === null ? null : Date.now() - t.at;
-    onEvent?.({ type: 'tool-end', id: t.id, status, ...(took == null ? {} : { ms: Math.max(0, Math.round(took)) }), ...(Number.isInteger(exit) ? { exit } : {}), ...(counts ? { counts } : {}), ...(heard ? { said: heard } : {}), ...kept(t, text, changes) });
+    onEvent?.({ type: 'tool-end', id: t.id, status, ...(took == null ? {} : { ms: Math.max(0, Math.round(took)) }), ...(Number.isInteger(exit) ? { exit } : {}), ...(counts ? { counts } : {}), ...(heard ? { said: heard, ...(t.maybe.scope ? { scope: t.maybe.scope } : {}) } : {}), ...kept(t, text, changes) });
   }
 
   return {

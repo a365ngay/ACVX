@@ -49,10 +49,18 @@ export function addRecord(cfg, chatId, record) {
   return { n: full.seq, head: full.hash };
 }
 
+const NOT_KEPT = new Set(['v', 'seq', 'prev', 'hash']);
+const bodyOf = (r) => canonical(Object.fromEntries(Object.entries(r).filter(([k]) => !NOT_KEPT.has(k))));
+const isJson = (line) => { try { JSON.parse(line); return true; } catch { return false; } };
+
 /**
- * Goes through the whole log of a chat. Returns { ok, n, line?, why? }; `why`: unreadable (a line that is no record),
- * changed (a record is not what it was), order (one is missing, was put in or moved), cut (the chat knows of later
- * ones), other (the one the chat knows is another), gone (the file is not there).
+ * Goes through the whole log of a chat, and holds the records the chat shows against it.
+ * Returns { ok, n, line?, why?, torn?, extra? }; `why`: unreadable (a line that is no record), changed (a record is not
+ * what it was), order (one is missing, was put in or moved), cut (the chat knows of later ones), other (the one the chat
+ * knows is another), extra (records after the last one the chat knows), card (what the chat shows is not what was
+ * recorded), gone (the file is not there).
+ * No damage: `torn`, lines ACVX did not get to finish, where the chain goes on past them; `extra` 1, a record it
+ * did not get to tell the chat of. Both are told: from here they look the same as something put in.
  */
 export function verifyLog(cfg, chat) {
   const known = chat.claimLog;
@@ -62,18 +70,33 @@ export function verifyLog(cfg, chat) {
     return known ? { ok: false, n: 0, why: 'gone' } : { ok: true, n: 0 };
   }
   if (lines.at(-1) === '') lines.pop();
+  const bad = (why, at) => ({ ok: false, n: lines.length, ...(at ? { line: at } : {}), why });
+  const bodies = new Map(); // id -> what was recorded
   let prev = START;
+  let n = 0;
   let head = null; // the hash of the record the chat knows as its last
+  let torn = 0;
+  let open = 0; // an unfinished line: the record after it has to follow on the one before it
   for (const [i, line] of lines.entries()) {
-    const bad = (why) => ({ ok: false, n: lines.length, line: i + 1, why });
     const r = parse(line);
-    if (!r) return bad('unreadable');
-    if (line !== canonical(r) || hashOf(r) !== r.hash) return bad('changed');
-    if (r.seq !== i + 1 || r.prev !== prev) return bad('order');
+    if (!r) {
+      if (open || isJson(line)) return bad('unreadable', open || i + 1);
+      open = i + 1;
+      continue;
+    }
+    if (line !== canonical(r) || hashOf(r) !== r.hash) return bad('changed', i + 1);
+    if (r.seq !== n + 1 || r.prev !== prev) return open ? bad('unreadable', open) : bad('order', i + 1);
+    if (open) { torn += 1; open = 0; }
+    n += 1;
     prev = r.hash;
     if (r.seq === known?.n) head = r.hash;
+    bodies.set(r.id, bodyOf(r));
   }
-  if (known && known.n > lines.length) return { ok: false, n: lines.length, why: 'cut' };
-  if (known && head !== known.head) return { ok: false, n: lines.length, line: known.n, why: 'other' };
-  return { ok: true, n: lines.length, ...(lines.length ? { head: prev } : {}) };
+  if (open) torn += 1; // the last thing written
+  const extra = n - (known?.n ?? 0);
+  if (extra < 0) return open ? bad('unreadable', open) : bad('cut');
+  if (known && head !== known.head) return bad('other', known.n);
+  if (extra > 1) return bad('extra', lines.length - extra + 1);
+  if ((chat.claims ?? []).some((c) => !c.unlogged && bodies.get(c.id) !== bodyOf(c))) return bad('card');
+  return { ok: true, n, ...(n ? { head: prev } : {}), ...(torn ? { torn } : {}), ...(extra ? { extra } : {}) };
 }

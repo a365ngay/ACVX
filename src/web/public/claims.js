@@ -7,7 +7,7 @@ import { h, api, guard } from './ui.js';
 import { tr, tf } from './i18n.js';
 import { icon } from './icons.js';
 import { WHYS } from './verdict.js';
-import { CLAIM_STATES, CLAIM_WHYS, LOG_WHYS } from './claim-words.js';
+import { CLAIM_STATES, CLAIM_WHYS, LOG_NOTES, LOG_WHYS } from './claim-words.js';
 
 const opened = new Map(); // chat/turn -> as you left it: the messages are drawn again often
 const LOOK = { backed: 'passed', partial: 'partial', unclear: '', unbacked: 'failed', contradicted: 'failed' };
@@ -40,7 +40,7 @@ export function claimsCard(record, chatId) {
     try {
       const r = await api(`chats/${encodeURIComponent(chatId)}/claims`);
       said.className = r.ok ? 'hint' : 'hint claim-bad';
-      said.textContent = r.ok ? tf`Nhật ký còn nguyên: ${r.n} bản ghi nối liền nhau.` : tr('Nhật ký không còn nguyên') + ': ' + tr(LOG_WHYS[r.why]) + (r.line ? ' (' + tf`dòng ${r.line}` + ')' : '') + '.';
+      said.textContent = r.ok ? [tf`Nhật ký còn nguyên: ${r.n} bản ghi nối liền nhau.`, ...Object.keys(LOG_NOTES).filter((k) => r[k]).map((k) => tr(LOG_NOTES[k]))].join(' ') : tr('Nhật ký không còn nguyên') + ': ' + tr(LOG_WHYS[r.why]) + (r.line ? ' (' + tf`dòng ${r.line}` + ')' : '') + '.';
     } finally { check.disabled = false; }
   }) }, tr('Kiểm tra nhật ký'));
   const key = `${chatId}/${record.id}`;

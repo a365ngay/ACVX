@@ -21,7 +21,7 @@ const LEDGER_UNSTARTED = 'Chưa chạy: ACVX không ghi được trạng thái l
 import { isSending, isUnknown, markItem, readyItems, settleSending, turnMessage } from '../delivery.mjs';
 import { createRemote } from './remote-view.mjs';
 import { createChecks, followChecks } from './checks.mjs';
-import { claimsOf, followSteps, keepClaims, proofFor } from './claim-check.mjs';
+import { claimsOf, earlierRuns, followSteps, keepClaims, proofFor } from './claim-check.mjs';
 import { movingNow, within } from '../path-map.mjs';
 import { recoverMove } from '../relocate.mjs';
 import { treesStopped } from '../proc-tree.mjs';
@@ -961,6 +961,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const said = followSteps(); // every step, to hold what the agent says against (claims.mjs)
     let ranChecks = [];
     let seenAfter = false; // the folder was looked at before and after
+    let treeAfter = null; // and how it was then
     let doubts = null; // what of the reply does not hold
     let changedBy = null; // the change this turn left
     let finished = false;
@@ -978,6 +979,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
           ok: Boolean(ok), ...(outcome ? { outcome } : { checks: ranChecks }), idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(turn.concurrent),
         });
         seenAfter = true;
+        treeAfter = post;
         if (!cp) return;
         const shared = board.sharedBy(chat, turn).filter((s) => cp.list?.some((f) => f.path === s.path));
         if (shared.length) cp.shared = shared.slice(0, 20);
@@ -991,10 +993,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
     };
     /** What the agent said it did, against what was seen: kept with the chat, in its log, and shown below the reply. */
-    const recordClaims = () => {
+    const recordClaims = async () => {
       try {
+        const earlier = await earlierRuns(c, loadChat(c, chat.id), pre);
         const fresh = loadChat(c, chat.id);
-        const record = claimsOf({ chat: fresh, entries: readChatTranscript(c, chat.id), steps: said.steps(), checks: ranChecks, cp: changedBy, seen: seenAfter, concurrent: Boolean(turn.concurrent), startedAt: turn.startedAt, turn: turn.id, proof: Boolean(req.proof) });
+        const record = claimsOf({ chat: fresh, entries: readChatTranscript(c, chat.id), steps: said.steps(), checks: ranChecks, cp: changedBy, seen: seenAfter, tree: treeAfter, earlier, concurrent: Boolean(turn.concurrent), startedAt: turn.startedAt, turn: turn.id, proof: Boolean(req.proof) });
         if (!record) return;
         const { problem } = keepClaims(c, fresh, record);
         emit({ type: 'claims', claims: record });
@@ -1161,7 +1164,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       unsure = result?.outcome === 'unverified';
       await recordCheckpoint(result?.ok, result?.outcome);
       // a team has its own evidence and review; a turn that was cut off said nothing final
-      if (result?.ok && !result.team && !controller.signal.aborted && c.claims?.on !== false) recordClaims();
+      if (result?.ok && !result.team && !controller.signal.aborted && c.claims?.on !== false) await recordClaims();
       sayUnsaved();
       emit({ type: 'done', result });
       if (!controller.signal.aborted) remote.notify(chat, result?.ok ? 'done' : result?.outcome === 'unverified' ? 'unverified' : 'failed');
@@ -1212,8 +1215,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (controller.signal.reason !== updateAbort) flows.turnOver(chat.id, flow, { ...ended, stopped: controller.signal.aborted, asked: Boolean(asks), seen: Boolean(pre) });
       // The gate: once for a message of yours, and only when nothing else is going on in the chat. Its answer is not asked about again.
       const ask = doubts && !req.proof && !flow && (res || req.localLearning) && !controller.signal.aborted && !running.has(chat.id) ? proofFor(cfg(), chat, doubts, { text, busy: isOpen(flows.view(chat.id)) || readQueue(cfg(), chat.id).length > 0 }) : null;
-      if (ask) streamTurn({ proof: true, acmBody: { text: ask }, headers: { host: String(req.headers?.host) }, socket: { localPort: req.socket?.localPort } }, null, cfg(), loadChat(cfg(), chat.id)).catch(() => {});
-      if (changedBy?.ok && !controller.signal.aborted && !running.has(chat.id)) checks.auto(chat.id, changedBy.id);
+      // the project's own check, when you asked for one after each change; the gate's turn comes first and hands it on
+      const due = changedBy?.ok ? changedBy.id : req.due ?? null;
+      const checkNow = () => { if (due && !running.has(chat.id)) checks.auto(chat.id, due); };
+      if (ask) streamTurn({ proof: true, due, acmBody: { text: ask }, headers: { host: String(req.headers?.host) }, socket: { localPort: req.socket?.localPort } }, null, cfg(), loadChat(cfg(), chat.id)).catch(checkNow);
+      else if (!controller.signal.aborted) checkNow();
       // for the daily brief, now that the chat has it all; closing for an update, the turn is not over
       if (controller.signal.reason !== updateAbort) {
         brief.record(chat, { turn: turn.id, kind: 'turn', state: controller.signal.aborted ? 'stopped' : unsure ? 'unverified' : ended.ok ? 'ok' : 'failed' });

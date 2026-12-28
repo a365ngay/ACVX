@@ -52,6 +52,76 @@ export function checkScope(command) {
   return { kind, dir, family: verb ? `${family} ${verb}` : family, wide, text: step };
 }
 
+/** The commands of a line, split where the shell does, outside quotes: { text, at }. */
+export function commandParts(line) {
+  const out = [];
+  let quote = '';
+  let from = 0;
+  const cut = (to, next) => { if (line.slice(from, to).trim()) out.push({ text: line.slice(from, to).trim(), at: from }); from = next; };
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (quote) { if (c === quote) quote = ''; } else if (c === '"' || c === "'") quote = c;
+    else if (c === ';' || c === '\n') cut(i, i + 1);
+    else if (c === '|' || (c === '&' && line[i - 1] !== '>' && line[i + 1] !== '>')) { const two = line[i + 1] === c || (c === '|' && line[i + 1] === '&'); cut(i, i + (two ? 2 : 1)); if (two) i += 1; }
+  }
+  cut(line.length, line.length);
+  return out;
+}
+
+/** checkScope of the tests somewhere in a longer command, as before a pipe. The widest of them; null when none is known. */
+export function heardScope(command) {
+  let s = String(command ?? '').trim();
+  s = withoutHeredocs(SHELL_C.exec(s)?.[2].trim() ?? s).replace(/\\\r?\n/g, ' ');
+  const parts = commandParts(s).map((p) => p.text);
+  const dir = parts.map((x) => /^cd\s+(.+)$/.exec(x)?.[1]).filter(Boolean).join('/').replace(/["']/g, '');
+  const all = parts.map((p) => checkScope(p)).filter((x) => x?.kind === 'tests');
+  const best = all.find((x) => x.wide) ?? all[0];
+  if (best) return { ...best, dir };
+  // a script of the project's own: "./run-tests.sh", "node tools/test-run.mjs a.test.mjs"
+  for (const p of parts) {
+    const words = p.split(/\s+/);
+    const at = ownRunner(words);
+    if (at < 0) continue;
+    const rest = words.slice(at + 1).filter((w) => !/^\d?>/.test(w));
+    return { kind: 'tests', dir, family: words.slice(0, at + 1).join(' '), wide: !rest.some((w) => /[\w-][._](?:test|spec)\.\w|::/i.test(w)), text: [...words.slice(0, at + 1), ...rest].join(' ') };
+  }
+  return null;
+}
+
+const STARTS = /^(?:time|npx|uv|poetry|run|node|bun|deno|python3?|bash|sh|pwsh|npm|pnpm|yarn|[A-Za-z_]\w*=.*)$/;
+const RUNS_TESTS = /(?:^|[-_:.])(?:run)?(?:tests?|specs?|verify|check|jest|vitest|pytest|mocha|playwright|phpunit)(?:$|[-_:.])/i;
+
+/** The place of the program or script among the words, when its name says tests; -1 when it is another one. */
+function ownRunner(words) {
+  let begun = false; // "node", "npm run": the name may follow flags
+  for (let i = 0; i < Math.min(words.length, 12); i += 1) {
+    const w = words[i];
+    if (w === 'timeout') { i += 1; continue; }
+    if (STARTS.test(w)) { begun ||= !w.includes('='); continue; }
+    if (begun && w.startsWith('-')) {
+      if (/^-(?:e|c|p|-eval|-print|-check)$/.test(w)) return -1; // the code itself follows
+      if (/^(?:-C|--prefix|--filter|--dir|-w|--workspace|-r|--import|--require)$/.test(w)) i += 1; // and its value
+      continue;
+    }
+    return RUNS_TESTS.test(w.slice(Math.max(w.lastIndexOf('/'), w.lastIndexOf('\\')) + 1)) ? i : -1;
+  }
+  return -1;
+}
+
+/** The command without the texts it only hands on ("cat > a.txt <<'E'"). */
+function withoutHeredocs(s) {
+  if (!s.includes('<<')) return s;
+  const kept = [];
+  let end = null;
+  for (const line of s.split(/\r?\n/)) {
+    if (end != null) { if (line.trim() === end) end = null; continue; }
+    const m = /<<-?[ \t]*(['"]?)(\w+)\1/.exec(line);
+    if (m) end = m[2];
+    kept.push(m ? line.replace(m[0], '') : line);
+  }
+  return kept.join('\n');
+}
+
 /** Names a test runner somewhere: only good for reading what it printed, the exit code may be of another command. */
 export const MAYBE_TESTS = /(?<![a-z])(tests?|specs?|pytest|jest|vitest|mocha|playwright|phpunit|rspec|unittest|ctest|junit|verify|check)(?![a-z])/i;
 

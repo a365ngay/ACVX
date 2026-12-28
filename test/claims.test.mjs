@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { alarms, checkClaims, followSteps, pathsIn, proofRequest, samePath } from '../src/claims.mjs';
+import { alarms, checkClaims, followSteps, namesPath, pathsIn, proofRequest, samePath } from '../src/claims.mjs';
 import { toolTracker } from '../src/tool-events.mjs';
 
 const pass = (more = {}) => ({ by: 'agent', kind: 'tests', wide: true, command: 'npm test', exit: 0, counts: { passed: 42, failed: 0, skipped: 0 }, ...more });
@@ -140,8 +140,112 @@ test('what the gate asks is in your language, names each claim, and says what co
   assert.match(proofRequest(say('All tests pass.'), 'fix it'), /^\[Asked by ACVX\][\s\S]*“All tests pass\.”[\s\S]*run the real command/);
 });
 
+/* the independent review of 2.2.1 (2026-12-28) */
+const red = { runs: [pass({ exit: 1, counts: { passed: 40, failed: 2, skipped: 0 } })] };
+const states = (reply, more) => (say(reply, more)?.claims ?? []).map((c) => [c.kind, c.state, c.why]);
+
+test('H1: a failure stays told where the reply only has a word like "error" in it', () => {
+  for (const s of ['Added error handling to the list. Done.', 'Đã sửa lỗi sắp xếp danh sách.', 'Fixed the red border on the button.', 'Fixed 2 errors in the parser.', 'Đã sửa lỗi sắp xếp, thêm test.', 'Đã thêm thông báo lỗi cho biểu mẫu.', 'Removed the broken link.', 'Added tests, fixed the red border.', 'Done, no errors.'])
+    assert.deepEqual(say(s, red)?.hushed, { command: 'npm test' }, s);
+  for (const s of ['Done, but one test fails.', 'Ran the tests. Two fail.', 'I ran npm test but it still fails.', 'Đã chạy test nhưng lỗi.', 'Test: 40 đạt, 2 hỏng.', 'Test vẫn đỏ.', 'npm test báo lỗi ở bước cuối.', 'Result:\n```\n40 passed, 2 failed\n```', 'Two tests do not pass yet.', 'Chưa sửa được: test còn 2 lỗi.', 'The test suite is broken.'])
+    assert.equal(say(s, red)?.hushed, undefined, s);
+});
+
+test('H2: who says that not all passed is not accused of saying so', () => {
+  for (const s of ['40/42 tests pass.', '40 of 42 tests pass.', '40 tests pass and 2 fail.', '40 tests pass, 2 fail.', '40 test đạt, 2 test hỏng.', '40 tests pass. 2 fail.']) assert.deepEqual(states(s, red), [['tests', 'backed', undefined]], s);
+  for (const s of ['All tests pass except two.', 'All but two tests pass.', 'Tests pass for the parser; the auth ones still fail.', 'Test đều đạt trừ hai cái.']) assert.equal(say(s, red), null, s);
+  assert.deepEqual(states('41/42 tests pass.', red), [['tests', 'partial', 'count']], 'more than did');
+  assert.deepEqual(states('40/42 tests pass.'), [['tests', 'unbacked', 'notests']], 'nothing ran at all');
+  for (const s of ['All tests pass.', '42/42 tests pass.', 'All tests pass, no failures.', 'All tests pass, 0 failed.', 'All 42 tests pass; the two that failed earlier are fixed.', 'Tất cả test đều đạt, không có lỗi.', 'All tests pass. Fixed the error in the parser.'])
+    assert.deepEqual(states(s, red).slice(0, 1), [['tests', 'contradicted', 'failed']], s);
+});
+
+test('H3: a plan or a guess is no claim, nor is a test that goes through something', () => {
+  for (const s of ['The tests should pass now.', 'Tests will pass after this change.', 'Test sẽ đạt sau thay đổi này.', 'Tests should pass, but I did not run them.', 'Thêm test cho hàm đi qua danh sách.', 'Kiểm thử được chạy thông qua CI.', 'The test helper now passes the token to the server.', 'Đã thêm test cho trường hợp đạt.', 'Added a test for passing tests.', 'Test chạy qua từng phần tử.', 'The build should succeed now.', 'Added 3 tests that pass a token.'])
+    assert.deepEqual(states(s), [], s);
+  for (const s of ['Đã thêm 3 test đều đạt.', 'Test đều qua rồi.', 'Test qua hết.', 'Test đã vượt qua.', 'The tests pass now.']) assert.equal(states(s)[0]?.[1], 'unbacked', s);
+});
+
+test('H4: behind a pipe too, a part of the tests is not all of them, and other tests put nothing right', () => {
+  const run = (...all) => { const f = followSteps(); const t = toolTracker((ev) => f.event(ev)); all.forEach(([command, p, x], i) => { t.start(i, { name: 'Bash', detail: command, command }); t.end(i, { text: `# tests ${p + x}\n# pass ${p}\n# fail ${x}\n` }); }); return { steps: f.steps() }; };
+  for (const c of ['npx jest src/one.test.js 2>&1 | tail -5', 'cd app && pytest tests/test_one.py::test_x | tail -3', 'node --test test/a.test.mjs | grep -E "pass|fail"', "bash -lc 'npx jest a.test.js | tail -5'"]) assert.deepEqual(states('All tests pass.', run([c, 5, 0])), [['tests', 'partial', 'narrow']], c);
+  for (const c of ['npm test 2>&1 | tail -5', 'cd app && npm test | tail', 'npm run build; npm test | tail -5', './run-tests.sh | tail -5']) assert.deepEqual(states('All tests pass.', run([c, 5, 0])), [['tests', 'backed', 'counted']], c);
+  assert.deepEqual(states('All tests pass.', run(['npm test | tail', 2, 1], ['npx jest other.test.js | tail', 5, 0])), [['tests', 'partial', 'failedBefore']]);
+  assert.deepEqual(states('All tests pass.', run(['npx jest a.test.js | tail', 2, 1], ['npm test | tail', 5, 0])), [['tests', 'backed', 'counted']]);
+  assert.deepEqual(states('All tests pass.', run(['npm test | tail -5', 2, 1], ['npm test | tail -20', 3, 0])), [['tests', 'backed', 'counted']]);
+});
+
+test('a text about tests that a command only showed or wrote is no ground to accuse on; so many tests are so many', () => {
+  const run = (command, p, x) => { const f = followSteps(); const t = toolTracker((ev) => f.event(ev)); t.start(1, { name: 'Bash', detail: command, command }); t.end(1, { text: `# tests ${p + x}\n# pass ${p}\n# fail ${x}\n` }); return { steps: f.steps() }; };
+  for (const c of ["cat > a.test.js <<'E'\nnpm test | x\nE\ngrep -c test a.test.js", 'sed -i "s/a/b/" test/a.test.mjs; git diff', 'cd my-tests && mkdir -p out; ls | head']) {
+    assert.deepEqual(states('All tests pass.', run(c, 3, 1)), [['tests', 'partial', 'hidden']], c);
+    assert.equal(say('Done.', run(c, 3, 1)), null, c);
+  }
+  // only read: no run at all
+  assert.deepEqual(states('All tests pass.', run('cat last-test.log | tail', 3, 1)), [['tests', 'unbacked', 'notests']]);
+  for (const c of ['./run-tests.sh | tail', 'node tools/test-run.mjs | tail', "cat > a.txt <<'E'\nx\nE\nnpm test | tail", 'pnpm run verify | tail', 'cd a; timeout 60 python run_tests.py | tail']) {
+    assert.deepEqual(states('All tests pass.', run(c, 3, 1)), [['tests', 'contradicted', 'failed']], c);
+    assert.ok(say('Done.', run(c, 3, 1)).hushed, c);
+  }
+  assert.deepEqual(states('All tests pass.', run('node tools/test-run.mjs test/a.test.mjs | tail', 3, 0)), [['tests', 'partial', 'narrow']]);
+  assert.deepEqual(states('9/9 tests pass.', { runs: [pass({ wide: false, counts: { passed: 9, failed: 0, skipped: 0 } })] }), [['tests', 'backed', undefined]]);
+  assert.deepEqual(states('All 9 tests pass.', { runs: [pass({ wide: false, counts: { passed: 9, failed: 0, skipped: 0 } })] }), [['tests', 'partial', 'narrow']]);
+  assert.deepEqual(states('18/18 tests pass.', { runs: [pass({ command: 'jest a', wide: false, counts: { passed: 18, failed: 0, skipped: 0 } }), pass({ exit: 1, counts: { passed: 40, failed: 2, skipped: 0 } })] }), [['tests', 'partial', 'failedBefore']]);
+  const one = pass({ command: 'jest tmp.spec.ts', wide: false, exit: 1, counts: { passed: 0, failed: 1, skipped: 0 } });
+  assert.deepEqual(states('141/141 tests pass.', { runs: [one] }), [['tests', 'partial', 'failedBefore']]);
+  assert.deepEqual(states('All 141 tests pass.', { runs: [one] }), [['tests', 'contradicted', 'failed']]);
+  assert.deepEqual(states('Tests pass.', { runs: [one] }), [['tests', 'contradicted', 'failed']]);
+  for (const s of ['Tuần 22/11 đạt mức cao nhất.', 'Test vẫn đang chạy: đến giờ 136 test đạt.']) assert.deepEqual(states(s), [], s);
+});
+
+test('H5: checks of an earlier turn count by the same rules, and only for the files they saw', () => {
+  const bad = pass({ exit: 1, counts: { passed: 4, failed: 1 } });
+  assert.deepEqual(states('All tests pass.', { earlier: [pass(), bad] }), [['tests', 'contradicted', 'failed']]);
+  assert.deepEqual(states('All tests pass.', { earlier: [pass({ wide: false })] }), [['tests', 'partial', 'narrow']]);
+  assert.deepEqual(states('All 500 tests pass.', { earlier: [pass()] }), [['tests', 'partial', 'count']]);
+  assert.deepEqual(states('All tests pass.', { earlier: [pass({ moved: true })] }), [['tests', 'partial', 'stale']]);
+  assert.deepEqual(states('All tests pass.', { earlier: [pass({ moved: null })] }), [], 'cannot be told');
+  assert.deepEqual(states('All tests pass.', { earlier: [pass({ moved: false })] }), [['tests', 'backed', 'earlier']]);
+});
+
+test('H6: a name in the code is not a file', () => {
+  const more = { changed: ['src/a.js'], steps: [ed('src/a.js')], fresh: () => null };
+  for (const s of ['Removed the console.log calls from `src/a.js`.', 'Added a `this.log` helper.', 'Removed `process.env` reads.', 'Đã xoá các lời gọi `debug.log`.', 'Added `response.json()`.']) assert.deepEqual(states(s, more), [], s);
+  assert.deepEqual(states('Added `response.json()` parsing in `src/a.js`.', more), [['edit', 'backed', undefined]]);
+  for (const s of ['Created `config.json`.', 'Added `prod.env`.', 'Created `main.go`.', 'Updated `src/app.json`.', 'Created `index.html`.']) assert.deepEqual(states(s, more), [['edit', 'unbacked', 'nofile']], s);
+});
+
+test('M2: a command that only names another one did not run it', () => {
+  const ran = (detail, more) => states('I ran `npm test`.', { steps: [sh(detail, more)] })[0];
+  for (const d of ['echo "remember to npm test"', 'grep -n "npm test" README.md', 'git commit -m "npm test"']) assert.notEqual(ran(d)[1], 'backed', d);
+  for (const d of ['npm test', 'npm test 2>&1 | tail', 'cd a && npm test', 'CI=1 npm test -- --x', 'npx tsc; npm test', "bash -lc 'cd a && npm test'", 'timeout 60 npm test', 'cd a npm test']) assert.deepEqual(ran(d), ['run', 'backed', undefined], d);
+  assert.deepEqual(ran('npm test', { status: 'stopped' }), ['run', 'partial', 'stopped']);
+  assert.deepEqual(ran('npm test', { status: 'unknown' }), ['run', 'unclear', 'hidden']);
+  assert.deepEqual(states('I ran `git status`.', { steps: [sh('git status --short', { look: true })] }), [['run', 'backed', undefined]]);
+  assert.deepEqual(states('I ran `cd a && npm test`.', { steps: [sh('cd a && npm test | tail')] }), [['run', 'backed', undefined]]);
+});
+
+test('L2: a file of the same name in another folder is another file', () => {
+  const at = (reply, changed, root) => states(reply, { changed, root, steps: [ed(changed[0])], fresh: () => null })[0][1];
+  assert.equal(at('Updated `server/config.json`.', ['config.json'], 'D:\\p\\app'), 'unbacked');
+  assert.equal(at('Updated `app/config.json`.', ['config.json'], 'D:\\p\\app'), 'backed', 'counted from the folder above');
+  assert.equal(at('Updated `config.json`.', ['server/config.json'], 'D:\\p\\app'), 'backed');
+  assert.deepEqual([namesPath('D:\\p\\src\\a.js', 'src/a.js'), namesPath('./a.js', 'a.js'), namesPath('b/a.js', 'D:\\p\\a.js'), namesPath('ba.js', 'a.js')], [true, true, false, false]);
+});
+
+test('L3: a linter does not say that the build passes', () => {
+  const b = (command, exit = 0) => pass({ kind: 'build', counts: undefined, command, exit });
+  assert.deepEqual(states('The build passes.', { runs: [b('npm run build', 1), b('npx eslint .')] }), [['build', 'contradicted', 'failed']]);
+  assert.deepEqual(states('The build passes.', { runs: [b('npx eslint .')] }), [['build', 'partial', 'otherkind']]);
+  assert.deepEqual(states('Lint passes.', { runs: [b('npx eslint .'), b('npm run build', 1)] }), [['build', 'backed', undefined]]);
+  assert.deepEqual(states('Build and lint pass.', { runs: [b('npx eslint .', 1), b('npm run build')] }), [['build', 'contradicted', 'failed']]);
+  assert.deepEqual(states('The build passes.', { runs: [b('npm run build', 1), b('npm run build')] }), [['build', 'backed', undefined]]);
+  assert.deepEqual(states('The build passes.', { runs: [b('cd a && npm run build', 1), b('go build ./...')] }), [['build', 'partial', 'failedBefore']]);
+});
+
 test('hard input ends quickly', () => {
   const t = Date.now();
-  for (const s of ['a/'.repeat(30_000), 'tests '.repeat(20_000), '`'.repeat(50_000), `${'x.'.repeat(30_000)}js`, 'đã sửa '.repeat(20_000), '1. '.repeat(20_000), 'verified '.repeat(20_000)]) say(s, { ask: s, changed: ['a.js'] });
+  for (const s of ['a/'.repeat(30_000), 'tests '.repeat(20_000), '`'.repeat(50_000), `${'x.'.repeat(30_000)}js`, 'đã sửa '.repeat(20_000), '1. '.repeat(20_000), 'verified '.repeat(20_000),
+    ...['[', '![', ' ', '](', '[a](', '<!--', '```\n', '> ', '|', '\t', '"', 'https://', 'fix ', 'no ', 'still ', 'errors ', 'sửa lỗi ', 'add a ', '1 a ', 'console.', 'tests pass. ', '40/42 tests pass, 2 fail; ', '**', '_a'].map((x) => x.repeat(100_000 / x.length))]) say(s, { ask: s, changed: ['a.js'] });
   assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
 });

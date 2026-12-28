@@ -12,9 +12,11 @@ import { addRecord, canonical, verifyLog } from '../src/claim-log.mjs';
 import { chatPaths, createChat, deleteChat, listTrash, loadChat, restoreChat } from '../src/chats.mjs';
 import { loadConfig, saveConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
+import { setProjectCheck } from '../src/projects.mjs';
 import { toolTracker } from '../src/tool-events.mjs';
-import { CLAIM_STATES, CLAIM_WHYS, LOG_WHYS } from '../src/web/public/claim-words.js';
+import { CLAIM_STATES, CLAIM_WHYS, LOG_NOTES, LOG_WHYS } from '../src/web/public/claim-words.js';
 import { messages } from '../src/web/public/i18n.js';
+import { keepClaims } from '../src/web/claim-check.mjs';
 import { createAcmServer } from '../src/web/server.mjs';
 import { makeSandbox, silent } from './helpers.mjs';
 
@@ -144,9 +146,14 @@ test('the log shows every way it can be changed', () => {
   assert.deepEqual(verifyLog(cfg, chat), { ok: false, n: 0, why: 'gone' });
   // a line cut off by a crash: the next record starts a line of its own, and the damage shows
   writeFileSync(file, `${lines[0]}\n${lines[1].slice(0, 40)}`);
-  addRecord(cfg, chat.id, { id: 'sau' });
+  const cut = verifyLog(cfg, { ...chat, claimLog: { n: 1, head: JSON.parse(lines[0]).hash } });
+  assert.deepEqual([cut.ok, cut.n, cut.torn], [true, 1, 1], 'nothing came after it yet');
+  const after = addRecord(cfg, chat.id, { id: 'sau' });
   assert.equal(readFileSync(file, 'utf8').trim().split('\n').length, 3);
-  assert.equal(verifyLog(cfg, chat).why, 'unreadable');
+  assert.equal(verifyLog(cfg, chat).why, 'cut', 'the chat knows of four');
+  assert.deepEqual(verifyLog(cfg, { ...chat, claimLog: after }), { ok: true, n: 2, head: after.head, torn: 1 }, 'the chain goes on past it: told, no damage');
+  // L1, the other way round: a record spoiled in the middle is not an unfinished line
+  assert.deepEqual(tried([lines[0], lines[1].slice(0, 40), ...lines.slice(2)]), [false, 'unreadable', 2]);
   assert.equal(canonical({ b: [1, { d: null, c: 'é' }], a: undefined }), '{"b":[1,{"c":"é","d":null}]}');
 });
 
@@ -168,6 +175,61 @@ test('the log goes to the trash with its chat and comes back; the command line r
   assert.equal(readFileSync(file, 'utf8'), text);
 });
 
+test('M3: records the chat does not know, and a card that is not what was recorded', () => {
+  const chat = createChat(cfg, { cwd: folder() });
+  const keep = (id) => { const r = { id, at: 'x', idx: 1, claims: [{ kind: 'tests', state: 'unbacked', text: 'All tests pass.' }] }; keepClaims(cfg, chat, r); };
+  keep('t1'); keep('t2');
+  assert.equal(verifyLog(cfg, chat).ok, true);
+  addRecord(cfg, chat.id, { id: 'x1' });
+  assert.deepEqual((({ ok, extra }) => [ok, extra])(verifyLog(cfg, chat)), [true, 1], 'ACVX may have ended there: told, not accused');
+  addRecord(cfg, chat.id, { id: 'x2' });
+  assert.deepEqual((({ ok, why, line }) => [ok, why, line])(verifyLog(cfg, chat)), [false, 'extra', 3]);
+  keep('t3');
+  assert.equal(verifyLog(cfg, chat).ok, true, 'the next turn goes on from there');
+  chat.claims[0].claims[0].state = 'backed';
+  assert.equal(verifyLog(cfg, chat).why, 'card');
+});
+
+test('H5: tests of an earlier turn do not speak for files that changed since, whoever changed them', async () => {
+  set({ on: true, gate: false });
+  const cwd = folder();
+  const { id } = createChat(cfg, { cwd });
+  const last = () => (({ state, why }) => [state, why])(loadChat(cfg, id).claims.at(-1).claims[0]);
+  await serving((n, tools) => {
+    if (n === 1) { writeFileSync(join(cwd, 'a.js'), 'good'); bash(tools, 't', 'npm test', { text: '# tests 3\n# pass 3\n# fail 0\n' }); }
+    if (n === 4) { tools.start('e', { name: 'Edit', detail: join(cwd, 'a.js') }); writeFileSync(join(cwd, 'a.js'), 'broken'); tools.end('e'); return 'Changed a.js.'; }
+    return n === 5 ? 'Left as it is.' : 'All tests pass.';
+  }, async ({ send }) => {
+    await send(id, 'một');
+    await send(id, 'còn đạt không');
+    assert.deepEqual(last(), ['backed', 'earlier']);
+    writeFileSync(join(cwd, 'a.js'), 'yours');
+    await send(id, 'giờ thì sao');
+    assert.deepEqual(last(), ['partial', 'stale'], 'you changed it');
+    writeFileSync(join(cwd, 'a.js'), 'good');
+    await send(id, 'sửa đi');
+    const at = readFileSync(chatPaths(cfg, id).transcript, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    await send(id, 'sửa khác đi', { rewind: { at: 6, ts: at[6].ts } });
+    await send(id, 'vẫn đạt chứ');
+    assert.deepEqual(last(), ['partial', 'stale'], 'the turn that changed it was taken back, the file was not');
+  });
+});
+
+test('M1: the project\'s own check runs after the gate\'s turn, for the change it was about', async () => {
+  set({ on: true, gate: true });
+  const cwd = folder();
+  const { id } = createChat(cfg, { cwd });
+  setProjectCheck(loadConfig(), cwd, { command: 'node -e "process.exit(0)"', auto: true });
+  await serving((n) => { if (n > 1) return 'Tôi chưa chạy test.'; writeFileSync(join(cwd, 'a.js'), '1'); return 'Đã sửa `a.js`. Tất cả test đều đạt.'; }, async ({ send, asked }) => {
+    await send(id, 'sửa giúp');
+    const ran = () => (loadChat(cfg, id).checkpoints ?? []).map((x) => (x.checks ?? []).map((k) => k.by));
+    for (let i = 0; i < 300 && !ran()[0]?.length; i += 1) await new Promise((ok) => { setTimeout(ok, 50); });
+    assert.equal(asked.length, 2);
+    assert.deepEqual(ran(), [['acvx']]);
+  });
+  set({ gate: false });
+});
+
 test('every word of it is translated', () => {
-  for (const s of [...Object.values(CLAIM_STATES), ...Object.values(CLAIM_WHYS), ...Object.values(LOG_WHYS)]) assert.ok(messages.has(s), s);
+  for (const s of [...Object.values(CLAIM_STATES), ...Object.values(CLAIM_WHYS), ...Object.values(LOG_WHYS), ...Object.values(LOG_NOTES)]) assert.ok(messages.has(s), s);
 });
