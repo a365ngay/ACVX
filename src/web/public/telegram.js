@@ -60,6 +60,7 @@ export async function telegramSettings(box) {
           change({ control: box_.checked });
         }, { id: 'tg-control' }),
         h('p', { class: 'hint' }, tr('Trong Telegram: /chats để chọn chat, rồi nhắn như bình thường. /new tạo chat mới, /stop dừng lượt. Duyệt từng bước vẫn làm ở đây hoặc trên trang điện thoại.')),
+        h('p', { class: 'hint' }, tr('Gửi được cả ảnh và tệp tới 20 MB. /last xem trả lời cuối, /projects tạo chat ở dự án khác, /changes xem tên các tệp đã đổi; những nội dung này đi qua máy chủ Telegram. Trả lời (Reply) tin nào thì vào chat của tin đó.')),
         h('p', { class: 'hint' }, tr('Khi bật, câu hỏi của agent trong các dự án đã chọn cũng được gửi tới Telegram cùng nút để chọn, kể cả câu hỏi từ việc bạn giao trên máy tính. Muốn trả lời khác, dùng Trả lời (Reply) trên tin đó.'))),
       h('section', {}, h('h3', {}, tr('Báo những gì')),
         h('div', { class: 'tg-kinds' }, Object.entries(KINDS).map(([k, label]) => check(v.kinds.includes(k), tr(label), (x) => change({ kinds: set(v.kinds, k, x.checked) })))),

@@ -4,10 +4,12 @@ import http from 'node:http';
 export const TOKEN = '123456789:AAcanary_canary_canary_canary_canary1';
 
 export async function fakeTelegram(t) {
-  const tg = { token: TOKEN, calls: [], sent: [], menus: [], toasts: [], edits: [], updates: [], fail: {}, webhook: '', seq: 100, polls: 0, holding: new Set() };
+  const tg = { token: TOKEN, calls: [], sent: [], menus: [], toasts: [], edits: [], updates: [], files: {}, fail: {}, webhook: '', seq: 100, polls: 0, holding: new Set() };
   const me = () => ({ id: Number(tg.token.split(':')[0]), is_bot: true, username: `acvx_${tg.token.split(':')[0]}_bot` });
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const d of req) raw += d;
+    const [, holder, path] = /^\/file\/bot([^/]+)\/(.+)$/.exec(req.url) ?? [];
+    if (path) { const f = holder === tg.token ? tg.files[path] : null; res.writeHead(f ? 200 : 404); res.end(f ?? ''); return; }
     const [, token, method] = /^\/bot([^/]+)\/(\w+)$/.exec(req.url) ?? [];
     const p = raw ? JSON.parse(raw) : {};
     const say = (status, body) => { if (!res.destroyed) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); } };
@@ -21,6 +23,7 @@ export async function fakeTelegram(t) {
     if (method === 'getMe') return say(200, { ok: true, result: me() });
     if (method === 'getWebhookInfo') return say(200, { ok: true, result: { url: tg.webhook } });
     if (method === 'sendMessage') { tg.sent.push({ ...p, at: performance.now() }); return say(200, { ok: true, result: { message_id: tg.sent.length } }); }
+    if (method === 'getFile') return tg.files[p.file_id] ? say(200, { ok: true, result: { file_id: p.file_id, file_path: p.file_id } }) : no(400, 'Bad Request: invalid file_id');
     if (method === 'setMyCommands') { tg.menus.push(p); return say(200, { ok: true, result: true }); }
     if (method === 'answerCallbackQuery') { tg.toasts.push(p); return say(200, { ok: true, result: true }); }
     if (method === 'editMessageReplyMarkup') { tg.edits.push(p); const m = tg.sent[p.message_id - 1]; if (m) m.reply_markup = p.reply_markup; return say(200, { ok: true, result: {} }); }

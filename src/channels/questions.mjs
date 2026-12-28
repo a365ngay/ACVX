@@ -10,7 +10,7 @@ import { say } from './notify.mjs';
 const MAX = 3900; // Telegram takes 4096
 const LABEL = 56;
 
-const clip = (t, n) => { const s = String(t ?? '').trim(); if (s.length <= n) return s; const c = s.slice(0, n - 1); return `${/[\uD800-\uDBFF]$/.test(c) ? c.slice(0, -1) : c}…`; };
+export const clip = (t, n) => { const s = String(t ?? '').trim(); if (s.length <= n) return s; const c = s.slice(0, n - 1); return `${/[\uD800-\uDBFF]$/.test(c) ? c.slice(0, -1) : c}…`; };
 
 /** The questions of a reply, as the page reads them (web/public/ask.js): [{ question, header, multi, options: [{ label, description }] }]. */
 export function questionsOf(entry) {
@@ -31,6 +31,12 @@ export function openQuestion(entries) {
   const last = entries[at];
   const questions = last?.role === 'assistant' ? questionsOf(last) : [];
   return questions.length ? { id: createHash('sha256').update(JSON.stringify([last.ts ?? null, at, questions])).digest('hex').slice(0, 10), questions } : null;
+}
+
+/** Which word was the last in a chat: a proposed next message goes with that one only. */
+export function lastId(entries) {
+  const at = entries.findLastIndex((e) => e?.role === 'user' || e?.role === 'assistant');
+  return at < 0 ? null : createHash('sha256').update(JSON.stringify([entries[at].ts ?? null, at, entries[at].role, entries[at].text ?? null])).digest('hex').slice(0, 10);
 }
 
 export function questionText(name, { questions }, lang) {

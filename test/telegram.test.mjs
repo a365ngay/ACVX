@@ -279,8 +279,8 @@ test('orders: off until you turn them on; then a message goes into the chosen ch
   tg.write('làm giúp việc này'); await said(/Chưa bật nhận lệnh/);
   assert.equal((await call('telegram')).control, false);
   await call('telegram/settings', { control: true });
-  tg.write('/chats'); const list = await said(/Sửa kho/);
-  assert.match(list.text, new RegExp(`/c_${id} Sửa kho`));
+  tg.write('/chats'); const list = await said(/chat bạn muốn nhắn/);
+  assert.equal(list.reply_markup.inline_keyboard.flat().find((b) => b.text.includes('Sửa kho')).callback_data, `c:${id}`);
   tg.write('/c_' + id, { id: 7 }); tg.write('chạy đi', { id: 7 }); // somebody else
   tg.write('/c_' + id); await said(/Đang nhắn với: Sửa kho/);
   tg.write('thêm nút Lưu'); await said(/Đã làm xong phần được giao/);
@@ -292,7 +292,7 @@ test('orders: off until you turn them on; then a message goes into the chosen ch
   tg.write('/new'); await said(/Đã tạo chat mới/);
   tg.write('việc khác'); await until(() => got.length === 2);
   assert.equal(readChatTranscript(cfg, id).filter((e) => e.role === 'user').length, 1, 'into the new chat, not the old one');
-  tg.write(null); await said(/chỉ nhận tin chữ/);
+  tg.write(null, { photo: undefined, sticker: {} }); await said(/chỉ nhận tin chữ, ảnh và tệp/);
   tg.write('/rm -rf'); await said(/Gửi tin thường/);
   assert.equal(got.length, 2);
 });
@@ -445,8 +445,8 @@ test('a reply goes with the message it answers: not with a turn from the compute
   // beside a chat that may only read, a new one may only read
   tg.write('/new'); await said(/Đã tạo chat mới/);
   tg.write('/status'); await said(/Chat chưa đặt tên/);
-  tg.write('/chats'); const list = await said(/✓ Chat chưa đặt tên/);
-  assert.equal(loadChat(cfg, /\/c_(\w{8}) ✓/.exec(list.text)[1]).overrides.permission, 'plan');
+  tg.write('/chats'); const list = await said(/chat bạn muốn nhắn/);
+  assert.equal(loadChat(cfg, list.reply_markup.inline_keyboard.flat().find((b) => b.text.startsWith('✓ Chat chưa đặt tên')).callback_data.slice(2)).overrides.permission, 'plan');
   // a chat whose project is at an unknown place takes nothing: told, and nothing is left in it
   const c = loadChat(cfg, id); c.placeAsk = { x: 1 }; saveChat(cfg, c);
   tg.write(`/c_${id}`); await nap(200); tg.write('đi'); await said(/Chưa gửi: Ghép/);
@@ -492,4 +492,126 @@ test('/stop ends the turn; a step that needs permission is told, and cannot be a
   await until(async () => !(await call('board')).running.length);
   tg.write('/stop'); await said(/không có lượt nào/);
   assert.equal(loadChat(cfg, id).id, id);
+});
+
+/** A bot over made-up chats: what it asks of them, and what it says. */
+async function deck(t, chats, entries = {}) {
+  secrets(t);
+  const tg = await fakeTelegram(t);
+  const sent = []; const kept_ = []; const stopped = []; const made = [];
+  const { b, set } = await paired(t, tg, { albumMs: 30, chats: {
+    perMessage: 10, list: () => chats, find: (id) => chats.find((c) => c.id === id) ?? null, entries: (id) => entries[id] ?? [],
+    send: (id, text, files = []) => { sent.push({ id, text, files }); return { how: 'started', item: `m${sent.length}` }; },
+    keep: (id, name, bytes) => { kept_.push({ id, name, size: bytes.length }); return { id: `f${kept_.length}` }; },
+    changes: (id) => chats.find((c) => c.id === id)?.changed ?? null,
+    stop: (id) => { stopped.push(id); return true; },
+    create: (beside) => { const c = { ...chats.find((x) => x.id === beside), id: `dddddd${10 + made.length}`, title: '' }; made.push(beside); chats.unshift(c); return c; },
+  } });
+  set({ control: true, projects: null });
+  const said = (re, from = 0) => until(() => tg.sent.slice(from).find((m) => re.test(m.text)));
+  return { tg, b, sent, kept: kept_, stopped, made, said };
+}
+const chat = (id, title, cwd = '/w/kho-hang', more = {}) => ({ id, title, cwd, running: false, ...more });
+const NEXT = 'Xong phần một.\n\n```acm-next\nLàm tiếp phần hai\n```';
+
+test('the list of chats: found by a part of the name without its accents, more on the next page, chosen by a tap', async (t) => {
+  const { tg, said } = await deck(t, Array.from({ length: 11 }, (_, i) => chat(`aaaaaa${10 + i}`, i === 10 ? 'Đơn hàng' : `Việc ${i}`)));
+  tg.write('/chats'); const one = await said(/chat bạn muốn nhắn/);
+  assert.equal(keys(one).length, 9); assert.equal(keys(one).at(-1), 'Xem thêm');
+  tg.tap(one, 'Xem thêm'); await until(() => tg.sent.length === 2);
+  assert.deepEqual(keys(tg.sent[1]).map((k) => k.split(' (')[0]), ['Việc 8', 'Việc 9', 'Đơn hàng']);
+  tg.write('/chats don HANG'); await until(() => tg.sent.length === 3);
+  assert.equal(keys(tg.sent[2]).length, 1);
+  tg.tap(tg.sent[2], 'Đơn hàng'); assert.deepEqual(keys(await said(/Đang nhắn với: Đơn hàng/)), ['Xem trả lời cuối']);
+  tg.write('/chats zzz'); await said(/Không thấy chat nào/);
+  assert.ok(tg.sent.flatMap((m) => m.reply_markup?.inline_keyboard.flat() ?? []).every((b) => Buffer.byteLength(b.callback_data) <= 64));
+});
+
+test('the last reply, its proposed next message by one tap, once; not after the chat went on', async (t) => {
+  const entries = { aaaaaaaa: [{ role: 'user', text: 'làm' }, { role: 'assistant', text: NEXT }] };
+  const { tg, sent, said } = await deck(t, [chat('aaaaaaaa', 'Kho')], entries);
+  tg.write('/last_aaaaaaaa'); const last = await said(/Trong Kho/);
+  assert.match(last.text, /Xong phần một/); assert.deepEqual(keys(last), ['➤ Làm tiếp phần hai']);
+  entries.aaaaaaaa.push({ role: 'user', text: 'việc khác' }, { role: 'assistant', text: NEXT });
+  tg.tap(last, 'Làm tiếp'); await until(() => tg.toasts.at(-1)?.text?.includes('không còn phù hợp'));
+  assert.equal(sent.length, 0);
+  tg.write('/last_aaaaaaaa'); const again = await until(() => tg.sent.filter((m) => /Trong Kho/.test(m.text))[1]);
+  tg.tap(again, 'Làm tiếp'); await said(/Đã gửi vào Kho/);
+  assert.deepEqual(sent, [{ id: 'aaaaaaaa', text: 'Làm tiếp phần hai', files: [] }]);
+});
+
+test('a reply to a message about a chat goes to that chat, whichever is chosen', async (t) => {
+  const { tg, sent, said } = await deck(t, [chat('aaaaaaaa', 'Kho'), chat('bbbbbbbb', 'Web')], { aaaaaaaa: [{ role: 'user', text: 'x' }, { role: 'assistant', text: 'Đã xong kho.' }] });
+  tg.write('/last_aaaaaaaa'); const m = await said(/Đã xong kho/);
+  tg.write('/c_bbbbbbbb'); await said(/Đang nhắn với: Web/);
+  tg.write('vào web'); await until(() => sent.length === 1);
+  tg.write('thêm cho kho', { reply_to_message: { message_id: tg.sent.indexOf(m) + 1 } }); await until(() => sent.length === 2);
+  assert.deepEqual(sent.map((x) => x.id), ['bbbbbbbb', 'aaaaaaaa']);
+});
+
+test('pictures and files: with their words in one message, or kept for the next words; an album is one; too large or gone is said', async (t) => {
+  const { tg, sent, kept: files, said } = await deck(t, [chat('aaaaaaaa', 'Kho')]);
+  Object.assign(tg.files, { p1: Buffer.alloc(10), big1: Buffer.alloc(99), d1: Buffer.alloc(7) });
+  tg.write('/c_aaaaaaaa'); await said(/Đang nhắn với/);
+  tg.write(null, { photo: [{ file_id: 'p1', width: 90, height: 90 }, { file_id: 'big1', width: 900, height: 900 }], caption: 'xem ảnh này' });
+  await until(() => sent.length === 1);
+  assert.equal(files[0].size, 99, 'the largest of its sizes'); assert.match(files[0].name, /^anh-\d+\.jpg$/);
+  assert.deepEqual(sent[0], { id: 'aaaaaaaa', text: 'xem ảnh này', files: ['f1'] });
+  tg.write(null, { photo: undefined, document: { file_id: 'd1', file_name: 'bao cao.pdf', file_size: 7 } }); await said(/Đã nhận bao cao\.pdf/);
+  assert.equal(sent.length, 1);
+  tg.write('đọc tệp này'); await until(() => sent.length === 2); assert.deepEqual(sent[1].files, ['f2']);
+  tg.write('không kèm gì'); await until(() => sent.length === 3); assert.deepEqual(sent[2].files, []);
+  // one picture of three comes a moment later
+  const album = { photo: [{ file_id: 'p1', width: 1, height: 1 }], media_group_id: 'g1' };
+  tg.write(null, { ...album, caption: 'ba ảnh' }); tg.write(null, album); setTimeout(() => tg.write(null, album), 15);
+  await until(() => sent.length === 4); await nap(150);
+  assert.equal(sent.length, 4); assert.equal(sent[3].text, 'ba ảnh'); assert.equal(sent[3].files.length, 3);
+  tg.write(null, { photo: undefined, document: { file_id: 'd1', file_name: 'x', file_size: 21 * 1024 * 1024 }, caption: 'lớn' }); await said(/tới 20 MB/);
+  tg.write(null, { photo: undefined, document: { file_id: 'gone', file_name: 'x' }, caption: 'mất' }); await said(/Không tải được tệp/);
+  assert.equal(sent.length, 4, 'words whose file did not come are not sent without it');
+  assert.equal(JSON.stringify(tg.sent).includes('AAcanary'), false);
+});
+
+test('a new chat in another project, one per list; changed files; the button that stops', async (t) => {
+  const { tg, sent, stopped, made, said } = await deck(t, [chat('aaaaaaaa', 'Kho', '/w/kho-hang', { changed: { files: 25, add: 9, del: 2, list: Array.from({ length: 25 }, (_, i) => ({ path: `src/a${i}.js`, add: 1, del: 0 })) } }), chat('bbbbbbbb', 'Web', '/w/web')]);
+  tg.write('/projects'); const list = await said(/trong dự án nào/);
+  assert.deepEqual(keys(list), ['kho-hang', 'web']);
+  assert.equal(JSON.stringify(list).includes('/w/'), false, 'no path');
+  const { data } = tg.tap(list, 'web'); tg.tap(list, 'web', { data }); await said(/Đã tạo chat mới/); await nap(100);
+  assert.deepEqual(made, ['bbbbbbbb']);
+  tg.write('/c_aaaaaaaa'); await said(/Đang nhắn với: Kho/);
+  tg.write('/changes'); const c = await said(/25 tệp/); assert.match(c.text, /src\/a19\.js {2}\+1 −0\n… và 5 tệp khác/);
+  tg.write('làm'); const went = await said(/Đã gửi vào Kho/); assert.deepEqual(keys(went), ['Dừng lượt']);
+  tg.tap(went, 'Dừng lượt'); await until(() => stopped.length === 1);
+  assert.deepEqual([sent.length, stopped], [1, ['aaaaaaaa']]);
+  tg.tap(list, '', { data: `c:${'aaaaaaaa'}`, id: 7 }); await nap(80); assert.equal(stopped.length, 1); // somebody else
+});
+
+test('buttons do nothing when giving work is off, nor for a chat of another project', async (t) => {
+  secrets(t);
+  const tg = await fakeTelegram(t); const sent = []; const list = [chat('aaaaaaaa', 'Kho'), chat('bbbbbbbb', 'Riêng', '/w/rieng')];
+  const { set } = await paired(t, tg, { chats: { perMessage: 10, list: () => list, find: (id) => list.find((c) => c.id === id) ?? null, entries: () => [{ role: 'user', text: 'x' }, { role: 'assistant', text: 'BÍ MẬT' }], changes: () => ({ files: 1, add: 1, del: 0, list: [{ path: 'BÍ MẬT', add: 1, del: 0 }] }), stop: () => { sent.push('stop'); return true; }, send: () => { sent.push('x'); return { how: 'started', item: 'm' }; } } });
+  set({ control: true, projects: ['/w/kho-hang'] });
+  tg.write('/chats'); const m = await until(() => tg.sent[0]);
+  assert.equal(keys(m).length, 1);
+  for (const data of ['v:bbbbbbbb', 'c:bbbbbbbb', 'x:bbbbbbbb']) tg.tap(m, '', { data });
+  await until(() => tg.toasts.length === 3); await until(() => tg.sent.length === 4);
+  tg.write('/last_bbbbbbbb'); await until(() => tg.sent.length === 5);
+  set({ control: false });
+  for (const data of ['v:aaaaaaaa', 'x:aaaaaaaa']) tg.tap(m, '', { data });
+  await until(() => tg.toasts.length === 5); await nap(50);
+  assert.deepEqual(sent, []); assert.equal(JSON.stringify(tg.sent).includes('BÍ MẬT'), false);
+});
+
+test('a picture reaches the agent as a file of its chat, with your words', async (t) => {
+  const tg = await fakeTelegram(t); const got = [];
+  const { call, said } = await acvx(t, tg, async ({ prompt }) => { got.push(prompt); return { ok: true, text: 'Đã xem ảnh.' }; });
+  const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Ảnh' });
+  await call('telegram/settings', { control: true });
+  tg.files.p1 = Buffer.from('ảnh thử');
+  tg.write(`/c_${id}`); await said(/Đang nhắn với: Ảnh/);
+  tg.write(null, { photo: [{ file_id: 'p1', width: 9, height: 9 }], caption: 'ảnh gì đây' }); await said(/Đã xem ảnh/);
+  const [file] = readChatTranscript(cfg, id).find((e) => e.role === 'user').attachments;
+  assert.equal(readFileSync(file.path, 'utf8'), 'ảnh thử'); assert.equal(file.image, true);
+  assert.ok(got[0].includes('ảnh gì đây') && got[0].includes(file.name));
 });

@@ -25,6 +25,22 @@ const unreached = (e) => {
   return cause?.errors?.length ? cause.errors.every((x) => UNREACHED.has(x?.code)) : UNREACHED.has(cause?.code);
 };
 
+export const MAX_FILE = 20 * 1024 * 1024; // what Telegram hands to a bot
+
+/** One file somebody sent, whole in memory. Its address holds the token too: nothing of it leaves here. */
+export async function fetchFile(token, id, { fetchImpl = globalThis.fetch, signal, timeoutMs = 60_000 } = {}) {
+  const f = await askTelegram(token, 'getFile', { file_id: id }, { fetchImpl, signal });
+  if (!/^[\w./-]{1,300}$/.test(f?.file_path ?? '') || f.file_path.includes('..')) throw new TelegramError('refused');
+  const late = AbortSignal.timeout(timeoutMs);
+  try {
+    const res = await fetchImpl(`${HOST}/file/bot${token}/${f.file_path}`, { redirect: 'error', signal: signal ? AbortSignal.any([signal, late]) : late });
+    if (!res.ok) throw new TelegramError('refused');
+    const parts = []; let size = 0;
+    for await (const part of res.body) { size += part.length; if (size > MAX_FILE) throw new TelegramError('refused'); parts.push(part); }
+    return Buffer.concat(parts);
+  } catch (e) { throw e instanceof TelegramError ? e : new TelegramError(signal?.aborted ? 'aborted' : 'offline'); }
+}
+
 export async function askTelegram(token, method, params, { fetchImpl = globalThis.fetch, signal, timeoutMs = 20_000 } = {}) {
   if (signal?.aborted) throw new TelegramError('aborted');
   const late = AbortSignal.timeout(timeoutMs);

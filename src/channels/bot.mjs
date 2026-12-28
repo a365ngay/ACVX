@@ -3,7 +3,8 @@
  * understands the pairing code while the pairing is open on this computer; from its owner alone /mute and /unmute, and,
  * when that is turned on, orders for agents (orders.mjs). Everybody else gets no answer.
  *
- * A question an agent ends its turn with comes with buttons when orders are on (questions.mjs).
+ * A question an agent ends its turn with comes with buttons when orders are on (questions.mjs). A reply to a message
+ * about a chat goes to that chat.
  *
  * An order is done at most once: that it was taken is written down before it is carried out. One that was sent while
  * ACVX did not run is not carried out hours later: it is told so.
@@ -15,11 +16,11 @@ import { randomInt } from 'node:crypto';
 import { existsSync } from 'node:fs';
 
 import { forgetSecret, nextPlace, openSecret, preopen, sealSecret } from '../secret-store.mjs';
-import { COMMANDS, nameOf, order, pieces, readable } from './orders.mjs';
+import { commandOf, COMMANDS, nameOf, nextOf, order, pieces, readable } from './orders.mjs';
 import { GAP_MS, normalizeTelegram, OLD_MS, PER_DAY, quietUntil, say, textOf, THEN_MS, WAIT_MS } from './notify.mjs';
-import { answerText, buttons, openQuestion, picked, pressedOf, questionText, simple } from './questions.mjs';
+import { answerText, buttons, clip, lastId, openQuestion, picked, pressedOf, questionText, simple } from './questions.mjs';
 import { channelsFile, openChannels } from './store.mjs';
-import { askTelegram, TelegramError, TOKEN } from './telegram.mjs';
+import { askTelegram, fetchFile, MAX_FILE, TelegramError, TOKEN } from './telegram.mjs';
 
 const PAIR_MS = 5 * 60_000;
 const PAIR_TRIES = 5;
@@ -30,8 +31,28 @@ const CONFLICTS = 3; // one can be a request of this ACVX before it was started 
 const DAY = 86_400_000;
 const QUIET_MS = 6 * DAY;
 const UPDATES = ['message', 'callback_query']; // what is written, and buttons
-const ASKED = 50; // questions sent whose messages are still known
+const ASKED = 100; // messages sent about a chat that are still known: a reply to one goes to that chat
 const LATE_MS = 10 * 60_000; // an order older than this is not carried out
+
+/** Pictures sent together come as one message each: put together again, with the words that are at one of them. */
+export function albums(updates) {
+  const out = [];
+  for (const u of updates) {
+    const m = u.message; const was = out.at(-1);
+    if (m?.media_group_id && was?.message?.media_group_id === m.media_group_id && was.message.from?.id === m.from?.id) {
+      out[out.length - 1] = { update_id: u.update_id, message: { ...was.message, caption: was.message.caption ?? m.caption, album: [...(was.message.album ?? [was.message]), m] } };
+    } else out.push(u);
+  }
+  return out;
+}
+/** The files of a message: [{ id, name, size }]. */
+function filesOf(m) {
+  return (m.album ?? [m]).map((x) => {
+    const photo = Array.isArray(x.photo) ? x.photo.reduce((a, b) => ((b?.width ?? 0) * (b?.height ?? 0) >= (a?.width ?? 0) * (a?.height ?? 0) ? b : a), null) : null;
+    const f = x.document ?? photo;
+    return f?.file_id ? { id: String(f.file_id), name: x.document ? String(f.file_name ?? 'tep') : `anh-${x.message_id}.jpg`, size: Number(f.file_size) || 0 } : null;
+  }).filter(Boolean);
+}
 
 export class ChannelError extends Error {
   constructor(message, status = 409) { super(message); this.status = status; }
@@ -50,7 +71,7 @@ const STORE = { damaged: 'Tệp dữ liệu Telegram bị hỏng. ACVX giữ ngu
  * `asks(chatId)`: does a request for permission wait there. `among(projects)`: tells whether a folder is of one of them.
  * `chats`: what orders may do (orders.mjs), and `entries(id)`: the messages of a chat.
  */
-export function createBot({ hub, settings, save, chatOf, asks, among, chats = null, now = Date.now, fetchImpl, waits = WAIT_MS, gapMs = GAP_MS, pollS = POLL_S, backoffMs = 5000, storeAt }) {
+export function createBot({ hub, settings, save, chatOf, asks, among, chats = null, now = Date.now, fetchImpl, waits = WAIT_MS, gapMs = GAP_MS, albumMs = 700, pollS = POLL_S, backoffMs = 5000, storeAt }) {
   let store = null;
   let ended = false;
   let trouble = null; // a kind of TelegramError that ends it until you do something, or why the store does not open
@@ -99,11 +120,19 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
         try {
           // after a week without a message Telegram begins at another number, which may be a lower one
           const next = Math.abs(now() - (store.get('heard') ?? 0)) > QUIET_MS ? 0 : store.get('next') ?? 0;
-          const got = await ask('getUpdates', { offset: next, timeout: pollS, allowed_updates: UPDATES }, { signal: sig, timeoutMs: (pollS + 15) * 1000 });
+          let got = await ask('getUpdates', { offset: next, timeout: pollS, allowed_updates: UPDATES }, { signal: sig, timeoutMs: (pollS + 15) * 1000 });
+          // pictures sent together may still be coming: asked again from the same place, so none is confirmed before it was heard
+          for (let i = 0; i < 5 && got.at(-1)?.message?.media_group_id; i += 1) {
+            const had = got.length;
+            await nap(albumMs, sig);
+            if (sig.aborted) return;
+            got = await ask('getUpdates', { offset: next, timeout: 0, allowed_updates: UPDATES }, { signal: sig });
+            if (got.length <= had) break;
+          }
           if (sig.aborted) return;
           const after = got.reduce((m, u) => Math.max(m, u.update_id + 1), next);
           let from = next;
-          for (const u of got) {
+          for (const u of albums(got)) {
             if (sig.aborted) return;
             if (u.update_id < from) continue; // told twice
             from = u.update_id + 1;
@@ -128,7 +157,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
   async function hear(m, sig, update) {
     const from = m?.from;
     if (!from || from.is_bot || m.chat?.type !== 'private' || m.chat.id !== from.id || m.forward_origin || m.forward_date || m.via_bot || m.sender_chat) return;
-    const whole = typeof m.text === 'string' ? m.text.trim() : '';
+    const whole = String(m.text ?? m.caption ?? '').trim();
     const text = whole.length <= 100 ? whole : '';
     const user = String(from.id);
     if (openPairing()) {
@@ -157,31 +186,84 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     const { control, lang, projects } = settings();
     const answer = (t) => send(t, [], sig).catch(() => {});
     if (!control || !chats) { await answer(say(lang, 'noOrders')); return; }
-    if (!text) { await answer(say(lang, 'onlyText')); return; }
-    if (!(now() - Number(m.date) * 1000 <= LATE_MS) && !/^\/(chats|status|help|start)\b/i.test(text)) { await answer(say(lang, 'late')); return; }
+    const files = filesOf(m);
+    if (!text && !files.length) { await answer(say(lang, 'onlyText')); return; }
+    if (!(now() - Number(m.date) * 1000 <= LATE_MS) && !/^\/(chats|status|last|changes|help|start)\b/i.test(text)) { await answer(say(lang, 'late')); return; }
     const seen = yours(projects);
-    // a reply to a question's own message answers that one, whichever chat is chosen
+    // a reply to a message about a chat goes to that chat, whichever is chosen; to a question, as its answer
     const about = text.startsWith('/') ? null : (store.get('asked') ?? []).find((x) => x.message === m.reply_to_message?.message_id);
-    if (about) {
-      store.set({ next: update + 1, heard: now() });
-      const open = seen.find(about.chat) && waitsIn(about.chat);
-      if (open?.id !== about.id) await answer(say(lang, 'askOver'));
-      else await answerIt(seen, about.chat, text, about.message, sig);
-      return;
-    }
+    const to = about ? about.chat : store.get('chat');
     store.set({ next: update + 1, heard: now(), doing: true });
+    if (about && (!seen.find(to) || (about.id && waitsIn(to)?.id !== about.id))) { store.set({ doing: null }); await answer(say(lang, 'askOver')); return; }
+    if (files.length && to && seen.find(to)) {
+      const why = await keep(to, files, sig);
+      if (why || !text) {
+        store.set({ doing: null });
+        await answer(why ? say(lang, why) : say(lang, 'kept', files.length === 1 ? clip(files[0].name.replace(/\p{C}/gu, ''), 80) : files.length, nameOf(seen.find(to), lang)));
+        return;
+      }
+    }
+    if (about) { await answerIt(seen, to, text, about, sig); return; }
+    await carryOut(text || '/chats', seen, sig);
+  }
+
+  /** The files you sent, in the folder of that chat's files, until your next words go there. Returns why not, or null. */
+  async function keep(chat, files, sig) {
+    const had = waitingFiles(chat);
+    if (files.some((f) => f.size > MAX_FILE)) return 'tooBig';
+    if (had.length + files.length > chats.perMessage) return 'fewFiles';
+    const ids = [];
+    try { for (const f of files) ids.push(chats.keep(chat, f.name, await fetchFile(openSecret(store.get('bot').sealed), f.id, { fetchImpl, signal: sig })).id); } catch { return 'noFile'; }
+    store.set({ files: { chat, ids: [...had, ...ids] } });
+    return null;
+  }
+  const waitingFiles = (chat) => { const f = store.get('files'); return f?.chat === chat ? f.ids : []; };
+
+  /** An order, typed or tapped, and what the bot says to it. */
+  async function carryOut(text, seen, sig) {
+    const { lang } = settings();
+    const current = store.get('chat');
+    store.set({ doing: true });
     let done;
-    try { done = await order(text, { chats: seen, current: store.get('chat'), lang }); } catch { done = { say: say(lang, 'notSent'), current: store.get('chat') }; }
-    store.set({ doing: null, chat: done.current ?? null });
-    await answer(done.say);
+    try { done = await order(text, { chats: seen, current, lang, files: current ? waitingFiles(current) : [] }); } catch { done = { say: say(lang, 'notSent'), current }; }
+    store.set({ doing: null, chat: done.current ?? null, ...(done.sent ? { files: null } : {}) });
+    if (done.show) await showLast(done.show, sig);
+    else await send(done.say, [], sig, done.keys ? { reply_markup: done.keys } : {}).catch(() => {});
+  }
+
+  /** What the agent said last in a chat, when you ask for it. */
+  async function showLast(chat, sig) {
+    const { lang } = settings();
+    const entries = chats.entries(chat);
+    const open = waitsIn(chat);
+    const reply = entries.findLast((e) => e?.role === 'assistant');
+    const name = nameOf(chats.find(chat) ?? {}, lang);
+    const parts = pieces(reply ? readable(reply, lang, { apart: Boolean(open) }) : '', lang);
+    try {
+      if (!parts.length && !open) { await send(say(lang, 'noLast'), [], sig); return; }
+      for (const [i, part] of parts.entries()) {
+        about(await send(i ? part : `${say(lang, 'from', name)}\n\n${part}`, [], sig, i === parts.length - 1 ? proposal(chat) : {}), chat);
+      }
+      if (open) about(await send(questionText(name, open, lang), [], sig, keysOf(chat, open)), chat, open.id);
+    } catch { /* Telegram is not there: you ask again */ }
+  }
+  /** A message about a chat went out: a reply to it goes there. */
+  const about = (sent, chat, id) => { if (sent?.message_id) quietly(() => store.set({ asked: [...(store.get('asked') ?? []), { message: sent.message_id, chat, ...(id ? { id } : {}) }].slice(-ASKED) })); };
+  const keysOf = (chat, open, picks = []) => { const k = buttons(chat, open, picks, settings().lang); return k ? { reply_markup: k } : {}; };
+  /** The next message the agent proposes, as a button, while nothing came after it. */
+  function proposal(chat) {
+    const entries = chats.entries(chat);
+    const last = entries.findLast((e) => e?.role === 'user' || e?.role === 'assistant');
+    const next = last?.role === 'assistant' && chats.find(chat)?.running === false && !openQuestion(entries) ? nextOf(last) : null;
+    return next ? { reply_markup: { inline_keyboard: [[{ text: `➤ ${clip(next, 60)}`, callback_data: `s:${chat}:${lastId(entries)}` }]] } } : {};
   }
 
   /** The chats of the projects you chose. */
   function yours(projects) {
     const mine = projects ? among(projects) : () => true;
     return { ...chats, list: () => chats.list().filter((c) => mine(c.cwd)), find: (id) => { const c = chats.find(id); return c && mine(c.cwd) ? c : null; },
-      send(id, t) {
-        const { how, item } = chats.send(id, t);
+      send(id, t, files) {
+        const { how, item } = chats.send(id, t, files);
         // by the message's own number: its turn may be the next one, or go on after ACVX was started anew
         if (how !== 'held') store.set({ awaits: [...(store.get('awaits') ?? []), item].slice(-200) });
         return how;
@@ -198,6 +280,30 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     if (!peer || !on || String(cb.from?.id) !== peer.user || cb.from.is_bot || cb.message?.chat?.type !== 'private' || String(cb.message.chat.id) !== peer.user) return;
     store.set({ next: update + 1, heard: now() }); // once, whatever becomes of it
     const at = pressedOf(cb.data);
+    const reach = async (note) => {
+      // Telegram does not say when it was tapped, only that it is too long ago to be answered: then it is not carried out
+      try { await ask('answerCallbackQuery', { callback_query_id: cb.id, ...(note ? { text: note } : {}) }, { signal: sig }); return true; } catch {
+        if (!sig.aborted) await send(say(lang, 'tapLate'), [], sig).catch(() => {});
+        return false;
+      }
+    };
+    const command = commandOf(cb.data);
+    const [, from, id] = /^s:([0-9a-f]{8}):([0-9a-f]{10})$/.exec(String(cb.data ?? '')) ?? [];
+    if (control && chats && (command || from)) {
+      const all = yours(projects);
+      const once = command?.startsWith('/new'); // a second chat only from a second list
+      if (from) {
+        const next = all.find(from)?.running === false && lastId(chats.entries(from)) === id ? nextOf(chats.entries(from).findLast((e) => e?.role === 'assistant')) : null;
+        if (!await reach(next ? null : say(lang, 'tapOver'))) return;
+        if (next) await answerIt(all, from, next, { message }, sig); else await redraw(message, null, sig);
+        return;
+      }
+      if (once && store.get('made') === message) { await reach(); return; }
+      if (!await reach()) return;
+      if (once) { store.set({ made: message }); await redraw(message, null, sig); }
+      await carryOut(command, all, sig);
+      return;
+    }
     const seen = control && chats && at ? yours(projects) : null;
     const open = seen?.find(at.chat) ? waitsIn(at.chat) : null;
     const good = open && open.id === at.id && (at.go || open.questions[at.q]?.options[at.k]);
@@ -205,29 +311,26 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     const picks = good && !at.go ? picked(open, before, at.q, at.k) : before;
     const text = good && (at.go || simple(open)) ? answerText(open, picks) : null;
     const note = !control || !chats ? say(lang, 'noOrders') : !good ? say(lang, 'askOver') : at.go && !text ? say(lang, 'pickAll') : null;
-    // Telegram does not say when it was tapped, only that it is too long ago to be answered: then it is not carried out
-    try { await ask('answerCallbackQuery', { callback_query_id: cb.id, ...(note ? { text: note } : {}) }, { signal: sig }); } catch {
-      if (!sig.aborted) await send(say(lang, 'tapLate'), [], sig).catch(() => {});
-      return;
-    }
+    if (!await reach(note)) return;
     if (control && !good) await redraw(message, null, sig);
     if (note) return;
-    if (text) { await answerIt(seen, at.chat, text, message, sig); return; }
+    if (text) { await answerIt(seen, at.chat, text, { message, id: at.id }, sig); return; }
     store.set({ picks: Object.fromEntries([...Object.entries(store.get('picks') ?? {}).filter(([id]) => id !== at.id), [at.id, picks]].slice(-20)) });
     await redraw(message, buttons(at.chat, open, picks, lang), sig);
   }
   /** Only the look of a message: when it does not work, a button that is over says so. */
   const redraw = (message, keys, sig) => ask('editMessageReplyMarkup', { chat_id: Number(store.get('peer').user), message_id: message, reply_markup: keys ?? { inline_keyboard: [] } }, { signal: sig }).catch(() => {});
-  async function answerIt(seen, chat, text, message, sig) {
+  /** Words for the chat a message of the bot was about; `of.id`: they answer its question. */
+  async function answerIt(seen, chat, text, of, sig) {
     const { lang } = settings();
     const name = nameOf(seen.find(chat), lang);
     store.set({ doing: true });
     let how = null;
-    try { how = seen.send(chat, text); } catch { /* told below */ }
+    try { how = seen.send(chat, text, waitingFiles(chat)); } catch { /* told below */ }
     const went = how && how !== 'held';
-    store.set({ doing: null, ...(went ? { chat } : {}) });
-    if (went) await redraw(message, null, sig);
-    await send(went ? say(lang, 'chose', text.slice(0, 1000), name) : how ? say(lang, 'held', name) : say(lang, 'notSent'), [], sig).catch(() => {});
+    store.set({ doing: null, ...(went ? { chat, ...(waitingFiles(chat).length ? { files: null } : {}) } : {}) });
+    if (went) await redraw(of.message, null, sig);
+    await send(went ? say(lang, of.id ? 'chose' : how === 'running' ? 'added' : 'went', ...(of.id || how !== 'running' ? [text.slice(0, 1000), name] : [name])) : how ? say(lang, 'held', name) : say(lang, 'notSent'), [], sig).catch(() => {});
   }
 
   /**
@@ -322,10 +425,9 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
       // a question can be answered from here: not held back for the number of messages, only while you want quiet
       const asking = first?.kind === 'question' ? first : first ? null : rows.find((r) => r.open);
       if (asking && (first ? retryAt : calmUntil(s, t)) <= t) {
-        const more = buttons(asking.chat, asking.open, [], s.lang);
-        const sent = await deliver(questionText(nameOf(chats.find(asking.chat) ?? {}, s.lang), asking.open, s.lang), [asking.key], sig, more ? { reply_markup: more } : {});
+        const sent = await deliver(questionText(nameOf(chats.find(asking.chat) ?? {}, s.lang), asking.open, s.lang), [asking.key], sig, keysOf(asking.chat, asking.open));
         if (!sent) return;
-        if (sent.message_id) quietly(() => store.set({ asked: [...(store.get('asked') ?? []), { message: sent.message_id, chat: asking.chat, id: asking.open.id }].slice(-ASKED) }));
+        about(sent, asking.chat, asking.open.id);
         continue;
       }
       if (!first && asking) {
@@ -333,9 +435,14 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
         if (!rows.length) { wake(calmUntil(s, t) - t); return; }
       }
       if (first && retryAt <= t) {
-        const text = first.kind === 'step' ? say(s.lang, 'waitsFor') : partsOf(first)[first.note.part];
-        if (!text) { store.drop([first.key]); continue; } // the chat was changed meanwhile
-        if (!await deliver(text, [first.key], sig)) return;
+        const parts = first.kind === 'step' ? [say(s.lang, 'waitsFor')] : partsOf(first);
+        const part = first.kind === 'step' ? 0 : first.note.part;
+        if (!parts[part]) { store.drop([first.key]); continue; } // the chat was changed meanwhile
+        // which chat it is, when you write to another one by now
+        const head = !part && first.chat !== store.get('chat') ? `${say(s.lang, 'from', nameOf(chats.find(first.chat) ?? {}, s.lang))}\n\n` : '';
+        const sent = await deliver(head + parts[part], [first.key], sig, first.kind === 'reply' && part === parts.length - 1 ? proposal(first.chat) : {});
+        if (!sent) return;
+        about(sent, first.chat);
         continue;
       }
       const dueAt = (r) => r.at + (waits[r.kind] ?? 0);
@@ -435,7 +542,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     const before = s.get('bot');
     const same = before?.id === String(me.id);
     cut(); pairing = null; trouble = null; retryAt = 0; failures = 0;
-    s[same ? 'set' : 'turnOver']({ bot: { id: String(me.id), username: me.username, sealed }, placing: null, next, heard: now(), ...(same ? {} : { peer: null, muted: null, chat: null, awaits: null, lost: null, asked: null, picks: null }) });
+    s[same ? 'set' : 'turnOver']({ bot: { id: String(me.id), username: me.username, sealed }, placing: null, next, heard: now(), ...(same ? {} : { peer: null, muted: null, chat: null, awaits: null, lost: null, asked: null, picks: null, files: null, made: null }) });
     if (before?.sealed) await letGo(before.sealed);
     tick();
   });
@@ -457,7 +564,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     if (!who || who.user !== user) throw new ChannelError('Phần ghép đã hết hạn. Tạo mã mới.');
     pairing = null;
     cut(); trouble = null;
-    open().turnOver({ peer: { ...who, at: now() }, muted: null, chat: null, awaits: null, lost: null, asked: null, picks: null });
+    open().turnOver({ peer: { ...who, at: now() }, muted: null, chat: null, awaits: null, lost: null, asked: null, picks: null, files: null, made: null });
     save({ ...settings(), on: true, control: false }); // orders: each time by a switch of its own
     tick();
     try { await send(say(settings().lang, 'hello'), [], signal()); } catch (e) { throw told(e); }
@@ -470,7 +577,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     if (!s.on && store) store.drop(store.waiting().map((r) => r.key));
     save(s);
     if (input.control !== undefined && s.on && store) {
-      if (!s.control) { store.set({ awaits: null, chat: null, asked: null, picks: null }); }
+      if (!s.control) { store.set({ awaits: null, chat: null, asked: null, picks: null, files: null, made: null }); }
       const menu = Object.entries(say(s.lang, 'menu')).filter(([c]) => s.control ? COMMANDS.includes(c) : ['mute', 'unmute'].includes(c)).map(([command, description]) => ({ command, description }));
       ask('setMyCommands', { commands: menu, scope: { type: 'chat', chat_id: Number(store.get('peer').user) } }).catch(() => {}); // only a help
     }
@@ -486,7 +593,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     save({ ...settings(), on: false, control: false });
     if (!there()) return;
     const sealed = open().get('bot')?.sealed;
-    store.turnOver({ bot: null, peer: null, next: null, muted: null, chat: null, awaits: null, doing: null, lost: null, asked: null, picks: null });
+    store.turnOver({ bot: null, peer: null, next: null, muted: null, chat: null, awaits: null, doing: null, lost: null, asked: null, picks: null, files: null, made: null });
     if (sealed) await letGo(sealed);
     shut();
   });

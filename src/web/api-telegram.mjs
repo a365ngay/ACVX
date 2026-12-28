@@ -2,6 +2,7 @@
  * The Telegram bot (channels/bot.mjs) for this computer's own page, and what ACVX tells it. The phone has no such
  * request (remote-view.mjs). The token goes in here once and never comes back out.
  */
+import { MAX_PER_MESSAGE, saveAttachment } from '../attachments.mjs';
 import { createBot } from '../channels/bot.mjs';
 import { normalizeTelegram } from '../channels/notify.mjs';
 import { createChat, listChats, loadChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
@@ -34,13 +35,16 @@ export function createTelegram({ cfg, env, approvals, running, enqueue, port, fe
         saveChat(c, chat);
         return brief(chat);
       },
+      perMessage: MAX_PER_MESSAGE,
+      keep: (id, name, bytes) => saveAttachment(cfg(), loadChat(cfg(), id).id, name, bytes),
+      changes: (id) => { try { const cp = loadChat(cfg(), id).checkpoints?.at(-1); return cp ? { files: cp.files, add: cp.add, del: cp.del, list: cp.list ?? [] } : null; } catch { return null; } },
       stop(id) { const r = running.get(id); r?.abort(); return Boolean(r); },
-      send(id, text) {
+      send(id, text, files = []) {
         const c = cfg();
         // something waits there for you to decide, a message ACVX is not sure about for one: not past it
         if (!running.has(id) && readQueue(c, id).length) return { how: 'held' };
         const was = running.has(id);
-        const { started, item } = enqueue(c, loadChat(c, id), { text }, `127.0.0.1:${port()}`, port(), true);
+        const { started, item } = enqueue(c, loadChat(c, id), { text, attachments: files }, `127.0.0.1:${port()}`, port(), true);
         // it can say that a turn began and that turn be refused at once: the project is on its way to another folder
         if (was || (started && running.has(id))) return { how: was ? 'running' : 'started', item: item.id };
         writeQueue(c, id, readQueue(c, id).filter((q) => q.id !== item.id)); // it does not go out: not left behind, you are told
