@@ -104,7 +104,7 @@ const SOME = re(`${B}(?:some|most|many|few|partially|partly|only|một số|mộ
 // "qua" is "passed" only where nothing comes after it that is gone through: "đi qua danh sách", "thông qua CI"
 const QUA = String.raw`(?<!(?:đi|thông|bỏ|trải|chuyển|lướt|gửi|truyền|nhảy|duyệt|chạy|lặp)\s)qua(?=\s*(?:$|[^\s\p{L}\p{N}])|\s+(?:hết|cả|rồi|và|với|nhưng|sau|trên|trong|ở|xong|sạch|mà|nên|lại)${E})`;
 const TESTS = [
-  re(`${B}(?<n>\\d+)(?:\\s*(?:/|of|out of|trên|trong)\\s*(?<m>\\d+))?\\s+(?:\\p{L}+\\s+){0,2}?(?:tests?|specs?|bài(?: test| kiểm thử)?|ca kiểm thử)\\s+(?:(?:all|are|is|now|have|đều|đã|vẫn|cùng)\\s+)*(?:pass(?:es|ed|ing)?|green|succeed(?:ed)?|đạt|${QUA}|xanh|thành công)${E}`),
+  re(`${B}(?<n>\\d+)(?:\\s*(?:/|of|out of|trên|trong)\\s*(?<m>\\d+))?\\s+(?:\\p{L}+\\s+){0,2}?(?:tests?|specs?|bài(?: test| kiểm thử)?|ca kiểm thử)\\s+(?:(?:mới|liên quan|all|are|is|now|have|đều|đã|vẫn|cùng)\\s+)*(?:pass(?:es|ed|ing)?|green|succeed(?:ed)?|đạt|${QUA}|xanh|thành công)${E}`),
   re(`${B}(?:tests?|specs?|test suites?|bài kiểm thử|kiểm thử)${E}(?:\\s*[:=–—-])?(?:\\s+\\p{L}+){0,3}?\\s+(?:(?:all|are|is|now|still|have|đều|đã|vẫn|cũng)\\s+)*(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?|đạt|${QUA}|xanh|thành công)${E}(?!\\s+(?:to|as|in|into|through|by|down|the|an?|its?|this|that|your|their|một phần|partially)${E})`),
   re(`${B}pass(?:es|ed|ing)?\\s+(?:all\\s+)?(?:of\\s+)?(?:the\\s+)?(?:\\p{L}+\\s+)?tests?${E}`),
   re(`${B}tests?\\s*[:=]?\\s*(?<n>\\d+)(?:\\s*/\\s*(?<m>\\d+))?\\s+(?:pass(?:ed|ing)?|đạt|${QUA})${E}`),
@@ -185,7 +185,8 @@ const EXCEPT = re(`${B}(?:except(?:ing| for)?|apart from|aside from|other than|a
 // "The other 2 need a database", "riêng 2 cái thì không": the rest of them, and that it is not so with those
 const OTHERS = re(`${B}(?:the (?:others?|rest)|(?:the )?(?:other|remaining) (?:\\d+|tests?|ones)|\\d+ (?:others?|remaining|(?:\\p{L}+ )?còn lại)|còn lại \\d+|riêng (?:\\d+|một|hai|ba|vài|mấy|test|bài|ca|cái))\\s+(?:(?:tests?|ones|bài|ca|cái|thì|đều|vẫn|đang|still|are|were|is|do|does|all|just)\\s+)*(?:fail\\w*|needs?|requires?|not|\\w+n['’]t|cannot|skip\\w*|không|chưa|cần|lỗi|hỏng)${E}`);
 const PART_OF = re(`(?<!${B}all\\s)(?<!\\d)(?<n>\\d+)\\s+(?:of|trong|trên)\\s+(?:the|these|those|our|số)\\s+(?!\\k<n>\\s)(?:[\\p{L}\\p{N}]+\\s+)?(?:tests?|specs?|bài|ca)${E}`);
-const BEFORE = re(`${B}(?:earlier|before|previously|no longer|used to|trước(?: đó| đây)?|lúc đầu|ban đầu)${E}`);
+const PART = re(`${B}(?:new|related|relevant|mới|liên quan)${E}`); // "3 new tests pass": only of those
+const BEFORE = re(`${B}(?:earlier|before|previously|no longer|used to|(?<!(?:như|từ)\\s)trước(?: đó| đây)?|lúc đầu|ban đầu)${E}`);
 const PRINTED = /(?<![\d.])[1-9]\d*\s+(?:failed|failing|failures?)\b|\bfail(?:ed|ures?)?\s*[:=]?\s*[1-9]/i; // also in the output it quotes
 
 const bareOf = (s) => s.replace(NONE_BROKE, ' ').replace(MENDED, ' ');
@@ -230,7 +231,7 @@ function runsOf(what, runs) {
  * What a check that was talked about comes to. `runs`: as on the change card (verdict.js), oldest first.
  * `short`: it said itself that not all passed. `what`: which kind of build. null: nothing to say about it.
  */
-function judgeCheck(kind, seen, { all = false, n = null, short = false, what = null } = {}) {
+function judgeCheck(kind, seen, { all = false, n = null, short = false, part = false, what = null } = {}) {
   let mine = seen.runs.filter((r) => r.kind === kind);
   if (!mine.length) {
     const had = seen.changedNow ? [] : seen.earlier.filter((r) => r.kind === kind);
@@ -258,6 +259,8 @@ function judgeCheck(kind, seen, { all = false, n = null, short = false, what = n
     if (last.loose) return { state: 'partial', why: 'hidden', by };
     // it names a number, and there was a run with as many: another one failed after it
     if (n && !short && judged.some((x) => x.state !== 'failed' && (x.r.counts?.passed ?? 0) >= n)) return { state: 'partial', why: 'failedBefore', by };
+    // it speaks of some of them only, and as many did pass; the ones that failed are told of apart (`hushed`)
+    if (n && part && !all && (last.counts?.passed ?? 0) >= n) return { state: 'partial', why: 'failedBefore', by };
     // or the one that failed was a part with fewer tests than that: not the run it speaks of
     if (n && !short && !all && !last.wide && last.counts && last.counts.passed + last.counts.failed < n) return { state: 'partial', why: 'failedBefore', by };
     if (!short) return { state: 'contradicted', why: 'failed', by };
@@ -428,7 +431,7 @@ export function checkClaims({ reply, ask = '', steps = [], runs: checks = [], ch
       if (t && !SOME.test(part)) {
         const short = ownsShort(all, at, t);
         owned ||= short;
-        add('tests', ALL.test(part) ? 'all' : t.groups?.n ?? '', s, judgeCheck('tests', seen, { all: (t.groups?.n ? WHOLE : ALL).test(part), n: Number(t.groups?.n) || null, short }));
+        add('tests', ALL.test(part) ? 'all' : t.groups?.n ?? '', s, judgeCheck('tests', seen, { all: (t.groups?.n ? WHOLE : ALL).test(part), n: Number(t.groups?.n) || null, short, part: PART.test(t[0]) }));
       }
       const b = find(BUILD, part, true);
       if (b) add('build', partsOf(b[0]).join(), s, judgeBuilds(b[0], seen));
