@@ -89,9 +89,9 @@ export function pickProfile(cfg, state, chat, { exclude = new Set(), now = Date.
   return candidates[0] ?? null;
 }
 
-export function earliestRecovery(cfg, state, now = Date.now()) {
+export function earliestRecovery(cfg, state, now = Date.now(), list = poolProfiles(cfg)) {
   let best = null;
-  for (const p of poolProfiles(cfg)) {
+  for (const p of list) {
     const ps = state.profiles?.[p.name];
     if (!ps || ps.needsLogin) continue;
     const w = blockingWindow(ps.quota, cfg.pool.switchAtPercent, now);
@@ -723,6 +723,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
   return {
     ok: false,
     exhausted: true,
+    began: Boolean(failed), // an account had it before its quota ended
     error: { kind: 'exhausted', message: (() => {
       const rule = projectAccounts(cfg, chat.cwd);
       if (rule?.only) return `Các tài khoản của dự án này (${rule.use.join(', ')}) đều đang hết quota hoặc cần đăng nhập. Đổi trong "Tài khoản của dự án" nếu muốn dùng tài khoản khác.`;

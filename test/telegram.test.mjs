@@ -14,7 +14,7 @@ import { pieces, readable } from '../src/channels/orders.mjs';
 import { buttons, openQuestion, questionText } from '../src/channels/questions.mjs';
 import { channelsFile, openChannels } from '../src/channels/store.mjs';
 import { createChat, loadChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../src/chats.mjs';
-import { loadConfig } from '../src/config.mjs';
+import { loadConfig, saveConfig } from '../src/config.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { useStore } from '../src/secret-store.mjs';
 import { planExport } from '../src/transfer.mjs';
@@ -614,4 +614,19 @@ test('a picture reaches the agent as a file of its chat, with your words', async
   const [file] = readChatTranscript(cfg, id).find((e) => e.role === 'user').attachments;
   assert.equal(readFileSync(file.path, 'utf8'), 'ảnh thử'); assert.equal(file.image, true);
   assert.ok(got[0].includes('ảnh gì đây') && got[0].includes(file.name));
+});
+
+test('a chat that waits for quota: the status says until when, your message goes after it, /stop ends the wait', async (t) => {
+  const tg = await fakeTelegram(t); const c0 = loadConfig(); c0.pool.autoContinue = true; saveConfig(c0);
+  t.after(() => { const c = loadConfig(); c.pool.autoContinue = false; saveConfig(c); });
+  const { call, said } = await acvx(t, tg, async () => assert.fail('no quota'));
+  const c = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Đêm' });
+  c.interrupted = { text: 'việc dài', at: Date.now(), why: 'quota', wait: true, goes: 1, until: Date.now() + 3_600_000 }; saveChat(cfg, c);
+  await call('telegram/settings', { control: true });
+  tg.write(`/c_${c.id}`); await said(/Đang nhắn với: Đêm/);
+  tg.write('/status'); await said(/chờ quota, tự chạy tiếp khoảng .*\d\d:\d\d/);
+  tg.write('rồi viết báo cáo'); await said(/đang chờ quota; tin của bạn đi sau/);
+  assert.equal(readQueue(cfg, c.id).length, 1);
+  tg.write('/stop'); await said(/Đang dừng lượt/);
+  assert.equal(loadChat(cfg, c.id).interrupted.wait, undefined);
 });

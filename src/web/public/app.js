@@ -445,6 +445,7 @@ function baton(name, provider, extra = []) {
 function chatStatusEl(chat) {
   const running = S.streaming || Boolean(chat.running);
   const [cls, label, tip] = running ? ['run', tr('Đang chạy'), tr('Agent đang làm lượt này. Esc hoặc nút Dừng để ngắt; tin gửi thêm sẽ vào hàng chờ.')]
+    : chat.interrupted?.wait ? ['warn', tr('Chờ quota'), tf`Tự chạy tiếp khoảng ${fmtTime(chat.interrupted.until)}`]
     : chat.interrupted?.text ? ['warn', tr('Bị ngắt'), tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} chưa xong`]
       : chat.next || chat.team?.effective === 'always' ? ['ok', tr('Sẵn sàng'), tr('Gửi tin để bắt đầu lượt mới')] : ['bad', tr('Chưa gửi được'), tr('Không có tài khoản khả dụng')];
   $('#chat-next').dataset.state = cls;
@@ -454,7 +455,7 @@ function chatStatusEl(chat) {
 
 function resumeBtn(chat) {
   return h('button', {
-    class: 'btn small primary resume-cut', type: 'button', title: tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
+    class: 'btn small primary resume-cut', type: 'button', title: chat.interrupted.why === 'quota' ? tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} chưa xong` : tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
     onclick: async (e) => {
       e.currentTarget.disabled = true; // one resume per click
       await guard(() => api(`chats/${encodeURIComponent(chat.id)}/resume`, { method: 'POST', body: {} }));
@@ -487,7 +488,14 @@ function renderChatHead() {
   next.append(chatStatusEl(chat));
   // a turn cut off because acm stopped mid-turn (not resumed by itself): offer to go on with it.
   // Right after the status: what comes later in this row is cut when there is no room
-  if (cut) next.append(resumeBtn(chat));
+  if (cut && chat.interrupted.wait) {
+    next.append(h('span', { class: 'hint' }, tf`Tự chạy tiếp khoảng ${fmtTime(chat.interrupted.until)}`), h('button', {
+      class: 'btn small', type: 'button', onclick: () => guard(async () => {
+        await api(`chats/${encodeURIComponent(chat.id)}/no-wait`, { method: 'POST', body: {} });
+        await refreshChat();
+      }),
+    }, tr('Không chờ nữa')));
+  } else if (cut) next.append(resumeBtn(chat));
   if (chat.team?.effective === 'auto') {
     // the next message may run as one agent or as a team: show both
     next.append(h('span', { class: 'chip', title: tr('Agent lập kế hoạch xem trước: việc nhỏ thì một agent làm, việc lớn thì cả nhóm. Gõ /team hoặc /solo ở đầu tin để tự chọn.') }, tr('Nhóm: tự quyết')));

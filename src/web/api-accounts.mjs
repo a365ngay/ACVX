@@ -182,7 +182,7 @@ export function apiAccounts({ cfg, clis, ensure, env, logins, missingBins, overv
       const body = await readBody(req);
       if (Array.isArray(body.order)) c.pool.order = body.order.filter((n) => c.profiles[n]);
       if (['priority', 'least-used', 'reset-soon'].includes(body.strategy)) c.pool.strategy = body.strategy;
-      for (const k of ['preferSameProvider', 'crossProvider']) if (k in body) c.pool[k] = Boolean(body[k]);
+      for (const k of ['preferSameProvider', 'crossProvider', 'autoContinue', 'keepAwake']) if (k in body) c.pool[k] = Boolean(body[k]);
       if ('switchAtPercent' in body) c.pool.switchAtPercent = Math.min(100, Math.max(1, Number(body.switchAtPercent) || 98));
       if ('defaultCooldownMinutes' in body) c.pool.defaultCooldownMinutes = Math.max(1, Number(body.defaultCooldownMinutes) || 60);
       saveConfig(c, env);

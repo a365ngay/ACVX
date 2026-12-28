@@ -20,6 +20,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 - **Một workspace, nhiều agent:** không phải chuyển liên tục giữa terminal, ứng dụng và tài khoản.
 - **Điều phối tài khoản:** tự chuyển sang tài khoản đủ điều kiện khi gặp giới hạn quota hoặc lỗi đăng nhập, với ngữ cảnh bàn giao và quyền truy cập được kiểm soát.
+- **Tự chạy tiếp khi có quota (mặc định tắt):** bật ở **Cài đặt → Tài khoản → Điều phối**. Khi mọi tài khoản đều hết quota, lượt đang làm chờ và tự chạy tiếp lúc có tài khoản dùng lại được; tin bạn gửi thêm đi sau lượt đó. ACVX giữ máy không tự ngủ trong lúc chạy và chờ. Không tự chạy tiếp khi phải chờ hơn 24 giờ, khi có bước chưa rõ kết quả, với lượt nhóm hoặc bước của quy trình.
 - **Lịch sử theo dự án:** tìm lại cuộc trò chuyện từ nhiều CLI và IDE, tiếp tục bằng agent phù hợp.
 - **Kiểm soát mã nguồn:** xem diff, duyệt công cụ, hoàn tác theo checkpoint và cô lập công việc nhóm bằng Git worktree.
 - **AI học từ phản hồi:** lưu bài học theo dự án, cho phép người dùng xem, sửa, tắt hoặc quên bài học.

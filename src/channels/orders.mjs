@@ -74,11 +74,12 @@ export async function order(text, { chats, current, lang, files = [] }) {
     return { say: [say(lang, 'changed', nameOf(here, lang), c), '', ...shown, ...(c.files > shown.length ? [say(lang, 'others', c.files - shown.length)] : [])].join('\n'), current };
   }
   if (cmd === 'stop') return { say: of && chats.stop(of.id) ? say(lang, 'stopping') : say(lang, 'idle'), current };
+  if (cmd === 'status' && here?.waits) return { say: say(lang, 'waits', nameOf(here, lang), new Date(here.waits).toLocaleString(lang === 'en' ? 'en-GB' : 'vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })), current };
   if (cmd === 'status') return here ? { say: `${nameOf(here, lang)}: ${say(lang, here.running ? 'running' : 'idle')}`, current } : list();
   if (text.startsWith('/')) return { say: say(lang, 'help'), current };
   if (!here) return { ...list(), current: null };
   const how = chats.send(here.id, text, files);
-  return { say: say(lang, how === 'started' ? 'sent' : how === 'running' ? 'added' : 'held', nameOf(here, lang)), current, sent: how !== 'held', ...(how === 'held' ? {} : { keys: rows([button(say(lang, 'stopIt'), `x:${here.id}`)]) }) };
+  return { say: say(lang, how === 'started' ? 'sent' : how === 'running' ? 'added' : how === 'waits' ? 'behind' : 'held', nameOf(here, lang)), current, sent: how !== 'held', ...(how === 'held' ? {} : { keys: rows([button(say(lang, 'stopIt'), `x:${here.id}`)]) }) };
 }
 
 /** The message a reply proposes as your next one, as the page reads it; null: none. */

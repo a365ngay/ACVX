@@ -153,6 +153,8 @@ const TEXTS = [
   ['Chat không tồn tại', 'This chat does not exist'],
   ['Chat đang chạy, dừng nó trước', 'The chat is running, stop it first'],
   ['Chat này đang chạy một lượt khác', 'This chat is running another turn'],
+  ['Đã có tài khoản dùng được: ACVX chạy tiếp lượt dừng vì hết quota.', 'An account can be used again: ACVX goes on with the turn that stopped for lack of quota.'],
+  ['Chờ quota: ACVX tự chạy tiếp lượt này khoảng {}. Hãy để ACVX và máy tính mở.', 'Waiting for quota: ACVX goes on with this turn by itself at about {}. Keep ACVX and the computer on.'],
   ['Không có lượt bị ngắt để tiếp tục', 'There is no interrupted turn to continue'],
   ['Tác vụ này không còn chạy', 'This task is no longer running'],
   ['Chat đang chạy: hàng chờ sẽ tự gửi khi lượt này xong', 'The chat is running: waiting messages go out when this turn is done'],

@@ -34,7 +34,7 @@ import { learnUndone } from './undone.mjs';
 /** `route(req, res, at)`: false when the request is not one of these. */
 export function apiChat({
   approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, mobiles, queueChanged, recount,
-  relay, resendItem, resumeInterrupted, running, sendAfterStop, streamTurn, turns, unpainted,
+  relay, resendItem, resumeInterrupted, running, sendAfterStop, stopWaiting, streamTurn, turns, unpainted,
 }) {
   let skillCache = null; // skills for "/" suggestions, refreshed each minute
   return async function route(req, res, { a, b, c2, parts, method, url }) {
@@ -374,6 +374,7 @@ export function apiChat({
         if (!resumeInterrupted(chat.id, String(req.headers.host), req.socket.localPort)) throw new HttpError(507, 'Chưa tiếp tục được: không ghi được vào thư mục dữ liệu của ACVX. Kiểm tra dung lượng ổ đĩa rồi bấm lại.');
         return sendJson(res, 200, { ok: true });
       }
+      if (c2 === 'no-wait' && method === 'POST') return sendJson(res, 200, { ok: stopWaiting(chat.id) });
       if (c2 === 'flow' && (method === 'GET' || method === 'POST')) {
         const body = method === 'POST' ? await readBody(req) : null;
         try {

@@ -40,6 +40,9 @@ export function defaultConfig(env = process.env) {
       switchAtPercent: 98,
       // Cooldown when a limit is hit but the reset time is unknown.
       defaultCooldownMinutes: 60,
+      // No account left: wait for quota and go on by itself (web/quota-wait.mjs), without the computer going to sleep meanwhile.
+      autoContinue: false,
+      keepAwake: true,
     },
     handoff: { maxChars: 16000 },
     // Agent team for every chat that does not choose for itself:

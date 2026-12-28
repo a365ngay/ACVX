@@ -330,7 +330,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     const went = how && how !== 'held';
     store.set({ doing: null, ...(went ? { chat, ...(waitingFiles(chat).length ? { files: null } : {}) } : {}) });
     if (went) await redraw(of.message, null, sig);
-    await send(went ? say(lang, of.id ? 'chose' : how === 'running' ? 'added' : 'went', ...(of.id || how !== 'running' ? [text.slice(0, 1000), name] : [name])) : how ? say(lang, 'held', name) : say(lang, 'notSent'), [], sig).catch(() => {});
+    await send(went ? say(lang, of.id ? 'chose' : how === 'running' ? 'added' : how === 'waits' ? 'behind' : 'went', ...(of.id || (how !== 'running' && how !== 'waits') ? [text.slice(0, 1000), name] : [name])) : how ? say(lang, 'held', name) : say(lang, 'notSent'), [], sig).catch(() => {});
   }
 
   /**
