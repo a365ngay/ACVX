@@ -6,6 +6,7 @@ import { locale, tf, tr } from './i18n.js';
 import { icon } from './icons.js';
 import { dotOf } from './marks.js';
 import { renderSettings } from './settings.js';
+import { serverText } from './server-text.js';
 
 function gauge(w) {
   const v = Math.max(0, Math.min(100, Number(w.usedPercent) || 0));
@@ -121,11 +122,11 @@ export function renderAccounts() {
         renameButton(p.name),
         h('span', { class: `state ${cls}` }, label)),
       p.identity?.email || p.identity?.org ? h('div', { class: 'acct-detail', title: tr('Tài khoản đang đăng nhập trong profile này') }, [p.identity.email, p.identity.org].filter(Boolean).join(' · ')) : null,
-      p.unavailable ? h('div', { class: 'acct-detail' }, p.unavailable) : null,
+      p.unavailable ? h('div', { class: 'acct-detail' }, serverText(p.unavailable)) : null,
       q?.windows?.length
         ? h('div', { class: 'gauge' }, ...q.windows.map(gauge))
-        : q?.note && !q?.error ? null : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? `Quota: ${q.error}` : tr('Chưa lấy quota')),
-      q?.note ? h('div', { class: 'acct-detail muted' }, q.note) : null,
+        : q?.note && !q?.error ? null : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? `Quota: ${serverText(q.error)}` : tr('Chưa lấy quota')),
+      q?.note ? h('div', { class: 'acct-detail muted' }, serverText(q.note)) : null,
       resetCreditsLine(p, q?.resetCredits),
       q?.newFields?.length ? h('div', { class: 'acct-detail muted', title: q.newFields.map((f) => `${f.key}: ${f.preview}`).join('\n') },
         tf`API quota có trường mới: ${q.newFields.map((f) => f.key).join(', ')} (có thể là lượt reset; di chuột để xem)`) : null,

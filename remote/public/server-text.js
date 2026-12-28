@@ -338,6 +338,8 @@ const TEXTS = [
   ['token đã hết hạn và không có refresh token; bấm Đăng nhập lại', 'the token has expired and there is no refresh token; press Sign in again'],
   ['làm mới token: phản hồi thiếu access_token', 'refreshing the token: the answer has no access_token'],
   ['chưa đăng nhập bằng tài khoản Claude (OAuth)', 'not signed in with a Claude account (OAuth)'],
+  ['không đọc được đăng nhập Claude trong Keychain của máy Mac', 'the Claude sign-in in this Mac\'s keychain could not be read'],
+  ['chờ Claude làm mới đăng nhập: quota có lại sau lượt chat tới', 'waiting for Claude to renew its sign-in: quota is back after the next chat turn'],
   ['chưa đăng nhập bằng tài khoản ChatGPT', 'not signed in with a ChatGPT account'],
   ['{} không có lượt đặt lại giới hạn (chỉ tài khoản ChatGPT/Codex có)', '{} has no limit resets (only ChatGPT/Codex accounts do)'],
   ['Thiếu mã idempotencyKey hợp lệ', 'A valid idempotencyKey is missing'],

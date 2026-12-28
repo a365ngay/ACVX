@@ -2,6 +2,7 @@ import { join } from 'node:path';
 
 import { PRIVATE, readJson, writeJsonAtomic } from './fsx.mjs';
 import { fetchAgyQuota } from './agy.mjs';
+import { readKeychainLogin } from './claude-keychain.mjs';
 
 /* ---------- classify a failed turn ---------- */
 
@@ -223,11 +224,16 @@ function freshClaudeOauth(home, fetchImpl) {
   return p;
 }
 
-export async function fetchClaudeQuota(home, fetchImpl = fetch) {
-  const creds = readJson(join(home, '.credentials.json'), null);
-  let oauth = creds?.claudeAiOauth;
+/** `profile`: the account of this home; on macOS its sign-in is in the keychain, which Claude Code reads before the file. */
+export async function fetchClaudeQuota(home, fetchImpl = fetch, profile = null) {
+  const kept = profile ? (await readKeychainLogin(profile))?.claudeAiOauth : null;
+  let oauth = kept?.accessToken ? kept : readJson(join(home, '.credentials.json'), null)?.claudeAiOauth;
   if (!oauth?.accessToken) throw Object.assign(new Error('chưa đăng nhập bằng tài khoản Claude (OAuth)'), { kind: 'auth' });
-  if (oauth.expiresAt && oauth.expiresAt < Date.now() + REFRESH_EARLY_MS) oauth = await freshClaudeOauth(home, fetchImpl);
+  if (oauth.expiresAt && oauth.expiresAt < Date.now() + REFRESH_EARLY_MS) {
+    // Renewing makes the old refresh token useless, and the keychain entry is Claude Code's to write: doing it here would sign it out.
+    if (oauth === kept) throw Object.assign(new Error('chờ Claude làm mới đăng nhập: quota có lại sau lượt chat tới'), { kind: 'expired' });
+    oauth = await freshClaudeOauth(home, fetchImpl);
+  }
   const data = await getJson('https://api.anthropic.com/api/oauth/usage', {
     Authorization: `Bearer ${oauth.accessToken}`,
     'anthropic-beta': 'oauth-2025-04-20',
@@ -302,7 +308,7 @@ export function fetchQuota(profile, fetchImpl = fetch, cfg = null) {
     return Promise.resolve({ plan: profile.backend ? 'API key' : profile.provider === 'zcli' ? 'GLM Coding Plan' : null, windows: [], note });
   }
   if (profile.provider === 'agy') return fetchAgyQuota(cfg);
-  return profile.provider === 'claude' ? fetchClaudeQuota(profile.home, fetchImpl) : fetchCodexQuota(profile.home, fetchImpl);
+  return profile.provider === 'claude' ? fetchClaudeQuota(profile.home, fetchImpl, profile) : fetchCodexQuota(profile.home, fetchImpl);
 }
 
 /** The window that blocks this account at the given threshold, if any. */

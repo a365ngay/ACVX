@@ -453,7 +453,7 @@ acm login codex-2 --device-auth   # Codex: đăng nhập bằng mã thiết bị
 acm doctor
 ```
 
-Mỗi tài khoản mới có thư mục riêng `~/.acm/profiles/<tên>` (chỉ giữ `.credentials.json` / `auth.json`).
+Mỗi tài khoản mới có thư mục riêng `~/.acm/profiles/<tên>` (chỉ giữ `.credentials.json` / `auth.json`; trên macOS Claude cất đăng nhập trong Keychain).
 Các thư mục lịch sử, skills, agents, plugins… là **junction về hub**, nên mọi tài khoản thấy cùng một lịch sử.
 Nếu tài khoản đó đã có lịch sử riêng từ trước, acm **gộp vào hub** (trùng tên thì giữ bản đầy đủ hơn,
 bản còn lại cất ở `~/.acm/shared/_conflicts/`, không xoá gì).

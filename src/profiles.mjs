@@ -10,6 +10,7 @@ import { forgetSecret, nextPlace, openSecret, preopen, sealSecret, secretState }
 import { API_KEY_FILE, BACKENDS, PROVIDER_IDS, agentKind, homeEnvValue, kindLabel, loginFiles, provider } from './providers.mjs';
 import { ensureCli } from './cli-install.mjs';
 import { agyStatus } from './agy.mjs';
+import { keychainHasLogin, runsAtDefaultHome } from './claude-keychain.mjs';
 import { zcliEnv, zcliStatus } from './zcli.mjs';
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,40}$/i;
@@ -448,7 +449,7 @@ export function profileEnv(profile, env = process.env) {
   const desc = provider(profile.provider);
   const out = { ...env };
   if (!desc.homeEnv) { /* agy: one sign-in per computer user, nothing to point at */ }
-  else if (profile.base && !(profile.pilotReference && profile.setEnv)) delete out[desc.homeEnv];
+  else if (runsAtDefaultHome(profile)) delete out[desc.homeEnv];
   else out[desc.homeEnv] = homeEnvValue(profile.provider, profile.home);
   if (profile.backend) Object.assign(out, backendEnv(profile));
   else if (profile.provider === 'zcli') Object.assign(out, zcliEnv(env));
@@ -539,13 +540,14 @@ export function homeHasLogin(profile, cfg = null) {
   if (profile.provider === 'zcli') return zcliStatus().loggedIn;
   // an API account needs its key: a browser login left in its folder would not be used
   const files = profile.backend ? [API_KEY_FILE] : loginFiles(profile.provider);
-  return files.some((f) => {
+  const inFile = files.some((f) => {
     try {
       return statSync(join(profile.home, f)).size > 0;
     } catch {
       return false;
     }
   });
+  return inFile || (profile.provider === 'claude' && !profile.backend && keychainHasLogin(profile));
 }
 
 /**

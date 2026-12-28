@@ -450,7 +450,7 @@ acm login codex-2 --device-auth   # Codex: device-code sign-in if the localhost 
 acm doctor
 ```
 
-Each new account folder only keeps `.credentials.json` / `auth.json`. History, skills, agents, plugins… are
+Each new account folder only keeps `.credentials.json` / `auth.json` (on macOS Claude keeps its sign-in in the keychain). History, skills, agents, plugins… are
 **junctions to the hub**, so every account sees the same history. If an account already had its own history, ACVX
 **merges it into the hub** (on a name clash the more complete copy wins; the other goes to
 `~/.acm/shared/_conflicts/`, nothing is deleted).
