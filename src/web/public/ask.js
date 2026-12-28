@@ -105,14 +105,16 @@ export function askCard(questions, { active = true, profile, answered = null } =
         h('span', { class: 'ask-mark' }, q.multi ? '' : String(k + 1)),
         h('span', { class: 'ask-text' }, h('span', { class: 'ask-label' }, o.label), o.description ? h('span', { class: 'ask-desc' }, o.description) : null));
       b.addEventListener('click', () => {
-        if (q.multi) { if (picks[i].has(o.label)) picks[i].delete(o.label); else picks[i].add(o.label); } else { picks[i].clear(); picks[i].add(o.label); }
+        const had = picks[i].has(o.label); // a second click takes the choice back
+        if (!q.multi) picks[i].clear();
+        if (had) picks[i].delete(o.label); else picks[i].add(o.label);
         for (const el of opts.children) {
           const lab = el.querySelector('.ask-label')?.textContent;
           el.setAttribute('aria-pressed', String(picks[i].has(lab)));
         }
         sync();
         // a single question with one choice: answer straight away, like the Claude app
-        if (questions.length === 1 && !q.multi && !others[0].trim()) submit.click();
+        if (!had && questions.length === 1 && !q.multi && !others[0].trim()) submit.click();
       });
       if (hasAnswer && answered[i]?.picks?.includes(o.label)) { b.setAttribute('aria-pressed', 'true'); b.classList.add('chosen'); }
       opts.append(b);

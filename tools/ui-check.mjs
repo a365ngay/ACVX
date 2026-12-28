@@ -530,6 +530,21 @@ async function main() {
   });
   const still = (was, now) => must(was.end > 500 && was.text === now.text && Math.abs(was.y - now.y) < 5, `từ ${JSON.stringify(was)} sang ${JSON.stringify(now)}`);
   const toEnd = () => p.run(() => { const b = document.querySelector('#messages'); b.scrollTop = b.scrollHeight; });
+  await check('Thẻ câu hỏi: bấm lại lựa chọn đang sáng thì bỏ chọn', async () => {
+    const seen = await p.run(async () => {
+      const { askCard } = await import('/ask.js');
+      const q = (header) => ({ question: `${header}?`, header, multi: false, options: [{ label: 'A' }, { label: 'B' }] });
+      const card = askCard([q('Một'), q('Hai')]);
+      document.querySelector('#messages').append(card);
+      const opts = [...card.querySelectorAll('.ask-opt')]; const submit = card.querySelector('.ask-foot button');
+      const now = () => [...opts.map((o) => o.getAttribute('aria-pressed') === 'true' ? 1 : 0), submit.disabled ? 'khoá' : 'gửi được'].join(' ');
+      opts[0].click(); opts[2].click(); const both = now();
+      opts[0].click(); const back = now();
+      card.remove();
+      return `${both} | ${back}`;
+    });
+    must(seen === '1 0 1 0 gửi được | 0 0 1 0 khoá', seen);
+  });
   await check('Đọc ở trên trong khi agent viết: không bị kéo xuống, đủ chữ', async () => {
     await stream(40);
     await up(); await sleep(200);

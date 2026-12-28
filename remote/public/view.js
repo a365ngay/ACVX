@@ -145,11 +145,12 @@ export function createView({ send, notice, query }) {
           el('span', { className: 'ask-text' }, el('strong', { textContent: o.label }), o.description ? el('small', { textContent: o.description }) : null));
         b.setAttribute('aria-pressed', 'false');
         b.onclick = () => {
-          if (q.multi) picks[i].has(o.label) ? picks[i].delete(o.label) : picks[i].add(o.label);
-          else { picks[i].clear(); picks[i].add(o.label); }
+          const had = picks[i].has(o.label); // a second tap takes the choice back
+          if (!q.multi) picks[i].clear();
+          if (had) picks[i].delete(o.label); else picks[i].add(o.label);
           [...opts.children].forEach((x, n) => x.setAttribute('aria-pressed', String(picks[i].has(q.options[n].label))));
           sync();
-          if (questions.length === 1 && !q.multi && !others[0].trim()) submit.click();
+          if (!had && questions.length === 1 && !q.multi && !others[0].trim()) submit.click();
         };
         opts.append(b);
       });
