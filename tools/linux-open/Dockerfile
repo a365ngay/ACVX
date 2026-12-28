@@ -2,7 +2,7 @@
 ARG BASE
 FROM $BASE AS desktop
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -q && apt-get install -yq --no-install-recommends ca-certificates curl dbus dbus-x11 xvfb x11-utils fonts-dejavu-core libgl1 libegl1 libgles2 libgbm1 libfontconfig1 libfribidi0 libharfbuzz0b libx11-xcb1 libxcb1
+RUN apt-get update -q && apt-get install -yq --no-install-recommends ca-certificates curl dbus dbus-x11 xvfb x11-utils fonts-dejavu-core libgl1 libegl1 libgles2 libgbm1 libfontconfig1 libfribidi0 libharfbuzz0b libx11-xcb1 libxcb1 libgpg-error0
 RUN useradd -m person
 COPY tools/linux-open/open.sh /open.sh
 

@@ -331,6 +331,22 @@ test('a question from a turn at the computer comes with its choices; one tap ans
   assert.equal(users().at(-1), 'làm tiếp nhé');
 });
 
+test('the reply goes before its question, also when both are written down in the same moment', async (t) => {
+  const tg = await fakeTelegram(t);
+  const at = Date.now();
+  const entries = [{ role: 'user', text: 'viết', turn: 't1' }, { role: 'assistant', text: ASK(DRAFT) }];
+  const chat = { id: 'aaaaaaaa', cwd: '/w/kho-hang', title: 'Dựng phim', running: false };
+  let still = false;
+  const { b, set } = await paired(t, tg, { now: () => (still ? at : Date.now()), chats: { list: () => [chat], find: () => chat, entries: () => entries, send: () => ({ how: 'started', item: 'm1' }) } });
+  set({ control: true });
+  tg.write('/c_aaaaaaaa'); await until(() => tg.sent.length === 1);
+  tg.write('viết'); await until(() => tg.sent.length === 2);
+  still = true;
+  b.tell({ key: 'turn:aaaaaaaa:t1', kind: 'ask', chat: 'aaaaaaaa', cwd: chat.cwd, turn: 't1', state: 'ok', took: ['m1'] });
+  await until(() => tg.sent.length === 4);
+  assert.equal(tg.sent[2].text, 'Kịch bản đã xong.'); assert.match(tg.sent[3].text, /Duyệt kịch bản chứ/);
+});
+
 test('several questions: chosen one by one, sent when each has an answer; a reply to the message answers in your own words', async (t) => {
   const { tg, got, id, call, said, users } = await asking(t, ASK(DRAFT, { question: 'Kèm gì?', multiSelect: true, options: ['Nhạc', 'Phụ đề', 'Bìa'] }));
   await call(`chats/${id}/queue`, { text: 'bắt đầu' });

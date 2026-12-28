@@ -318,7 +318,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
       store.drop(gone);
       if (!rows.length) return;
       // what you asked for comes at once, at any hour, one by one; only Telegram's own wish holds it up
-      const first = rows.find((r) => ['reply', 'step', 'question'].includes(r.kind));
+      const first = rows.find((r) => r.kind === 'reply' || r.kind === 'step') ?? rows.find((r) => r.kind === 'question'); // a question after the reply it ends
       // a question can be answered from here: not held back for the number of messages, only while you want quiet
       const asking = first?.kind === 'question' ? first : first ? null : rows.find((r) => r.open);
       if (asking && (first ? retryAt : calmUntil(s, t)) <= t) {
