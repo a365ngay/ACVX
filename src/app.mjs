@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { findChrome } from './chrome.mjs';
 import { loadConfig } from './config.mjs';
+import { appLog, container } from './contain.mjs';
+import { noteQuit } from './exit-record.mjs';
 import { ensureDir } from './fsx.mjs';
 import { makeIco } from './icon.mjs';
 import { leave } from './leave.mjs';
@@ -194,16 +196,17 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
   show();
   let tray = null;
   let quitting = false;
-  const quit = async (forUpdate = false) => {
+  const quit = async (forUpdate = false, why = forUpdate ? 'update' : 'quit') => {
     if (quitting) return;
     quitting = true;
+    noteQuit(why);
     clearInterval(timer);
     clearInterval(trayTimer);
     tray?.close();
     dropControl(env);
     server.close();
     // who asked gets the answer first. Each part of stopAll has a limit of its own; should one hang all the same, it ends here
-    const stopped = stopAll(undefined, { forUpdate }).catch((e) => { appLog(env, `stop failed: ${e?.stack ?? e}`); });
+    const stopped = (async () => stopAll(undefined, { forUpdate }))().catch((e) => { appLog(env, `stop failed: ${e?.stack ?? e}`); });
     await Promise.all([Promise.race([stopped, new Promise((ok) => setTimeout(() => { appLog(env, 'stop took too long: ended without it'); ok(); }, STOP_MS).unref())]), new Promise((ok) => setTimeout(ok, 150))]);
     leave(0);
   };
@@ -215,12 +218,13 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
   } catch (error) {
     log(`acm tray: ${error.message}`); // the app works without it
   }
-  const trayTimer = setInterval(() => tray?.update(status()), 3000);
-  const timer = setInterval(() => {
-    const s = status();
+  const contain = container({ env });
+  const trayTimer = setInterval(contain('tray', () => tray?.update(status())), 3000);
+  const timer = setInterval(contain('idle', () => {
+    const s = status(); // when it cannot tell, ACVX stays open
     if (s.busy) return;
-    if (Date.now() - s.lastSeen > idleExitMs) quit();
-  }, 15_000);
+    if (Date.now() - s.lastSeen > idleExitMs) return quit(false, 'idle');
+  }), 15_000);
   const quitForUpdate = () => {
     if (quitting || status().updateBlocked) return false;
     void quit(true);
@@ -240,10 +244,6 @@ export async function waitForAcm(port = APP_PORT, ms = 20_000) {
     await new Promise((r) => setTimeout(r, 500));
   }
   return false;
-}
-
-function appLog(env, line) {
-  try { appendFileSync(join(ensureDir(acmHome(env)), 'app.log'), `${new Date().toISOString()} ${line}\n`); } catch { /* nowhere to write */ }
 }
 
 /** The launcher runs hidden: say why ACVX did not start in a Windows message box. */

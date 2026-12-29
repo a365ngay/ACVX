@@ -1,10 +1,10 @@
 import { blockSource, dropTurnsFrom, recordTurn } from './learning/client.mjs';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
-import { copyOf, ensureDir, readJsonOr, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
-import { addLines, cutName, decideDoubt, doubts, leaveBeside, leftIds, readDoubt, settle, stateOf, unsettled, waiting, withdraw } from './history-journal.mjs';
+import { copyOf, ensureDir, readJsonOr, renameOver, writeFileAtomic, writeJsonAtomic } from './fsx.mjs';
+import { addLines, decideDoubt, doubts, keepOld, leaveBeside, leftIds, readDoubt, settle, stateOf, unsettled, waiting, withdraw } from './history-journal.mjs';
 import { movesOf, movesSince, remapPath, seenMoves } from './path-map.mjs';
 import { aloneSync } from './store-lock.mjs';
 
@@ -470,7 +470,7 @@ function readTail(file, synced) {
  *     one that is refused could not take its line back from behind the other's.
  *   - Right before the new file takes the old one's place the history is looked at once more: was anything written
  *     since it was read, nothing is cut, and it throws with `status` 409.
- *   - Between that look and the rename no system lets a file be held. So the old file keeps a second name (cutName),
+ *   - Between that look and the rename no system lets a file be held. So the old file keeps a second name (keepOld),
  *     and the history's lock is let go for the rename: whoever writes then does so with the lock. Once it is taken
  *     again, all of them are done, and what they put into the old file goes into the new one (settle). Should this
  *     program die or be held up before that, the next one that writes or reads here does it.
@@ -627,26 +627,45 @@ function cutNow(cfg, id, p, at, check, more) {
   let done = false;
   let removed;
   let cut;
+  let data; // what was read of the history
+  let old = null; // the name it keeps meanwhile
+  let changed = false; // somebody wrote over a part of it that was read, between the last look and the new file
   try {
     alongside(() => {
       settle(p.transcript, { cutting: true });
-      ({ put, undo, removed, cut } = prepareCut(p, id, at, check, more));
-      try { linkSync(p.transcript, cutName(p.transcript, put.size)); } catch { done = put(); put = null; }
+      ({ put, undo, removed, cut, data } = prepareCut(p, id, at, check, more));
+      old = keepOld(p.transcript, data);
+      if (!old) { done = put(); put = null; }
     });
     if (put) done = put();
+    changed = done && old !== null && !beginsWith(old, data);
   } finally {
+    if (undo) try {
+      alongside(() => {
+        // it is put back as it is now, unless something was written to the new file already
+        if (changed && existsSync(old) && beginsWith(p.transcript, data.subarray(0, cut), true)) { renameOver(old, p.transcript, { tries: 1 }); done = false; }
+        // what was written to the old file meanwhile; not now: whoever comes next does it
+        settle(p.transcript, { cutting: true });
+      });
+    } catch { /* the old file is still there */ }
     if (!done) undo?.();
-    // what was written to the old file meanwhile; not now: whoever comes next does it
-    if (undo) try { alongside(() => settle(p.transcript, { cutting: true })); } catch { /* the old file is still there */ }
   }
-  if (!done) throw changedElsewhere();
-  cursors.delete(p.transcript);
-  dropTurnsFrom(cfg, id, cut); // what was still to be learned from the turns that left: their place is another's now
+  if (done) {
+    cursors.delete(p.transcript);
+    dropTurnsFrom(cfg, id, cut); // what was still to be learned from the turns that left: their place is another's now
+  }
+  if (!done || changed) throw changedElsewhere();
   return { removed };
 }
 
+/** `whole`: and has nothing more. A file that is gone has nothing. */
+function beginsWith(file, data, whole = false) {
+  let now;
+  try { now = readFileSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; now = Buffer.alloc(0); }
+  return whole ? now.equals(data) : now.length >= data.length && now.subarray(0, data.length).equals(data);
+}
+
 function prepareCut(p, id, at, check, more) {
-  const seen = contentOf(p.transcript); // before it is read: what is written from here on shows
   let data;
   try { data = readFileSync(p.transcript); } catch (error) { if (error.code !== 'ENOENT') throw error; data = Buffer.alloc(0); }
   const entries = [];
@@ -671,11 +690,11 @@ function prepareCut(p, id, at, check, more) {
   const before = statSync(p.rewound, { throwIfNoEntry: false })?.size ?? 0;
   const line = Buffer.from(`${JSON.stringify({ at: new Date().toISOString(), from: at, entries: removed, ...more })}\n`);
   appendFileSync(p.rewound, line, { flush: true });
-  const put = () => writeFileAtomic(p.transcript, data.subarray(0, cut), { tries: 1, still: () => contentOf(p.transcript) === seen });
-  put.size = data.length;
+  // the bytes themselves: a file can be written over and have its size and its time as before
+  const put = () => writeFileAtomic(p.transcript, data.subarray(0, cut), { tries: 1, still: () => beginsWith(p.transcript, data, true) });
   // the history is as it was: what was just kept of it would be there twice. Only that line goes, never another's
   const undo = () => { try { if (statSync(p.rewound).size === before + line.length) truncateSync(p.rewound, before); } catch { /* counted twice at worst */ } };
-  return { put, undo, removed, cut };
+  return { put, undo, removed, cut, data };
 }
 
 /** What Thử lại / Sửa took out of this chat, oldest first: [{ at, from, entries, … }]. A line cut short is left out. */

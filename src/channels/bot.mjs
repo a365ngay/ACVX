@@ -16,7 +16,7 @@ import { randomInt } from 'node:crypto';
 import { existsSync } from 'node:fs';
 
 import { forgetSecret, nextPlace, openSecret, preopen, sealSecret } from '../secret-store.mjs';
-import { commandOf, COMMANDS, nameOf, nextOf, order, pieces, readable } from './orders.mjs';
+import { commandOf, COMMANDS, nameOf, nextOf, numbered, order, pieces, readable } from './orders.mjs';
 import { GAP_MS, normalizeTelegram, OLD_MS, PER_DAY, quietUntil, say, textOf, THEN_MS, WAIT_MS } from './notify.mjs';
 import { answerText, buttons, clip, lastId, openQuestion, picked, pressedOf, questionText, simple } from './questions.mjs';
 import { channelsFile, openChannels } from './store.mjs';
@@ -71,7 +71,12 @@ const STORE = { damaged: 'Tệp dữ liệu Telegram bị hỏng. ACVX giữ ngu
  * `asks(chatId)`: does a request for permission wait there. `among(projects)`: tells whether a folder is of one of them.
  * `chats`: what orders may do (orders.mjs), and `entries(id)`: the messages of a chat.
  */
-export function createBot({ hub, settings, save, chatOf, asks, among, chats = null, now = Date.now, fetchImpl, waits = WAIT_MS, gapMs = GAP_MS, albumMs = 700, pollS = POLL_S, backoffMs = 5000, storeAt }) {
+export function createBot({ hub, settings, save, chatOf, asks, among, chats: source = null, now = Date.now, fetchImpl, waits = WAIT_MS, gapMs = GAP_MS, albumMs = 700, pollS = POLL_S, backoffMs = 5000, storeAt }) {
+  /** The chats, as far as they may be told. Read each time: a switch counts from the moment you turn it. */
+  const wordy = () => settings().words === true;
+  const shown = (c) => (!c || wordy() ? c : numbered(c, settings()));
+  const chats = source && { ...source, list: () => source.list().map(shown), find: (id) => shown(source.find(id)), create: (id) => shown(source.create(id)),
+    changes: (id) => { const c = source.changes(id); return !c || wordy() ? c : { ...c, list: [] }; } };
   let store = null;
   let ended = false;
   let trouble = null; // a kind of TelegramError that ends it until you do something, or why the store does not open
@@ -183,13 +188,13 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
 
   /** An order of the owner. */
   async function take(m, text, sig, update) {
-    const { control, lang, projects } = settings();
+    const { control, lang } = settings();
     const answer = (t) => send(t, [], sig).catch(() => {});
     if (!control || !chats) { await answer(say(lang, 'noOrders')); return; }
     const files = filesOf(m);
     if (!text && !files.length) { await answer(say(lang, 'onlyText')); return; }
     if (!(now() - Number(m.date) * 1000 <= LATE_MS) && !/^\/(chats|status|last|changes|help|start)\b/i.test(text)) { await answer(say(lang, 'late')); return; }
-    const seen = yours(projects);
+    const seen = yours();
     // a reply to a message about a chat goes to that chat, whichever is chosen; to a question, as its answer
     const about = text.startsWith('/') ? null : (store.get('asked') ?? []).find((x) => x.message === m.reply_to_message?.message_id);
     const to = about ? about.chat : store.get('chat');
@@ -199,7 +204,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
       const why = await keep(to, files, sig);
       if (why || !text) {
         store.set({ doing: null });
-        await answer(why ? say(lang, why) : say(lang, 'kept', files.length === 1 ? clip(files[0].name.replace(/\p{C}/gu, ''), 80) : files.length, nameOf(seen.find(to), lang)));
+        await answer(why ? say(lang, why) : say(lang, 'kept', files.length === 1 && wordy() ? clip(files[0].name.replace(/\p{C}/gu, ''), 80) : files.length, nameOf(seen.find(to), lang)));
         return;
       }
     }
@@ -234,6 +239,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
   /** What the agent said last in a chat, when you ask for it. */
   async function showLast(chat, sig) {
     const { lang } = settings();
+    if (!wordy()) { await send(say(lang, waitsIn(chat) ? 'asks' : 'hidden'), [], sig).then((m) => about(m, chat, waitsIn(chat)?.id), () => {}); return; }
     const entries = chats.entries(chat);
     const open = waitsIn(chat);
     const reply = entries.findLast((e) => e?.role === 'assistant');
@@ -252,18 +258,28 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
   const keysOf = (chat, open, picks = []) => { const k = buttons(chat, open, picks, settings().lang); return k ? { reply_markup: k } : {}; };
   /** The next message the agent proposes, as a button, while nothing came after it. */
   function proposal(chat) {
+    if (!wordy()) return {};
     const entries = chats.entries(chat);
     const last = entries.findLast((e) => e?.role === 'user' || e?.role === 'assistant');
     const next = last?.role === 'assistant' && chats.find(chat)?.running === false && !openQuestion(entries) ? nextOf(last) : null;
     return next ? { reply_markup: { inline_keyboard: [[{ text: `➤ ${clip(next, 60)}`, callback_data: `s:${chat}:${lastId(entries)}` }]] } } : {};
   }
 
-  /** The chats of the projects you chose. */
-  function yours(projects) {
-    const mine = projects ? among(projects) : () => true;
+  /** May this person give orders for a folder, now? `user`: who wrote it; the bot may be somebody else's since. */
+  function may(cwd, user) {
+    return quietly(() => {
+      const { on, control, projects } = settings();
+      return Boolean(on && control && there() && open().get('peer')?.user === String(user) && (!projects || among(projects)(cwd)));
+    }, false);
+  }
+  /** The chats of the projects you chose: by the settings of each moment, also while an answer of Telegram is waited for. */
+  function yours() {
+    const user = store.get('peer')?.user;
+    const mine = (cwd) => may(cwd, user);
     return { ...chats, list: () => chats.list().filter((c) => mine(c.cwd)), find: (id) => { const c = chats.find(id); return c && mine(c.cwd) ? c : null; },
       send(id, t, files) {
-        const { how, item } = chats.send(id, t, files);
+        if (!mine(chats.find(id)?.cwd)) throw new ChannelError(SAYS.refused);
+        const { how, item } = chats.send(id, t, files, user);
         // by the message's own number: its turn may be the next one, or go on after ACVX was started anew
         if (how !== 'held') store.set({ awaits: [...(store.get('awaits') ?? []), item].slice(-200) });
         return how;
@@ -275,7 +291,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
   /** One of a question's buttons. */
   async function pressed(cb, sig, update) {
     const peer = store.get('peer');
-    const { control, lang, projects, on } = settings();
+    const { control, lang, on } = settings();
     const message = cb.message?.message_id;
     if (!peer || !on || String(cb.from?.id) !== peer.user || cb.from.is_bot || cb.message?.chat?.type !== 'private' || String(cb.message.chat.id) !== peer.user) return;
     store.set({ next: update + 1, heard: now() }); // once, whatever becomes of it
@@ -290,7 +306,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     const command = commandOf(cb.data);
     const [, from, id] = /^s:([0-9a-f]{8}):([0-9a-f]{10})$/.exec(String(cb.data ?? '')) ?? [];
     if (control && chats && (command || from)) {
-      const all = yours(projects);
+      const all = yours();
       const once = command?.startsWith('/new'); // a second chat only from a second list
       if (from) {
         const next = all.find(from)?.running === false && lastId(chats.entries(from)) === id ? nextOf(chats.entries(from).findLast((e) => e?.role === 'assistant')) : null;
@@ -304,7 +320,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
       await carryOut(command, all, sig);
       return;
     }
-    const seen = control && chats && at ? yours(projects) : null;
+    const seen = control && chats && at ? yours() : null;
     const open = seen?.find(at.chat) ? waitsIn(at.chat) : null;
     const good = open && open.id === at.id && (at.go || open.questions[at.q]?.options[at.k]);
     const before = store.get('picks')?.[at?.id];
@@ -330,6 +346,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     const went = how && how !== 'held';
     store.set({ doing: null, ...(went ? { chat, ...(waitingFiles(chat).length ? { files: null } : {}) } : {}) });
     if (went) await redraw(of.message, null, sig);
+    if (went && !wordy() && how !== 'running' && how !== 'waits') { await send(say(lang, 'sent', name), [], sig).catch(() => {}); return; }
     await send(went ? say(lang, of.id ? 'chose' : how === 'running' ? 'added' : how === 'waits' ? 'behind' : 'went', ...(of.id || (how !== 'running' && how !== 'waits') ? [text.slice(0, 1000), name] : [name])) : how ? say(lang, 'held', name) : say(lang, 'notSent'), [], sig).catch(() => {});
   }
 
@@ -353,6 +370,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
   function partsOf({ chat, note }) {
     const { lang } = settings();
     const over = { failed: 'overFailed', stopped: 'overStopped', unverified: 'overUnverified' }[note.state];
+    if (!wordy()) return [over ? say(lang, over) : note.asking ? '' : say(lang, 'overDone')].filter(Boolean);
     // found by its turn, not by its place: the chat may have been taken back meanwhile
     const all = chats.entries(chat);
     const from = all.findLastIndex((e) => e?.role === 'user' && e.turn === note.turn);
@@ -425,7 +443,8 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
       // a question can be answered from here: not held back for the number of messages, only while you want quiet
       const asking = first?.kind === 'question' ? first : first ? null : rows.find((r) => r.open);
       if (asking && (first ? retryAt : calmUntil(s, t)) <= t) {
-        const sent = await deliver(questionText(nameOf(chats.find(asking.chat) ?? {}, s.lang), asking.open, s.lang), [asking.key], sig, keysOf(asking.chat, asking.open));
+        const name = nameOf(chats.find(asking.chat) ?? {}, s.lang);
+        const sent = await (wordy() ? deliver(questionText(name, asking.open, s.lang), [asking.key], sig, keysOf(asking.chat, asking.open)) : deliver(`❓ ${name}\n\n${say(s.lang, 'asks')}`, [asking.key], sig));
         if (!sent) return;
         about(sent, asking.chat, asking.open.id);
         continue;
@@ -565,7 +584,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
     pairing = null;
     cut(); trouble = null;
     open().turnOver({ peer: { ...who, at: now() }, muted: null, chat: null, awaits: null, lost: null, asked: null, picks: null, files: null, made: null });
-    save({ ...settings(), on: true, control: false }); // orders: each time by a switch of its own
+    save({ ...settings(), on: true, control: false, words: false }); // orders: each time by a switch of its own
     tick();
     try { await send(say(settings().lang, 'hello'), [], signal()); } catch (e) { throw told(e); }
   });
@@ -590,7 +609,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
   /** Everything goes: the pairing, what was still to be told, the token. */
   const revoke = () => inTurn(async () => {
     cut(); pairing = null; trouble = null;
-    save({ ...settings(), on: false, control: false });
+    save({ ...settings(), on: false, control: false, words: false });
     if (!there()) return;
     const sealed = open().get('bot')?.sealed;
     store.turnOver({ bot: null, peer: null, next: null, muted: null, chat: null, awaits: null, doing: null, lost: null, asked: null, picks: null, files: null, made: null });
@@ -599,7 +618,7 @@ export function createBot({ hub, settings, save, chatOf, asks, among, chats = nu
   });
 
   return {
-    tell, unsent, tick, view, setToken, pair, unpair, confirm, change, test, revoke,
+    tell, unsent, may, tick, view, setToken, pair, unpair, confirm, change, test, revoke,
     /** ACVX closes: at once, for good. */
     end() { ended = true; shut(); },
     /** For tests: when nothing is under way. */

@@ -544,6 +544,11 @@ const TEXTS = [
   ['Không có thao tác này', 'There is no such action'],
   ['Method không hỗ trợ', 'Unsupported method'],
   ['Host không được phép', 'This host is not allowed'],
+  ['Phiên gốc ({}) đã bị thay đổi ở phần ACVX đã chép, nên ACVX không nối {} tin phía sau vào đây. Mở phiên gốc để xem đủ. Từ giờ tin mới của phiên đó vẫn được nối tiếp.', 'The original session ({}) was changed in the part ACVX had copied, so the {} messages after it were not added here. Open the original session to see it all. New messages of that session are added as before.'],
+  ['Chưa chạy: ACVX không giữ được trạng thái thư mục trước lượt này để hoàn tác ({}), nên chưa gọi agent. Yêu cầu vẫn được giữ và không tự gửi lại. Xử lý nguyên nhân rồi bấm "Tiếp tục lượt bị ngắt".', 'Not run: ACVX could not keep the folder as it was before this turn, for undo ({}), so the agent was not called. Your request is kept and is not sent again by itself. Deal with the cause, then press "Continue the interrupted turn".'],
+  ['chat không còn giữ lượt này', 'the chat no longer keeps this turn'],
+  ['thư mục này là ổ đĩa hoặc thư mục người dùng, ACVX không ghi trạng thái của nó', 'this folder is a drive or your home folder, whose state ACVX does not record'],
+  ['Không ghi trạng thái của thư mục này (ổ đĩa hoặc thư mục người dùng), nên không hoàn tác được những gì lượt này thay đổi.', 'The state of this folder (a drive or your home folder) is not recorded, so what this turn changes cannot be undone.'],
 ];
 
 export const serverTexts = new Set(TEXTS.map(([vi]) => vi));

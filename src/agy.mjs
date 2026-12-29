@@ -101,8 +101,8 @@ export function parseAgyUsage(json) {
   const windows = [];
   for (const g of groups) {
     for (const b of g?.buckets ?? []) {
-      const left = Number(b?.remaining_fraction);
-      if (!Number.isFinite(left)) continue;
+      const left = b?.remaining_fraction;
+      if (typeof left !== 'number' || !Number.isFinite(left)) continue;
       const reset = Date.parse(b.reset_time);
       const span = b.window === 'weekly' ? 'tuần' : b.window === 'daily' ? 'ngày' : String(b.window ?? b.name ?? '');
       windows.push({

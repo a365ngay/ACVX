@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { learningTurn, ownMemory } from './learning/client.mjs';
 import { chatPaths, keepChat, keepChatTranscript, loadChat, readChatTail, saveChat } from './chats.mjs';
 import { attachmentNote, attachmentsDir } from './attachments.mjs';
-import { CEILING_NOTE, asksLess, heldBack, keepWithin, listProfiles, modeOf, openState, profileState, resolveRunSettings } from './config.mjs';
+import { CEILING_NOTE, asksLess, ceilingOf, heldBack, keepWithin, listProfiles, modeOf, narrower, openState, profileState, resolveRunSettings } from './config.mjs';
 import { allLimits, handoffBrief } from './handoff.mjs';
 import { compactNotes, cutMiddle, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { attemptOf } from './usage.mjs';
@@ -471,12 +471,19 @@ function keepFailed(cfg, chat, { entries, message }, userText) {
   saveTurnChat(cfg, chat);
 }
 
-async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, mobile = null, mobileIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true, permission = null, unattended = false } = {}) {
+/** Antigravity's plan mode approves its own plan (config.mjs): nothing there holds it to looking. */
+export const holds = (provider) => provider !== 'agy';
+
+async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, approval = null, browser = null, browserIssue = null, mobile = null, mobileIssue = null, answers = null, attachments = [], inject = null, shownText = null, learning = true, byHand = false, permission = null, unattended = false } = {}) {
   const { state, save } = openState(env);
   // `permission`: of this turn alone (a workflow's step), whatever the chat is set to. A workflow you start is your own
   // choice of what each step may do: the ceiling a chat has from doing an earlier step again is for its other turns.
-  const overrides = () => (permission ? { ...chat.overrides, permission, ceiling: undefined } : chat.overrides);
-  const tried = new Set();
+  // `byHand`: a question of ACVX's own. What it runs is yours to allow, one by one, whatever the chat may do; an agent that
+  // does not ask looks only.
+  const mine = () => (asksLess(cfg, profile.provider) ? 'plan' : 'ask');
+  const overrides = () => (permission ? { ...chat.overrides, permission, ceiling: undefined }
+    : byHand ? { ...chat.overrides, permission: narrower(narrower(chat.overrides?.permission, mine()), ceilingOf(chat.overrides)), ceiling: undefined } : chat.overrides);
+  const tried = new Set(byHand ? listProfiles(cfg).filter((p) => !holds(p.provider)).map((p) => p.name) : []);
   let interrupted = false; // or, once a try was cut off after steps ran, what the next one is told (step-ledger.mjs)
   const ranSteps = []; // steps that may change something and ended, over every try of this turn
   let resumeRetried = false;

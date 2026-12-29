@@ -57,7 +57,8 @@ export function nextRun(s, from = Date.now()) {
   return from + 86_400_000;
 }
 
-export const isDue = (s, now = Date.now()) => Boolean(s?.enabled && s.nextAt && s.nextAt <= now);
+/** `stuck`: whether its last run was written down is not known, so it waits for you. Changing it, or switching it off and on, lets it go on (normalizeSchedule). */
+export const isDue = (s, now = Date.now()) => Boolean(s?.enabled && !s.stuck && s.nextAt && s.nextAt <= now);
 
 const DAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 /** Short Vietnamese description: "mỗi 60 phút", "hằng ngày 08:30", "T2, T4 lúc 09:00". */

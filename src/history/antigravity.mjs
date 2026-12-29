@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileUriPath } from './uri.mjs';
+import { fileStampOf } from './stamp.mjs';
 
 /*
  * Antigravity (Google): the desktop app keeps its chats in ~/.gemini/antigravity, the separately
@@ -62,10 +63,7 @@ export function listAntigravity(dirs) {
   return [...byId.values()];
 }
 
-export function antigravityStamp(ref) {
-  const st = statSync(ref);
-  return { stamp: `${st.size}:${st.mtimeMs}`, at: st.mtimeMs };
-}
+export const antigravityStamp = (ref) => fileStampOf(ref);
 
 /* ---------------- finding a running server ---------------- */
 

@@ -5,18 +5,20 @@ import { $, DEFAULT_KINDS, S, api, app, askText, askYes, fmtTime, guard, h, toas
 import { locale, tf, tr } from './i18n.js';
 import { icon } from './icons.js';
 import { dotOf } from './marks.js';
+import { isOld, shareText, usedShare } from './quota-view.js';
 import { renderSettings } from './settings.js';
 import { serverText } from './server-text.js';
 
-function gauge(w) {
-  const v = Math.max(0, Math.min(100, Number(w.usedPercent) || 0));
-  const cls = v >= 90 ? 'high' : v >= 70 ? 'mid' : '';
-  const bar = h('div', { class: 'gauge-bar' }, h('i', { class: cls }));
-  bar.firstChild.style.width = `${v}%`;
+function gauge(w, q) {
+  const v = usedShare(w);
+  const old = v !== null && isOld(q, w);
+  const title = v === null ? tr('Nhà cung cấp không cho biết đã dùng bao nhiêu') : old ? tr('Số liệu cũ, có thể đã khác') : '';
+  const bar = h('div', { class: `gauge-bar${v === null ? ' unknown' : old ? ' old' : ''}`, title }, h('i', { class: v >= 90 ? 'high' : v >= 70 ? 'mid' : '' }));
+  bar.firstChild.style.width = `${v ?? 0}%`;
   return [
     h('span', {}, w.name),
     bar,
-    h('span', { class: 'gauge-val' }, v > 0 && v < 1 ? '<1%' : `${Math.round(v)}%`),
+    h('span', { class: `gauge-val${v === null || old ? ' muted' : ''}`, title }, v === null ? tr('chưa rõ') : shareText(v)),
     resetLabel(w),
   ];
 }
@@ -124,7 +126,7 @@ export function renderAccounts() {
       p.identity?.email || p.identity?.org ? h('div', { class: 'acct-detail', title: tr('Tài khoản đang đăng nhập trong profile này') }, [p.identity.email, p.identity.org].filter(Boolean).join(' · ')) : null,
       p.unavailable ? h('div', { class: 'acct-detail' }, serverText(p.unavailable)) : null,
       q?.windows?.length
-        ? h('div', { class: 'gauge' }, ...q.windows.map(gauge))
+        ? h('div', { class: 'gauge' }, ...q.windows.map((w) => gauge(w, q)))
         : q?.note && !q?.error ? null : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? `Quota: ${serverText(q.error)}` : tr('Chưa lấy quota')),
       q?.note ? h('div', { class: 'acct-detail muted' }, serverText(q.note)) : null,
       resetCreditsLine(p, q?.resetCredits),

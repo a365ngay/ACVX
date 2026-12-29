@@ -90,7 +90,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
   const HELD = { check: STATES.failed, partial: STATES.partial, policy: STATES.partial, stale: WHYS.stale };
   const WAITS = {
     ask: (x) => [tr('Agent hỏi bạn'), x.text],
-    cut: (x) => [x.ask ? tr('Lượt bị ngắt, có bước chưa rõ đã chạy hay chưa') : tr('Lượt bị ngắt, chưa tiếp tục'), x.text],
+    cut: (x) => [x.ask === 'undo' ? tr('Chưa chạy vì chưa giữ được trạng thái thư mục để hoàn tác, nên ACVX chờ bạn') : x.ask ? tr('Lượt bị ngắt, có bước chưa rõ đã chạy hay chưa') : tr('Lượt bị ngắt, chưa tiếp tục'), x.text],
     delivery: (x) => [tf`${x.n} tin chưa rõ agent đã nhận chưa`, ''],
     flow: (x) => [tf`Quy trình chờ bạn ở bước ${x.flow.at}/${x.flow.of}`, [`${x.flow.name} · ${x.flow.title}`, HELD[x.why] ? tr(HELD[x.why]) : ''].filter(Boolean).join(': ')],
     doubt: (x) => [tr('Có tin chưa rõ đã vào lịch sử chưa'), tf`${x.n} phần được giữ riêng`],

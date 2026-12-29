@@ -26,7 +26,9 @@ export function scheduleSettings(chat) {
       h('div', { class: 'sched-top' }, h('label', { class: 'check' }, on, h('b', {}, schedText(s))),
         h('button', { type: 'button', class: 'btn ghost icon', title: tr('Xoá lịch này'), 'aria-label': tf`Xoá lịch ${schedText(s)}`, onclick: async () => { if (await askYes(tr('Xoá lịch hẹn này?'))) guard(() => scheduleApi(`/${s.id}`, { method: 'DELETE' })); } }, icon('trash', { size: 13 }))),
       h('div', { class: 'sched-prompt' }, s.prompt),
-      h('div', { class: 'hint' }, s.enabled ? tf`Lần tới: ${fmtWhen(s.nextAt)}` : tr('Đang tắt'), s.lastAt ? tf` · lần trước: ${fmtWhen(new Date(s.lastAt).getTime())}` : '')));
+      h('div', { class: 'hint' }, s.enabled ? tf`Lần tới: ${fmtWhen(s.nextAt)}` : tr('Đang tắt'), s.lastAt ? tf` · lần trước: ${fmtWhen(new Date(s.lastAt).getTime())}` : ''),
+      s.stuck ? h('div', { class: 'hint warn' }, tr('Lịch này đang được giữ lại: ACVX không chắc lần chạy vừa rồi đã được ghi xuống đĩa hay chưa. Xem lại chat, rồi tắt và bật lại lịch để chạy tiếp.')) : null,
+      s.missedAt && !s.stuck ? h('div', { class: 'hint warn' }, tf`Lần chạy lúc ${fmtWhen(new Date(s.missedAt).getTime())} không bắt đầu được và không tự gửi lại.`) : null));
   }
   if (list.length < 5) {
     const prompt = h('textarea', { rows: 2, placeholder: tr('VD: Tóm tắt các ticket Jira mới giao cho tôi và đề xuất việc làm trước'), 'aria-label': tr('Tin nhắn gửi theo lịch') });

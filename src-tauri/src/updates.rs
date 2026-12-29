@@ -9,6 +9,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use crate::exits;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::UpdaterExt;
@@ -127,7 +128,9 @@ impl Backend {
     }
 
     // The installer overwrites runtime/node.exe, so every ACVX node process must be gone first.
-    fn prepare(&self, app: &AppHandle) -> bool {
+    // `why`: for the record of how the server ended (exits.rs).
+    fn prepare(&self, app: &AppHandle, why: u8) -> bool {
+        exits::ASKED.store(why, Ordering::Release);
         let Ok(mut backend) = self.0.lock() else {
             return false;
         };
@@ -209,7 +212,7 @@ pub fn shutdown(app: AppHandle, restart: bool) {
         return;
     }
     thread::spawn(move || {
-        if !stop_for_tray(|| app.state::<Backend>().prepare(&app), backend_listening) {
+        if !stop_for_tray(|| app.state::<Backend>().prepare(&app, if restart { exits::RESTART } else { exits::QUIT }), backend_listening) {
             CHECKING.store(false, Ordering::Release);
             message(&app, "ACVX could not stop the backend. Finish any active login and retry.");
             return;
@@ -350,7 +353,7 @@ async fn run(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()> 
             return Ok(());
         }
     };
-    if !app.state::<Backend>().prepare(app) {
+    if !app.state::<Backend>().prepare(app, exits::UPDATE) {
         if !backend_listening() {
             // the service already quit but a file stayed locked: start it again instead of a dead window
             message(

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { fileStampOf } from './stamp.mjs';
 import { fileUriPath } from './uri.mjs';
 
 /*
@@ -61,10 +62,7 @@ export function listVscode(userDir) {
   return [...byId.values()];
 }
 
-export function vscodeStamp(ref) {
-  const st = statSync(ref);
-  return { stamp: `${st.size}:${st.mtimeMs}`, at: st.mtimeMs };
-}
+export const vscodeStamp = (ref) => fileStampOf(ref);
 
 /** Rebuild a session from its .jsonl operation log. */
 export function replayJsonl(text) {

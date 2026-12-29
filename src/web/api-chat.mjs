@@ -270,7 +270,7 @@ export function apiChat({
         } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, e.message); }
         fresh.schedules = list;
         saveChat(c, fresh);
-        recount(); // for the idle check
+        recount(parts[3]); // for the idle check; one that waited for you to look at it goes on
         return sendJson(res, 200, { chat: chatView(c, fresh) });
       }
       if (c2 === 'complete' && method === 'GET') {
@@ -371,7 +371,7 @@ export function apiChat({
         if (!chat.interrupted?.text) throw new HttpError(404, 'Không có lượt bị ngắt để tiếp tục');
         try { flows.check(chat.id, chat.interrupted.flow); } catch (e) { throw new HttpError(e.status ?? 409, e.message); }
         // false: its start could not be written to disk; the turn is still there to go on with
-        if (!resumeInterrupted(chat.id, String(req.headers.host), req.socket.localPort)) throw new HttpError(507, 'Chưa tiếp tục được: không ghi được vào thư mục dữ liệu của ACVX. Kiểm tra dung lượng ổ đĩa rồi bấm lại.');
+        if (!resumeInterrupted(chat.id, String(req.headers.host), req.socket.localPort, { you: true })) throw new HttpError(507, 'Chưa tiếp tục được: không ghi được vào thư mục dữ liệu của ACVX. Kiểm tra dung lượng ổ đĩa rồi bấm lại.');
         return sendJson(res, 200, { ok: true });
       }
       if (c2 === 'no-wait' && method === 'POST') return sendJson(res, 200, { ok: stopWaiting(chat.id) });

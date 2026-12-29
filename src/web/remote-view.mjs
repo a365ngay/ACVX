@@ -224,7 +224,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
           at: chat.interrupted.at ?? null, ...(chat.interrupted.ask ? { ask: String(chat.interrupted.ask) } : {}),
           steps: (chat.interrupted.steps ?? []).slice(0, 10).map(s => String(s).slice(0, 80)) } } : {}),
         ...(control ? {
-          queue: queue.slice(0, 20).map(q => ({ id: q.id, text: String(q.text ?? '').slice(0, 300), inject: Boolean(q.inject), ...(q.state === 'unknown' ? { unknown: true } : {}), files: q.attachments?.length ?? 0 })),
+          queue: queue.slice(0, 20).map(q => ({ id: q.id, text: String(q.text ?? '').slice(0, 300), inject: Boolean(q.inject), ...(q.state === 'unknown' ? { unknown: true } : q.state === 'held' ? { held: true } : {}), files: q.attachments?.length ?? 0 })),
           options: remoteOptions(c, chat),
         } : {}) };
     },
@@ -247,7 +247,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       }
       if (request.op === 'resume') {
         // the same as "Tiếp tục lượt bị ngắt" on the PC
-        if (running.has(chat.id) || !chat.interrupted?.text || !resumeInterrupted(chat.id, `127.0.0.1:${port()}`, port())) throw Error();
+        if (running.has(chat.id) || !chat.interrupted?.text || !resumeInterrupted(chat.id, `127.0.0.1:${port()}`, port(), { you: true })) throw Error();
         return;
       }
       if (request.op === 'settings') {

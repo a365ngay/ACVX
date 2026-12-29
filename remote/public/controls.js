@@ -83,16 +83,16 @@ export function controls(request) {
     const handed = list.filter(q => q.inject).length;
     $('queue-info').textContent = idle ? tf`${list.length} tin chưa gửi`
       : handed === list.length ? tr('Agent đang đọc tin của bạn') : tf`${list.length} tin chờ gửi khi lượt này xong`;
-    $('flush').hidden = list[0].unknown || (!idle && handed === list.length);
+    $('flush').hidden = list[0].unknown || list[0].held || (!idle && handed === list.length);
     $('flush').textContent = idle ? tr('Gửi ngay') : tr('Dừng và gửi');
     $('unqueue').hidden = !idle && handed === list.length;
     $('queue-list').replaceChildren(...list.map(q => {
       const li = document.createElement('li');
       li.append(Object.assign(document.createElement('span'), { textContent: q.text.replace(/\s+/g, ' ') + (q.files ? tf` · ${q.files} tệp` : '') }));
-      if (q.unknown) {
+      if (q.unknown || q.held) {
         const again = Object.assign(document.createElement('button'), { type: 'button', textContent: tr('Gửi lại') });
-        again.onclick = () => { if (confirm(tr('Tin này đã chuyển cho agent nhưng không có xác nhận. Gửi lại có thể làm agent nhận hai lần.'))) request('resend', { queueId: q.id }); };
-        li.append(Object.assign(document.createElement('small'), { textContent: tr('chưa rõ đã nhận') }), again);
+        again.onclick = () => { if (q.held || confirm(tr('Tin này đã chuyển cho agent nhưng không có xác nhận. Gửi lại có thể làm agent nhận hai lần.'))) request('resend', { queueId: q.id }); };
+        li.append(Object.assign(document.createElement('small'), { textContent: q.held ? tr('chưa gửi: Telegram không còn được giao việc cho dự án này') : tr('chưa rõ đã nhận') }), again);
       }
       if (q.inject && !idle) li.append(Object.assign(document.createElement('small'), { textContent: tr('đang chèn') }));
       else {
@@ -109,7 +109,7 @@ export function controls(request) {
     const it = !data?.turn && data?.interrupted;
     $('resume').hidden = !it;
     if (!it) return;
-    const why = it.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : it.ask ? tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn') : tr('Bị ngắt');
+    const why = it.ask === 'undo' ? tr('Chưa chạy vì chưa giữ được trạng thái thư mục để hoàn tác, nên ACVX chờ bạn') : it.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : it.ask ? tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn') : tr('Bị ngắt');
     $('resume-info').textContent = why + (it.steps?.length ? ': ' + it.steps.join(', ') : '');
   }
   $('resume-go').onclick = () => request('resume');

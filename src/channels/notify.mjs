@@ -1,7 +1,8 @@
 /*
  * What the bot says by itself, and when. Only that something happened and how often: never a word of a chat, its title, a
  * file, a command, an account or an address. The name of the project's folder goes along only when you turned that on.
- * What it answers when you give orders through it is another thing, with a switch of its own: orders.mjs, questions.mjs.
+ * What it answers when you give orders through it is no different (a chat goes by a number, a reply is told as done) until
+ * you turn on `words`, a switch of its own: then titles, replies, questions and file names go too (orders.mjs, questions.mjs).
  */
 import { basename } from 'node:path';
 
@@ -22,8 +23,8 @@ const MAX_LINES = 20;
 /** The settings from the page, checked. `projects` null: all. `quiet` null: at any hour. */
 export function normalizeTelegram(input, prev = {}) {
   const wrong = () => { throw new Error('Cài đặt Telegram không hợp lệ'); };
-  const s = { on: prev.on === true, kinds: prev.kinds ?? USUAL, names: prev.names === true, projects: prev.projects ?? null, quiet: prev.quiet === undefined ? { from: '22:00', to: '07:00' } : prev.quiet, lang: prev.lang ?? 'vi', control: prev.control === true };
-  for (const k of ['on', 'names', 'control']) if (input[k] !== undefined) { if (typeof input[k] !== 'boolean') wrong(); s[k] = input[k]; }
+  const s = { on: prev.on === true, kinds: prev.kinds ?? USUAL, names: prev.names === true, projects: prev.projects ?? null, quiet: prev.quiet === undefined ? { from: '22:00', to: '07:00' } : prev.quiet, lang: prev.lang ?? 'vi', control: prev.control === true, words: prev.words === true };
+  for (const k of ['on', 'names', 'control', 'words']) if (input[k] !== undefined) { if (typeof input[k] !== 'boolean') wrong(); s[k] = input[k]; }
   if (input.kinds !== undefined) { if (!Array.isArray(input.kinds) || input.kinds.some((k) => !KINDS.includes(k))) wrong(); s.kinds = KINDS.filter((k) => input.kinds.includes(k)); }
   if (input.projects !== undefined) {
     if (input.projects !== null && (!Array.isArray(input.projects) || input.projects.length > 200 || input.projects.some((p) => typeof p !== 'string' || !p || p.length > 1000))) wrong();
@@ -56,6 +57,7 @@ const SAY = {
     more: (n) => `… và ${n} việc khác`, open: 'Mở ACVX trên máy tính để xem.',
     hello: 'Đã ghép với ACVX. Bot sẽ báo tin ở đây.\n/mute 8: tạm ngừng báo 8 giờ\n/unmute: báo lại', test: 'Tin thử từ ACVX.',
     muted: (h) => `Tạm ngừng báo ${h} giờ. Gửi /unmute để báo lại.`, unmuted: 'Đã báo lại.',
+    chatNo: (n) => `Chat ${n}`, placeNo: (n) => `Dự án ${n}`, overDone: 'Lượt đã xong. Xem câu trả lời trên máy tính.', hidden: 'Bot không gửi nội dung chat. Xem trên máy tính, hoặc bật “Gửi cả nội dung” trong ACVX: Cài đặt → Telegram.', asks: 'Agent hỏi bạn. Xem câu hỏi trên máy tính, rồi trả lời ở đó hoặc dùng Trả lời (Reply) trên tin này.',
     untitled: 'Chat chưa đặt tên', noChats: 'Chưa có chat nào trong các dự án đã chọn. Tạo chat đầu tiên trên máy tính.', choose: 'Bấm vào chat bạn muốn nhắn:', running: 'đang chạy', idle: 'không có lượt nào đang chạy',
     now: (n) => `Đang nhắn với: ${n}\nGửi tin để giao việc. /stop để dừng.`, fresh: (n) => `Đã tạo chat mới trong ${n}. Gửi tin đầu tiên.`, stopping: 'Đang dừng lượt.',
     sent: (n) => `Đã gửi vào ${n}. Xong sẽ trả lời ở đây.`, added: (n) => `Đã gửi thêm vào lượt đang chạy của ${n}.`, held: (n) => `Chưa gửi: ${n} có việc đang chờ bạn trên máy tính.`,
@@ -80,6 +82,7 @@ const SAY = {
     more: (n) => `… and ${n} more`, open: 'Open ACVX on your computer to see it.',
     hello: 'Paired with ACVX. This bot tells you things here.\n/mute 8: silent for 8 hours\n/unmute: speak again', test: 'A test message from ACVX.',
     muted: (h) => `Silent for ${h} hours. Send /unmute to hear from it again.`, unmuted: 'You will hear from it again.',
+    chatNo: (n) => `Chat ${n}`, placeNo: (n) => `Project ${n}`, overDone: 'The turn is done. See the reply on your computer.', hidden: 'This bot does not send what is in a chat. See it on your computer, or turn on “Send the content too” in ACVX: Settings → Telegram.', asks: 'The agent asks you something. See the question on your computer, then answer there or use Reply on this message.',
     untitled: 'Untitled chat', noChats: 'There is no chat in the projects you chose. Make the first one on your computer.', choose: 'Tap the chat you want to write to:', running: 'running', idle: 'no turn is running',
     now: (n) => `You are writing to: ${n}\nSend a message to give it work. /stop to stop.`, fresh: (n) => `New chat in ${n}. Send its first message.`, stopping: 'Stopping the turn.',
     sent: (n) => `Sent to ${n}. The reply comes here.`, added: (n) => `Added to the turn that is running in ${n}.`, held: (n) => `Not sent: something in ${n} waits for you on your computer.`,

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 
 import { listChats, readQueue } from './chats.mjs';
 import { listProfiles } from './config.mjs';
+import { exitView } from './exit-record.mjs';
 import { keyState } from './profiles.mjs';
 import { usageStats } from './stats.mjs';
 import { listCopies } from './team-copies.mjs';
@@ -35,5 +36,6 @@ export function diagnostics(cfg, { env = process.env, version = ownVersion(), da
     turns: speed.providers.map((p) => ({ provider: KINDS.has(p.provider) ? p.provider : 'other', turns: p.turns, skipped: p.skipped, warm: p.warm, stop: p.stop, parts: p.parts })),
     team: speed.team, teamRuns: usageStats(cfg, { days }).team, counts: speed.counts,
     todo: { unconfirmed, waiting, interrupted, keys, copies: copies.length, copiesGone: copies.filter((c) => c.gone).length },
+    exits: exitView(env),
   };
 }

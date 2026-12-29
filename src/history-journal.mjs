@@ -3,7 +3,8 @@
  *   chat-left/<id>.cut-<size>       the file a history was before it was cut, which was read up to <size>
  *   chat-left/<id>.add-<n>-<hex>    messages a program could not write into the history; <n> goes up in each chat
  *   chat-left/put/<either name>     how far bringing that one in has got (below)
- *   chat-left/aside/<that name>.<hex>  one of those that you did not want back. Nothing reads it either
+ *   chat-left/aside/<that name>.<hex>  one of those that you did not want back. Nothing reads it either. Also the file from
+ *                                   before a cut in which somebody changed what was there already, meanwhile: whole
  *   chat-left/doubt/<either name>   one of which nobody can be sure whether it was in already. Nothing reads it: it is
  *                                   there so that no message is gone for good by a wrong guess
  *
@@ -11,14 +12,15 @@
  * byte of one goes in, its note says where: { at, sha } the size and the sum of the history until then, { from } what part
  * of it is still to go in, { glue } whether a line break goes before it. Whoever comes after a program that died there
  * compares what stands at that very place, and adds what is missing. { done } is written only when it is in and cannot
- * be taken away.
+ * be taken away. The note of a cut also has { prefix }, the sum of what was read when it was cut: that part of the file
+ * is not to change, and when it did, the file is kept.
  *
  * An ACVX up to 2.1.3 wrote no note. It took them in the order of their names and took each away before the next, so only
  * the first by name can be in the history, whole or in part. It is taken to be when the end of the history is how it
  * begins AND the history was written to since it was left; else it goes in whole. A name of this version has 16 digits:
  * without a note nothing of that one is in.
  */
-import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 
@@ -171,7 +173,7 @@ function bring(transcript, left, begun) {
   let note = begun;
   const begin = (from, more = {}) => {
     const all = bytesOf(transcript);
-    note = writeNote(left, { at: all.length, sha: sum(all), from, glue: all.length > 0 && all.at(-1) !== 10, ...(note?.doubt ? { doubt: true } : {}), ...more });
+    note = writeNote(left, { at: all.length, sha: sum(all), from, glue: all.length > 0 && all.at(-1) !== 10, ...(note?.doubt ? { doubt: true } : {}), ...(note?.prefix ? { prefix: note.prefix } : {}), ...more });
   };
   if (data.length) {
     if (note?.at === undefined) begin(0);
@@ -191,7 +193,8 @@ function bring(transcript, left, begun) {
 /** It is in. When it cannot be taken away now, that is written down: from then on it is only a file to remove. */
 function takeAway(left, note) {
   try {
-    if (note?.doubt) renameSync(left.file, join(ensureDir(join(dirname(left.file), 'doubt')), `${left.name}${existsSync(join(dirname(left.file), 'doubt', left.name)) ? `.${randomUUID().slice(0, 8)}` : ''}`));
+    if (changedBefore(left, note)) renameSync(left.file, join(ensureDir(join(dirname(left.file), 'aside')), `${left.name}.${randomUUID().slice(0, 8)}`));
+    else if (note?.doubt) renameSync(left.file, join(ensureDir(join(dirname(left.file), 'doubt')), `${left.name}${existsSync(join(dirname(left.file), 'doubt', left.name)) ? `.${randomUUID().slice(0, 8)}` : ''}`));
     else rmSync(left.file, { force: true });
   } catch (error) {
     if (!note?.done) try { writeNote(left, { ...note, done: true }); } catch { throw error; }
@@ -199,6 +202,9 @@ function takeAway(left, note) {
   }
   try { rmSync(noteOf(left), { force: true }); } catch { /* it is about a file that is gone (dropNotes) */ }
 }
+
+/** Did somebody change what a history had when it was cut, in the old file? What was added behind it goes in as always. */
+const changedBefore = (left, note) => Boolean(left.cut !== undefined && note?.prefix && existsSync(left.file) && sum(bytesOf(left.file).subarray(0, left.cut)) !== note.prefix);
 
 function dropNotes(transcript, all) {
   const dir = join(leftDir(transcript), 'put');
@@ -296,3 +302,10 @@ export function withdraw(transcript, name, size) {
 
 /** The second name the old file keeps while a history is cut. */
 export const cutName = (transcript, size) => join(ensureDir(leftDir(transcript)), `${basename(transcript, '.jsonl')}.cut-${padded(size)}`);
+/** Gives it that name, with a note of what was read of it. Returns the name; null: this disk has no second names. Only with the history's lock. */
+export function keepOld(transcript, data) {
+  const file = cutName(transcript, data.length);
+  try { linkSync(transcript, file); } catch { return null; }
+  writeNote({ name: basename(file), file, cut: data.length }, { prefix: sum(data) });
+  return file;
+}

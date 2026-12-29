@@ -278,7 +278,7 @@ test('orders: off until you turn them on; then a message goes into the chosen ch
   const { id } = createChat(cfg, { cwd: dir, title: 'Sửa kho' });
   tg.write('làm giúp việc này'); await said(/Chưa bật nhận lệnh/);
   assert.equal((await call('telegram')).control, false);
-  await call('telegram/settings', { control: true });
+  await call('telegram/settings', { control: true, words: true });
   tg.write('/chats'); const list = await said(/chat bạn muốn nhắn/);
   assert.equal(list.reply_markup.inline_keyboard.flat().find((b) => b.text.includes('Sửa kho')).callback_data, `c:${id}`);
   tg.write('/c_' + id, { id: 7 }); tg.write('chạy đi', { id: 7 }); // somebody else
@@ -306,7 +306,7 @@ async function asking(t, reply, more = {}) {
   rmSync(join(cfg.hub, 'channels-v1'), { recursive: true, force: true }); // a bot of its own: not what the test before still had to tell, nor its messages of today
   const x = await acvx(t, tg, async ({ prompt }) => { got.push(prompt); return { ok: true, text: got.length === 1 ? reply : 'Đã làm theo lựa chọn.' }; });
   const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Dựng phim' });
-  await x.call('telegram/settings', { control: true, ...more });
+  await x.call('telegram/settings', { control: true, words: true, ...more });
   const users = () => readChatTranscript(cfg, id).filter((e) => e.role === 'user').map((e) => e.text);
   return { ...x, tg, got, id, users };
 }
@@ -339,7 +339,7 @@ test('the reply goes before its question, also when both are written down in the
   const chat = { id: 'aaaaaaaa', cwd: '/w/kho-hang', title: 'Dựng phim', running: false };
   let still = false;
   const { b, set } = await paired(t, tg, { now: () => (still ? at : Date.now()), chats: { list: () => [chat], find: () => chat, entries: () => entries, send: () => ({ how: 'started', item: 'm1' }) } });
-  set({ control: true });
+  set({ control: true, words: true });
   tg.write('/c_aaaaaaaa'); await until(() => tg.sent.length === 1);
   tg.write('viết'); await until(() => tg.sent.length === 2);
   still = true;
@@ -382,7 +382,7 @@ test('a question: not its words while orders are off; answered at the computer, 
   await call(`chats/${id}/queue`, { text: 'viết' });
   const n = await said(/agent hỏi bạn/);
   assert.equal(n.reply_markup, undefined); assert.equal(tg.sent.some((m) => /Duyệt|Dựng phim/.test(m.text)), false);
-  await call('telegram/settings', { control: true });
+  await call('telegram/settings', { control: true, words: true });
   got.length = 0; await call(`chats/${id}/queue`, { text: 'viết lại' });
   const q = await said(/Duyệt kịch bản chứ/);
   tg.fail.answerCallbackQuery = [{ code: 400, text: 'query is too old' }];
@@ -410,7 +410,7 @@ test('an order from when ACVX did not run is not carried out; one told twice is 
   const got = [];
   const { call, said } = await acvx(t, tg, async ({ prompt }) => { got.push(prompt); return { ok: true, text: 'rồi' }; });
   const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Muộn' });
-  await call('telegram/settings', { control: true });
+  await call('telegram/settings', { control: true, words: true });
   tg.write(`/c_${id}`); await said(/Đang nhắn với: Muộn/);
   tg.write('xoá bản cũ', { at: Date.now() - 3_600_000 }); await said(/chưa được thực hiện/);
   const n = tg.write('một lần'); tg.write('một lần', { update: n });
@@ -429,7 +429,7 @@ test('a reply goes with the message it answers: not with a turn from the compute
     signal.addEventListener('abort', () => ok({ ok: false, text: '', error: { kind: 'aborted', message: 'Đã dừng' } }), { once: true });
   }));
   const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Ghép', permission: 'plan' });
-  await call('telegram/settings', { control: true });
+  await call('telegram/settings', { control: true, words: true });
   tg.write(`/c_${id}`); await said(/Đang nhắn với: Ghép/);
   await call(`chats/${id}/queue`, { text: 'việc ok của máy tính' });
   await until(() => turns.length === 1);
@@ -458,7 +458,7 @@ test('ACVX is updated in the middle of your turn: it goes on after the start, an
   let begun = false;
   const { app, call, said } = await acvx(t, tg, ({ signal }) => new Promise((ok) => { begun = true; signal.addEventListener('abort', () => ok({ ok: false, text: '', error: { kind: 'aborted', message: 'Đã dừng' } }), { once: true }); }));
   const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Tiếp' });
-  await call('telegram/settings', { control: true });
+  await call('telegram/settings', { control: true, words: true });
   tg.write(`/c_${id}`); await said(/Đang nhắn với: Tiếp/);
   tg.write('việc dài'); await until(() => begun); await said(/Đã gửi vào Tiếp/);
   await app.stopAll(5000, { forUpdate: true });
@@ -482,7 +482,7 @@ test('/stop ends the turn; a step that needs permission is told, and cannot be a
     signal.addEventListener('abort', () => ok({ ok: false, text: '', error: { kind: 'aborted', message: 'Đã dừng' } }), { once: true });
   }));
   const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Dừng' });
-  await call('telegram/settings', { control: true });
+  await call('telegram/settings', { control: true, words: true });
   tg.write(`/c_${id}`); await said(/Đang nhắn với: Dừng/);
   tg.write('chạy lâu'); await said(/Đã gửi vào Dừng/);
   if (asked?.ask) await said(/đang chờ bạn duyệt/);
@@ -507,7 +507,7 @@ async function deck(t, chats, entries = {}) {
     stop: (id) => { stopped.push(id); return true; },
     create: (beside) => { const c = { ...chats.find((x) => x.id === beside), id: `dddddd${10 + made.length}`, title: '' }; made.push(beside); chats.unshift(c); return c; },
   } });
-  set({ control: true, projects: null });
+  set({ control: true, words: true, projects: null });
   const said = (re, from = 0) => until(() => tg.sent.slice(from).find((m) => re.test(m.text)));
   return { tg, b, sent, kept: kept_, stopped, made, said };
 }
@@ -591,7 +591,7 @@ test('buttons do nothing when giving work is off, nor for a chat of another proj
   secrets(t);
   const tg = await fakeTelegram(t); const sent = []; const list = [chat('aaaaaaaa', 'Kho'), chat('bbbbbbbb', 'Riêng', '/w/rieng')];
   const { set } = await paired(t, tg, { chats: { perMessage: 10, list: () => list, find: (id) => list.find((c) => c.id === id) ?? null, entries: () => [{ role: 'user', text: 'x' }, { role: 'assistant', text: 'BÍ MẬT' }], changes: () => ({ files: 1, add: 1, del: 0, list: [{ path: 'BÍ MẬT', add: 1, del: 0 }] }), stop: () => { sent.push('stop'); return true; }, send: () => { sent.push('x'); return { how: 'started', item: 'm' }; } } });
-  set({ control: true, projects: ['/w/kho-hang'] });
+  set({ control: true, words: true, projects: ['/w/kho-hang'] });
   tg.write('/chats'); const m = await until(() => tg.sent[0]);
   assert.equal(keys(m).length, 1);
   for (const data of ['v:bbbbbbbb', 'c:bbbbbbbb', 'x:bbbbbbbb']) tg.tap(m, '', { data });
@@ -607,7 +607,7 @@ test('a picture reaches the agent as a file of its chat, with your words', async
   const tg = await fakeTelegram(t); const got = [];
   const { call, said } = await acvx(t, tg, async ({ prompt }) => { got.push(prompt); return { ok: true, text: 'Đã xem ảnh.' }; });
   const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Ảnh' });
-  await call('telegram/settings', { control: true });
+  await call('telegram/settings', { control: true, words: true });
   tg.files.p1 = Buffer.from('ảnh thử');
   tg.write(`/c_${id}`); await said(/Đang nhắn với: Ảnh/);
   tg.write(null, { photo: [{ file_id: 'p1', width: 9, height: 9 }], caption: 'ảnh gì đây' }); await said(/Đã xem ảnh/);
@@ -622,7 +622,7 @@ test('a chat that waits for quota: the status says until when, your message goes
   const { call, said } = await acvx(t, tg, async () => assert.fail('no quota'));
   const c = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-du-an-')), title: 'Đêm' });
   c.interrupted = { text: 'việc dài', at: Date.now(), why: 'quota', wait: true, goes: 1, until: Date.now() + 3_600_000 }; saveChat(cfg, c);
-  await call('telegram/settings', { control: true });
+  await call('telegram/settings', { control: true, words: true });
   tg.write(`/c_${c.id}`); await said(/Đang nhắn với: Đêm/);
   tg.write('/status'); await said(/chờ quota, tự chạy tiếp khoảng .*\d\d:\d\d/);
   tg.write('rồi viết báo cáo'); await said(/đang chờ quota; tin của bạn đi sau/);

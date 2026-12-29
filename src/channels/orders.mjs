@@ -16,7 +16,13 @@ const LISTED = 8;
 const FILES = 20;
 
 const short = (t) => String(t ?? '').replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ').trim().slice(0, TITLE);
-export const nameOf = (c, lang) => `${short(c.title) || say(lang, 'untitled')} (${plainName(c.cwd)})`;
+/** What stands for a chat while no words of it go out: its number, and its folder when you turned that on. */
+export const numbered = (c, { lang, names }) => {
+  const place = names ? plainName(c.cwd) : say(lang, 'placeNo', placeOf(c.cwd).slice(0, 4));
+  return { ...c, title: null, place, label: `${say(lang, 'chatNo', c.id.slice(0, 4))} (${place})` };
+};
+const placeName = (c) => c.place ?? plainName(c.cwd);
+export const nameOf = (c, lang) => c.label ?? `${short(c.title) || say(lang, 'untitled')} (${plainName(c.cwd)})`;
 const plain = (t) => String(t).normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase();
 /** A project in a button: its folder's name does not fit there, and is nobody else's business. */
 const placeOf = (cwd) => createHash('sha256').update(String(cwd)).digest('hex').slice(0, 10);
@@ -55,7 +61,7 @@ export async function order(text, { chats, current, lang, files = [] }) {
   if (cmd === 'chats') { const [find, page] = rest.split('\n'); return list(find.trim().slice(0, 60), Number(page) || 0); }
   if (cmd === 'projects') {
     const seen = new Map();
-    for (const c of chats.list()) if (!seen.has(placeOf(c.cwd))) seen.set(placeOf(c.cwd), plainName(c.cwd));
+    for (const c of chats.list()) if (!seen.has(placeOf(c.cwd))) seen.set(placeOf(c.cwd), placeName(c));
     return seen.size ? { say: say(lang, 'choosePlace'), keys: rows([...seen].slice(0, 20).map(([id, n]) => button(n || '?', `n:${id}`))), current } : list();
   }
   if (cmd === 'new') {
@@ -63,7 +69,7 @@ export async function order(text, { chats, current, lang, files = [] }) {
     const beside = picked ? chats.list().find((c) => placeOf(c.cwd) === picked) : here;
     if (!beside) return list();
     const c = chats.create(beside.id);
-    return { say: say(lang, 'fresh', plainName(c.cwd)), current: c.id };
+    return { say: say(lang, 'fresh', placeName(c)), current: c.id };
   }
   if (cmd === 'last') return of ? { show: of.id, current } : list();
   if (cmd === 'changes') {
@@ -71,7 +77,7 @@ export async function order(text, { chats, current, lang, files = [] }) {
     const c = chats.changes(here.id);
     if (!c) return { say: say(lang, 'noChanges', nameOf(here, lang)), current };
     const shown = c.list.slice(0, FILES).map((f) => `${short(f.path.length > TITLE ? `…${f.path.slice(1 - TITLE)}` : f.path)}  +${f.add} −${f.del}`);
-    return { say: [say(lang, 'changed', nameOf(here, lang), c), '', ...shown, ...(c.files > shown.length ? [say(lang, 'others', c.files - shown.length)] : [])].join('\n'), current };
+    return { say: [say(lang, 'changed', nameOf(here, lang), c), '', ...shown, ...(c.files > shown.length && shown.length ? [say(lang, 'others', c.files - shown.length)] : [])].join('\n'), current };
   }
   if (cmd === 'stop') return { say: of && chats.stop(of.id) ? say(lang, 'stopping') : say(lang, 'idle'), current };
   if (cmd === 'status' && here?.waits) return { say: say(lang, 'waits', nameOf(here, lang), new Date(here.waits).toLocaleString(lang === 'en' ? 'en-GB' : 'vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })), current };

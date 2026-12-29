@@ -1,13 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod exits;
 mod file_paths;
 mod links;
 mod updates;
 use std::{
-    io::{BufRead, BufReader},
     process::{Command, Stdio},
-    sync::mpsc,
-    thread,
     time::Duration,
 };
 use tauri::{
@@ -32,39 +30,27 @@ fn start_server(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
+    let home = app.path().home_dir()?;
+    let record = exits::Record::new(&home, env!("CARGO_PKG_VERSION"));
+    if record.on() {
+        // otherwise it goes where it always went
+        cmd.stderr(Stdio::piped());
+    }
     let mut child = cmd
         .arg(runtime.join("desktop").join("server.mjs"))
-        .current_dir(dunce::simplified(&app.path().home_dir()?))
+        .current_dir(dunce::simplified(&home))
         .env_remove("NODE_OPTIONS")
+        .env("ACVX_GEN", &record.gen)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let stdout = child.stdout.take().ok_or("Missing backend pipe")?;
     let input = child.stdin.take().ok_or("Missing backend input")?;
-    let (tx, rx) = mpsc::channel();
-    let (result, response) = mpsc::channel();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            match line.as_str() {
-                "ACVX_READY" => {
-                    let _ = tx.send(false);
-                }
-                "ACVX_REUSED" => {
-                    let _ = tx.send(true);
-                }
-                "ACVX_BUSY" => {
-                    let _ = result.send(false);
-                }
-                _ => {}
-            }
-        }
-        drop(tx);
-        // Acknowledge shutdown only after the backend process exits.
-        let _ = result.send(child.wait().is_ok_and(|s| s.success()));
-    });
-    let reused = rx
-        .recv_timeout(Duration::from_secs(60))
-        .map_err(|_| "ACVX backend unavailable. Check port 4317 and app.log.")?;
+    let exits::Watch { started, response } = exits::follow(child, record);
+    let reused = match started.recv_timeout(Duration::from_secs(60)) {
+        Ok(exits::Said::Ready) => false,
+        Ok(exits::Said::Reused) => true,
+        _ => return Err("ACVX backend unavailable. Check port 4317 and app.log.".into()),
+    };
     app.manage(updates::Backend::new(reused, input, response));
     Ok(())
 }

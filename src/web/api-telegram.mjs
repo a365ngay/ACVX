@@ -40,13 +40,13 @@ export function createTelegram({ cfg, env, approvals, running, enqueue, stopWait
       keep: (id, name, bytes) => saveAttachment(cfg(), loadChat(cfg(), id).id, name, bytes),
       changes: (id) => { try { const cp = loadChat(cfg(), id).checkpoints?.at(-1); return cp ? { files: cp.files, add: cp.add, del: cp.del, list: cp.list ?? [] } : null; } catch { return null; } },
       stop(id) { const r = running.get(id); r?.abort(); return Boolean(r) || stopWaiting(id); },
-      send(id, text, files = []) {
+      send(id, text, files = [], by = null) {
         const c = cfg();
         // something waits there for you to decide, a message ACVX is not sure about for one: not past it
         const behind = !running.has(id) && waitsForQuota(c, loadChat(c, id));
         if (!running.has(id) && !behind && readQueue(c, id).length) return { how: 'held' };
         const was = running.has(id);
-        const { started, item } = enqueue(c, loadChat(c, id), { text, attachments: files }, `127.0.0.1:${port()}`, port(), true);
+        const { started, item } = enqueue(c, loadChat(c, id), { text, attachments: files }, `127.0.0.1:${port()}`, port(), true, by);
         if (behind) return { how: 'waits', item: item.id };
         // it can say that a turn began and that turn be refused at once: the project is on its way to another folder
         if (was || (started && running.has(id))) return { how: was ? 'running' : 'started', item: item.id };
@@ -59,7 +59,7 @@ export function createTelegram({ cfg, env, approvals, running, enqueue, stopWait
   const on = () => { try { return settings().on; } catch { return false; } };
 
   return {
-    on, unsent: bot.unsent, tick: bot.tick, end: bot.end, idle: bot.idle,
+    on, unsent: bot.unsent, may: bot.may, tick: bot.tick, end: bot.end, idle: bot.idle,
     /** What the daily brief is told as well (api-brief.mjs): { turn, kind, state, tree }. `asked`: the reply ends with a question. `took`: the queued messages it had. */
     event(chat, { turn, kind, state, tree }, asked = false, took = []) {
       const what = kind === 'turn' ? (state === 'ok' && asked ? 'ask' : OF_TURN[state]) : kind === 'check' && state === 'failed' ? 'check' : null;

@@ -56,6 +56,7 @@ test('a turn acm itself ran in the native session is not copied back a second ti
 
 test('a round over many linked chats opens the index once, and closes it', async () => {
   openHubIndex(cfg).close(); // it is there
+  await syncLinkedChats(cfg); // the chats of the tests above share this session: what each still misses comes now, and is not counted
   for (let i = 0; i < 4; i += 1) {
     const chat = createChat(cfg, { cwd: 'D:\\work\\app' });
     chat.vendors.claude = { id: SID, synced: 0 }; // no file is known: it is looked up

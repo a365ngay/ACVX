@@ -142,7 +142,7 @@ async function recoverOne(c, chat, now) {
   keepChat(c, full); // not before its history: until both are written, the next start finds the turn cut off as this one did
   rmSync(chatPaths(c, chat.id).run, { force: true });
   const it = full.interrupted;
-  return Boolean(it && !it.ask && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - it.at < 24 * 3600_000);
+  return Boolean(it && !it.ask && c.resumeInterrupted !== false && (it.auto ?? 0) < 1 && now - (it.waitSince ?? it.at) < 24 * 3600_000);
 }
 
 /**

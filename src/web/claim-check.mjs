@@ -10,6 +10,7 @@ import { addRecord } from '../claim-log.mjs';
 import { alarms, allRuns, checkClaims, proofRequest } from '../claims.mjs';
 import { changes } from '../checkpoint.mjs';
 import { keepChat } from '../chats.mjs';
+import { holds } from '../orchestrator.mjs';
 import { within } from '../path-map.mjs';
 
 export { followSteps } from '../claims.mjs';
@@ -73,7 +74,8 @@ export function keepClaims(cfg, chat, record) {
 }
 
 /** What to ask the agent now, or null: the gate is off, all holds, or something else waits in the chat. */
-export function proofFor(cfg, chat, record, { text, busy }) {
+export function proofFor(cfg, chat, record, { text, busy, agent = null }) {
+  if (agent && !holds(agent)) return null; // what it would run could not be left to you
   if (cfg.claims?.gate !== true || cfg.claims?.on === false || busy || !alarms(record).length) return null;
   return proofRequest(record, text);
 }

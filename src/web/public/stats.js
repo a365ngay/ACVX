@@ -61,6 +61,8 @@ function diagnosticsSection() {
         chats.length ? h('div', { class: 'todo-chats' }, chats.map((c) => h('button', { type: 'button', class: 'btn small', onclick: () => app.showChat(c.id) }, c.title))) : null,
         keys ? h('p', { class: 'hint warn' }, tf`${keys} tài khoản cần nhập lại API key ở mục Tài khoản.`) : null,
         todo.copies ? h('p', { class: 'hint warn' }, tf`${todo.copies} bản sao nhóm agent để lại ở Nâng cao → Nhóm agent.`) : null,
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.exits.on, onchange: (e) => guard(() => api('diagnostics', { method: 'POST', body: { exits: e.target.checked } })) }), tr('Ghi lại cách máy chủ ACVX kết thúc')),
+        h('p', { class: 'hint' }, tr('Chỉ lưu trên máy này, tối đa 7 ngày: lúc chạy, lúc dừng, mã thoát, loại lỗi. Không có nội dung chat hay đường dẫn. Không tự mở lại ACVX.')),
         h('pre', { class: 'tool-output', tabindex: '0', 'aria-label': tr('Bản chẩn đoán') }, text),
         h('button', { type: 'button', class: 'btn small', onclick: save }, tr('Lưu thành tệp'))].filter(Boolean));
     }

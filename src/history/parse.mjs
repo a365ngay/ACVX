@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createReadStream, readFileSync, openSync, readSync, closeSync, existsSync, statSync } from 'node:fs';
 import { pipeline } from 'node:stream';
 import { createZstdDecompress } from 'node:zlib';
@@ -7,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { EXTERNAL, isExternal } from './sources.mjs';
+import { fileStampOf } from './stamp.mjs';
 
 export const HISTORY_FILTER = fileURLToPath(new URL('../../native/history/target/release/acm-history' +
   (process.platform === 'win32' ? '.exe' : ''), import.meta.url));
@@ -255,15 +257,17 @@ export function openTranscript(file) {
   return text.setEncoding('utf8');
 }
 
+/** How messages are read here, as one number: another ACVX may read the same session as slightly other words. */
+export const READS = createHash('sha256').update([MAX_TEXT, clip, textOfClaudeContent, ACM_ASK_NOTE, ACM_BROWSER_NOTE, ACM_NEXT_NOTE, ACM_UI_PREVIEW_NOTE, stripAcmNotes, isNoiseUserText, CLAUDE_SKIP_PREFIX, parseClaudeLine, parseCodexLine].join('\n')).digest('hex').slice(0, 8);
+
 /** Whether a transcript can still be read (another app's chat: asked of its source). */
 export function transcriptExists(provider, file) {
   if (!file) return false;
   return isExternal(provider) ? EXTERNAL[provider].exists(file) : onDisk(file) !== null;
 }
 
-/** What changes when a transcript gets new messages: "size:mtime" of a file, a source's own stamp. Throws when unreadable. */
+/** What changes when a transcript gets new messages: of a file (stamp.mjs), or a source's own stamp. Throws when unreadable. */
 export function transcriptStamp(provider, file) {
   if (isExternal(provider)) return EXTERNAL[provider].stamp(file);
-  const st = statSync(onDisk(file) ?? file);
-  return { stamp: `${st.size}:${st.mtimeMs}`, at: st.mtimeMs };
+  return fileStampOf(onDisk(file) ?? file);
 }

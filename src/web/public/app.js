@@ -20,6 +20,7 @@ import { normQuestions, extractAsk, answersFor, askCard } from './ask.js';
 import { leftOpen } from './todos.js';
 import { modePicker, saveChatSaver } from './saver.js';
 import { checkpointCard, undoTurns } from './checkpoints.js';
+import { fullest, shareText } from './quota-view.js';
 import { claimsCard } from './claims.js';
 import { editProjectCheck } from './checks.js';
 import { drawTasks } from './tasks.js';
@@ -455,7 +456,7 @@ function chatStatusEl(chat) {
 
 function resumeBtn(chat) {
   return h('button', {
-    class: 'btn small primary resume-cut', type: 'button', title: chat.interrupted.why === 'quota' ? tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} chưa xong` : tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
+    class: 'btn small primary resume-cut', type: 'button', title: ['quota', 'undo'].includes(chat.interrupted.why) ? tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} chưa xong` : tf`Lượt gửi lúc ${fmtTime(chat.interrupted.at)} bị ngắt vì ACVX đã tắt`,
     onclick: async (e) => {
       e.currentTarget.disabled = true; // one resume per click
       await guard(() => api(`chats/${encodeURIComponent(chat.id)}/resume`, { method: 'POST', body: {} }));
@@ -514,7 +515,7 @@ function renderChatHead() {
       h('button', { class: 'btn small', type: 'button', title: tr('Xem quota, bật hoặc thêm tài khoản'), onclick: () => openSettings('accounts') }, tr('Quản lý tài khoản')));
   }
   if (cut && chat.interrupted.ask) {
-    const why = `${chat.interrupted.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn')}${chat.interrupted.steps?.length ? `: ${chat.interrupted.steps.join(', ')}` : ''}`;
+    const why = `${chat.interrupted.ask === 'undo' ? tr('Chưa chạy vì chưa giữ được trạng thái thư mục để hoàn tác, nên ACVX chờ bạn') : chat.interrupted.ask === 'team' ? tr('Lượt nhóm sẽ chạy lại từ đầu, nên ACVX chờ bạn') : tr('Có bước chưa rõ đã xong hay chưa, nên ACVX chờ bạn')}${chat.interrupted.steps?.length ? `: ${chat.interrupted.steps.join(', ')}` : ''}`;
     next.append(h('span', { class: 'hint cut-why', title: why }, why));
   }
 }
@@ -1333,7 +1334,7 @@ function drawQueue(box, list) {
   const handed = list.filter((q) => q.inject).length;
   // one waiting message changed in place; the draft lives in S so a redraw (queue news) keeps it
   if (S.queueEdit && (S.queueEdit.chatId !== chatId || !list.some((q) => q.id === S.queueEdit.id))) S.queueEdit = null;
-  const canEdit = (q) => q.state !== 'unknown' && !(q.inject && !idle);
+  const canEdit = (q) => !['unknown', 'held'].includes(q.state) && !(q.inject && !idle);
   const save = (q) => guard(async () => {
     const text = S.queueEdit?.text.trim();
     if (!text) { toast(tr('Tin nhắn trống'), true); return; }
@@ -1359,7 +1360,7 @@ function drawQueue(box, list) {
       h('span', { role: 'status' }, unsure ? tr('Chưa rõ agent đã nhận tin hay chưa. Chọn cho tin đó rồi các tin sau mới đi.') : idle ? tf`${list.length} tin chưa gửi`
         : handed === list.length ? tr('Đang dừng bước hiện tại để agent đọc tin của bạn')
           : tf`${list.length} tin chờ gửi khi lượt này xong`),
-      list[0].state === 'unknown' ? null : idle ? h('button', { type: 'button', class: 'btn small primary', onclick: () => guard(async () => {
+      ['unknown', 'held'].includes(list[0].state) ? null : idle ? h('button', { type: 'button', class: 'btn small primary', onclick: () => guard(async () => {
         await api(`chats/${encodeURIComponent(chatId)}/queue-send`, { method: 'POST' });
         S.chat.queued = [];
         S.chat.running = true;
@@ -1382,7 +1383,8 @@ function drawQueue(box, list) {
       S.queueEdit?.id === q.id ? editor(q) : h('span', { class: 'queue-text' }, q.text.replace(/\s+/g, ' ')),
       q.attachments?.length ? h('span', { class: 'attach-size' }, tf`${q.attachments.length} tệp`) : null,
       q.inject && !idle ? h('span', { class: 'attach-size', title: tr('Đã chuyển cho agent: bước đang làm bị ngắt và agent đọc tin này ngay, trong cùng lượt') }, tr('đang chèn')) : null,
-      q.state === 'unknown' ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `q:again:${q.id}`, title: tr('Tin này đã chuyển cho agent nhưng không có xác nhận. Gửi lại có thể làm agent nhận hai lần.'), onclick: () => guard(async () => {
+      q.state === 'held' ? h('span', { class: 'attach-size' }, tr('chưa gửi: Telegram không còn được giao việc cho dự án này')) : null,
+      ['unknown', 'held'].includes(q.state) ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `q:again:${q.id}`, title: q.state === 'held' ? tr('Gửi như tin của bạn, từ máy này') : tr('Tin này đã chuyển cho agent nhưng không có xác nhận. Gửi lại có thể làm agent nhận hai lần.'), onclick: () => guard(async () => {
         const d = await api(`chats/${encodeURIComponent(chatId)}/queue-resend`, { method: 'POST', body: { id: q.id } });
         if (S.chat?.id !== chatId) return;
         S.chat.queued = d.queued;
@@ -2050,11 +2052,6 @@ const shortModel = (providerId, id) => {
   const m = modelInfo(providerId, id);
   return m?.label && m.label !== m.id ? m.label : id;
 };
-const usedOf = (p) => {
-  const ws = p.quota?.windows ?? [];
-  return ws.length ? Math.max(...ws.map((w) => Number(w.usedPercent) || 0)) : null;
-};
-
 /** Provider the picker's model/effort apply to: the one chosen in the menu, else the next agent's. */
 function pickerProvider() {
   const ids = Object.keys(S.ov?.providers ?? {});
@@ -2122,9 +2119,10 @@ function renderAgentMenu() {
   const agents = [item(!chat.pinned, tr('Tự động'), tr('Theo thứ tự ưu tiên, tự đổi khi hết quota'), () => { closeAgentMenu(); setChatAccount(''); }, null, icon('sparkle', { size: 15 }))];
   for (const p of S.ov.profiles.filter((x) => x.enabled)) {
     const [cls, label] = stateOf(p);
-    const used = usedOf(p);
-    const meter = used == null ? null : h('span', { class: `am-quota${used >= 90 ? ' high' : used >= 70 ? ' mid' : ''}`, title: tr('Quota đã dùng (cửa sổ cao nhất)') },
-      h('span', { class: 'am-bar' }, h('i', { style: `width:${Math.min(100, Math.round(used))}%` })), `${Math.round(used)}%`);
+    const top = fullest(p.quota);
+    const used = top?.used;
+    const meter = !top ? null : h('span', { class: `am-quota${top.old ? ' old' : used >= 90 ? ' high' : used >= 70 ? ' mid' : ''}`, title: `${tr('Quota đã dùng (cửa sổ cao nhất)')}${top.old ? ` · ${tr('Số liệu cũ, có thể đã khác')}` : ''}` },
+      h('span', { class: 'am-bar' }, h('i', { style: `width:${Math.round(used)}%` })), shareText(used));
     agents.push(item(chat.pinned && chat.current === p.name, p.name,
       cls === 'ok' ? [p.kindLabel ?? S.ov.providers[p.provider]?.label, p.identity?.email].filter(Boolean).join(' · ') : label,
       () => { closeAgentMenu(); setChatAccount(p.name); }, meter, h('i', { class: dotOf(p) })));

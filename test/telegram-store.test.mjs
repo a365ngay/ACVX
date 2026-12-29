@@ -54,7 +54,7 @@ test('the whole way with the real store: token, pairing, an order, /stop, a star
   tg.write(pairing.code);
   await until(async () => (await on.call('telegram')).pairing?.candidate);
   await on.call('telegram/confirm', { user: '42' });
-  await on.call('telegram/settings', { quiet: null, control: true });
+  await on.call('telegram/settings', { quiet: null, control: true, words: true });
   const { id } = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'acm-tg-kho-')), title: 'Kho thật' });
   tg.write(`/c_${id}`); await said(/Đang nhắn với: Kho thật/);
   tg.write('lần một'); await said(/Xong: lần một/);

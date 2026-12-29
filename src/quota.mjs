@@ -121,9 +121,12 @@ function scopeLabel(scope) {
   return [name(scope.model), name(scope.surface)].filter(Boolean).join(' · ') || null;
 }
 
+/** A number as a provider sends it, or null: an empty text, a list or `true` is not one, and nothing is used less than not at all. */
+const amount = (v) => { const n = typeof v === 'string' && v.trim() ? Number(v) : v; return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null; };
+
 /** Claude usage response -> windows. Prefers the newer `limits` list (has is_active), falls back to the keyed windows. */
 export function claudeWindows(data) {
-  const num = (...vals) => { for (const v of vals) { const n = Number(v); if (v != null && Number.isFinite(n)) return n; } return null; };
+  const num = (...vals) => { for (const v of vals) { const n = amount(v); if (n !== null) return n; } return null; };
   if (Array.isArray(data?.limits) && data.limits.length) {
     // is_active marks the limit that currently binds, not whether the window has started.
     return data.limits.map((l) => {
@@ -258,7 +261,7 @@ export function claudeNewFields(data) {
 
 function codexWindow(name, w, now) {
   if (!w || typeof w !== 'object') return null;
-  const used = Number(w.used_percent ?? w.usedPercent);
+  const used = amount(w.used_percent ?? w.usedPercent);
   let resetsAt = null;
   if (w.reset_at) resetsAt = Number(w.reset_at) * (Number(w.reset_at) < 1e12 ? 1000 : 1);
   else if (w.reset_after_seconds != null) resetsAt = now + Number(w.reset_after_seconds) * 1000;
@@ -267,7 +270,7 @@ function codexWindow(name, w, now) {
   // Unused window: Codex reports a full window ahead, i.e. it has not started counting yet.
   const after = Number(w.reset_after_seconds);
   const active = !(used === 0 && Number.isFinite(secs) && Number.isFinite(after) && after >= secs - 120);
-  return { name: label, usedPercent: Number.isFinite(used) ? used : null, resetsAt, active };
+  return { name: label, usedPercent: used, resetsAt, active };
 }
 
 export async function fetchCodexQuota(home, fetchImpl = fetch, now = Date.now()) {
