@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -59,6 +60,11 @@ function machine() {
 }
 
 /** A project "my app", one beside it whose name looks the same to Claude Code, and, when asked, a new folder that is a project already. */
+/** Only makes ready what a test is about: a computer of CI that stands still for 15 s (seen once) is asked again. */
+const remember = (cfg, text, scope) => {
+  const ask = () => learningRequest(cfg, 'remember', { text, scope });
+  return ask().catch((e) => { if (e.message !== 'Learning timeout') throw e; return ask(); });
+};
 async function computer(count, taken) {
   const box = machine();
   const { cfg, folder, session, notes, chat, store, gemini } = box;
@@ -74,8 +80,8 @@ async function computer(count, taken) {
   addProject(cfg, box.from, 'Tên riêng'); addProject(cfg, box.near);
   const lesson = (cwd, text) => recordExperience(cfg, cwd, { lesson: text, triggers: ['giao diện'] }, { chat: ids[0] });
   lesson(box.from, 'Chạy kiểm tra trong thư mục con trước khi sửa'); lesson(box.near, 'Bài học riêng của dự án bên cạnh này');
-  await learningRequest(cfg, 'remember', { text: 'Trả lời ngắn gọn ở dự án này', scope: box.from });
-  await learningRequest(cfg, 'remember', { text: 'Của dự án bên cạnh', scope: box.near });
+  await remember(cfg, 'Trả lời ngắn gọn ở dự án này', box.from);
+  await remember(cfg, 'Của dự án bên cạnh', box.near);
   if (taken) {
     chat(box.to, 'cccc0001', 'của nơi mới');
     session(box.to, 5); notes(box.to, 'ghi nhớ của nơi mới'); store(box.to, 'kho nơi mới');
@@ -120,7 +126,7 @@ function same(got, want, why) {
 const run = (box, o) => new Promise((ok, fail) => {
   execFile(process.execPath, ['--no-warnings', WORKER, JSON.stringify(o)], { env: box.env, maxBuffer: 1e8 }, (error, out, err) => (error && !o.dieAt && !o.fails ? fail(new Error(err)) : ok({ killed: Boolean(error), out: error ? null : JSON.parse(out), err })));
 });
-async function each(list, job, width = 4) {
+async function each(list, job, width = availableParallelism() > 4 ? 4 : 2) {
   const todo = [...list];
   await Promise.all(Array.from({ length: width }, async () => { while (todo.length) await job(todo.shift()); }));
 }

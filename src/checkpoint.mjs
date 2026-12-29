@@ -39,8 +39,19 @@ const WAIT = 60_000; // for another ACVX at work in the same store
 const MAX_DIFF = 400_000;
 export const LIMITS = { file: 50 * 1024 * 1024, total: 512 * 1024 * 1024 }; // copied by one snapshot: of one file, of all that is new
 
-/** `signal`: ends it, and what it started, before this rejects. `quiet`: it lets everything else on the computer go first. */
-export function git(args, { gitDir, cwd, input = null, timeout = TIMEOUT, env = process.env, bare = false, signal = null, quiet = false } = {}) {
+const LOOKS = new Set(['cat-file', 'diff', 'diff-files', 'log', 'ls-files', 'ls-tree']);
+/**
+ * `signal`: ends it, and what it started, before this rejects. `quiet`: it lets everything else on the computer go first.
+ * A git that ends in failure without a word was ended from outside (`cut`): on Windows a program is ended by its number, and
+ * by the time that is done the number can be another one's. One that only looks is asked again, once.
+ */
+export async function git(args, more = {}) {
+  try { return await gitOnce(args, more); } catch (e) {
+    if (!e.cut || more.signal?.aborted || !LOOKS.has(args.find((a) => !a.startsWith('-')))) throw e;
+    return gitOnce(args, more);
+  }
+}
+function gitOnce(args, { gitDir, cwd, input = null, timeout = TIMEOUT, env = process.env, bare = false, signal = null, quiet = false } = {}) {
   return new Promise((done, fail) => {
     const child = spawn('git', [...(bare ? [] : [`--git-dir=${gitDir}`, `--work-tree=${cwd}`]), '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'core.quotepath=false', '-c', 'core.longpaths=true', ...args], {
       cwd, env: { ...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }, windowsHide: true,
@@ -70,7 +81,7 @@ export function git(args, { gitDir, cwd, input = null, timeout = TIMEOUT, env = 
         const said = Buffer.concat(err).toString('utf8').trim();
         // its hints come last and say nothing of what went wrong
         const why = said.split('\n').filter((line) => !line.startsWith('hint:')).pop();
-        fail(Object.assign(new Error(why || `git thoát mã ${code}`), { stderr: said }));
+        fail(Object.assign(new Error(why || `git thoát mã ${code}`), { stderr: said, cut: !said }));
       }
     });
     if (input != null) child.stdin.end(input); else child.stdin.end();
@@ -205,7 +216,7 @@ async function alone(gitDir, what, job, more) {
   const next = (snapshots.get(gitDir) ?? Promise.resolve()).then(() => inStore(gitDir, what, async ({ left, alone: only }) => {
     if (left) dropHalfDone(gitDir);
     // without the lock, what is half done there may be another ACVX's
-    try { return await job(only); } catch (e) { if (e.ended && only) dropHalfDone(gitDir); throw e; }
+    try { return await job(only); } catch (e) { if ((e.ended || e.cut) && only) dropHalfDone(gitDir); throw e; }
   }, { wait: WAIT, doubt: () => Math.max(0, ...locksIn(gitDir).map((f) => statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0)), ...more }));
   const tail = next.catch(() => {});
   snapshots.set(gitDir, tail);
@@ -232,7 +243,8 @@ export async function snapshot(cfg, cwd, label = 'acm', { env = process.env, lim
     tidying.get(gitDir)?.abort(); // a turn does not wait for it
     return alone(gitDir, 'snapshot', (only) => capture(gitDir, cwd, label, { env, limits, timeout, only }), { signal, unlocked: true });
   };
-  return take().catch((e) => { if (e.code !== 'OTHER_FOLDER') throw e; return take(); }); // the other folder made it just now: this one gets its own
+  // OTHER_FOLDER: the other folder made it just now, this one gets its own. cut: a turn does not begin without its snapshot, so it is taken anew
+  return take().catch((e) => { if (e.code !== 'OTHER_FOLDER' && !(e.cut && !signal?.aborted)) throw e; return take(); });
 }
 
 /**
@@ -334,7 +346,8 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only }) {
   const run = (args, more) => git(args, { gitDir, cwd, env, timeout, ...more });
   await settleIndex(run, gitDir, cwd);
   const latest = git(['log', '-1', '--format=%H %T', 'refs/acm/latest', '--'], { gitDir, cwd, env })
-    .then((b) => b.toString().trim().split(' '), () => []);
+    .then((b) => b.toString().trim().split(' '), (e) => { if (e.cut) throw e; return []; }); // cut: there may be one, and the next would not be tied to it
+  latest.catch(() => {}); // told below
   // the first time every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
   // Only where they are put differs; the same content gets the same names.
   const first = !existsSync(join(gitDir, 'index'));
