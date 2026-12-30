@@ -147,9 +147,12 @@ if (process.argv[2] === '--stage') {
     // phone access: the note reads, and nothing is started
     const tunnel = (await call('remote')).tunnel;
     assert.deepEqual([tunnel.enabled, tunnel.running], [false, false]);
-    // the copies are not touched: not by a version that does not know them, and not by one that looked in (its lock is no copy)
-    const copies = (t) => Object.fromEntries(Object.entries(t).filter(([n]) => !/^lock(-journal)?$/.test(n)));
-    assert.deepEqual(copies(tree(join(hub, 'chat-copies'))), copies(was.copyTree), 'the copies are as they were');
+    // the copies are not touched by a version that does not know them; one that does copies the turn above at once, and what it leaves is whole
+    if (existsSync(join(src, 'src', 'chat-copies.mjs'))) {
+      await settled((v) => !v.waiting);
+      const r = await call(`storage/copies/${was.ids.chat}/check`, {});
+      assert.deepEqual([r.bad, r.differs], [0, 0], 'the copy the older one goes on with is whole, and is what the chat says');
+    } else assert.deepEqual(tree(join(hub, 'chat-copies')), was.copyTree, 'the copies are as they were');
     // a turn in the limited chat: it runs with what the accounts have, and the limit is not lost from the chat
     await call(`chats/${was.ids.held}/send`, { text: 'một lượt ở bản cũ' });
     out.limitKept = chats.loadChat(c, was.ids.held).overrides?.ceiling ?? null;
