@@ -46,7 +46,7 @@ export function waitsSection(v, group = 'all', now = Date.now()) {
   const known = g.steps.filter((s) => s.n);
   const rows = [...known.filter((s) => s.n >= v.few).sort((a, b) => b.sum - a.sum), ...known.filter((s) => s.n < v.few), ...g.steps.filter((s) => !s.n)];
   const num = (...x) => h('td', { class: 'num' }, ...x);
-  box.append(
+  box.append(...[
     h('div', { class: 'seg waits-groups', role: 'group', 'aria-label': tr('Nhóm lượt') }, ...Object.entries(GROUP_NAMES).map(([id, name]) => h('button', { type: 'button', class: id === group ? 'on' : '', 'aria-pressed': String(id === group),
       onclick: () => { const next = waitsSection(v, id, now); box.replaceWith(next); next.querySelector('.waits-groups .on')?.focus(); } }, tr(name)))),
     now - v.to > 3_600_000 ? h('p', { class: 'hint' }, tf`Đến ${fmtTime(v.to)}`) : null,
@@ -55,7 +55,7 @@ export function waitsSection(v, group = 'all', now = Date.now()) {
       h('tbody', {}, rows.map((s) => h('tr', {}, h('td', {}, tr(STEP_NAMES[s.step]), s.n && s.n < v.few ? h('span', { class: 'hint' }, ' · ', tr('Ít mẫu')) : null),
         ...(s.n ? [num(String(s.n)), num(sec(s.p50), h('span', { class: 'speed-slow' }, ` / ${sec(s.p90)}`)), num(pct(s.over2)), num(pct(s.over10))] : [num('—'), num('—'), num('—'), num('—')])))))),
     h('p', { class: 'hint' }, g.unassigned ? tf`Chuẩn bị mà chưa rõ ở bước nào: ${sec(g.unassigned.p50)} / ${sec(g.unassigned.p90)}. ` : null,
-      tf`${v.turns} lượt trong ${v.days} ngày gần nhất. Bước có tổng thời gian chờ lớn nhất đứng đầu; dưới ${v.few} lần thì chưa xếp. p90: 90% số lần nhanh hơn. Một lượt đổi tài khoản được tính từng lần thử.`));
+      tf`${v.turns} lượt trong ${v.days} ngày gần nhất. Bước có tổng thời gian chờ lớn nhất đứng đầu; dưới ${v.few} lần thì chưa xếp. p90: 90% số lần nhanh hơn. Một lượt đổi tài khoản được tính từng lần thử.`)].filter(Boolean));
   return box;
 }
 

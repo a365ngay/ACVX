@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 export class El {
   constructor(tag) { this.tag = tag; this.kids = []; this.style = {}; this.dataset = {}; this.attrs = {}; this.className = ''; this.classList = { add() {}, remove() {}, toggle() {}, contains: () => false }; }
   get firstChild() { return this.kids[0] ?? null; }
-  append(...x) { for (const k of x.flat(9)) if (k !== null && k !== undefined && k !== false) this.kids.push(k); }
+  append(...x) { for (const k of x) this.kids.push(k instanceof El ? k : String(k)); } // as a browser does: null is written out as "null"
   replaceChildren(...x) { this.kids = []; this.append(...x); }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = v; }
   addEventListener() {} removeEventListener() {} querySelector() { return null; } contains() { return false; }

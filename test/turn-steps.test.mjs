@@ -182,6 +182,7 @@ test('where turns wait: by group, few are not ranked, none is a dash and never 0
   assert.match(rows[3], /^Nối trình duyệt · Ít mẫu5/, 'the longest of all, but only five: not compared');
   assert.ok(rows.includes('Chuẩn bị công cụ————'));
   assert.match(el.text, /Đến \d\d:\d\d/);
+  for (const g of Object.keys(s.groups)) for (const at of [now, now - 2 * 3_600_000]) assert.doesNotMatch(waitsSection(s, g, at).text, /null|undefined|NaN|\[object/);
   assert.match(waitsSection({ state: 'empty' }).text, /Chưa có lượt được đo/); assert.match(waitsSection({ state: 'error' }).text, /Không đọc được số liệu/); assert.match(waitsSection(undefined).text, /Không đọc được/);
 });
 

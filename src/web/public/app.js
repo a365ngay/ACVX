@@ -33,7 +33,7 @@ import { guaranteeOf, permOf, permissionOptions } from './permissions.js';
 import { backgroundCard, enhanceCode, runningSteps, stepBody, stopTask, tasks, todoCard, toolGroup, toolRow, zoomImage } from './steps.js';
 import { offerPack } from './carry.js';
 import { dragFolder, dragKey, editProjectAccounts, folderTree, loadProjectItems, newFolder, refreshProjects, reindex, renderIndexStatus, renderProjects, resetProjectOrder } from './project-list.js';
-import { effortsFor, modelInfo, modelSelect, renderAccounts, resetText, stateOf } from './accounts.js';
+import { effortsFor, modelInfo, modelSelect, refreshChat, renderAccounts, resetText, stateOf } from './accounts.js';
 import { openSettings, renderSettings, settingsHistory, syncUpdateButton } from './settings.js';
 
 Object.assign(app, {
@@ -1528,7 +1528,7 @@ async function send({ answers = null, attach = false, again = null } = {}) {
     const said = waits.text();
     if (said !== null || act.said) act.label.textContent = said ?? doing;
     act.said = said !== null;
-    if (!waits.lost) act.time.textContent = secs();
+    act.time.textContent = said === null ? secs() : ''; // one count at a time
   };
   const stopActivity = (final) => {
     clearInterval(act.timer);
@@ -1545,7 +1545,7 @@ async function send({ answers = null, attach = false, again = null } = {}) {
     liveWho = h('span', {}, profile ?? 'agent');
     doing = tr('Đang suy nghĩ');
     act.label = h('span', { class: 'act-label' }, waits.text() ?? doing);
-    act.time = h('span', { class: 'act-time' }, secs());
+    act.time = h('span', { class: 'act-time' }, waits.text() === null ? secs() : '');
     act.el = h('div', { class: 'activity' }, h('span', { class: 'act-spin' }, icon('sparkle', { size: 15 })), act.label, act.time);
     clearInterval(act.timer);
     act.timer = setInterval(tick, 1000);

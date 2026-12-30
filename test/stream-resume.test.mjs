@@ -84,7 +84,8 @@ test('50,000 events over a connection that keeps breaking: nothing twice, nothin
   go();
   await Promise.all([a, b, c]);
 
-  const numbered = (list) => list.filter((e) => e.seq);
+  // on a busy computer the turn waits for its undo point long enough to say so: for how long is told as it is when a page reads it
+  const numbered = (list) => list.filter((e) => e.seq).map((e) => (e.step ? { ...e, elapsedMs: 0 } : e));
   assert.ok(drops >= 60, `${drops} drops`);
   assert.deepEqual(numbered(steady).map((e) => e.seq), numbered(steady).map((_, i) => i + 1));
   assert.deepEqual(numbered(shaky), numbered(steady));

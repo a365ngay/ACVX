@@ -3,7 +3,7 @@
  */
 import { $, S, api, app, askText, askYes, guard, h, toast } from './ui.js';
 import { languagePicker, locale, tf, tr } from './i18n.js';
-import { effortSelect, modelSelect, refreshChat, refreshQuota, renameButton, renderAccounts } from './accounts.js';
+import { HISTORY_SCOPE, effortSelect, modelSelect, refreshChat, refreshQuota, renameButton, renderAccounts, saveHistory } from './accounts.js';
 import { renderBrowserSettings } from './browser-settings.js';
 import { icon } from './icons.js';
 import { learningSettings } from './learning.js';
