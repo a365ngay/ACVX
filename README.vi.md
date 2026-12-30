@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v2.3.4](https://github.com/a365ngay/ACVX/releases/tag/v2.3.4)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.3.5](https://github.com/a365ngay/ACVX/releases/tag/v2.3.5)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -114,7 +114,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 - **An toàn dữ liệu:** ổ đĩa đầy hoặc thư mục dữ liệu bị khóa giữa lượt thì câu trả lời vẫn được giữ và ghi lại sau. Mất điện làm hỏng một tệp thì tài khoản, cấu hình, dự án và danh sách chat được lấy lại từ bản sao gần nhất, các chat khác vẫn mở được. Nội dung tin nhắn của một chat có bản sao thứ hai khi bạn bật **Chép nội dung chat sau mỗi lượt** trong Cài đặt → Dữ liệu & chuyển máy: chat có tệp bị hỏng hoặc mất được lấy lại từ đó thành một chat mới. Bản sao nằm trên cùng ổ đĩa nên không thay được bản sao lưu ở nơi khác, và tắt cho tới khi bạn bật. Một bản sao chỉ được coi là đã đối chiếu khi đã ghi xong; **Kiểm tra bản sao** so từng phần với chat và báo khi bản sao khác nội dung. Bản sao do 2.1.0 ghi chưa được đối chiếu lại thì được chép lại ở lượt chép kế tiếp.
 - Kho bí mật hệ điều hành tùy chọn (DPAPI, Keychain, Linux keyring), mặc định tắt; không xuất API key khi chuyển máy.
 - Báo cáo chẩn đoán tại máy không chứa nội dung chat, key, đường dẫn hoặc tên tài khoản. Nếu máy chủ ACVX tự dừng, công tắc **Ghi lại cách máy chủ ACVX kết thúc** ở đó (mặc định tắt) giữ thời điểm, mã thoát và loại lỗi trên máy này trong 7 ngày; nó không tự mở lại ACVX.
-- Lượt có thể sửa tệp chỉ chạy khi ACVX đã lưu được trạng thái để hoàn tác. Nếu không lưu được, yêu cầu được giữ lại chờ bạn. Cả ổ đĩa hoặc thư mục người dùng không được ghi trạng thái, nên lượt ở đó không hoàn tác được; ACVX có báo.
+- Lượt có thể sửa tệp chỉ chạy khi ACVX đã lưu được trạng thái để hoàn tác. Lần đầu ở dự án lớn có thể mất vài phút; chat ghi rõ đang chờ gì, và nút Dừng kết thúc việc chờ. Nếu không lưu được, yêu cầu được giữ lại chờ bạn. Cả ổ đĩa hoặc thư mục người dùng không được ghi trạng thái, nên lượt ở đó không hoàn tác được; ACVX có báo.
 - Đã thử với tài khoản thật: Claude, Codex và Antigravity trên Windows. Trên macOS và Linux mới kiểm tham số và giao thức của CLI, còn lượt chạy dùng agent giả. Chưa thử: Gemini bằng API key, trình đọc màn hình, ngủ rồi thức. Xem [Releases](https://github.com/a365ngay/ACVX/releases) để biết lịch sử phiên bản.
 
 ## Ảnh giao diện
