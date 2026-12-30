@@ -147,8 +147,9 @@ if (process.argv[2] === '--stage') {
     // phone access: the note reads, and nothing is started
     const tunnel = (await call('remote')).tunnel;
     assert.deepEqual([tunnel.enabled, tunnel.running], [false, false]);
-    // the copies are not touched by a version that does not know them
-    assert.deepEqual(tree(join(hub, 'chat-copies')), was.copyTree, 'the copies are as they were');
+    // the copies are not touched: not by a version that does not know them, and not by one that looked in (its lock is no copy)
+    const copies = (t) => Object.fromEntries(Object.entries(t).filter(([n]) => !/^lock(-journal)?$/.test(n)));
+    assert.deepEqual(copies(tree(join(hub, 'chat-copies'))), copies(was.copyTree), 'the copies are as they were');
     // a turn in the limited chat: it runs with what the accounts have, and the limit is not lost from the chat
     await call(`chats/${was.ids.held}/send`, { text: 'một lượt ở bản cũ' });
     out.limitKept = chats.loadChat(c, was.ids.held).overrides?.ceiling ?? null;
@@ -202,9 +203,10 @@ if (process.argv[2] === '--case') {
   const u1 = await tryIt(() => was.undo(cfg, big, ...at[big]));
   assert.deepEqual([u1.restored, read(big), read(small)], [['a.txt'], 'App trước', 'app sau'], 'undo of App under the older one leaves app alone');
   const u2 = await tryIt(() => was.undo(cfg, small, ...at[small])); // its points are not in the store the older one looks in
-  assert.equal(read(small), 'app sau', 'nothing of App is written into app');
+  if (shared) assert.equal(read(small), 'app sau', 'nothing of App is written into app');
+  else assert.deepEqual([u2.restored, read(small), read(big)], [['a.txt'], 'app trước', 'App trước'], 'an older one with a store each undoes app with its own points');
   put(small, 'app ở bản cũ');
-  await was.snapshot(cfg, small); // goes into the store of App
+  await was.snapshot(cfg, small); // with one store for both it goes into the one of App
   const after = { App: held(stores.App), app: held(stores.app) };
   const lost = [...before.App].filter((x) => !after.App.has(x)).length + [...before.app].filter((x) => !after.app.has(x)).length;
   assert.equal(lost, 0, 'no undo point of either is lost under the older one');
