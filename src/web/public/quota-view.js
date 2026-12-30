@@ -4,14 +4,11 @@
  * what accounts are chosen by (`usedPercent`): only here it is turned round.
  */
 import { tf } from './i18n.js';
+import { leftNumber, leftShare } from './quota-left.js';
+
+export { leftLevel, leftShare } from './quota-left.js';
 
 const OLD_MS = 30 * 60_000;
-
-/** 0 to 100, or null: not told, or not a share of a hundred. */
-export function leftShare(w) {
-  const v = w?.usedPercent;
-  return typeof v === 'number' && v >= 0 && v <= 100 ? 100 - v : null;
-}
 
 /** Are the numbers of an earlier time: the last question failed, nobody asked for a while, or that window is over? */
 export function isOld(q, w = null, now = Date.now()) {
@@ -28,7 +25,4 @@ export function scarcest(q, now = Date.now()) {
   return top;
 }
 
-/** Neither "0%" while something is left nor "100%" once something is used. */
-export const leftText = (left) => tf`còn ${left > 0 && left < 1 ? '<1' : left < 100 ? Math.min(99, Math.round(left)) : 100}%`;
-/** How a share is coloured: little left stands out. */
-export const leftLevel = (left) => (left <= 10 ? 'high' : left <= 30 ? 'mid' : '');
+export const leftText = (left) => tf`còn ${leftNumber(left)}%`;

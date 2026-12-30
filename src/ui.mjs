@@ -1,3 +1,5 @@
+import { leftLevel, leftNumber, leftShare } from './web/public/quota-left.js';
+
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const wrap = (code) => (s) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : String(s));
 
@@ -19,8 +21,9 @@ export function table(rows, headers) {
   return [c.bold(line(all[0])), ...all.slice(1).map(line)].join('\n');
 }
 
-export function pct(v) {
-  if (v == null) return '—';
-  const s = v > 0 && v < 1 ? '<1%' : `${Math.round(v)}%`;
-  return v >= 90 ? c.red(s) : v >= 70 ? c.yellow(s) : c.green(s);
+/** What is left in a window of a quota, said and coloured as on the page; `—`: not told. */
+export function leftPct(w) {
+  const left = leftShare(w);
+  if (left === null) return '—';
+  return { high: c.red, mid: c.yellow }[leftLevel(left)]?.(`${leftNumber(left)}%`) ?? c.green(`${leftNumber(left)}%`);
 }

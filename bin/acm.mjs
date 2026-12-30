@@ -27,7 +27,7 @@ import { applyLibrary, autoLibrary, formatWarnings, scanLibrary, setLibraryAuto,
 import { startWebUi } from '../src/web/server.mjs';
 import { fixClaudeCosts } from '../src/cost-fix.mjs';
 import { PACK_EXT, exportPack, importPack, inspectPack, suggestMap } from '../src/transfer.mjs';
-import { c, pct, table } from '../src/ui.mjs';
+import { c, leftPct, table } from '../src/ui.mjs';
 
 const USAGE = `acm — một cửa chat cho Claude Code + Codex, nhiều tài khoản, chung lịch sử, tự chuyển khi hết quota
 
@@ -300,11 +300,11 @@ async function cmdQuota(flags) {
     const ws = q?.windows?.length ? q.windows : [{ name: '—' }];
     ws.forEach((w, i) => rows.push([
       i === 0 ? p.name : '', i === 0 ? p.provider : '', i === 0 ? (q?.plan ?? '') : '',
-      `${w.name} ${pct(w.usedPercent)}`, w.active === false ? 'chưa dùng' : w.resetsAt ? fmtTime(w.resetsAt) : '',
+      `${w.name} ${leftPct(w)}`, w.active === false ? 'chưa dùng' : w.resetsAt ? fmtTime(w.resetsAt) : '',
       i === 0 ? (why ? c.yellow(why) : c.green('sẵn sàng')) : '',
     ]));
   }
-  log(table(rows, ['tài khoản', 'nền tảng', 'gói', 'đã dùng', 'reset lúc', 'trạng thái']));
+  log(table(rows, ['tài khoản', 'nền tảng', 'gói', 'còn lại', 'reset lúc', 'trạng thái']));
   return 0;
 }
 

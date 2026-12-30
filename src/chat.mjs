@@ -12,7 +12,7 @@ import {
 import { normalizeEffort, provider } from './providers.mjs';
 import { closeWarmClaude } from './runners.mjs';
 import { importSession, indexPath, openHubIndex } from './sessions.mjs';
-import { c, pct, table } from './ui.mjs';
+import { c, leftPct, table } from './ui.mjs';
 
 const HELP = `
 Lệnh trong chat (gõ tin nhắn bình thường để gửi; dòng kết thúc bằng \\ để xuống dòng):
@@ -38,7 +38,7 @@ function renderPool(cfg, state) {
     const ps = state.profiles?.[p.name] ?? {};
     const settings = resolveRunSettings(cfg, p);
     const q = ps.quota;
-    const quota = q?.error ? c.dim(q.error.slice(0, 40)) : (q?.windows ?? []).map((w) => `${w.name} ${Number.isFinite(w.usedPercent) ? `còn ${pct(Math.max(0, 100 - w.usedPercent))}` : pct(null)}${w.active === false ? c.dim('·chưa dùng') : w.resetsAt ? c.dim(`→${fmtTime(w.resetsAt)}`) : ''}`).join('  ');
+    const quota = q?.error ? c.dim(q.error.slice(0, 40)) : (q?.windows ?? []).map((w) => `${w.name} còn ${leftPct(w)}${w.active === false ? c.dim('·chưa dùng') : w.resetsAt ? c.dim(`→${fmtTime(w.resetsAt)}`) : ''}`).join('  ');
     const why = unavailableReason(cfg, state, p);
     return [p.name, p.provider, settings.model ?? c.dim('mặc định'), settings.effort ?? c.dim('mặc định'), why ? c.yellow(why) : c.green('sẵn sàng'), quota || c.dim('chưa lấy')];
   });

@@ -501,7 +501,7 @@ its errors. When an account reports **quota exhausted** (or **signed out**):
 ACVX also skips accounts whose quota use is ≥ `switchAtPercent` (98% by default, so 2% or less is left) before sending.
 
 ```powershell
-acm quota                                    # 5-hour / weekly use and reset time per account
+acm quota                                    # % left of 5-hour / weekly quota, and reset time per account
 acm reset claude-2                           # clear "quota exhausted" / "needs sign-in"
 acm pool --order claude-main,claude-2,codex-main --strategy least-used --cross on --switch-at 95
 ```
