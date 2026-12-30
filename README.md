@@ -498,7 +498,7 @@ its errors. When an account reports **quota exhausted** (or **signed out**):
    path to the full transcript.
 4. Back on the first platform, the agent is told **which turns it missed** before it gets the new message.
 
-ACVX also skips accounts whose quota use is ≥ `switchAtPercent` (98% by default) before sending.
+ACVX also skips accounts whose quota use is ≥ `switchAtPercent` (98% by default, so 2% or less is left) before sending.
 
 ```powershell
 acm quota                                    # 5-hour / weekly use and reset time per account

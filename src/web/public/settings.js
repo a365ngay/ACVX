@@ -376,7 +376,7 @@ function settingsPool(body) {
   const pool = ov.pool;
   const seg = h('div', { class: 'seg' }, ...[
     ['priority', tr('Theo ưu tiên'), tr('Dùng theo thứ tự ưu tiên của tài khoản')],
-    ['least-used', tr('Ít dùng nhất'), tr('Tài khoản có % quota đã dùng thấp nhất trước')],
+    ['least-used', tr('Ít dùng nhất'), tr('Tài khoản còn nhiều % quota nhất trước')],
     ['reset-soon', tr('Sắp reset trước'), tr('Tài khoản còn nhiều quota mà sắp reset (quota tuần) dùng trước, để không bỏ phí')],
   ].map(([v, l, t]) =>
     h('button', { type: 'button', title: t, class: pool.strategy === v ? 'on' : '', onclick: () => patchAndRefresh('pool', { strategy: v }) }, l)));
@@ -385,8 +385,13 @@ function settingsPool(body) {
     el.addEventListener('change', () => patchAndRefresh('pool', { [key]: el.checked }));
     return h('label', { class: 'check' }, el, label);
   };
-  const switchAt = h('input', { type: 'number', min: 1, max: 100, value: pool.switchAtPercent, style: 'width:80px' });
-  switchAt.addEventListener('change', () => patchAndRefresh('pool', { switchAtPercent: Number(switchAt.value) }));
+  // kept as the used share it is reached at, shown as what is left, like every quota on this page
+  const switchAt = h('input', { type: 'number', min: 0, max: 99, value: 100 - pool.switchAtPercent, style: 'width:80px' });
+  switchAt.addEventListener('change', () => {
+    const left = switchAt.value.trim() === '' ? NaN : Number(switchAt.value);
+    if (Number.isFinite(left)) patchAndRefresh('pool', { switchAtPercent: 100 - Math.min(99, Math.max(0, left)) });
+    else switchAt.value = String(100 - pool.switchAtPercent);
+  });
   const cooldown = h('input', { type: 'number', min: 1, value: pool.defaultCooldownMinutes, style: 'width:80px' });
   cooldown.addEventListener('change', () => patchAndRefresh('pool', { defaultCooldownMinutes: Number(cooldown.value) }));
   body.append(h('section', {},
@@ -399,9 +404,9 @@ function settingsPool(body) {
       pool.autoContinue ? check('keepAwake', tr('Giữ máy không ngủ khi agent đang chạy hoặc chờ quota')) : null,
       pool.autoContinue ? h('p', { class: 'hint' }, tr('ACVX và máy tính phải mở; gập máy tính xách tay vẫn có thể làm máy ngủ. Lượt nhóm, bước của quy trình và lượt có bước chưa rõ kết quả vẫn chờ bạn.')) : null,
       h('details', { class: 'fs-adv', open: Boolean(S.poolAdvOpen), ontoggle: (e) => { S.poolAdvOpen = e.target.open; } },
-        h('summary', {}, h('b', {}, tr('Nâng cao')), h('span', { class: 'hint' }, tf` · bỏ qua khi ≥ ${pool.switchAtPercent}%, nghỉ ${pool.defaultCooldownMinutes} phút`)),
+        h('summary', {}, h('b', {}, tr('Nâng cao')), h('span', { class: 'hint' }, tf` · bỏ qua khi còn ≤ ${100 - pool.switchAtPercent}%, nghỉ ${pool.defaultCooldownMinutes} phút`)),
         h('div', { style: 'display:grid;gap:10px;padding-top:8px' },
-      h('label', { class: 'check' }, tr('Bỏ qua tài khoản khi đã dùng ≥'), switchAt, '%'),
+      h('label', { class: 'check' }, tr('Bỏ qua tài khoản khi quota còn ≤'), switchAt, '%'),
       h('label', { class: 'check' }, tr('Nghỉ mặc định khi không rõ giờ reset'), cooldown, tr('phút')),
       h('div', {}, h('button', { class: 'btn small', onclick: () => guard(async () => { S.ov = await api('reset', { method: 'POST', body: {} }); toast(tr('Đã reset mọi tài khoản')); await refreshChat(); }) }, tr('Reset mọi tài khoản'))))))));
 }

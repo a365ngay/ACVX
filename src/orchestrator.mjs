@@ -56,7 +56,8 @@ export function unavailableReason(cfg, state, profile, now = Date.now()) {
   if (ps.needsLogin) return 'cần đăng nhập lại';
   if (ps.cooldownUntil && ps.cooldownUntil > now) return `hết quota tới ${fmtTime(ps.cooldownUntil)}`;
   const w = blockingWindow(ps.quota, cfg.pool.switchAtPercent, now);
-  if (w) return `đã dùng ${Math.round(w.usedPercent)}% (${w.name})${w.resetsAt ? `, reset ${fmtTime(w.resetsAt)}` : ''}`;
+  const left = w ? Math.max(0, 100 - w.usedPercent) : 0;
+  if (w) return `quota còn ${left > 0 && left < 1 ? '<1' : Math.round(left)}% (${w.name})${w.resetsAt ? `, reset ${fmtTime(w.resetsAt)}` : ''}`;
   return null;
 }
 

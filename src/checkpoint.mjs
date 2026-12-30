@@ -35,6 +35,8 @@ const EXCLUDES = [
   '.ua/', '.understand-anything/', '.DS_Store', 'Thumbs.db',
 ];
 const TIMEOUT = 120_000;
+/** The first time a folder is recorded every file in it is read and copied, on a cold disk 400 MB took over two minutes. Ended halfway, none of that is of use to the next attempt. */
+const FIRST_TIMEOUT = 30 * 60_000;
 const WAIT = 60_000; // for another ACVX at work in the same store
 const MAX_DIFF = 400_000;
 export const LIMITS = { file: 50 * 1024 * 1024, total: 512 * 1024 * 1024 }; // copied by one snapshot: of one file, of all that is new
@@ -212,16 +214,24 @@ async function goingThrough(gitDir, cwd, look, { round = ROUND_MS } = {}) {
 const snapshots = new Map();
 const tidying = new Map(); // store -> how to stop the tidying of it
 
-async function alone(gitDir, what, job, more) {
-  const next = (snapshots.get(gitDir) ?? Promise.resolve()).then(() => inStore(gitDir, what, async ({ left, alone: only }) => {
+async function alone(gitDir, what, job, more = {}) {
+  let begun = false;
+  const next = (snapshots.get(gitDir) ?? Promise.resolve()).then(() => { begun = true; return inStore(gitDir, what, async ({ left, alone: only }) => {
     if (left) dropHalfDone(gitDir);
     // without the lock, what is half done there may be another ACVX's
     try { return await job(only); } catch (e) { if ((e.ended || e.cut) && only) dropHalfDone(gitDir); throw e; }
-  }, { wait: WAIT, doubt: () => Math.max(0, ...locksIn(gitDir).map((f) => statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0)), ...more }));
+  }, { wait: WAIT, doubt: () => Math.max(0, ...locksIn(gitDir).map((f) => statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0)), ...more }); });
   const tail = next.catch(() => {});
   snapshots.set(gitDir, tail);
-  try { return await next; }
-  finally { if (snapshots.get(gitDir) === tail) snapshots.delete(gitDir); }
+  tail.then(() => { if (snapshots.get(gitDir) === tail) snapshots.delete(gitDir); });
+  const { signal } = more;
+  if (!signal) return next;
+  // Stop, while another chat's snapshot is being taken here: this one does not wait for that. Its turn comes to nothing then.
+  let stop;
+  const stopped = new Promise((_, fail) => { stop = () => { if (!begun) fail(new Error('đã dừng')); }; });
+  if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+  try { return await Promise.race([next, stopped]); }
+  finally { signal.removeEventListener('abort', stop); }
 }
 
 /** In a store while its snapshots get new names and its index not yet (checkpoint-tidy.mjs): found later, that was cut off in between. */
@@ -236,12 +246,15 @@ export async function settleIndex(run, gitDir, cwd) {
   rmSync(mark, { force: true });
 }
 
-/** `signal`: ends the wait for another ACVX in that store, not the snapshot. Where locks do not work it goes on without: it only adds, and git has a lock of its own on its index. */
-export async function snapshot(cfg, cwd, label = 'acm', { env = process.env, limits = LIMITS, timeout = TIMEOUT, signal = null } = {}) {
+/** Was this folder never recorded so far? Then a snapshot of it takes long. */
+export const neverRecorded = (cfg, cwd) => !existsSync(join(repoFor(cfg, cwd), 'index'));
+
+/** `signal`: ends the wait for another snapshot in that store, and the first one of a folder, which can take minutes; no other. Where locks do not work it goes on without: it only adds, and git has a lock of its own on its index. */
+export async function snapshot(cfg, cwd, label = 'acm', { env = process.env, limits = LIMITS, timeout = null, signal = null } = {}) {
   const take = () => {
     const gitDir = repoFor(cfg, cwd);
     tidying.get(gitDir)?.abort(); // a turn does not wait for it
-    return alone(gitDir, 'snapshot', (only) => capture(gitDir, cwd, label, { env, limits, timeout, only }), { signal, unlocked: true });
+    return alone(gitDir, 'snapshot', (only) => capture(gitDir, cwd, label, { env, limits, timeout, only, signal }), { signal, unlocked: true });
   };
   // OTHER_FOLDER: the other folder made it just now, this one gets its own. cut: a turn does not begin without its snapshot, so it is taken anew
   return take().catch((e) => { if (e.code !== 'OTHER_FOLDER' && !(e.cut && !signal?.aborted)) throw e; return take(); });
@@ -340,10 +353,11 @@ async function notedIn(gitDir, cwd, env, ids) {
 }
 
 /** `only`: the lock of the store is held. */
-async function capture(gitDir, cwd, label, { env, limits, timeout, only }) {
+async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal = null }) {
   await ensureRepo(gitDir, cwd, env);
   if (only) clearUndo(gitDir, cwd);
-  const run = (args, more) => git(args, { gitDir, cwd, env, timeout, ...more });
+  let bounds = { timeout: timeout ?? TIMEOUT };
+  const run = (args, more) => git(args, { gitDir, cwd, env, ...bounds, ...more });
   await settleIndex(run, gitDir, cwd);
   const latest = git(['log', '-1', '--format=%H %T', 'refs/acm/latest', '--'], { gitDir, cwd, env })
     .then((b) => b.toString().trim().split(' '), (e) => { if (e.cut) throw e; return []; }); // cut: there may be one, and the next would not be tied to it
@@ -351,7 +365,8 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only }) {
   // the first time every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
   // Only where they are put differs; the same content gets the same names.
   const first = !existsSync(join(gitDir, 'index'));
-  const large = await goingThrough(gitDir, cwd, (signal) => tooLarge((args, more) => run(args, { ...more, signal }), cwd, first, limits));
+  if (first) bounds = { timeout: timeout ?? FIRST_TIMEOUT, signal };
+  const large = await goingThrough(gitDir, cwd, (round) => tooLarge((args, more) => run(args, { ...more, signal: round && bounds.signal ? AbortSignal.any([round, bounds.signal]) : round ?? bounds.signal }), cwd, first, limits));
   const add = [...(first ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
   const but = large.map((f) => `:(top,exclude,literal)${f.path}\0`).join('');
   let missed = false;

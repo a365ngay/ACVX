@@ -20,7 +20,7 @@ import { normQuestions, extractAsk, answersFor, askCard } from './ask.js';
 import { leftOpen } from './todos.js';
 import { modePicker, saveChatSaver } from './saver.js';
 import { checkpointCard, undoTurns } from './checkpoints.js';
-import { fullest, shareText } from './quota-view.js';
+import { leftLevel, leftText, scarcest } from './quota-view.js';
 import { claimsCard } from './claims.js';
 import { editProjectCheck } from './checks.js';
 import { drawTasks } from './tasks.js';
@@ -2087,7 +2087,7 @@ function suggestWhy(r, { name, instead }) {
       : r.what.includes('mobile') ? tf`${instead} không dùng được Android của chat này` : tf`${instead} không hỏi bạn được trước khi sửa file`;
   }
   if (r.code === 'history') return tf`Trong dự án này, thay đổi qua được kiểm tra: ${name} ${r.good}/${r.judged}, ${instead} ${r.nextGood}/${r.nextJudged}`;
-  if (r.code === 'quota') return tf`Quota đã dùng: ${name} ${r.used}%, ${instead} ${r.nextUsed}%`;
+  if (r.code === 'quota') return tf`Quota còn lại: ${name} ${100 - r.used}%, ${instead} ${100 - r.nextUsed}%`;
   return tf`Chi phí mỗi lượt sửa file: ${name} $${r.cost.toFixed(2)}, ${instead} $${r.nextCost.toFixed(2)}`;
 }
 
@@ -2119,10 +2119,9 @@ function renderAgentMenu() {
   const agents = [item(!chat.pinned, tr('Tự động'), tr('Theo thứ tự ưu tiên, tự đổi khi hết quota'), () => { closeAgentMenu(); setChatAccount(''); }, null, icon('sparkle', { size: 15 }))];
   for (const p of S.ov.profiles.filter((x) => x.enabled)) {
     const [cls, label] = stateOf(p);
-    const top = fullest(p.quota);
-    const used = top?.used;
-    const meter = !top ? null : h('span', { class: `am-quota${top.old ? ' old' : used >= 90 ? ' high' : used >= 70 ? ' mid' : ''}`, title: `${tr('Quota đã dùng (cửa sổ cao nhất)')}${top.old ? ` · ${tr('Số liệu cũ, có thể đã khác')}` : ''}` },
-      h('span', { class: 'am-bar' }, h('i', { style: `width:${Math.round(used)}%` })), shareText(used));
+    const top = scarcest(p.quota);
+    const meter = !top ? null : h('span', { class: `am-quota${top.old ? ' old' : ` ${leftLevel(top.left)}`}`, title: `${tr('Quota còn lại (cửa sổ còn ít nhất)')}${top.old ? ` · ${tr('Số liệu cũ, có thể đã khác')}` : ''}` },
+      h('span', { class: 'am-bar' }, h('i', { style: `width:${top.left}%` })), leftText(top.left));
     agents.push(item(chat.pinned && chat.current === p.name, p.name,
       cls === 'ok' ? [p.kindLabel ?? S.ov.providers[p.provider]?.label, p.identity?.email].filter(Boolean).join(' · ') : label,
       () => { closeAgentMenu(); setChatAccount(p.name); }, meter, h('i', { class: dotOf(p) })));

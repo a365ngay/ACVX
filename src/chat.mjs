@@ -38,7 +38,7 @@ function renderPool(cfg, state) {
     const ps = state.profiles?.[p.name] ?? {};
     const settings = resolveRunSettings(cfg, p);
     const q = ps.quota;
-    const quota = q?.error ? c.dim(q.error.slice(0, 40)) : (q?.windows ?? []).map((w) => `${w.name} ${pct(w.usedPercent)}${w.active === false ? c.dim('·chưa dùng') : w.resetsAt ? c.dim(`→${fmtTime(w.resetsAt)}`) : ''}`).join('  ');
+    const quota = q?.error ? c.dim(q.error.slice(0, 40)) : (q?.windows ?? []).map((w) => `${w.name} ${Number.isFinite(w.usedPercent) ? `còn ${pct(Math.max(0, 100 - w.usedPercent))}` : pct(null)}${w.active === false ? c.dim('·chưa dùng') : w.resetsAt ? c.dim(`→${fmtTime(w.resetsAt)}`) : ''}`).join('  ');
     const why = unavailableReason(cfg, state, p);
     return [p.name, p.provider, settings.model ?? c.dim('mặc định'), settings.effort ?? c.dim('mặc định'), why ? c.yellow(why) : c.green('sẵn sàng'), quota || c.dim('chưa lấy')];
   });

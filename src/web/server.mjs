@@ -57,7 +57,7 @@ import { earliestRecovery, fmtTime, pickProfile, poolProfiles, refreshQuotas, se
 import { accountIdentity, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, sealsKeys, securePrivateFiles, usesApiKey } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
 import { attachmentNote, attachmentPath, resolveAttachments } from '../attachments.mjs';
-import { snapshot as cpSnapshot, snapshotAllowed, turnChanges } from '../checkpoint.mjs';
+import { neverRecorded, snapshot as cpSnapshot, snapshotAllowed, turnChanges } from '../checkpoint.mjs';
 import { officePart } from '../office.mjs';
 import { createBrowserLog } from '../browser-log.mjs';
 import { createRelay } from '../cdp-relay.mjs';
@@ -1084,11 +1084,17 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (c.checkpoints?.enabled !== false && !reads) {
         let why = null;
         if (snapshotAllowed(chat.cwd)) {
+          // it is quick once the project was recorded; the first time you see what the turn waits for
+          let slow = null;
           try {
+            const first = neverRecorded(c, chat.cwd);
+            slow = setTimeout(() => ui.status(first
+              ? 'Lần đầu ghi trạng thái của dự án này để hoàn tác được. Dự án lớn có thể mất vài phút; lượt chạy ngay khi xong.'
+              : 'Đang ghi trạng thái của dự án để hoàn tác được. Lượt chạy ngay khi xong.'), 2000);
             const taken = await cpSnapshot(c, chat.cwd, `acm: trước lượt ở chat ${chat.id}`, { signal: controller.signal });
             if (!keepPending((p) => { p.pre = taken; })) throw new Error('chat không còn giữ lượt này');
             pre = taken;
-          } catch (e) { why = e.message; }
+          } catch (e) { why = e.message; } finally { clearTimeout(slow); }
         } else if (res || req.you || req.queueIds || flow) {
           // a whole disk or your home folder is never recorded: you are there, and are told
           emit({ type: 'note', text: 'Không ghi trạng thái của thư mục này (ổ đĩa hoặc thư mục người dùng), nên không hoàn tác được những gì lượt này thay đổi.' });

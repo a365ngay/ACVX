@@ -30,7 +30,7 @@ Object.assign(globalThis, { document: doc, window: globalThis, localStorage: mem
 globalThis.addEventListener ??= () => {};
 const { app, S } = await import('../src/web/public/ui.js');
 const { renderAccounts } = await import('../src/web/public/accounts.js');
-const { fullest } = await import('../src/web/public/quota-view.js');
+const { leftLevel, scarcest } = await import('../src/web/public/quota-view.js');
 
 /** What the card of an account shows for one window. */
 function card(usedPercent, q = {}, w = {}) {
@@ -44,12 +44,19 @@ function card(usedPercent, q = {}, w = {}) {
 test('the card of an account: no number where none was told, zero only for a true zero', () => {
   for (const bad of [null, undefined, '', ' ', NaN, Infinity, -1, 100.1, 250, '40', true, [], {}]) {
     assert.deepEqual(card(bad), { width: '0%', bar: 'unknown', says: 'chưa rõ' }, `${typeof bad} ${String(bad)}`);
-    assert.equal(fullest({ fetchedAt: Date.now(), windows: [{ usedPercent: bad }] }), null);
+    assert.equal(scarcest({ fetchedAt: Date.now(), windows: [{ usedPercent: bad }] }), null);
   }
-  assert.deepEqual(card(0), { width: '0%', bar: '', says: '0%' });
-  assert.deepEqual(card(0.1), { width: '0.1%', bar: '', says: '<1%' });
-  assert.deepEqual(card(99.9), { width: '99.9%', bar: '', says: '100%' });
-  assert.deepEqual(card(100), { width: '100%', bar: '', says: '100%' });
+  // since 2.4: what is left, not what is used; full only when nothing is used, nothing only when all is
+  assert.deepEqual(card(0), { width: '100%', bar: '', says: 'còn 100%' });
+  assert.equal(card(0.1).says, 'còn 99%');
+  assert.equal(card(40).says, 'còn 60%');
+  assert.equal(card(40).width, '60%');
+  assert.equal(card(99.9).says, 'còn <1%');
+  assert.deepEqual(card(100), { width: '0%', bar: '', says: 'còn 0%' });
+});
+
+test('little left stands out, in the card and in the list of agents alike', () => {
+  assert.deepEqual([100, 31, 30, 11, 10, 0].map(leftLevel), ['', '', 'mid', 'mid', 'high', 'high']);
 });
 
 test('numbers of an earlier time say so: the last question failed, nobody asked for long, or that window is over', () => {
@@ -58,7 +65,7 @@ test('numbers of an earlier time say so: the last question failed, nobody asked 
   assert.equal(card(40, { fetchedAt: null }).bar, 'old');
   assert.equal(card(40, {}, { resetsAt: Date.now() - 1000 }).bar, 'old');
   assert.equal(card(40, {}, { resetsAt: Date.now() + 3_600_000 }).bar, '');
-  assert.deepEqual(fullest({ fetchedAt: Date.now(), windows: [{ usedPercent: null }, { usedPercent: 12 }, { usedPercent: 55 }] }), { used: 55, old: false });
+  assert.deepEqual(scarcest({ fetchedAt: Date.now(), windows: [{ usedPercent: null }, { usedPercent: 12 }, { usedPercent: 55 }] }), { left: 45, old: false });
 });
 
 test('what the providers send: nothing that is not a number becomes one, and which account is chosen goes by the same numbers', async () => {

@@ -5,20 +5,20 @@ import { $, DEFAULT_KINDS, S, api, app, askText, askYes, fmtTime, guard, h, toas
 import { locale, tf, tr } from './i18n.js';
 import { icon } from './icons.js';
 import { dotOf } from './marks.js';
-import { isOld, shareText, usedShare } from './quota-view.js';
+import { isOld, leftLevel, leftShare, leftText } from './quota-view.js';
 import { renderSettings } from './settings.js';
 import { serverText } from './server-text.js';
 
 function gauge(w, q) {
-  const v = usedShare(w);
+  const v = leftShare(w);
   const old = v !== null && isOld(q, w);
-  const title = v === null ? tr('Nhà cung cấp không cho biết đã dùng bao nhiêu') : old ? tr('Số liệu cũ, có thể đã khác') : '';
-  const bar = h('div', { class: `gauge-bar${v === null ? ' unknown' : old ? ' old' : ''}`, title }, h('i', { class: v >= 90 ? 'high' : v >= 70 ? 'mid' : '' }));
+  const title = v === null ? tr('Nhà cung cấp không cho biết còn bao nhiêu') : old ? tr('Số liệu cũ, có thể đã khác') : '';
+  const bar = h('div', { class: `gauge-bar${v === null ? ' unknown' : old ? ' old' : ''}`, title }, h('i', { class: v === null ? '' : leftLevel(v) }));
   bar.firstChild.style.width = `${v ?? 0}%`;
   return [
     h('span', {}, w.name),
     bar,
-    h('span', { class: `gauge-val${v === null || old ? ' muted' : ''}`, title }, v === null ? tr('chưa rõ') : shareText(v)),
+    h('span', { class: `gauge-val${v === null || old ? ' muted' : leftLevel(v) === 'high' ? ' high' : ''}`, title }, v === null ? tr('chưa rõ') : leftText(v)),
     resetLabel(w),
   ];
 }

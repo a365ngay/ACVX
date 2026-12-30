@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import fs, { mkdtempSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import fs, { mkdtempSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -154,12 +154,22 @@ test('the real server, with its own timers, outlives the folder of its chats', {
   while (!/UP http/.test(out) && ended === null) await new Promise((ok) => { setTimeout(ok, 20); });
   assert.equal(ended, null, err);
   const dir = chatsDir(cfg);
-  renameSync(dir, `${dir}.held`);
+  // the server goes on meanwhile: it may have made the folder anew, empty, or be looking into it at this moment
+  const inPlace = async (step, clear = () => {}) => {
+    for (const end = performance.now() + 10_000; ;) {
+      try { step(); return; } catch (e) { if (performance.now() > end) throw e; }
+      await new Promise((ok) => { setTimeout(ok, 5); });
+      try { clear(); } catch { /* not there, or in use: once more */ }
+    }
+  };
   try {
-    writeFileSync(dir, 'not a folder');
+    await inPlace(() => renameSync(dir, `${dir}.held`));
+    await inPlace(() => writeFileSync(dir, 'not a folder'), () => rmdirSync(dir));
     await new Promise((ok) => { setTimeout(ok, 4000); }); // more than ten rounds of the schedules
     assert.equal(ended, null, err);
-  } finally { unlinkSync(dir); renameSync(`${dir}.held`, dir); }
+    await inPlace(() => unlinkSync(dir));
+    await inPlace(() => renameSync(`${dir}.held`, dir), () => rmdirSync(dir));
+  } catch (e) { kid.kill(); throw e; }
   const port = /:(\d+)\//.exec(out)[1];
   assert.equal((await (await fetch(`http://127.0.0.1:${port}/healthz`)).json()).app, 'acm');
   kid.stdin.write('x');

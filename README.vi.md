@@ -503,10 +503,10 @@ Mỗi lượt chạy agent ở chế độ headless nên acm
 3. Hết cả nền tảng → chuyển sang **nền tảng kia**, kèm bản tóm tắt các lượt gần nhất + đường dẫn toàn văn.
 4. Khi quay lại nền tảng cũ, agent được báo **những lượt nó đã bỏ lỡ** rồi mới nhận tin mới.
 
-Trước khi gửi, acm cũng bỏ qua tài khoản mà quota đã dùng ≥ `switchAtPercent` (mặc định 98%).
+Trước khi gửi, acm cũng bỏ qua tài khoản mà quota đã dùng ≥ `switchAtPercent` (mặc định 98%, tức còn ≤ 2%).
 
 ```powershell
-acm quota                                    # % đã dùng 5 giờ / tuần và giờ reset của từng tài khoản
+acm quota                                    # % còn lại của 5 giờ / tuần và giờ reset của từng tài khoản
 acm reset claude-2                           # bỏ trạng thái "hết quota" / "cần đăng nhập"
 acm pool --order claude-main,claude-2,codex-main --strategy least-used --cross on --switch-at 95
 ```
