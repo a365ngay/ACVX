@@ -53,6 +53,7 @@ import { chatForSession, dropDuplicateChats, originalOf, normCwd, projectAccount
 import { addPreset, DESKTOP, desktopMode, desktopRule, nameDesktopGrant, removeServer, syncAll } from '../mcp.mjs';
 import { desktopMissing, isViewTool } from '../desktop-mcp.mjs';
 import { createAwake } from '../awake.mjs';
+import { historyOn, historyView, tidyHistory } from '../quota-history.mjs';
 import { earliestRecovery, fmtTime, pickProfile, poolProfiles, refreshQuotas, sendMessage, titleFrom, unavailableReason } from '../orchestrator.mjs';
 import { accountIdentity, hasApiKey, homeHasLogin, keysLeftInFiles, keyState, placeKeys, sealsKeys, securePrivateFiles, usesApiKey } from '../profiles.mjs';
 import { listModels } from '../models.mjs';
@@ -402,6 +403,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       needsLogin: Boolean(ps.needsLogin),
       lastUsedAt: ps.lastUsedAt ?? null,
       quota: ps.quota ?? null,
+      history: historyView(c, p, ps.quota),
     };
   }
 
@@ -449,6 +451,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       codeMode: c.codeMode?.on === true,
       claims: { on: c.claims?.on !== false, gate: c.claims?.gate === true },
       review: c.review?.on === true,
+      quotaHistory: historyOn(c),
       secretStore: sealsKeys(c),
       keysInFiles: keysLeftInFiles(c),
       learningWeek: learningSnapshot(c)?.weekly,
@@ -849,7 +852,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // a workflow under way goes by the turns of this chat: they are not taken from under it
       if (isOpen(flows.view(chat.id))) throw new HttpError(409, 'Chat này đang có một quy trình chưa xong');
       try { rewound = rewindChat(c, chat, { at: body.rewind.at, ts: body.rewind.ts }); } catch (e) {
-        if (e.status) throw new HttpError(e.status, e.message);
+        if (e.status) throw Object.assign(new HttpError(e.status, e.message), e.offer ? { offer: e.offer } : {});
         if (process.platform !== 'win32' || !HELD.includes(e.code)) throw new HttpError(507, notWritten(e));
         // Windows: the history is open somewhere, and a file that is open cannot be given its new file. Most often the
         // reader is ACVX's own second copy of this chat (chat-copies.mjs), begun when the last turn ended: it reads bit
@@ -1091,7 +1094,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
             slow = setTimeout(() => ui.status(first
               ? 'Lần đầu ghi trạng thái của dự án này để hoàn tác được. Dự án lớn có thể mất vài phút; lượt chạy ngay khi xong.'
               : 'Đang ghi trạng thái của dự án để hoàn tác được. Lượt chạy ngay khi xong.'), 2000);
-            const taken = await cpSnapshot(c, chat.cwd, `acm: trước lượt ở chat ${chat.id}`, { signal: controller.signal });
+            const taken = await cpSnapshot(c, chat.cwd, `acm: trước lượt ở chat ${chat.id}`, {
+              signal: controller.signal,
+              onBroken: () => emit({ type: 'note', text: 'Mốc hoàn tác gần nhất của dự án này bị hỏng (có thể do mất điện). ACVX đã giữ nó riêng và ghi mốc mới; lượt này vẫn hoàn tác được.' }),
+            });
             if (!keepPending((p) => { p.pre = taken; })) throw new Error('chat không còn giữ lượt này');
             pre = taken;
           } catch (e) { why = e.message; } finally { clearTimeout(slow); }
@@ -1460,7 +1466,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         res.end();
         return;
       }
-      sendJson(res, error.status ?? 500, { error: error.message });
+      sendJson(res, error.status ?? 500, { error: error.message, ...(error.offer ? { offer: error.offer } : {}) });
     }
   });
   /* ---------- scheduled messages ---------- */
@@ -1606,7 +1612,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   /** Ask the provider for these accounts' quota now and merge it into the saved state (quiet). */
   async function recheckQuota(c, names) {
     try {
-      const fresh = await refreshQuotas(c, loadState(env), { names, fetchImpl, force: true });
+      const fresh = await refreshQuotas(c, loadState(env), { names, fetchImpl, force: true, env });
       const now = loadState(env); // merge: a turn may have saved state meanwhile
       for (const name of names) {
         const ps = fresh.profiles?.[name];
@@ -1621,7 +1627,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   function syncQuota({ force = false } = {}) {
     quotaRun ??= (async () => {
       try {
-        const fresh = await refreshQuotas(cfg(), loadState(env), { fetchImpl, force });
+        const fresh = await refreshQuotas(cfg(), loadState(env), { fetchImpl, force, env });
         const st = loadState(env); // merge: a turn may have saved state meanwhile
         for (const [name, ps] of Object.entries(fresh.profiles)) {
           st.profiles[name] = { ...(st.profiles[name] ?? {}), quota: ps.quota, quotaPause: ps.quotaPause };
@@ -1661,7 +1667,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     try { if (cfg().ui?.cliAutoUpdate === true) clis.check().catch(() => {}); } catch { /* the settings cannot be read right now */ }
     clis.tick();
   }
-  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, recoverClis: clis.recover, tickClis, tickSchedules, tickQuotaWait, tickBrief: brief.tick, tickTelegram: telegram.tick, tickUpkeep: () => { upkeep.tick(); }, tickCopies: copies.tick, goOnImport: projectsApi.goOnImport, remoteAutostart: () => remote.autostart() };
+  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, recoverClis: clis.recover, tickClis, tickSchedules, tickQuotaWait, tickBrief: brief.tick, tickTelegram: telegram.tick, tickUpkeep: () => { upkeep.tick(); try { tidyHistory(cfg()); } catch { /* the settings cannot be read right now */ } }, tickCopies: copies.tick, goOnImport: projectsApi.goOnImport, remoteAutostart: () => remote.autostart() };
 }
 
 /** What a resumed turn shows as your message: the request itself is already in the history. */

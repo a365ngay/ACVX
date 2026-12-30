@@ -4,30 +4,12 @@ import assert from 'node:assert/strict';
 
 import { parseAgyUsage } from '../src/agy.mjs';
 import { blockingWindow, claudeWindows, fetchCodexQuota, maxUsed } from '../src/quota.mjs';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-/** As much of a page as the account cards need. */
-class El {
-  constructor(tag) { this.tag = tag; this.kids = []; this.style = {}; this.dataset = {}; this.attrs = {}; this.className = ''; this.classList = { add() {}, remove() {}, toggle() {}, contains: () => false }; }
-  get firstChild() { return this.kids[0] ?? null; }
-  append(...x) { for (const k of x.flat(9)) if (k !== null && k !== undefined && k !== false) this.kids.push(k); }
-  replaceChildren(...x) { this.kids = []; this.append(...x); }
-  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = v; }
-  addEventListener() {} removeEventListener() {} querySelector() { return null; } contains() { return false; }
-  querySelectorAll() { return []; } remove() {} focus() {}
-  get text() { return this.kids.map((k) => (k instanceof El ? k.text : String(k?.text ?? k))).join(''); }
-  all(cls) { return [...(String(this.className || this.class || '').split(' ').includes(cls) ? [this] : []), ...this.kids.flatMap((k) => (k instanceof El ? k.all(cls) : []))]; }
-}
-const LANG = /key = '([^']+)'/.exec(readFileSync(new URL('../src/web/public/i18n.js', import.meta.url), 'utf8'))[1];
-const box = new El('div');
-const mem = { getItem: (k) => (k === LANG ? 'vi' : null), setItem() {}, removeItem() {} };
-const doc = new El('document');
-Object.assign(doc, { createElement: (t) => new El(t), createElementNS: (_, t) => new El(t), createTextNode: (t) => String(t), createDocumentFragment: () => new El('f'), documentElement: new El('html'), body: new El('body'), activeElement: null,
-  querySelector: (s) => (s === '#accounts' ? box : s === 'meta[name="acm-token"]' ? { content: 't' } : null), getElementById: () => null });
-Object.assign(globalThis, { document: doc, window: globalThis, localStorage: mem, sessionStorage: mem, Node: El, HTMLElement: El, location: { href: 'http://x/', search: '', hash: '', pathname: '/' }, matchMedia: () => ({ matches: false, addEventListener() {} }) });
-globalThis.addEventListener ??= () => {};
+import { box } from './fake-page.mjs';
+
 const { app, S } = await import('../src/web/public/ui.js');
 const { renderAccounts } = await import('../src/web/public/accounts.js');
 const { leftLevel, scarcest } = await import('../src/web/public/quota-view.js');
@@ -38,7 +20,7 @@ function card(usedPercent, q = {}, w = {}) {
   S.ov = { providers: {}, profiles: [{ name: 'a', provider: 'claude', enabled: true, loggedIn: true, effective: {}, quota: { fetchedAt: Date.now(), windows: [{ name: '5h', usedPercent, ...w }], ...q } }] };
   renderAccounts();
   const [bar] = box.all('gauge-bar'); const [val] = box.all('gauge-val');
-  return { width: bar.firstChild.style.width, bar: String(bar.className || bar.class).replace('gauge-bar', '').trim(), says: val.text };
+  return bar && { width: bar.firstChild.style.width, bar: String(bar.className || bar.class).replace('gauge-bar', '').trim(), says: val.text };
 }
 
 test('the card of an account: no number where none was told, zero only for a true zero', () => {
@@ -65,7 +47,7 @@ test('numbers of an earlier time say so: the last question failed, nobody asked 
   assert.equal(card(40, { fetchedAt: null }).bar, 'old');
   assert.equal(card(40, {}, { resetsAt: Date.now() - 1000 }).bar, 'old');
   assert.equal(card(40, {}, { resetsAt: Date.now() + 3_600_000 }).bar, '');
-  assert.deepEqual(scarcest({ fetchedAt: Date.now(), windows: [{ usedPercent: null }, { usedPercent: 12 }, { usedPercent: 55 }] }), { left: 45, old: false });
+  assert.deepEqual(scarcest({ fetchedAt: Date.now(), windows: [{ usedPercent: null }, { usedPercent: 12 }, { usedPercent: 55 }] }), { left: 45, old: false, partial: true });
 });
 
 test('what the providers send: nothing that is not a number becomes one, and which account is chosen goes by the same numbers', async () => {
@@ -83,4 +65,20 @@ test('what the providers send: nothing that is not a number becomes one, and whi
   assert.deepEqual(parseAgyUsage({ command: { data: { groups: [{ buckets: [{ remaining_fraction: null }, { remaining_fraction: '' }, { remaining_fraction: 1 }] }] } } }).windows.map((w) => w.usedPercent), [0]);
   const q = { windows: [{ usedPercent: null }, { usedPercent: 91 }, { usedPercent: 40 }] };
   assert.equal(maxUsed(q), 91); assert.equal(blockingWindow(q, 90).usedPercent, 91); assert.equal(blockingWindow({ windows: [{ usedPercent: null }] }, 0), null);
+});
+
+test('the card says the time of old numbers beside them, that a question failed with a way to ask again, and nothing to press when asked too often', () => {
+  const says = () => box.all('acct')[0].text;
+  card(40, { stale: true, fetchedAt: Date.now() - 5 * 60_000 });
+  assert.match(says(), /còn 60%số cũ lúc \d\d:\d\d/);
+  card(40, { fetchedAt: Date.now() + 24 * 3_600_000 });
+  assert.match(says(), /còn 60%số cũ/); assert.doesNotMatch(box.all('gauge-reset')[0].text, /lúc/, 'no time that is still to come');
+  card(40, {}, { resetsAt: Date.now() + 3_600_000 });
+  assert.doesNotMatch(says(), /số cũ/);
+  card(40, { windows: [], error: 'HTTP 500', errorKind: 'http' });
+  assert.match(says(), /Không lấy được quota · Thử lạiHTTP 500/);
+  card(40, { windows: [], error: 'máy chủ đang giới hạn lượt hỏi quota, tự hỏi lại lúc 10:30', errorKind: 'rate', fetchedAt: null });
+  assert.match(says(), /Không lấy được quotamáy chủ/);
+  card(40, { windows: [], fetchedAt: null });
+  assert.match(says(), /Chưa lấy quota/);
 });

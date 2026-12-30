@@ -474,7 +474,9 @@ function readTail(file, synced) {
  *     and the history's lock is let go for the rename: whoever writes then does so with the lock. Once it is taken
  *     again, all of them are done, and what they put into the old file goes into the new one (settle). Should this
  *     program die or be held up before that, the next one that writes or reads here does it.
- * Where the old file cannot have a second name (exFAT), the lock is kept over the rename instead.
+ * Where the old file cannot have a second name (exFAT, some network drives) the last point cannot be kept: whoever writes
+ * without the lock between the look and the rename would write into a file that is gone. So nothing is cut there. It throws
+ * with `offer` 'branch': a branch from before that message does the same and leaves this history alone.
  */
 export function cutChatTranscript(cfg, id, at, { check = () => {}, more = {} } = {}) {
   const p = chatPaths(cfg, id);
@@ -488,6 +490,8 @@ export function cutChatTranscript(cfg, id, at, { check = () => {}, more = {} } =
 }
 
 const changedElsewhere = () => Object.assign(new Error('Lịch sử chat này vừa được ghi thêm ở nơi khác nên chưa lùi lại. Mở lại chat rồi thử lại'), { status: 409 });
+
+const noSafeCut = () => Object.assign(new Error('Ổ đĩa chứa dữ liệu của ACVX không cho giữ bản cũ trong lúc lùi lại, nên ACVX không lùi chat này để tránh mất tin. Chưa có gì thay đổi. Hãy rẽ nhánh từ trước tin này rồi gửi ở chat mới'), { status: 409, offer: 'branch' });
 
 const mustHold = (held) => {
   if (held === false) throw changedElsewhere();
@@ -635,10 +639,10 @@ function cutNow(cfg, id, p, at, check, more) {
       settle(p.transcript, { cutting: true });
       ({ put, undo, removed, cut, data } = prepareCut(p, id, at, check, more));
       old = keepOld(p.transcript, data);
-      if (!old) { done = put(); put = null; }
+      if (!old) throw noSafeCut();
     });
-    if (put) done = put();
-    changed = done && old !== null && !beginsWith(old, data);
+    done = put();
+    changed = done && !beginsWith(old, data);
   } finally {
     if (undo) try {
       alongside(() => {

@@ -19,7 +19,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, constants as FS, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants as FS, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { constants, homedir, setPriority } from 'node:os';
 import { dirname, join, parse, resolve, sep } from 'node:path';
@@ -35,17 +35,21 @@ const EXCLUDES = [
   '.ua/', '.understand-anything/', '.DS_Store', 'Thumbs.db',
 ];
 const TIMEOUT = 120_000;
-/** The first time a folder is recorded every file in it is read and copied, on a cold disk 400 MB took over two minutes. Ended halfway, none of that is of use to the next attempt. */
+/**
+ * The first time a folder is recorded every file in it is read and copied, on a cold disk 400 MB took over two minutes. Ended halfway,
+ * little of that is of use to the next attempt. This is for all of it, every git of it and the one repeat together.
+ */
 const FIRST_TIMEOUT = 30 * 60_000;
 const WAIT = 60_000; // for another ACVX at work in the same store
 const MAX_DIFF = 400_000;
 export const LIMITS = { file: 50 * 1024 * 1024, total: 512 * 1024 * 1024 }; // copied by one snapshot: of one file, of all that is new
 
+const verbOf = (args) => args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c') ?? 'git';
 const LOOKS = new Set(['cat-file', 'diff', 'diff-files', 'log', 'ls-files', 'ls-tree']);
 /**
  * `signal`: ends it, and what it started, before this rejects. `quiet`: it lets everything else on the computer go first.
- * A git that ends in failure without a word was ended from outside (`cut`): on Windows a program is ended by its number, and
- * by the time that is done the number can be another one's. One that only looks is asked again, once.
+ * A git that ends in failure without a word (`cut`) did not say what was wrong with the store or the files; what ended it is not
+ * known. One that only looks is asked again, once. `end`: { what, code, signal } of a git that failed.
  */
 export async function git(args, more = {}) {
   try { return await gitOnce(args, more); } catch (e) {
@@ -75,7 +79,7 @@ function gitOnce(args, { gitDir, cwd, input = null, timeout = TIMEOUT, env = pro
     const over = () => { clearTimeout(timer); signal?.removeEventListener('abort', stop); };
     child.stdin.on('error', () => {}); // it ended before it had read everything: its exit code tells
     child.on('error', (e) => { over(); fail(e); });
-    child.on('close', (code) => {
+    child.on('close', (code, by) => {
       over();
       if (late) fail(Object.assign(late, { ended: true }));
       else if (code === 0) done(Buffer.concat(out));
@@ -83,7 +87,7 @@ function gitOnce(args, { gitDir, cwd, input = null, timeout = TIMEOUT, env = pro
         const said = Buffer.concat(err).toString('utf8').trim();
         // its hints come last and say nothing of what went wrong
         const why = said.split('\n').filter((line) => !line.startsWith('hint:')).pop();
-        fail(Object.assign(new Error(why || `git thoát mã ${code}`), { stderr: said, cut: !said }));
+        fail(Object.assign(new Error(why || (by ? `git bị dừng bởi tín hiệu ${by}` : `git thoát mã ${code}`)), { stderr: said, cut: !said, end: { what: verbOf(args), code, signal: by } }));
       }
     });
     if (input != null) child.stdin.end(input); else child.stdin.end();
@@ -246,18 +250,77 @@ export async function settleIndex(run, gitDir, cwd) {
   rmSync(mark, { force: true });
 }
 
-/** Was this folder never recorded so far? Then a snapshot of it takes long. */
-export const neverRecorded = (cfg, cwd) => !existsSync(join(repoFor(cfg, cwd), 'index'));
+const LATEST = 'refs/acm/latest';
+/** Is there a name for the latest snapshot in this store? By its files, whether what it names can be read or not. */
+function hasLatest(gitDir) {
+  if (existsSync(join(gitDir, ...LATEST.split('/')))) return true;
+  try { return readFileSync(join(gitDir, 'packed-refs'), 'utf8').split('\n').some((l) => l.trimEnd().endsWith(` ${LATEST}`)); } catch { return existsSync(join(gitDir, 'reftable')); }
+}
 
-/** `signal`: ends the wait for another snapshot in that store, and the first one of a folder, which can take minutes; no other. Where locks do not work it goes on without: it only adds, and git has a lock of its own on its index. */
-export async function snapshot(cfg, cwd, label = 'acm', { env = process.env, limits = LIMITS, timeout = null, signal = null } = {}) {
-  const take = () => {
+/**
+ * Was this folder never recorded whole so far? Then a snapshot of it takes long. The index alone does not tell: git writes
+ * it when it has read the files, and one that ended there left no snapshot. For who tells you what is waited for: what a
+ * snapshot does itself goes by lastOf(), asked in the lock.
+ */
+export function neverRecorded(cfg, cwd) {
+  const gitDir = repoFor(cfg, cwd);
+  return !existsSync(join(gitDir, 'index')) || !hasLatest(gitDir);
+}
+
+/**
+ * The latest snapshot: { id, tree }, or null when there never was one. A name that is there and names nothing that can be
+ * read (a power cut leaves an empty file) is not the same: `broken` is called, and the snapshots go on from the one before
+ * it that git still has a name for, else anew; the name is kept aside. A git that cannot look says so, and nothing is recorded.
+ */
+async function lastOf(run, gitDir, broken) {
+  const look = async () => (await run(['log', '-1', '--format=%H %T', LATEST, '--'])).toString().trim().split(' ');
+  for (let tries = 0; ; tries += 1) {
+    let failed;
+    try { const [id, tree] = await look(); return { id, tree }; } catch (e) { if (e.cut || e.ended || e.running) throw e; failed = e; }
+    const named = (await run(['for-each-ref', '--format=%(objectname)', LATEST])).toString().trim();
+    if (!named && !hasLatest(gitDir)) return null;
+    const why = Object.assign(new Error(`Không đọc được mốc hoàn tác gần nhất của dự án này: ${failed.message}`, { cause: failed }), { code: 'STORE_REF' });
+    // is it the snapshot that is missing or damaged? If it can be read after all, git had another reason, and that is no reason to leave it
+    if (named && !/ missing\s*$/.test((await run(['cat-file', '--batch-check'], { input: `${named}\n` })).toString())) throw why;
+    const file = join(gitDir, ...LATEST.split('/'));
+    if (tries > 1 || !existsSync(file)) { if (named) { broken?.(why); return null; } throw why; } // only among the packed ones: git writes over it
+    try { if (/^[0-9a-f]{40,64}$/.test(readFileSync(file, 'utf8').trim()) !== Boolean(named)) throw why; renameSync(file, join(gitDir, `acvx-latest-${Date.now()}`)); } catch (e) { throw e === why ? why : Object.assign(why, { cause: e }); }
+    broken?.(why);
+  }
+}
+
+/** How gits of this store failed without a word, the last ones: when, which, code, signal, and which attempt of the snapshot. For who looks for the cause; no path, no name of a file. */
+function noteCut(gitDir, e, attempt) {
+  const file = join(gitDir, 'acvx-cuts');
+  try {
+    let had = []; try { had = readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(-49); } catch { /* the first one */ }
+    writeFileSync(file, `${[...had, JSON.stringify({ at: new Date().toISOString(), attempt, ...e.end })].join('\n')}\n`);
+  } catch { /* it is in the error too */ }
+}
+const endText = ({ what, code, signal }) => `git ${what} ${signal ? `bị dừng bởi tín hiệu ${signal}` : `thoát mã ${code}`}`;
+
+/**
+ * `signal`: ends the wait for another snapshot in that store, and the first one of a folder, which can take minutes; no other.
+ * `onStep('lock' | 'record')`: what it is at. `onBroken(error)`: the name of the latest snapshot could not be read (lastOf).
+ * Where locks do not work it goes on without: it only adds, and git has a lock of its own on its index.
+ */
+export async function snapshot(cfg, cwd, label = 'acm', { env = process.env, limits = LIMITS, timeout = null, signal = null, onStep = null, onBroken = null } = {}) {
+  const budget = {}; // of the first snapshot of a folder: `until`, for both attempts
+  const take = (attempt) => {
     const gitDir = repoFor(cfg, cwd);
     tidying.get(gitDir)?.abort(); // a turn does not wait for it
-    return alone(gitDir, 'snapshot', (only) => capture(gitDir, cwd, label, { env, limits, timeout, only, signal }), { signal, unlocked: true });
+    onStep?.('lock');
+    return alone(gitDir, 'snapshot', (only) => { onStep?.('record'); return capture(gitDir, cwd, label, { env, limits, timeout, only, signal, budget, onBroken }); }, { signal, unlocked: true })
+      .catch((e) => { if (e.cut) noteCut(gitDir, e, attempt); throw e; });
   };
-  // OTHER_FOLDER: the other folder made it just now, this one gets its own. cut: a turn does not begin without its snapshot, so it is taken anew
-  return take().catch((e) => { if (e.code !== 'OTHER_FOLDER' && !(e.cut && !signal?.aborted)) throw e; return take(); });
+  // OTHER_FOLDER: the other folder made it just now, this one gets its own. cut: a turn does not begin without its snapshot, so it is taken anew, once
+  try { return await take(1); } catch (e) {
+    if (e.code !== 'OTHER_FOLDER' && !(e.cut && !signal?.aborted)) throw e;
+    try { return await take(2); } catch (again) {
+      if (!e.cut || !again.cut) throw again;
+      throw Object.assign(new Error(`${endText(again.end)}, không có lời báo nào; đã thử hai lần, lần đầu ${endText(e.end)}`, { cause: again }), { cut: true, ends: [e.end, again.end] });
+    }
+  }
 }
 
 /**
@@ -353,21 +416,27 @@ async function notedIn(gitDir, cwd, env, ids) {
 }
 
 /** `only`: the lock of the store is held. */
-async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal = null }) {
+async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal = null, budget = {}, onBroken = null }) {
   await ensureRepo(gitDir, cwd, env);
   if (only) clearUndo(gitDir, cwd);
-  let bounds = { timeout: timeout ?? TIMEOUT };
-  const run = (args, more) => git(args, { gitDir, cwd, env, ...bounds, ...more });
+  let bounds = () => ({ timeout: timeout ?? TIMEOUT });
+  const run = async (args, more) => git(args, { gitDir, cwd, env, ...bounds(), ...more });
+  // before anything that takes long: without a snapshot to go on from this is the first one, whatever the index says
+  const last = await lastOf(run, gitDir, onBroken);
+  const blank = !existsSync(join(gitDir, 'index'));
+  if (!last || blank) {
+    budget.until ??= performance.now() + (timeout ?? FIRST_TIMEOUT);
+    bounds = () => {
+      const left = budget.until - performance.now();
+      if (left <= 0) throw new Error('git chạy quá lâu');
+      return { timeout: left, signal };
+    };
+  }
   await settleIndex(run, gitDir, cwd);
-  const latest = git(['log', '-1', '--format=%H %T', 'refs/acm/latest', '--'], { gitDir, cwd, env })
-    .then((b) => b.toString().trim().split(' '), (e) => { if (e.cut) throw e; return []; }); // cut: there may be one, and the next would not be tied to it
-  latest.catch(() => {}); // told below
-  // the first time every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
+  const large = await goingThrough(gitDir, cwd, (round) => tooLarge((args, more) => run(args, { ...more, ...(round ? { signal: signal && bounds().signal ? AbortSignal.any([round, signal]) : round } : {}) }), cwd, blank, limits));
+  // with no index every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
   // Only where they are put differs; the same content gets the same names.
-  const first = !existsSync(join(gitDir, 'index'));
-  if (first) bounds = { timeout: timeout ?? FIRST_TIMEOUT, signal };
-  const large = await goingThrough(gitDir, cwd, (round) => tooLarge((args, more) => run(args, { ...more, signal: round && bounds.signal ? AbortSignal.any([round, bounds.signal]) : round ?? bounds.signal }), cwd, first, limits));
-  const add = [...(first ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
+  const add = [...(blank ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
   const but = large.map((f) => `:(top,exclude,literal)${f.path}\0`).join('');
   let missed = false;
   // in English whatever the language here: what it says is read below
@@ -383,13 +452,18 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
   // What could not be read is noted as such: with its older content in its place, undoing the turn would bring that back.
   if (missed) large.push(...await unread(run, cwd, new Set(large.map((f) => f.path))));
   await writeNotes(run, gitDir, large);
-  const tree = (await git(['write-tree'], { gitDir, cwd, env })).toString().trim();
-  const [parent, previousTree] = await latest;
-  if (parent && tree === previousTree) return parent;
+  const tree = (await run(['write-tree'])).toString().trim();
+  if (last && tree === last.tree) return last.id;
   const commitEnv = { ...env, GIT_AUTHOR_NAME: 'acm', GIT_AUTHOR_EMAIL: 'acm@localhost', GIT_COMMITTER_NAME: 'acm', GIT_COMMITTER_EMAIL: 'acm@localhost' };
   const message = [label, '', ...large.map((f) => `large ${JSON.stringify(f.path)}`)].join('\n');
-  const id = (await git(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-F', '-'], { gitDir, cwd, env: commitEnv, input: message })).toString().trim();
-  await git(['update-ref', 'refs/acm/latest', id], { gitDir, cwd, env });
+  const id = (await run(['commit-tree', tree, ...(last ? ['-p', last.id] : []), '-F', '-'], { env: commitEnv, input: message })).toString().trim();
+  try { await run(['update-ref', LATEST, id]); } catch (e) {
+    // it was ended or said no word: the name may have been given all the same, and then the snapshot is there
+    if (e.running || !(e.ended || e.cut)) throw e;
+    const now = await git(['for-each-ref', '--format=%(objectname)', LATEST], { gitDir, cwd, env }).catch(() => null);
+    if (now?.toString().trim() !== id) throw e;
+    if (only) dropHalfDone(gitDir);
+  }
   return id;
 }
 

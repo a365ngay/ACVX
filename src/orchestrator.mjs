@@ -6,6 +6,7 @@ import { CEILING_NOTE, asksLess, ceilingOf, heldBack, keepWithin, listProfiles, 
 import { allLimits, handoffBrief } from './handoff.mjs';
 import { compactNotes, cutMiddle, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { attemptOf } from './usage.mjs';
+import { historyOn, recordSample, recordTurn, whoOf } from './quota-history.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { takesMobile } from './mobile/tools.mjs';
 import { dropDuplicateChats, projectAccounts, repeatedCheck } from './projects.mjs';
@@ -134,7 +135,7 @@ const QUOTA_BACKOFF_MS = [5, 10, 20, 40, 60].map((m) => m * 60_000);
  * minute ago is skipped, a 429 pauses that account (Retry-After, else 5 → 10 → 20 → 40 → 60 min)
  * and the last known numbers stay on screen, marked as old.
  */
-export async function refreshQuotas(cfg, state, { names, fetchImpl, now = Date.now(), force = false } = {}) {
+export async function refreshQuotas(cfg, state, { names, fetchImpl, now = Date.now(), force = false, env = process.env } = {}) {
   const targets = poolProfiles(cfg).filter((p) => !names || names.includes(p.name));
   await Promise.all(targets.map(async (p) => {
     const ps = profileState(state, p.name);
@@ -142,10 +143,12 @@ export async function refreshQuotas(cfg, state, { names, fetchImpl, now = Date.n
     const gap = force ? 15_000 : (QUOTA_MIN_GAP_MS[p.provider] ?? 60_000);
     if (ps.quota?.askedAt && now - ps.quota.askedAt < gap) return;
     const asked = Date.now();
+    const who = historyOn(cfg) ? whoOf(p, env) : null;
     try {
       const q = await fetchQuota(p, fetchImpl, cfg);
       ps.quota = { ...q, fetchedAt: asked, askedAt: asked, error: null };
       delete ps.quotaPause;
+      if (who) recordSample(cfg, p, ps.quota, { who, env });
     } catch (error) {
       const keep = ps.quota?.windows?.length ? ps.quota : null;
       if (error.kind === 'rate') {
@@ -603,6 +606,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       saveTurnChat(cfg, chat);
       continue;
     }
+    if (called) recordTurn(cfg, profile, { turn: chat.pendingTurn?.turn, tokens: res.tokens, env });
     // `seen`: how much of the chat the session held before this turn; none for a session that began with it.
     // `of`: the session it was forked from for this turn (Codex, taken back): its earlier turns are this one's too.
     if (called && res.mark && res.vendorSessionId && !marks.has(res.vendorSessionId)) {

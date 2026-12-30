@@ -5,11 +5,11 @@ import { $, DEFAULT_KINDS, S, api, app, askText, askYes, fmtTime, guard, h, toas
 import { locale, tf, tr } from './i18n.js';
 import { icon } from './icons.js';
 import { dotOf } from './marks.js';
-import { isOld, leftLevel, leftShare, leftText } from './quota-view.js';
+import { isOld, leftLevel, leftShare, leftText, toldAt } from './quota-view.js';
 import { renderSettings } from './settings.js';
 import { serverText } from './server-text.js';
 
-function gauge(w, q) {
+function gauge(w, q, lately) {
   const v = leftShare(w);
   const old = v !== null && isOld(q, w);
   const title = v === null ? tr('Nhà cung cấp không cho biết còn bao nhiêu') : old ? tr('Số liệu cũ, có thể đã khác') : '';
@@ -19,8 +19,90 @@ function gauge(w, q) {
     h('span', {}, w.name),
     bar,
     h('span', { class: `gauge-val${v === null || old ? ' muted' : leftLevel(v) === 'high' ? ' high' : ''}`, title }, v === null ? tr('chưa rõ') : leftText(v)),
-    resetLabel(w),
+    old ? oldLabel(q, w) : resetLabel(w),
+    lately ? h('span', { class: 'gauge-reset gauge-lately' }, usedLately(lately)) : null,
   ];
+}
+
+/** Whose numbers they still are: when they were told, then when that window is over. */
+function oldLabel(q, w) {
+  const at = toldAt(q);
+  const reset = resetLabel(w);
+  return h('span', { class: 'gauge-reset' }, at === null ? tr('số cũ') : tf`số cũ lúc ${fmtTime(at)}`, reset ? ' · ' : null, reset && h('span', { 'data-reset-at': reset.dataset.resetAt, 'data-unused': reset.dataset.unused, title: reset.title }, reset.textContent));
+}
+
+/** The provider was asked and gave no numbers. Asked too often, it says when to come back: there is nothing to press then. */
+function noQuota(p, q) {
+  return [tr('Không lấy được quota'), ...(q.errorKind === 'rate' ? [] : [' · ', h('button', { type: 'button', class: 'linkish', 'data-fk': `quota:${p.name}`, onclick: () => refreshQuota() }, tr('Thử lại'))]), h('div', { class: 'acct-why' }, serverText(q.error))];
+}
+
+const fmtCount = (n) => n.toLocaleString(locale());
+const fmtPoints = (n) => n.toLocaleString(locale(), { maximumFractionDigits: 1 });
+/** "14:00–15:00"; with the day where it began on another one. */
+function fmtSpan(from, to) {
+  const a = new Date(from), b = new Date(to);
+  const hour = (d) => d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+  return `${hour(a)}${a.toDateString() === b.toDateString() ? '' : ` ${a.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })}`}–${hour(b)}`;
+}
+
+/** What one window did lately (quota-history.mjs): seen, never worked out. */
+export function usedLately(s) {
+  if (!s) return '';
+  if (s.old) return tf`Cập nhật lần cuối ${fmtTime(s.to)} · số cũ`;
+  if (s.from === null) return tr('Đang thu thập · 1 mốc');
+  const runs = tf`ACVX ghi nhận ${fmtCount(s.turns)} lượt`;
+  return `${fmtSpan(s.from, s.to)} · ${s.delta > 0 ? tf`quota giảm ${fmtPoints(s.delta)} điểm %` : tr('Chưa thấy thay đổi')} · ${runs}`;
+}
+
+/** Under the windows of an account: the way to turn it on, why there is nothing, or how to read what is said above. */
+function historyLine(p) {
+  const v = p.history;
+  if (!v || !p.quota?.windows?.length) return null;
+  const line = (...x) => h('div', { class: 'acct-detail muted acct-lately' }, ...x);
+  if (!v.supported) return line(tr('Chưa có lịch sử cho nhà cung cấp này'));
+  if (!v.on) return line(tr('Xem mức dùng gần đây'), ' · ', h('button', { type: 'button', class: 'linkish', 'data-fk': `lately:${p.name}`, onclick: turnOnHistory }, tr('Bật lịch sử')));
+  return line(
+    v.failed ? [tr('Không lưu được mẫu'), ' · '] : [],
+    v.failed ? h('button', { type: 'button', class: 'linkish', 'data-fk': `lately:${p.name}`, onclick: () => guard(async () => { S.ov = await api('quota-history/retry', { method: 'POST' }); renderAccounts(); }) }, tr('Thử lại')) : null,
+    v.failed ? ' · ' : null,
+    h('button', { type: 'button', class: 'linkish', 'data-fk': `how:${p.name}`, onclick: () => explainHistory(p.name) }, tr('Cách tính')));
+}
+
+async function turnOnHistory() {
+  if (await askYes(`${tr('Lưu lịch sử quota trên máy')}?\n\n${tr(HISTORY_SCOPE)}`)) await saveHistory(true);
+}
+export const HISTORY_SCOPE = 'ACVX giữ lại các mốc % mà nhà cung cấp đã trả lời, cùng số token của từng lượt chạy, tối đa 30 ngày và chỉ trên máy này. Không lưu email, nội dung chat hay API key, không hỏi nhà cung cấp thêm lần nào. Hiện có cho tài khoản Codex.';
+export async function saveHistory(on) {
+  await guard(async () => { S.ov = await api('quota-history', { method: 'PUT', body: { on } }); });
+  renderSettings();
+}
+
+/** What the numbers of one account are made of, and what they do not say. */
+export function historyDetails(p) {
+  const rows = Object.entries(p.history?.windows ?? {}).filter(([, s]) => s).map(([name, s]) => h('section', { class: 'lately-window' },
+    h('h3', {}, name),
+    h('p', {}, usedLately(s)),
+    s.from === null ? h('p', { class: 'hint' }, tr('Cần thêm một mốc trong cùng kỳ hạn mức để so.')) : [
+      h('p', { class: 'hint' }, tf`Đã dùng ${fmtPoints(s.first)}% lúc ${fmtTime(s.from)}, ${fmtPoints(s.last)}% lúc ${fmtTime(s.to)}.`),
+      h('p', { class: 'hint' }, s.tokens ? tf`Token của các lượt đó: vào ${fmtCount(s.tokens.input)}, cache ${fmtCount(s.tokens.cached)}, ra ${fmtCount(s.tokens.output)}` : tr('Chưa đủ số token')),
+    ]));
+  return [
+    ...(rows.length ? rows : [h('p', {}, tr('Chưa có mốc nào.'))]),
+    h('p', { class: 'hint' }, tr('Có thể gồm hoạt động ngoài ACVX'), '. ', tr('Hai mốc nằm trong cùng một kỳ hạn mức, cách nhau tối đa 24 giờ. Lượt được tính vào lúc nó kết thúc; số vào chưa gồm phần cache.')),
+    h('p', { class: 'hint' }, tr('Nhà cung cấp không công bố cách đổi token ra %, nên ACVX không suy ra một lượt tốn bao nhiêu hay còn chạy được mấy lượt, và không chọn tài khoản theo số này.')),
+  ];
+}
+
+function explainHistory(name) {
+  const p = S.ov?.profiles?.find((x) => x.name === name);
+  if (!p) return;
+  const dlg = h('dialog', { class: 'small-dialog', 'aria-labelledby': 'lately-title' });
+  dlg.append(h('div', { class: 'dialog-form' },
+    h('div', { class: 'dialog-head' }, h('h2', { id: 'lately-title' }, tf`Mức dùng gần đây của ${name}`), h('button', { type: 'button', class: 'btn ghost icon', 'aria-label': tr('Đóng'), onclick: () => dlg.close() }, icon('x', { size: 16 }))),
+    historyDetails(p)));
+  dlg.addEventListener('close', () => { dlg.remove(); [...document.querySelectorAll('[data-fk]')].find((b) => b.dataset.fk === `how:${name}`)?.focus(); });
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 /** "còn 1g 39p" until a reset time; empty once it has passed. */
@@ -126,8 +208,9 @@ export function renderAccounts() {
       p.identity?.email || p.identity?.org ? h('div', { class: 'acct-detail', title: tr('Tài khoản đang đăng nhập trong profile này') }, [p.identity.email, p.identity.org].filter(Boolean).join(' · ')) : null,
       p.unavailable ? h('div', { class: 'acct-detail' }, serverText(p.unavailable)) : null,
       q?.windows?.length
-        ? h('div', { class: 'gauge' }, ...q.windows.map((w) => gauge(w, q)))
-        : q?.note && !q?.error ? null : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? `Quota: ${serverText(q.error)}` : tr('Chưa lấy quota')),
+        ? h('div', { class: 'gauge' }, ...q.windows.map((w) => gauge(w, q, p.history?.windows?.[w.name])))
+        : q?.note && !q?.error ? null : h('div', { class: `acct-detail${q?.errorKind === 'rate' ? ' muted' : ''}` }, q?.error ? noQuota(p, q) : tr('Chưa lấy quota')),
+      historyLine(p),
       q?.note ? h('div', { class: 'acct-detail muted' }, serverText(q.note)) : null,
       resetCreditsLine(p, q?.resetCredits),
       q?.newFields?.length ? h('div', { class: 'acct-detail muted', title: q.newFields.map((f) => `${f.key}: ${f.preview}`).join('\n') },

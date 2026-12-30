@@ -11,6 +11,7 @@ import { runTurn as defaultRunTurn } from './runners.mjs';
 import { EXPERIENCE_ASK, EXPERIENCE_JSON, EXPERIENCE_MODES, experienceMode, experienceNote, lessonsFor, listExperiences, parseExperience, recordExperience, recordOutcome } from './team-experience.mjs';
 import { budgetNote, normalizeLimits, spending, teamBudget } from './team-budget.mjs';
 import { attemptOf, keepUsage, usageByAccount, usageTotal } from './usage.mjs';
+import { recordTurn } from './quota-history.mjs';
 import { checkWatcher } from './team-evidence.mjs';
 import { KIND_CHECKS, PROBE_PLAN_NOTE, PROBE_VARIANTS, STRATEGY_SWITCH, TASK_KINDS, needsPreview, normalizeKind, parseSelection, selectorPrompt } from './team-probe.mjs';
 import { fileLedger, followEdits, inProject, overlap } from './team-files.mjs';
@@ -387,7 +388,7 @@ async function runAgent(ctx, { what, agent, prompt, session, readOnly, label, on
     let res;
     const ranAt = Date.now();
     const steps = stepTracker({ again: repeatedCheck(cfg, chat.cwd) });
-    const keep = (r) => { const a = attemptOf(r, { profile: profile.name, provider: profile.provider, what, ms: Date.now() - ranAt }); ctx.attempts.push(a); ctx.spend.used(a.tokens); };
+    const keep = (r) => { const a = attemptOf(r, { profile: profile.name, provider: profile.provider, what, ms: Date.now() - ranAt }); ctx.attempts.push(a); ctx.spend.used(a.tokens); recordTurn(cfg, profile, { turn: chat.pendingTurn?.turn, tokens: a.tokens, env: ctx.env }); };
     try {
       res = await runTurn({
         cfg, profile, settings, vendorSessionId: resume,

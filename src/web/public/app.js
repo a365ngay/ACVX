@@ -949,6 +949,21 @@ async function branchFrom(at, e) {
   });
 }
 
+/** This chat cannot go back (its disk could lose a message): the same in a new chat, with your words waiting in its box. Nothing is sent by itself. */
+async function branchBefore(again, why) {
+  const from = S.chat?.id;
+  if (!await askYes(`${why}\n\n${tr('Rẽ nhánh sang chat mới bây giờ?')}`)) { if (!$('#input').value.trim()) { $('#input').value = again.text; autosize(); } return; }
+  await guard(async () => {
+    const r = await api(`chats/${encodeURIComponent(from)}/branch`, { method: 'POST', body: { at: again.at, ts: again.ts, keep: 'before' } });
+    S.pending.set(r.chat.id, (again.attachments ?? []).map((a) => ({ ...a })));
+    await openChat(r.chat.id);
+    $('#input').value = again.text;
+    autosize(); renderAttachments();
+    loadChats().catch(() => {});
+    toast(tr('Đã rẽ nhánh sang chat mới · chat cũ vẫn giữ nguyên'));
+  });
+}
+
 function thinkingBlock(text) {
   const body = h('div', { class: 'think-body', html: markdown(text) });
   return h('details', { class: 'think' }, h('summary', {}, icon('chevronRight', { size: 12 }), h('span', {}, tr('Suy nghĩ'))), body);
@@ -1783,7 +1798,7 @@ async function send({ answers = null, attach = false, again = null } = {}) {
       const data = await res.json().catch(() => ({}));
       // refused, so it is in no chat: your words go back to the box
       if (typed && !answers && here() && !input.value.trim()) { input.value = text; autosize(); S.pending.set(chatId, ready); renderAttachments(); box.drop(mine); }
-      throw new Error(serverText(data.error) ?? `HTTP ${res.status}`);
+      throw Object.assign(new Error(serverText(data.error) ?? `HTTP ${res.status}`), { offer: data.offer });
     }
     accepted = true;
     turnId = res.headers.get('x-acm-turn');
@@ -1801,8 +1816,11 @@ async function send({ answers = null, attach = false, again = null } = {}) {
       // not sent again: the chat is as it was (drawn again below, from what the server has), and what you changed is not lost
       box.drop(mine);
       if (here()) { S.transcript = was.transcript; S.chat.checkpoints = was.checkpoints; S.chat.claims = was.claims; renderMessages(); renderTurnBar(); }
-      if (again.edited && here() && !input.value.trim()) { input.value = again.text; autosize(); }
-      toast(error.message, true);
+      if (error.offer === 'branch' && here()) branchBefore(again, error.message);
+      else {
+        if (again.edited && here() && !input.value.trim()) { input.value = again.text; autosize(); }
+        toast(error.message, true);
+      }
     } else box.append(h('div', { class: 'relay bad' }, error.message));
   } finally {
     dropDraft();
@@ -2120,7 +2138,7 @@ function renderAgentMenu() {
   for (const p of S.ov.profiles.filter((x) => x.enabled)) {
     const [cls, label] = stateOf(p);
     const top = scarcest(p.quota);
-    const meter = !top ? null : h('span', { class: `am-quota${top.old ? ' old' : ` ${leftLevel(top.left)}`}`, title: `${tr('Quota còn lại (cửa sổ còn ít nhất)')}${top.old ? ` · ${tr('Số liệu cũ, có thể đã khác')}` : ''}` },
+    const meter = !top ? null : h('span', { class: `am-quota${top.old ? ' old' : ` ${leftLevel(top.left)}`}`, title: `${tr('Quota còn lại (cửa sổ còn ít nhất)')}${top.partial ? ` · ${tr('Một số hạn mức chưa rõ')}` : ''}${top.old ? ` · ${tr('Số liệu cũ, có thể đã khác')}` : ''}` },
       h('span', { class: 'am-bar' }, h('i', { style: `width:${top.left}%` })), leftText(top.left));
     agents.push(item(chat.pinned && chat.current === p.name, p.name,
       cls === 'ok' ? [p.kindLabel ?? S.ov.providers[p.provider]?.label, p.identity?.email].filter(Boolean).join(' · ') : label,

@@ -553,6 +553,17 @@ const TEXTS = [
   ['chat không còn giữ lượt này', 'the chat no longer keeps this turn'],
   ['thư mục này là ổ đĩa hoặc thư mục người dùng, ACVX không ghi trạng thái của nó', 'this folder is a drive or your home folder, whose state ACVX does not record'],
   ['Không ghi trạng thái của thư mục này (ổ đĩa hoặc thư mục người dùng), nên không hoàn tác được những gì lượt này thay đổi.', 'The state of this folder (a drive or your home folder) is not recorded, so what this turn changes cannot be undone.'],
+  ['Ổ đĩa chứa dữ liệu của ACVX không cho giữ bản cũ trong lúc lùi lại, nên ACVX không lùi chat này để tránh mất tin. Chưa có gì thay đổi. Hãy rẽ nhánh từ trước tin này rồi gửi ở chat mới', 'The disk with ACVX\'s data cannot keep the old copy while a chat goes back, so ACVX does not take this chat back: a message could be lost. Nothing has changed. Branch from before this message and send it in the new chat'],
+  ['Không đọc được mốc hoàn tác gần nhất của dự án này: {}', 'The latest undo point of this project could not be read: {}'],
+  ['{}, không có lời báo nào; đã thử hai lần, lần đầu {}', '{} and said nothing; tried twice, the first time {}'],
+  ['git {} thoát mã {}', 'git {} ended with code {}'],
+  ['git {} bị dừng bởi tín hiệu {}', 'git {} was ended by signal {}'],
+  ['git bị dừng bởi tín hiệu {}', 'git was ended by signal {}'],
+  ['Mốc hoàn tác gần nhất của dự án này bị hỏng (có thể do mất điện). ACVX đã giữ nó riêng và ghi mốc mới; lượt này vẫn hoàn tác được.', 'The latest undo point of this project was damaged (a power cut can do that). ACVX kept it aside and recorded a new one; this turn can still be undone.'],
+  ['lịch sử quota do bản ACVX mới hơn ghi', 'the quota history was written by a newer ACVX'],
+  ['lịch sử quota đang được một ACVX khác ghi', 'another ACVX is writing the quota history'],
+  ['Chưa xoá được lịch sử quota: {}', 'The quota history could not be deleted: {}'],
+  ['Không có đường dẫn này', 'There is no such address'],
 ];
 
 export const serverTexts = new Set(TEXTS.map(([vi]) => vi));

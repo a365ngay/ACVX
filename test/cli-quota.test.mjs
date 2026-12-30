@@ -24,8 +24,8 @@ test('acm quota: the share left, never "0%" while something is, and no number wh
   const out = execFileSync(process.execPath, [path('bin/acm.mjs'), 'quota'], { encoding: 'utf8' });
   assert.match(out, /còn lại/);
   assert.doesNotMatch(out, /đã dùng/);
-  for (const [name, says] of [['w-most', '95%'], ['w-tiny', '<1%'], ['w-none', '0%'], ['w-new', '99%'], ['w-untold', '—']]) {
-    assert.match(out, new RegExp(`${name} ${says}(\\s|$)`), `${name}: ${out}`);
+  for (const [name, says] of [['w-most', 'Còn 95%'], ['w-tiny', 'Còn <1%'], ['w-none', 'Còn 0%'], ['w-new', 'Còn 99%'], ['w-untold', 'Chưa rõ']]) {
+    assert.match(out, new RegExp(`${name} +${says}(\\s|$)`), `${name}: ${out}`);
   }
 });
 

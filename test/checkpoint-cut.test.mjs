@@ -1,6 +1,6 @@
 /*
- * A git of the undo store that is ended from outside: on Windows ACVX ends a program by its number, which takes some
- * 300 ms, and by then the number can be the next git's (seen once on CI: "git thoát mã 1", nothing on stderr).
+ * A git of the undo store that ends in failure without a word (seen once on CI on Windows: "git thoát mã 1", nothing on
+ * stderr). What ended it is not known.
  * A turn does not begin without its snapshot, so that one is taken anew.
  */
 import test from 'node:test';
@@ -61,7 +61,7 @@ test('ended every time: it is said, after two attempts and no more', async () =>
   const dir = project(); await snapshot(cfg, dir);
   writeFileSync(join(dir, 'a.txt'), 'hai\n'); asked.length = 0;
   cut = { what: 'add', times: 99 };
-  await assert.rejects(snapshot(cfg, dir), /git thoát mã 1/); cut = null;
+  await assert.rejects(snapshot(cfg, dir), /git add thoát mã 1.*đã thử hai lần, lần đầu git add thoát mã 1/); cut = null;
   assert.equal(asked.filter((a) => a === 'add').length, 2);
   await snapshot(cfg, dir);
 });

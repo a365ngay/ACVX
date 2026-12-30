@@ -12,6 +12,7 @@ import { ensureCli } from './cli-install.mjs';
 import { agyStatus } from './agy.mjs';
 import { keychainHasLogin, runsAtDefaultHome } from './claude-keychain.mjs';
 import { zcliEnv, zcliStatus } from './zcli.mjs';
+import { clearHistory, renameHistory } from './quota-history.mjs';
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,40}$/i;
 
@@ -441,6 +442,7 @@ export function removeProfile(cfg, name, { env = process.env } = {}) {
   delete cfg.profiles[name];
   cfg.pool.order = cfg.pool.order.filter((n) => n !== name);
   saveConfig(cfg, env);
+  try { clearHistory(cfg, name); } catch { /* gone with the next sample of any account (quota-history.mjs) */ }
   return profile.home;
 }
 
@@ -612,6 +614,7 @@ export function renameProfile(cfg, oldName, newName, { env = process.env } = {})
   cfg.profiles = Object.fromEntries(Object.entries(cfg.profiles).map(([k, v]) => [k === oldName ? next : k, v]));
   cfg.pool.order = (cfg.pool.order ?? []).map((n) => (n === oldName ? next : n));
   saveConfig(cfg, env);
+  renameHistory(cfg, oldName, next);
 
   const st = loadState(env);
   if (st.profiles?.[oldName]) {

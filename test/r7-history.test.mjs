@@ -37,10 +37,10 @@ function between(file, { before = () => {}, after = () => {}, links = true }, wo
 }
 const texts = (id) => readChatTranscript(cfg, id).map((e) => e.text);
 
-for (const links of [true, false]) {
-  test(`written over after it was read, same size and time${links ? '' : ', on a disk without second names'}: refused, nothing changed`, () => {
+{
+  test('written over after it was read, same size and time: refused, nothing changed', () => {
     const h = history(); const fresh = OLD.replace('AAA', 'BBB');
-    between(h.file, { links }, () => assert.throws(() => cutChatTranscript(cfg, h.id, 2, { check: () => put(h.file, fresh) }), { status: 409 }));
+    between(h.file, {}, () => assert.throws(() => cutChatTranscript(cfg, h.id, 2, { check: () => put(h.file, fresh) }), { status: 409 }));
     assert.equal(readFileSync(h.file, 'utf8'), fresh);
     assert.equal(statSync(h.file).mtimeMs, TIME * 1000);
     assert.deepEqual([readRewound(cfg, h.id), h.left()], [[], []]);

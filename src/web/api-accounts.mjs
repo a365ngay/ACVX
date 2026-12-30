@@ -10,6 +10,7 @@ import {
   addProfileWithCli, checkApiKey, cleanBaseUrl, deleteApiKey, hasApiKey, placeKeys, removeProfile, renameProfile, saveApiKey, validProfileName,
 } from '../profiles.mjs';
 import { BACKENDS, PROVIDERS, agentKind, normalizeEffort } from '../providers.mjs';
+import { clearHistory, retrySample, setHistory } from '../quota-history.mjs';
 import { HttpError, nullable, readBody, sendJson, str } from './http.mjs';
 
 const GEMINI_KEY_ONLY = 'Gemini CLI chỉ chạy bằng API key từ Google AI Studio (Google đã ngừng cho tài khoản Google cá nhân). Nhập API key, hoặc thêm tài khoản loại Antigravity.';
@@ -38,6 +39,21 @@ export function apiAccounts({ cfg, clis, ensure, env, logins, missingBins, overv
 
     if (a === 'quota' && b === 'refresh' && method === 'POST') {
       await syncQuota({ force: true });
+      return sendJson(res, 200, overview());
+    }
+
+    // what the quota did lately, kept on this computer (quota-history.mjs): on or off, forgotten, or a sample written again
+    if (a === 'quota-history') {
+      const c = cfg();
+      if (method === 'PUT' && !b) {
+        const { on } = await readBody(req);
+        if (typeof on !== 'boolean') throw new HttpError(400, 'on?');
+        saveConfig(setHistory(c, on), env);
+      } else if (method === 'DELETE' && !b) {
+        try { clearHistory(c); } catch (e) { throw new HttpError(409, `Chưa xoá được lịch sử quota: ${e.message}`); }
+      } else if (method === 'POST' && b === 'retry') {
+        for (const p of poolProfiles(c)) retrySample(c, p, { env });
+      } else throw new HttpError(404, 'Không có đường dẫn này');
       return sendJson(res, 200, overview());
     }
 

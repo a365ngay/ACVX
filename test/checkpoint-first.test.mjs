@@ -45,7 +45,8 @@ test('the first snapshot of a project has half an hour, each later one two minut
   assert.equal(neverRecorded(cfg, dir), true);
   limits.length = 0;
   await snapshot(cfg, dir);
-  assert.equal(limits.find(([what]) => what === 'add')[1], 30 * 60_000);
+  const first = limits.find(([what]) => what === 'add')[1]; // for all of it: what was used until then is off
+  assert.ok(first > 29 * 60_000 && first <= 30 * 60_000, String(first));
   assert.equal(neverRecorded(cfg, dir), false);
   writeFileSync(join(dir, 'a.txt'), 'hai\n'); limits.length = 0;
   await snapshot(cfg, dir);

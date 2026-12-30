@@ -298,6 +298,13 @@ function settingsAccounts(body, tools) {
       h('div', { id: 'acct-add-slot' })),
     h('div', { id: 'accounts', class: 'acct-grid' })));
   renderAccounts();
+  const keep = h('input', { type: 'checkbox', checked: Boolean(ov.quotaHistory), onchange: () => { keep.disabled = true; saveHistory(keep.checked); } });
+  body.append(h('section', {}, h('h3', {}, tr('Lịch sử quota')),
+    h('label', { class: 'check' }, keep, tr('Lưu lịch sử quota trên máy')),
+    h('p', { class: 'hint' }, tr(HISTORY_SCOPE)),
+    h('button', { type: 'button', class: 'btn small ghost', onclick: async () => {
+      if (await askYes(tr('Xoá lịch sử quota đã lưu của mọi tài khoản? Không lấy lại được.'))) guard(async () => { S.ov = await api('quota-history', { method: 'DELETE' }); toast(tr('Đã xoá lịch sử quota')); renderSettings(); });
+    } }, tr('Xoá lịch sử quota'))));
   settingsPlatforms(body);
   const seal = h('input', { type: 'checkbox', checked: Boolean(ov.secretStore), onchange: async () => {
     seal.disabled = true;
