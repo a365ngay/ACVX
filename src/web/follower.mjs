@@ -19,11 +19,13 @@ export const holdsBack = (agent = '') => /AppleWebKit/.test(agent) && !/Chrom(e|
 /**
  * @param res   the page's open response
  * @param turn  { log, draft: { no, text } } `draft` is the reply being typed; `no` changes when it ends
+ *              `turn.waiting(ev)`: what is waited for as it is now, for an event that told it a while ago; without one, for a page that comes back
  * @param from  the page has every event up to this number
  * @param nudge send a space after the last event (it is part of the next line, and still JSON)
  */
 export function followPage(res, turn, { from = 0, stalledMs = STALLED_MS, nudge = false } = {}) {
   let cursor = from; // last event sent
+  let back = from > 0;
   let whole = !from; // everything so far was sent: the log can say how many steps it left out
   let full = false; // the connection takes no more for now
   let closed = false;
@@ -36,8 +38,9 @@ export function followPage(res, turn, { from = 0, stalledMs = STALLED_MS, nudge 
   function next() {
     let out = '';
     const before = cursor;
-    const add = (ev) => { out += `${JSON.stringify(ev)}\n`; };
+    const add = (ev) => { out += `${JSON.stringify(ev.type === 'status' && ev.step ? turn.waiting?.(ev) ?? ev : ev)}\n`; };
     const { log, draft } = turn;
+    if (back) { const ev = turn.waiting?.(); if (ev) add(ev); back = false; } // it counts on from there, or stops
     if (shown && shown.no !== draft.no) { add({ type: 'preview-end' }); shown = null; }
     for (const ev of log.read(cursor, whole, CHUNK)) {
       add(ev);

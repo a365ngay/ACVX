@@ -39,7 +39,7 @@ export function createTurnLog(first = [], max = TURN_EVENTS_MAX, { maxBytes = TU
   let droppedSeq = 0; // the newest of them
   let seq = 0;
   const latest = new Map(); // type (and task) -> its newest event
-  const keyOf = (ev) => `${ev.type}/${ev.task ?? ''}`;
+  const keyOf = (ev) => `${ev.type}/${ev.task ?? ''}${ev.step === undefined ? '' : '/step'}`; // what is waited for says nothing of which account it is
   const current = (ev) => !LATEST.has(ev.type) || latest.get(keyOf(ev)) === ev;
 
   function condense() {

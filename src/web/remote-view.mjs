@@ -200,10 +200,11 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       }
       // The running turn, grouped like the desktop: each message you sent, then one reply with its steps.
       const live = [];
-      let status = null, background = [];
+      let status = null, waits = null, background = [];
       for (const e of turn?.log.recent(500) ?? []) {
         if (e.type === 'user' || e.type === 'inject') { live.push({ role: 'user', text: e.text, attachments: e.attachments }); continue; }
-        if (e.type === 'status' || e.type === 'warn') status = String(e.text ?? '').slice(0, 160);
+        if (e.type === 'status' && 'step' in e) waits = e.step ? String(e.text ?? '').slice(0, 160) : null;
+        else if (e.type === 'status' || e.type === 'warn') status = String(e.text ?? '').slice(0, 160);
         if (e.type === 'background' && Array.isArray(e.tasks)) background = e.tasks.slice(0, 10).map(t => String(t?.label || t?.id || '').slice(0, 120));
         if (!['text', 'tool', 'thinking', 'todos'].includes(e.type)) continue;
         let reply = live.at(-1);
@@ -218,7 +219,7 @@ export function createRemote({ env, cfg, running, turns, sendAfterStop, approval
       for (const e of history.entries) add(e.role, e.text, e.attachments, e.flow, e.idx, e.todosOpen);
       return { version, title, messages, approval, queued: queue.length, turn: turn?.startedAt ?? null,
         agent: chat.current || 'Tự chọn', partial: !left || messages.length >= 60 || history.entries.length > 60,
-        ...(turn ? { live: { status, background } } : {}),
+        ...(turn ? { live: { status: waits ?? status, background } } : {}),
         // a cut-off turn the PC offers to go on with: why it waits and the steps in doubt, by name only
         ...(control && chat.interrupted?.text && !running.has(chat.id) ? { interrupted: {
           at: chat.interrupted.at ?? null, ...(chat.interrupted.ask ? { ask: String(chat.interrupted.ask) } : {}),

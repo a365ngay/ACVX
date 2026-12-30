@@ -19,6 +19,7 @@ import { planWatch } from './plan.mjs';
 import { stopDesk } from './task-stop.mjs';
 import { codexStep, toolTracker } from './tool-events.mjs';
 import { killTree, killTreeOnExit, runJsonLines } from './spawnx.mjs';
+import { outcomeOf } from './turn-steps.mjs';
 import { noteFirsts, noteGone, turnTiming, whyGone } from './turn-timing.mjs';
 import { explainZcliError } from './zcli.mjs';
 
@@ -1406,7 +1407,13 @@ function accountHome(profile) {
   return profile.provider === 'codex' ? env.CODEX_HOME || join(homedir(), '.codex') : profile.home;
 }
 
-export function runTurn(given) {
+export async function runTurn(given) {
+  const timing = turnTiming();
+  let res;
+  try { res = await callAgent(given); return res; } finally { timing.over(outcomeOf(res)); }
+}
+
+function callAgent(given) {
   if (given.signal?.aborted) return Promise.resolve(stoppedFirst(given));
   const p = given.profile.provider;
   const timing = turnTiming();

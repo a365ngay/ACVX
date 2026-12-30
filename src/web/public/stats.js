@@ -1,6 +1,6 @@
 /* Settings → Báo cáo: turns, tokens, cost and speed. */
 
-import { S, $, h, api, app, guard, baseName } from './ui.js';
+import { S, $, h, api, app, fmtTime, guard, baseName } from './ui.js';
 import { tr, tf, locale } from './i18n.js';
 
 export const money = (n) => (n >= 100 ? `$${n.toFixed(0)}` : n >= 1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toFixed(3)}` : '$0');
@@ -26,6 +26,37 @@ function speedSection({ providers, keepDays, counts = {}, on = true, again }) {
     h('div', { class: 'dialog-actions' },
       h('button', { type: 'button', class: 'btn small', onclick: () => guard(async () => { await api('timings', { method: 'POST', body: { measure: !on } }); again(); }) }, on ? tr('Ngừng đo') : tr('Bật đo')),
       h('button', { type: 'button', class: 'btn small', onclick: () => guard(async () => { await api('timings', { method: 'DELETE' }); again(); }) }, tr('Xoá số đo'))));
+}
+
+const STEP_NAMES = {
+  update: 'Đợi cập nhật CLI', check: 'Dừng lượt kiểm tra trước', lock: 'Đợi lượt chụp', snapshot: 'Ghi trạng thái dự án', first: 'Ghi trạng thái lần đầu', record: 'Ghi lượt chạy',
+  browser: 'Nối trình duyệt', probe: 'trong đó: tìm extension', wake: 'trong đó: đợi extension nối lại', mobile: 'Mở Android', plan: 'Xem có cần nhóm agent không',
+  context: 'Soạn ngữ cảnh', mcp: 'Chuẩn bị công cụ', agent: 'Khởi động agent', reply: 'Đợi phản hồi đầu', paint: 'Hiện lên màn hình',
+};
+const GROUP_NAMES = { all: 'Tất cả', warm: 'Phiên giữ sẵn', cold: 'Khởi động mới', browser: 'Có trình duyệt', plain: 'Không trình duyệt', bad: 'Lỗi hoặc dừng' };
+
+/** Where turns waited, step by step (turn-steps.mjs): the longest wait first, those with few turns after them, without a place. */
+export function waitsSection(v, group = 'all', now = Date.now()) {
+  const sec = (x) => (x < 1000 ? `${x} ms` : `${(x / 1000).toFixed(x < 10_000 ? 1 : 0)} s`);
+  const pct = (x) => `${Math.round(100 * x)}%`;
+  const box = h('section', { class: 'stats-sec waits' }, h('h3', {}, tr('Bạn thường chờ ở đâu?')));
+  if (!v || v.state === 'error') { box.append(h('p', { class: 'hint', role: 'alert' }, tr('Không đọc được số liệu'))); return box; }
+  if (v.state === 'empty') { box.append(h('p', { class: 'hint' }, tr('Chưa có lượt được đo'))); return box; }
+  const g = v.groups[group];
+  const known = g.steps.filter((s) => s.n);
+  const rows = [...known.filter((s) => s.n >= v.few).sort((a, b) => b.sum - a.sum), ...known.filter((s) => s.n < v.few), ...g.steps.filter((s) => !s.n)];
+  const num = (...x) => h('td', { class: 'num' }, ...x);
+  box.append(
+    h('div', { class: 'seg waits-groups', role: 'group', 'aria-label': tr('Nhóm lượt') }, ...Object.entries(GROUP_NAMES).map(([id, name]) => h('button', { type: 'button', class: id === group ? 'on' : '', 'aria-pressed': String(id === group),
+      onclick: () => { const next = waitsSection(v, id, now); box.replaceWith(next); next.querySelector('.waits-groups .on')?.focus(); } }, tr(name)))),
+    now - v.to > 3_600_000 ? h('p', { class: 'hint' }, tf`Đến ${fmtTime(v.to)}`) : null,
+    h('div', { class: 'speed-scroll' }, h('table', { class: 'stats-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, tr('Bước')), ...[tr('Số lần'), 'p50 / p90', '> 2 s', '> 10 s'].map((t) => h('th', { class: 'num' }, t)))),
+      h('tbody', {}, rows.map((s) => h('tr', {}, h('td', {}, tr(STEP_NAMES[s.step]), s.n && s.n < v.few ? h('span', { class: 'hint' }, ' · ', tr('Ít mẫu')) : null),
+        ...(s.n ? [num(String(s.n)), num(sec(s.p50), h('span', { class: 'speed-slow' }, ` / ${sec(s.p90)}`)), num(pct(s.over2)), num(pct(s.over10))] : [num('—'), num('—'), num('—'), num('—')])))))),
+    h('p', { class: 'hint' }, g.unassigned ? tf`Chuẩn bị mà chưa rõ ở bước nào: ${sec(g.unassigned.p50)} / ${sec(g.unassigned.p90)}. ` : null,
+      tf`${v.turns} lượt trong ${v.days} ngày gần nhất. Bước có tổng thời gian chờ lớn nhất đứng đầu; dưới ${v.few} lần thì chưa xếp. p90: 90% số lần nhanh hơn. Một lượt đổi tài khoản được tính từng lần thử.`));
+  return box;
 }
 
 /** What ACVX puts into messages itself, by kind of turn. Estimated from the text: no CLI counts it apart. */
@@ -112,6 +143,7 @@ export async function renderStats(box, days = 30) {
       table(tr('Theo tài khoản'), st.byProfile.map((r) => row(h('span', {}, h('i', { class: `dot ${r.provider ?? ''}` }), ' ', r.profile), r)), tr('Tài khoản')),
       table(tr('Theo dự án'), st.byProject.map((r) => row(h('span', { title: r.cwd ?? '' }, r.name ?? baseName(r.cwd ?? r.key)), r)), tr('Dự án'))),
     st.added?.length ? addedSection(st.added) : null,
+    waitsSection(speed?.steps),
     speed ? speedSection({ ...speed, again: () => renderStats(box, days) }) : null,
     diagnosticsSection(),
     st.team?.runs ? h('p', { class: 'hint' }, tf`Nhóm agent: ${st.team.runs} lượt, ${st.team.passed} đạt, ${st.team.failed} còn điểm cần sửa, ${st.team.unverified} chưa kiểm chứng (${Math.round((100 * st.team.unverified) / st.team.runs)}%).`) : null,

@@ -564,6 +564,15 @@ const TEXTS = [
   ['lịch sử quota đang được một ACVX khác ghi', 'another ACVX is writing the quota history'],
   ['Chưa xoá được lịch sử quota: {}', 'The quota history could not be deleted: {}'],
   ['Không có đường dẫn này', 'There is no such address'],
+  ['Đang cập nhật CLI', 'Updating the CLI'],
+  ['Đang dừng lượt kiểm tra trước', 'Stopping the earlier check'],
+  ['Đang đợi lượt chụp', 'Waiting for its turn to snapshot'],
+  ['Đang ghi lượt chạy', 'Saving the turn'],
+  ['Đang nối trình duyệt', 'Connecting the browser'],
+  ['Đang mở Android', 'Opening Android'],
+  ['Đang soạn ngữ cảnh', 'Preparing the context'],
+  ['Đang chuẩn bị công cụ', 'Preparing the tools'],
+  ['Đang khởi động agent', 'Starting the agent'],
 ];
 
 export const serverTexts = new Set(TEXTS.map(([vi]) => vi));

@@ -6,6 +6,7 @@ import { CEILING_NOTE, asksLess, ceilingOf, heldBack, keepWithin, listProfiles, 
 import { allLimits, handoffBrief } from './handoff.mjs';
 import { compactNotes, cutMiddle, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { attemptOf } from './usage.mjs';
+import { turnTiming } from './turn-timing.mjs';
 import { historyOn, recordSample, recordTurn, whoOf } from './quota-history.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { takesMobile } from './mobile/tools.mjs';
@@ -525,6 +526,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
       settings.model = light;
       settings.effort = null;
     }
+    let step = turnTiming().open('context');
     const experience = learningTurn(cfg, chat, userText, profile.name, learning && !shownText);
     let handed = null;
     let noted = null; // ACVX's own notes in this message (notes.mjs)
@@ -532,11 +534,13 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     const prompt = buildPrompt(cfg, chat, transcript, profile.provider, userText, { interrupted, browser, browserIssue, mobile: phone, mobileIssue: phoneIssue, attachments, tailOnly: true, onContext: (x) => { handed = x; }, onNotes: (x) => { noted = x; } }) + (experience?.note ?? '');
     // what ACVX put into the message, about: no CLI tells it apart from the rest
     const added = { notes: noted?.tokens ?? 0, ...(handed ? { handoff: handed.tokens } : {}), ...(experience?.note || noted?.memoryTokens ? { lessons: estimateTokens(experience?.note) + (noted?.memoryTokens ?? 0) } : {}) };
+    step();
+    step = turnTiming().open('mcp');
     try {
       prepareProfile(cfg, profile, { forTurn: true });
     } catch (error) {
       ui.warn?.(`Không đồng bộ được cấu hình cho ${profile.name}: ${error.message}`);
-    }
+    } finally { step(); }
     ui.status?.(`${profile.name} · ${kindLabel(profile)}${settings.model ? ` · ${settings.model}` : ''}${settings.effort ? ` · effort ${settings.effort}` : ''}${vendor ? '' : transcript.length ? ' · nạp ngữ cảnh' : ' · phiên mới'}`);
     if (handed) {
       const { missing, ...said } = handed;

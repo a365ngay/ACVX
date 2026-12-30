@@ -10,6 +10,7 @@ import { initBrowserPane } from './browserpane.js';
 import { initPhonePane } from './phonepane.js';
 import { draftText, followBottom, framePainter } from './stream-paint.js';
 import { followTurn } from './stream-read.js';
+import { waitStatus } from './wait-status.js';
 import { serverText, teamReport } from './server-text.js';
 import { approvalKeys } from './approval-focus.js';
 import { initBoard } from './board.js';
@@ -1514,9 +1515,20 @@ async function send({ answers = null, attach = false, again = null } = {}) {
   // Activity line at the bottom of the bubble, like the Claude app: what the agent does now + time.
   const act = { el: null, label: null, time: null, timer: null };
   const secs = () => { const s = Math.round((Date.now() - started) / 1000); return s < 60 ? tf`${s} giây` : tf`${Math.floor(s / 60)} phút ${s % 60} giây`; };
+  const waits = waitStatus();
+  let doing = ''; // what the line says when nothing is waited for
   const setActivity = (text) => {
+    doing = text;
     if (!act.el) return;
-    act.label.textContent = text;
+    act.label.textContent = waits.text() ?? text;
+  };
+  /** Once a second, while you look at this chat. */
+  const tick = () => {
+    if (!act.el || !here() || document.hidden) return;
+    const said = waits.text();
+    if (said !== null || act.said) act.label.textContent = said ?? doing;
+    act.said = said !== null;
+    if (!waits.lost) act.time.textContent = secs();
   };
   const stopActivity = (final) => {
     clearInterval(act.timer);
@@ -1531,11 +1543,12 @@ async function send({ answers = null, attach = false, again = null } = {}) {
     seg = null;
     liveBody = h('div', { class: 'msg-flow' });
     liveWho = h('span', {}, profile ?? 'agent');
-    act.label = h('span', { class: 'act-label' }, tr('Đang suy nghĩ'));
+    doing = tr('Đang suy nghĩ');
+    act.label = h('span', { class: 'act-label' }, waits.text() ?? doing);
     act.time = h('span', { class: 'act-time' }, secs());
     act.el = h('div', { class: 'activity' }, h('span', { class: 'act-spin' }, icon('sparkle', { size: 15 })), act.label, act.time);
     clearInterval(act.timer);
-    act.timer = setInterval(() => { if (act.time) act.time.textContent = secs(); }, 1000);
+    act.timer = setInterval(tick, 1000);
     live = h('div', { class: `msg assistant ${prov ?? ''}` }, h('div', { class: 'msg-who' }, h('i', { class: `dot ${prov ?? ''}` }), liveWho), liveBody, act.el);
     if (todoEl) live.insertBefore(todoEl, act.el); // the checklist stays below the newest reply
     box.append(live);
@@ -1649,7 +1662,11 @@ async function send({ answers = null, attach = false, again = null } = {}) {
       scroll();
       return;
     }
-    if (ev.type === 'status') {
+    if (ev.type === 'status' && 'step' in ev) {
+      if (!waits.take(ev, turnId)) return;
+      ensureLive(currentProfile);
+      tick();
+    } else if (ev.type === 'status') {
       currentProfile = ev.text.split(' · ')[0];
       setHint(`▸ ${serverText(ev.text)}`);
       if (live && !liveBody.children.length) {
@@ -1756,6 +1773,7 @@ async function send({ answers = null, attach = false, again = null } = {}) {
     } else if (ev.type === 'note') {
       box.append(h('div', { class: 'relay info' }, serverText(ev.text)));
     } else if (ev.type === 'done') {
+      waits.clear();
       painter.flush();
       const r = ev.result;
       if (!attach || !idle) {
@@ -1805,8 +1823,8 @@ async function send({ answers = null, attach = false, again = null } = {}) {
     await followTurn({
       first: res,
       reopen: (turn, from) => fetch(`/api/chats/${encodeURIComponent(chatId)}/stream?turn=${turn}&from=${from}`, { headers: { 'x-acm-token': TOKEN } }),
-      lost: () => setActivity(tr('Mất kết nối, đang nối lại…')),
-      resumed: () => { dropDraft(); if (here()) follow.sync(); setActivity(tr('Đang suy nghĩ')); },
+      lost: () => { waits.gone(); tick(); },
+      resumed: () => { dropDraft(); if (here()) follow.sync(); waits.back(); setActivity(tr('Đang suy nghĩ')); }, // what it waits for comes first (follower.mjs)
       handle: show,
     });
   } catch (error) {
@@ -1826,6 +1844,7 @@ async function send({ answers = null, attach = false, again = null } = {}) {
     dropDraft();
     painter.flush();
     steps.clear(); // nothing runs once the turn is over
+    waits.clear();
     if (act.el) stopActivity(liveBody?.children.length ? tr('Xong') : null);
     if (live && !liveBody.children.length) box.drop(live);
     S.streams.delete(chatId);

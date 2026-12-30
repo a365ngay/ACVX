@@ -40,6 +40,7 @@ import { diagnostics } from '../diagnostics.mjs';
 import { exitView, setRecording } from '../exit-record.mjs';
 import { usageStats } from '../stats.mjs';
 import { clearTimings, countEvent, createTiming, saveTiming, timingStats, withTiming } from '../turn-timing.mjs';
+import { STEP_SAYS, saveSteps, stepStats } from '../turn-steps.mjs';
 import { saverModes } from '../token-saver.mjs';
 import { describeSchedule, isDue, nextRun } from '../schedule.mjs';
 import { watchTranscripts } from '../history/watch.mjs';
@@ -606,7 +607,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       }
     }
 
-    if (a === 'timings' && method === 'DELETE') { clearTimings(env); return sendJson(res, 200, { ok: true }); }
+    if (a === 'timings' && method === 'DELETE') { clearTimings(env, cfg()); return sendJson(res, 200, { ok: true }); }
     if (a === 'timings' && method === 'POST') { // what became of a suggested next message
       const { hint, measure } = await readBody(req);
       if (typeof measure === 'boolean') { const c = cfg(); c.ui = { ...(c.ui ?? {}), measure }; saveConfig(c, env); }
@@ -614,7 +615,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       else throw new HttpError(400, 'hint?');
       return sendJson(res, 200, { ok: true });
     }
-    if (a === 'timings' && method === 'GET') return sendJson(res, 200, { ...timingStats({ env, days: Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30)) }), on: cfg().ui?.measure !== false });
+    if (a === 'timings' && method === 'GET') return sendJson(res, 200, { ...timingStats({ env, days: Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30)) }), steps: stepStats(cfg()), on: cfg().ui?.measure !== false });
     if (a === 'diagnostics' && method === 'GET') return sendJson(res, 200, diagnostics(cfg(), { env }));
     if (a === 'diagnostics' && method === 'POST') { // how the server ends is written down, on this computer only
       const { exits } = await readBody(req) ?? {};
@@ -892,7 +893,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const pump = () => { for (const page of turn.pages) page.pump(); };
     // Keep one draft for reconnects. Only completed blocks belong in the replay log.
     const emit = (ev) => {
-      if (turn.draft.text && ['text', 'inject', 'status', 'done', 'tool', 'ask'].includes(ev.type)) turn.draft = { no: turn.draft.no + 1, text: '' };
+      if (turn.draft.text && ev.step === undefined && ['text', 'inject', 'status', 'done', 'tool', 'ask'].includes(ev.type)) turn.draft = { no: turn.draft.no + 1, text: '' };
       if (ev.type === 'tool-stop') turn.stops.add(ev.stop);
       if (ev.type === 'background') for (const t of ev.tasks ?? []) if (t.stop) turn.stops.add(t.stop);
       if (ev.type === 'tool') turn.now = { name: ev.name, detail: String(ev.detail ?? '').slice(0, 200) }; // for the board
@@ -956,7 +957,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (res) attachTurn(chat.id, res); // the page that sent it follows like any other (closing it does not abort)
 
     const ui = {
-      status: (t) => emit({ type: 'status', text: t }),
+      status: (t) => emit({ type: 'status', ...(typeof t === 'string' ? { text: t } : t) }), // words, or a step it waits for
       warn: (t) => emit({ type: 'warn', text: t }),
       event: (ev) => {
         if (ev?.type === 'delivery') {
@@ -985,6 +986,14 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         }
       },
     };
+    // what the turn waits for, once that takes a while; also when nothing is kept of it (Settings: Ngừng đo)
+    const { timing } = turn;
+    const waitsFor = (s) => ({ ...s, turnId: turn.id, text: STEP_SAYS[s.step] ?? '' });
+    const live = timing.watch((s) => ui.status(waitsFor(s)));
+    turn.waiting = (ev) => { const s = live.now(); return ev && ev.sequence !== s.sequence ? ev : { type: 'status', ...waitsFor(s), ...(ev?.seq ? { seq: ev.seq } : {}) }; };
+    const flags = { browser: false }; // of this turn, for what is kept
+    /** While `job` lasts the turn waits for `step`. */
+    const during = async (step, job, more) => { const over = timing.open(step, more); try { return await job(); } finally { over(); } };
     let approveToken = approveTokens.get(chat.id);
     if (!approveToken) { approveToken = randomBytes(24).toString('hex'); approveTokens.set(chat.id, approveToken); }
     const approval = { url: `http://${req.headers.host}/api/approvals`, token: approveToken, record: null, denied: new Set(), looksOnly: (flow ? flow.permission : ceilingOf(chat.overrides)) === 'plan', byHand: Boolean(req.proof) }; // or a chat that does such a step again
@@ -1074,11 +1083,11 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       const updating = clis.working();
       if (updating) {
         ui.status(`Đang cập nhật ${updating.label}. Lượt này chạy ngay khi xong.`);
-        await Promise.race([updating.done, new Promise((stop) => { controller.signal.addEventListener('abort', stop, { once: true }); })]);
+        await during('update', () => Promise.race([updating.done, new Promise((stop) => { controller.signal.addEventListener('abort', stop, { once: true }); })]));
       }
       const checking = checks.stopFolder(turn.cwd);
       if (checking) {
-        await checking;
+        await during('check', () => checking);
         chat.checkpoints = loadChat(c, chat.id).checkpoints; // how it ended was written meanwhile
       }
       // A turn that only reads needs no way back. Any other is not begun without one that is on the disk: should ACVX
@@ -1087,20 +1096,20 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (c.checkpoints?.enabled !== false && !reads) {
         let why = null;
         if (snapshotAllowed(chat.cwd)) {
-          // it is quick once the project was recorded; the first time you see what the turn waits for
-          let slow = null;
+          // it is quick once the project was recorded; the first time can take minutes
+          let over = null;
           try {
-            const first = neverRecorded(c, chat.cwd);
-            slow = setTimeout(() => ui.status(first
-              ? 'Lần đầu ghi trạng thái của dự án này để hoàn tác được. Dự án lớn có thể mất vài phút; lượt chạy ngay khi xong.'
-              : 'Đang ghi trạng thái của dự án để hoàn tác được. Lượt chạy ngay khi xong.'), 2000);
+            const step = neverRecorded(c, chat.cwd) ? 'first' : 'snapshot';
             const taken = await cpSnapshot(c, chat.cwd, `acm: trước lượt ở chat ${chat.id}`, {
               signal: controller.signal,
+              onStep: (at) => { over?.(); over = timing.open(at === 'lock' ? 'lock' : step); },
               onBroken: () => emit({ type: 'note', text: 'Mốc hoàn tác gần nhất của dự án này bị hỏng (có thể do mất điện). ACVX đã giữ nó riêng và ghi mốc mới; lượt này vẫn hoàn tác được.' }),
             });
+            over();
+            over = timing.open('record');
             if (!keepPending((p) => { p.pre = taken; })) throw new Error('chat không còn giữ lượt này');
             pre = taken;
-          } catch (e) { why = e.message; } finally { clearTimeout(slow); }
+          } catch (e) { why = e.message; } finally { over?.(); }
         } else if (res || req.you || req.queueIds || flow) {
           // a whole disk or your home folder is never recorded: you are there, and are told
           emit({ type: 'note', text: 'Không ghi trạng thái của thư mục này (ổ đĩa hoặc thư mục người dùng), nên không hoàn tác được những gì lượt này thay đổi.' });
@@ -1116,68 +1125,72 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       let browserIssue = null; // the chat's browser could not be reached this turn: the agent is told why
       let bid = chat.browser;
       let b = bid ? allBrowsers(c, env)[bid] : null;
-      if (b?.real && b.profile) {
-        // that profile has acm's extension: go through it (no "Allow" prompt on every connection)
-        try {
-          const viaExt = await routeViaExtension(b, hub, { probeBase: `http://${req.headers.host}/ext-probe`, env });
-          const eb = viaExt ? allBrowsers(cfg(), env)[viaExt] : null;
-          if (eb) { ui.status(`${b.name}: điều khiển qua extension ACVX`); bid = viaExt; b = { ...eb, name: b.name, profileName: b.profileName }; }
-        } catch { /* keep Remote debugging */ }
-      }
-      if (b?.ext && !b.connected) {
-        // the extension's service worker may be asleep (Chrome idles it): it reconnects by itself
-        ui.status(`Đợi ${b.name} nối lại với ACVX…`);
-        if (await hub.waitFor(b.ext, EXT_WAIT_MS, controller.signal)) b = allBrowsers(cfg(), env)[bid] ?? b;
-      }
-      if (b) {
-        try {
-          const r = await startBrowser(cfg(), bid, env);
-          const pt = browserPoint(b, env);
-          if (b.real && !pt) throw new Error(`chưa bật Remote debugging (trang ${b.inspect} vừa được mở để bạn bật)`);
-          if (r.warning) ui.warn(r.warning); else if (!r.already) ui.status(`Đã mở ${b.name}`);
-          let workTab = null;
-          let agentPoint = pt;
-          if (b.ext && !pt) throw new Error('profile có extension ACVX chưa nối (mở trình duyệt đó)');
-          if (b.real || b.ext) {
-            // acm's one allowed connection carries the agent too: the browser asks you once
-            await listTabs(pt); // connects now (first time: the browser asks you to allow)
-            // the chat's own tab, kept by its id across turns (its address changes as the agent works)
-            const listT = () => listTabs(pt, { all: true });
-            const found = b.profile ? await profileContext(b, listT, env) : { context: null };
-            const all = await listT();
-            const saved = chat.browserTab?.browser === bid ? all.find((t) => t.id === chat.browserTab.id) : null;
-            let tab = saved;
-            if (!tab && found.tab) tab = all.find((t) => t.id === found.tab); // the "New tab" acm just opened in that profile
-            if (!tab) { const n = await newTab(pt, 'about:blank', { context: found.context }); tab = { id: n.id, url: 'about:blank', title: '' }; }
-            const fresh = loadChat(c, chat.id);
-            fresh.browserTab = { browser: bid, id: tab.id };
-            saveChat(c, fresh);
-            chat.browserTab = fresh.browserTab;
-            workTab = { url: tab.url || 'about:blank', title: tab.title || '' };
-            relayToken = relay.open(pt, { key: chat.id, workTab: b.ext ? { tabId: Number(tab.id), url: tab.url || 'about:blank', title: tab.title || '' } : null });
-            agentPoint = { ws: `ws://127.0.0.1:${req.socket.localPort}/cdp/${relayToken}` };
-          } else if (typeof pt === 'number') {
-            // an acm profile: through the relay too, so its pages show what the agent does
-            const v = await debugEndpoint(pt);
-            if (v?.webSocketDebuggerUrl && /^ws:\/\/(127\.0\.0\.1|localhost):\d+\/devtools\/browser\/[\w-]+$/.test(v.webSocketDebuggerUrl)) {
-              relayToken = relay.open({ ws: v.webSocketDebuggerUrl }, { key: chat.id });
-              agentPoint = { ws: `ws://127.0.0.1:${req.socket.localPort}/cdp/${relayToken}` };
-            }
-          }
-          browser = { id: chat.browser, name: b.name, port: b.port ?? null, real: Boolean(b.real || b.ext), profileName: b.profileName ?? null, workTab, mcpName: BROWSER_MCP_NAME, mcp: browserMcp(agentPoint) };
-          // The Codex browser bridge only gets the relay's capability (none between turns).
-          if (relayToken) {
-            const t = relayToken;
-            browser.approvalRelay = true;
-            browser.lease = { keep: (p) => relay.keep(t, p), release: (p) => relay.release(t, p) };
-            turnsByToken.set(relayToken, { chatId: chat.id, emit, approval, signal: controller.signal, run, browserOnly: true });
-          }
-        } catch (e) {
-          ui.warn(`Không mở được ${b.name}: ${e.message}. Lượt này chạy không có trình duyệt.`);
-          browser = null;
-          browserIssue = { name: b.name, reason: e.message };
+      flags.browser = Boolean(b);
+      const connected = b ? timing.open('browser') : null;
+      try {
+        if (b?.real && b.profile) {
+          // that profile has acm's extension: go through it (no "Allow" prompt on every connection)
+          try {
+            const viaExt = await during('probe', () => routeViaExtension(b, hub, { probeBase: `http://${req.headers.host}/ext-probe`, env }), { quiet: true });
+            const eb = viaExt ? allBrowsers(cfg(), env)[viaExt] : null;
+            if (eb) { ui.status(`${b.name}: điều khiển qua extension ACVX`); bid = viaExt; b = { ...eb, name: b.name, profileName: b.profileName }; }
+          } catch { /* keep Remote debugging */ }
         }
-      }
+        if (b?.ext && !b.connected) {
+          // the extension's service worker may be asleep (Chrome idles it): it reconnects by itself
+          ui.status(`Đợi ${b.name} nối lại với ACVX…`);
+          if (await during('wake', () => hub.waitFor(b.ext, EXT_WAIT_MS, controller.signal), { quiet: true })) b = allBrowsers(cfg(), env)[bid] ?? b;
+        }
+        if (b) {
+          try {
+            const r = await startBrowser(cfg(), bid, env);
+            const pt = browserPoint(b, env);
+            if (b.real && !pt) throw new Error(`chưa bật Remote debugging (trang ${b.inspect} vừa được mở để bạn bật)`);
+            if (r.warning) ui.warn(r.warning); else if (!r.already) ui.status(`Đã mở ${b.name}`);
+            let workTab = null;
+            let agentPoint = pt;
+            if (b.ext && !pt) throw new Error('profile có extension ACVX chưa nối (mở trình duyệt đó)');
+            if (b.real || b.ext) {
+              // acm's one allowed connection carries the agent too: the browser asks you once
+              await listTabs(pt); // connects now (first time: the browser asks you to allow)
+              // the chat's own tab, kept by its id across turns (its address changes as the agent works)
+              const listT = () => listTabs(pt, { all: true });
+              const found = b.profile ? await profileContext(b, listT, env) : { context: null };
+              const all = await listT();
+              const saved = chat.browserTab?.browser === bid ? all.find((t) => t.id === chat.browserTab.id) : null;
+              let tab = saved;
+              if (!tab && found.tab) tab = all.find((t) => t.id === found.tab); // the "New tab" acm just opened in that profile
+              if (!tab) { const n = await newTab(pt, 'about:blank', { context: found.context }); tab = { id: n.id, url: 'about:blank', title: '' }; }
+              const fresh = loadChat(c, chat.id);
+              fresh.browserTab = { browser: bid, id: tab.id };
+              saveChat(c, fresh);
+              chat.browserTab = fresh.browserTab;
+              workTab = { url: tab.url || 'about:blank', title: tab.title || '' };
+              relayToken = relay.open(pt, { key: chat.id, workTab: b.ext ? { tabId: Number(tab.id), url: tab.url || 'about:blank', title: tab.title || '' } : null });
+              agentPoint = { ws: `ws://127.0.0.1:${req.socket.localPort}/cdp/${relayToken}` };
+            } else if (typeof pt === 'number') {
+              // an acm profile: through the relay too, so its pages show what the agent does
+              const v = await debugEndpoint(pt);
+              if (v?.webSocketDebuggerUrl && /^ws:\/\/(127\.0\.0\.1|localhost):\d+\/devtools\/browser\/[\w-]+$/.test(v.webSocketDebuggerUrl)) {
+                relayToken = relay.open({ ws: v.webSocketDebuggerUrl }, { key: chat.id });
+                agentPoint = { ws: `ws://127.0.0.1:${req.socket.localPort}/cdp/${relayToken}` };
+              }
+            }
+            browser = { id: chat.browser, name: b.name, port: b.port ?? null, real: Boolean(b.real || b.ext), profileName: b.profileName ?? null, workTab, mcpName: BROWSER_MCP_NAME, mcp: browserMcp(agentPoint) };
+            // The Codex browser bridge only gets the relay's capability (none between turns).
+            if (relayToken) {
+              const t = relayToken;
+              browser.approvalRelay = true;
+              browser.lease = { keep: (p) => relay.keep(t, p), release: (p) => relay.release(t, p) };
+              turnsByToken.set(relayToken, { chatId: chat.id, emit, approval, signal: controller.signal, run, browserOnly: true });
+            }
+          } catch (e) {
+            ui.warn(`Không mở được ${b.name}: ${e.message}. Lượt này chạy không có trình duyệt.`);
+            browser = null;
+            browserIssue = { name: b.name, reason: e.message };
+          }
+        }
+      } finally { connected?.(); }
       // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
       const how = turnTeamMode(c, chat, text);
       /** The chat's Android, for a turn of one agent: the agents of a team cannot use it. */
@@ -1185,9 +1198,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (!chat.mobile) return {};
         const name = mobiles.list().find((m) => m.id === chat.mobile)?.name ?? chat.mobile.replace(/^avd:/, '');
         try {
-          mobile = await mobiles.begin(chat, {
+          mobile = await during('mobile', () => mobiles.begin(chat, {
             url: `http://${req.headers.host}/api/mobile`, signal: controller.signal, ask: (what, signal) => approval.ask(what, signal), onStart: () => ui.status(`Đang mở ${name}…`),
-          });
+          }));
           if (!mobile.already) ui.status(`Đã mở ${name}`);
           return { mobile };
         } catch (e) {
@@ -1230,7 +1243,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       let result;
       if (how.mode === 'solo') result = await withTiming(turn.timing, () => sendMessage(c, chat, how.text, opts));
       else {
-        result = await runTeam(c, chat, attachments.length ? `${how.text}\n\n${attachmentNote(attachments)}` : how.text, { ...opts, auto: how.mode === 'auto' });
+        timing.hand();
+        result = await during('plan', () => runTeam(c, chat, attachments.length ? `${how.text}\n\n${attachmentNote(attachments)}` : how.text, { ...opts, auto: how.mode === 'auto' }), { quiet: true });
         // auto: the planner found it small, so one agent does it like a normal turn
         if (result?.simple && !controller.signal.aborted) {
           ui.status('Việc nhỏ: một agent làm');
@@ -1241,7 +1255,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       turn.timing.mark('over');
       if (controller.signal.reason !== updateAbort) {
         const ok = !controller.signal.aborted && Boolean(result?.executionOk ?? result?.ok); // how it ran, not what review said
-        keepTiming(turn, { ok, team: how.mode !== 'solo' && !result?.simple && Boolean(result?.team), outcome: controller.signal.aborted ? 'stopped' : result?.team ? result.outcome : ok ? 'ok' : 'failed' });
+        keepTiming(turn, { ok, team: how.mode !== 'solo' && !result?.simple && Boolean(result?.team), outcome: controller.signal.aborted ? 'stopped' : result?.team ? result.outcome : ok ? 'ok' : 'failed', flags });
       }
       finished = result?.ok || !controller.signal.aborted;
       ended = { ok: Boolean(result?.ok), error: result?.error?.message ?? '' };
@@ -1267,12 +1281,15 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     } catch (error) {
       finished = !controller.signal.aborted;
       ended = { ok: false, error: error.message };
+      timing.mark('over');
+      if (controller.signal.reason !== updateAbort) keepSteps(turn, { outcome: controller.signal.aborted ? 'stopped' : 'failed', flags });
       await recordCheckpoint(false);
       await keepRuns();
       sayUnsaved();
       emit({ type: 'done', result: { ok: false, error: { kind: 'error', message: error.message } } });
       if (!controller.signal.aborted) remote.notify(chat, 'failed');
     } finally {
+      live.end();
       approval.ask = async () => ({ allow: false });
       turnsByToken.delete(approveToken);
       if (relayToken) {
@@ -1340,6 +1357,12 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
   // The page says when the first words were on screen; in a very short turn that comes after its end.
   const unpainted = new Map(); // turn id -> save(ms since you sent the message)
+  /** Where the turn waited (turn-steps.mjs), once: it may end twice, when something fails after the agent is done. */
+  function keepSteps(turn, { outcome, painted = null, team = false, flags }) {
+    if (turn.stepsKept || cfg().ui?.measure === false) return;
+    turn.stepsKept = true;
+    saveSteps(cfg(), turn.timing.steps({ outcome: ['ok', 'stopped'].includes(outcome) ? outcome : team && outcome === 'passed' ? 'ok' : 'failed', painted, team, flags }));
+  }
   function keepTiming(turn, how) {
     const { id } = turn;
     if (cfg().ui?.measure === false) return;
@@ -1347,6 +1370,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       clearTimeout(timer);
       if (unpainted.get(id) === save) unpainted.delete(id);
       saveTiming(turn.timing.result({ ...how, painted }), { env });
+      keepSteps(turn, { ...how, painted });
     };
     const timer = setTimeout(save, 3000, null);
     timer.unref();
