@@ -28,7 +28,7 @@ test('the card of an account: no number where none was told, zero only for a tru
     assert.deepEqual(card(bad), { width: '0%', bar: 'unknown', says: 'chưa rõ' }, `${typeof bad} ${String(bad)}`);
     assert.equal(scarcest({ fetchedAt: Date.now(), windows: [{ usedPercent: bad }] }), null);
   }
-  // since 2.4: what is left, not what is used; full only when nothing is used, nothing only when all is
+  // since 2.3.5: what is left, not what is used; full only when nothing is used, nothing only when all is
   assert.deepEqual(card(0), { width: '100%', bar: '', says: 'còn 100%' });
   assert.equal(card(0.1).says, 'còn 99%');
   assert.equal(card(40).says, 'còn 60%');
