@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.3.4](https://github.com/a365ngay/ACVX/releases/tag/v2.3.4)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.4.0](https://github.com/a365ngay/ACVX/releases/tag/v2.4.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -40,7 +40,8 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 | GLM, DeepSeek | API key through Claude Code |
 | Custom | Anthropic-compatible API through Claude Code |
 
-- Choose agent, model and effort per chat; manage multiple accounts where supported, with quota and reset information when available.
+- Choose agent, model and effort per chat; manage multiple accounts where supported, with the quota left and reset times when available.
+- **Quota history on this computer (off by default, Codex accounts):** turn it on in **Settings → Accounts & models**. The account card then says by how many percentage points quota went down between two readings and how many turns ACVX recorded meanwhile. That may include use outside ACVX. ACVX does not work out what one turn costs, as the provider does not publish how that is counted. Kept for 30 days at most, without your email, and sent nowhere.
 - Route by priority, least used or soonest reset; restrict accounts per project.
 - The agent menu suggests a better suited account when there is a clear reason, and says it. ACVX never switches on a suggestion.
 - Failover prefers the same platform, then another platform if enabled. Handoffs have bounded context, disclose omissions and let you edit retained constraints. Messages with uncertain delivery are not automatically resent.
@@ -97,6 +98,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 - **Workflows:** steps you use again and again, each with its own permission whatever the chat is set to. A workflow waits for you when a step does not succeed or the agent asks something. Type `/flow`.
 - Schedule messages daily, on weekdays or at intervals; share skills and MCP servers across compatible accounts.
 - Normal, Balanced and Most compact context modes, an 80% budget warning and optional lightweight models for short requests.
+- **What it waits for:** when a turn waits for more than 2 seconds, the chat says at which step and for how long (another snapshot, the first state of a project, the browser, the agent starting). Reports has **Where do you usually wait?**, the steps in order of all the time waited in the last 7 days; only names of steps and times are kept, on this computer.
 - Reports for runs, time, tokens and API-equivalent costs when available, including failed, stopped and retried runs; missing usage is not treated as zero cost. An estimate shows the tokens ACVX itself adds.
 
 ### 🛠️ Browser, desktop and phone

@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v2.3.4](https://github.com/a365ngay/ACVX/releases/tag/v2.3.4)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.4.0](https://github.com/a365ngay/ACVX/releases/tag/v2.4.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -40,7 +40,8 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 | GLM, DeepSeek | API key qua Claude Code |
 | Custom | API tương thích Anthropic qua Claude Code |
 
-- Chọn agent, model và effort theo chat; quản lý nhiều tài khoản khi nền tảng hỗ trợ, xem quota và thời điểm reset khi có dữ liệu.
+- Chọn agent, model và effort theo chat; quản lý nhiều tài khoản khi nền tảng hỗ trợ, xem quota còn lại và thời điểm reset khi có dữ liệu.
+- **Lịch sử quota trên máy (mặc định tắt, tài khoản Codex):** bật ở **Cài đặt → Tài khoản & model**. Thẻ tài khoản cho biết giữa hai lần hỏi, quota giảm bao nhiêu điểm % và ACVX ghi nhận mấy lượt trong lúc đó, ví dụ "14:00–15:00 · quota giảm 12 điểm % · ACVX ghi nhận 10 lượt". Có thể gồm hoạt động ngoài ACVX. ACVX không suy ra một lượt tốn bao nhiêu, vì nhà cung cấp không công bố cách đổi. Giữ tối đa 30 ngày, không có email, không gửi đi đâu.
 - Điều phối theo ưu tiên, mức sử dụng hoặc thời điểm reset; giới hạn tài khoản theo dự án.
 - Bảng chọn agent gợi ý tài khoản phù hợp hơn khi có lý do rõ ràng, và nêu lý do đó. ACVX không bao giờ tự đổi theo gợi ý.
 - Failover ưu tiên cùng nền tảng rồi mới chuyển nền tảng nếu được bật. Ngữ cảnh bàn giao có giới hạn, hiển thị phần bị lược và cho phép chỉnh ràng buộc cần giữ. Không tự gửi lại tin khi chưa rõ agent đã nhận.
@@ -97,6 +98,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 - **Quy trình:** các bước làm đi làm lại, mỗi bước có quyền riêng dù chat đang đặt quyền nào. Quy trình dừng chờ bạn khi có bước chưa đạt hoặc khi agent hỏi. Gõ `/flow`.
 - Lịch gửi tin theo ngày, thứ hoặc khoảng thời gian; thư viện skill và MCP dùng chung cho các tài khoản tương thích.
 - Ba chế độ ngữ cảnh: Bình thường, Cân bằng, Gọn nhất; cảnh báo 80% ngân sách, tùy chọn model nhẹ cho yêu cầu ngắn.
+- **Đang chờ gì:** khi một lượt chờ quá 2 giây, chat nói rõ đang ở bước nào và đã bao lâu (đợi lượt chụp, ghi trạng thái lần đầu, nối trình duyệt, khởi động agent). Báo cáo có mục **Bạn thường chờ ở đâu?** xếp các bước theo tổng thời gian chờ trong 7 ngày gần nhất; chỉ lưu tên bước và thời gian, trên máy này.
 - Báo cáo lượt chạy, thời gian, token và chi phí quy đổi API khi có dữ liệu, kể cả lượt lỗi/dừng/chạy lại; không coi số liệu thiếu là chi phí bằng không. Có ước tính số token do chính ACVX thêm vào.
 
 ### 🛠️ Trình duyệt, desktop và điện thoại
