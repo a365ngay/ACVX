@@ -359,11 +359,12 @@ export const blobId = (text, length) => createHash(length === 64 ? 'sha256' : 's
  * Of the files this snapshot would copy (new, or changed since the last one), those too large for it: [{ path, note, kept }].
  * `kept`: noted before and unchanged since, so it stays a note even when there is room now (else it would look changed).
  * A file recorded whole before and not touched since is not in question: it costs nothing.
+ * `same` on the list: git found no file that is new, gone or changed, and no repository in there at another commit.
  */
 async function tooLarge(run, cwd, first, limits) {
   const [fresh, dirty] = (await Promise.all([
     run(['ls-files', '-o', '--exclude-standard', '-z']),
-    first ? '' : run(['diff-files', '-z', '--no-abbrev', '--ignore-submodules']),
+    first ? '' : run(['diff-files', '-z', '--no-abbrev', '--ignore-submodules=dirty']),
   ])).map((b) => b.toString('utf8').split('\0'));
   const asked = fresh.filter(Boolean).map((path) => ({ path, was: '' }));
   for (let i = 0; i + 1 < dirty.length; i += 2) asked.push({ path: dirty[i + 1], was: dirty[i].split(' ')[2] ?? '' });
@@ -383,6 +384,7 @@ async function tooLarge(run, cwd, first, limits) {
     rest.sort((a, b) => a.size - b.size || (a.path < b.path ? 1 : -1));
     while (total > limits.total) { const f = rest.pop(); total -= f.size; large.push(f); }
   }
+  large.same = !first && !fresh.some(Boolean) && !dirty.some(Boolean);
   return large;
 }
 
@@ -441,7 +443,9 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
   let missed = false;
   // in English whatever the language here: what it says is read below
   const how = { env: { ...env, LC_ALL: 'C' } };
-  await (but ? run([...add, '--pathspec-from-file=-', '--pathspec-file-nul'], { ...how, input: `.\0${but}` }) : run([...add, '.'], how)).catch((e) => {
+  // Most turns begin with a project nobody touched since the last one: then there is nothing to add, and going through all of
+  // it once more is what a turn would wait for longest. What the index holds is still asked below, whoever wrote it.
+  if (!large.same) await (but ? run([...add, '--pathspec-from-file=-', '--pathspec-file-nul'], { ...how, input: `.\0${but}` }) : run([...add, '.'], how)).catch((e) => {
     // A large file recorded before its folder went into .gitignore: git complains that it is named here, even to leave it
     // out, but has added all the rest. `unread` below finds what it may not have.
     const ignored = /ignored by one of your \.gitignore files/.test(e.stderr) && !/^fatal:/m.test(e.stderr);

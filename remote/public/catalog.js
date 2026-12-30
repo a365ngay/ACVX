@@ -1885,4 +1885,5 @@ export const catalog = [
   ["Đang chuẩn bị công cụ","Preparing the tools","正在准备工具","ツールを準備中","도구를 준비하는 중","Préparation des outils","Werkzeuge werden vorbereitet","Preparando las herramientas","Preparando as ferramentas","กำลังเตรียมเครื่องมือ"],
   ["Đang khởi động agent","Starting the agent","正在启动 agent","agent を起動中","agent를 시작하는 중","Démarrage de l’agent","Agent wird gestartet","Iniciando el agente","Iniciando o agente","กำลังเริ่ม agent"],
   ["Mất kết nối · chưa rõ trạng thái","Connection lost · status unknown","连接已断开 · 状态未知","接続が切れました · 状態不明","연결 끊김 · 상태 알 수 없음","Connexion perdue · état inconnu","Verbindung verloren · Status unbekannt","Conexión perdida · estado desconocido","Conexão perdida · estado desconhecido","ขาดการเชื่อมต่อ · ไม่ทราบสถานะ"],
+  ["tuần","week","周","週","주","semaine","Woche","semana","semana","สัปดาห์"],
 ];

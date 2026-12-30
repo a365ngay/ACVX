@@ -9,6 +9,9 @@ import { isOld, leftLevel, leftShare, leftText, toldAt } from './quota-view.js';
 import { renderSettings } from './settings.js';
 import { serverText } from './server-text.js';
 
+/** The provider's window as the server names it: "5h", "tuần", "tuần Opus". */
+const windowName = (name) => String(name).replace(/^tuần(?= |$)/, () => tr('tuần'));
+
 function gauge(w, q, lately) {
   const v = leftShare(w);
   const old = v !== null && isOld(q, w);
@@ -16,7 +19,7 @@ function gauge(w, q, lately) {
   const bar = h('div', { class: `gauge-bar${v === null ? ' unknown' : old ? ' old' : ''}`, title }, h('i', { class: v === null ? '' : leftLevel(v) }));
   bar.firstChild.style.width = `${v ?? 0}%`;
   return [
-    h('span', {}, w.name),
+    h('span', {}, windowName(w.name)),
     bar,
     h('span', { class: `gauge-val${v === null || old ? ' muted' : leftLevel(v) === 'high' ? ' high' : ''}`, title }, v === null ? tr('chưa rõ') : leftText(v)),
     old ? oldLabel(q, w) : resetLabel(w),
@@ -80,7 +83,7 @@ export async function saveHistory(on) {
 /** What the numbers of one account are made of, and what they do not say. */
 export function historyDetails(p) {
   const rows = Object.entries(p.history?.windows ?? {}).filter(([, s]) => s).map(([name, s]) => h('section', { class: 'lately-window' },
-    h('h3', {}, name),
+    h('h3', {}, windowName(name)),
     h('p', {}, usedLately(s)),
     s.from === null ? h('p', { class: 'hint' }, tr('Cần thêm một mốc trong cùng kỳ hạn mức để so.')) : [
       h('p', { class: 'hint' }, tf`Đã dùng ${fmtPoints(s.first)}% lúc ${fmtTime(s.from)}, ${fmtPoints(s.last)}% lúc ${fmtTime(s.to)}.`),
@@ -110,7 +113,8 @@ function fmtLeft(at, now = Date.now()) {
   const m = Math.ceil((at - now) / 60_000);
   if (!(m > 0)) return '';
   const d = Math.floor(m / 1440), hr = Math.floor((m % 1440) / 60), mi = m % 60;
-  return tf`còn ${d ? `${d}n ${hr}g` : hr ? `${hr}g ${mi}p` : `${mi}p`}`;
+  const [D, H, M] = locale() === 'vi' ? ['n', 'g', 'p'] : ['d', 'h', 'm'];
+  return tf`còn ${d ? `${d}${D} ${hr}${H}` : hr ? `${hr}${H} ${mi}${M}` : `${mi}${M}`}`;
 }
 
 export function resetText(at, unused) {
