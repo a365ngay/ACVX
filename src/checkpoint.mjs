@@ -423,9 +423,16 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
   if (only) clearUndo(gitDir, cwd);
   let bounds = () => ({ timeout: timeout ?? TIMEOUT });
   const run = async (args, more) => git(args, { gitDir, cwd, env, ...bounds(), ...more });
-  // before anything that takes long: without a snapshot to go on from this is the first one, whatever the index says
-  const last = await lastOf(run, gitDir, onBroken);
   const blank = !existsSync(join(gitDir, 'index'));
+  const look = () => goingThrough(gitDir, cwd, (round) => tooLarge((args, more) => run(args, { ...more, ...(round ? { signal: signal && bounds().signal ? AbortSignal.any([round, signal]) : round } : {}) }), cwd, blank, limits));
+  // Before anything that takes long: without a snapshot to go on from this is the first one, whatever the index says.
+  // Where there is a name for one it is nearly always good, so the files are looked through meanwhile; if it is not,
+  // that look had the wrong time for it and is done anew. Both are over before anything is written.
+  const likely = !blank && hasLatest(gitDir) && !existsSync(join(gitDir, REINDEX));
+  const [told, seen] = await Promise.allSettled([lastOf(run, gitDir, onBroken), likely ? look() : null]);
+  if (told.status === 'rejected') throw told.reason;
+  const last = told.value;
+  if (last && seen.status === 'rejected') throw seen.reason;
   if (!last || blank) {
     budget.until ??= performance.now() + (timeout ?? FIRST_TIMEOUT);
     bounds = () => {
@@ -435,7 +442,7 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
     };
   }
   await settleIndex(run, gitDir, cwd);
-  const large = await goingThrough(gitDir, cwd, (round) => tooLarge((args, more) => run(args, { ...more, ...(round ? { signal: signal && bounds().signal ? AbortSignal.any([round, signal]) : round } : {}) }), cwd, blank, limits));
+  const large = (last && seen.value) || await look();
   // with no index every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
   // Only where they are put differs; the same content gets the same names.
   const add = [...(blank ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
@@ -445,7 +452,8 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
   const how = { env: { ...env, LC_ALL: 'C' } };
   // Most turns begin with a project nobody touched since the last one: then there is nothing to add, and going through all of
   // it once more is what a turn would wait for longest. What the index holds is still asked below, whoever wrote it.
-  if (!large.same) await (but ? run([...add, '--pathspec-from-file=-', '--pathspec-file-nul'], { ...how, input: `.\0${but}` }) : run([...add, '.'], how)).catch((e) => {
+  // Not without a snapshot to go on from: the first one goes the whole way, also after one that was cut off.
+  if (!last || !large.same) await (but ? run([...add, '--pathspec-from-file=-', '--pathspec-file-nul'], { ...how, input: `.\0${but}` }) : run([...add, '.'], how)).catch((e) => {
     // A large file recorded before its folder went into .gitignore: git complains that it is named here, even to leave it
     // out, but has added all the rest. `unread` below finds what it may not have.
     const ignored = /ignored by one of your \.gitignore files/.test(e.stderr) && !/^fatal:/m.test(e.stderr);
