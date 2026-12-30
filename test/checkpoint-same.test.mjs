@@ -26,7 +26,13 @@ const names = async (dir, a, b) => (await changes(cfg, dir, a, b)).map((f) => `$
 test('nothing touched: the same snapshot, and nothing is added', async () => {
   const dir = project(); const first = await snapshot(cfg, dir);
   const { id, verbs } = await gits(dir);
-  assert.equal(id, first); assert.ok(!verbs.includes('add'), verbs.join(' ')); assert.ok(verbs.includes('write-tree'));
+  assert.equal(id, first); assert.deepEqual(verbs.sort(), ['diff-files', 'log', 'ls-files']);
+  // the index was written anew by somebody else, with the same in it: what it holds is asked for
+  execFileSync('git', [`--git-dir=${repoFor(cfg, dir)}`, 'read-tree', 'refs/acm/latest']);
+  const after = await gits(dir); assert.equal(after.id, first); assert.ok(after.verbs.includes('write-tree'));
+  // changed and put back: two snapshots, and then nothing to do again
+  writeFileSync(join(dir, 'src', 'a.txt'), 'x\n'); const x = await snapshot(cfg, dir); writeFileSync(join(dir, 'src', 'a.txt'), 'a một\n'); const back = await snapshot(cfg, dir);
+  assert.notEqual(x, back); assert.deepEqual(await names(dir, first, back), []); assert.equal((await gits(dir)).id, back);
 });
 
 test('new, changed, gone, renamed, of the same size, and back again: each is recorded, and undone', async () => {

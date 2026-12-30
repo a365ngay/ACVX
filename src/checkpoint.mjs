@@ -19,7 +19,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, constants as FS, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants as FS, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { constants, homedir, setPriority } from 'node:os';
 import { dirname, join, parse, resolve, sep } from 'node:path';
@@ -417,6 +417,24 @@ async function notedIn(gitDir, cwd, env, ids) {
   return new Set([...text.matchAll(/^large (".*")$/gm)].map((m) => JSON.parse(m[1])));
 }
 
+const known = new Map(); // store -> the index as the last snapshot taken here left it, and that snapshot
+/** The index file as it is: any git that writes it puts a new file in its place, which ends in a sum of what it holds. null: not to be told apart. */
+function indexNow(gitDir) {
+  let fd;
+  try {
+    fd = openSync(join(gitDir, 'index'), 'r');
+    const st = fstatSync(fd, { bigint: true });
+    const sum = Buffer.alloc(20);
+    if (st.size < 32n || readSync(fd, sum, 0, 20, Number(st.size) - 20) !== 20 || sum.every((b) => b === 0)) return null; // git was told to leave the sum out
+    return [st.ino, st.size, st.mtimeNs, sum.toString('hex')].join(':');
+  } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
+}
+function keepIndex(gitDir, id, only) {
+  const now = only ? indexNow(gitDir) : null; // without the lock another may be at it
+  if (now) known.set(gitDir, { index: now, id }); else known.delete(gitDir);
+  return id;
+}
+
 /** `only`: the lock of the store is held. */
 async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal = null, budget = {}, onBroken = null }) {
   await ensureRepo(gitDir, cwd, env);
@@ -443,6 +461,8 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
   }
   await settleIndex(run, gitDir, cwd);
   const large = (last && seen.value) || await look();
+  // nothing touched, and the index is still the very one that snapshot was made of
+  if (only && last && large.same && !large.length && known.get(gitDir)?.id === last.id && known.get(gitDir).index === indexNow(gitDir)) return last.id;
   // with no index every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
   // Only where they are put differs; the same content gets the same names.
   const add = [...(blank ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
@@ -465,7 +485,7 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
   if (missed) large.push(...await unread(run, cwd, new Set(large.map((f) => f.path))));
   await writeNotes(run, gitDir, large);
   const tree = (await run(['write-tree'])).toString().trim();
-  if (last && tree === last.tree) return last.id;
+  if (last && tree === last.tree) return keepIndex(gitDir, last.id, only);
   const commitEnv = { ...env, GIT_AUTHOR_NAME: 'acm', GIT_AUTHOR_EMAIL: 'acm@localhost', GIT_COMMITTER_NAME: 'acm', GIT_COMMITTER_EMAIL: 'acm@localhost' };
   const message = [label, '', ...large.map((f) => `large ${JSON.stringify(f.path)}`)].join('\n');
   const id = (await run(['commit-tree', tree, ...(last ? ['-p', last.id] : []), '-F', '-'], { env: commitEnv, input: message })).toString().trim();
@@ -476,7 +496,7 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
     if (now?.toString().trim() !== id) throw e;
     if (only) dropHalfDone(gitDir);
   }
-  return id;
+  return keepIndex(gitDir, id, only);
 }
 
 /** The names snapshots got when their store was made smaller: old -> new. */
