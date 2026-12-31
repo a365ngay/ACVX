@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v2.4.0](https://github.com/a365ngay/ACVX/releases/tag/v2.4.0)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.5.0](https://github.com/a365ngay/ACVX/releases/tag/v2.5.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -97,7 +97,8 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - **Quy trình:** các bước làm đi làm lại, mỗi bước có quyền riêng dù chat đang đặt quyền nào. Quy trình dừng chờ bạn khi có bước chưa đạt hoặc khi agent hỏi. Gõ `/flow`.
 - Lịch gửi tin theo ngày, thứ hoặc khoảng thời gian; thư viện skill và MCP dùng chung cho các tài khoản tương thích.
-- **Hàng việc có giám sát (thử nghiệm, mặc định tắt):** bật cho từng dự án ở **Bảng việc**. Lên trước tối đa 3 việc cho một tài khoản Codex và ghi rõ tệp mỗi việc được sửa. Bạn bấm bắt đầu từng việc; việc chạy trên bản sao riêng của commit hiện tại, không có mạng, không ghi Git, không đọc bí mật của bạn. Bạn xem thay đổi và kết quả kiểm tra trước khi bất cứ thứ gì được ghi vào dự án. ACVX thử các giới hạn này trước mỗi việc; nơi Codex không giữ được thì chỉ lưu kế hoạch, không chạy (Windows không có sandbox elevated của Codex là trường hợp này). Chưa dùng để chạy qua đêm khi không có người.
+- **MCP server đang chờ tốn rất ít bộ nhớ:** ứng dụng máy tính giữ chỗ cho mỗi server bằng một chương trình nhỏ và chỉ mở server ở lần dùng đầu. Trên Windows, 35 server đang chờ dùng 21 MB bộ nhớ riêng thay vì 785 MB.
+- **Hàng việc có giám sát (thử nghiệm, mặc định tắt):** bật cho từng dự án ở **Bảng việc**. Lên trước tối đa 3 việc cho một tài khoản Codex và ghi rõ tệp mỗi việc được sửa. Bạn bấm bắt đầu từng việc; việc chạy trên bản sao riêng của commit hiện tại, không có mạng, không ghi Git, không đọc bí mật của bạn. Bạn xem thay đổi và kết quả kiểm tra trước khi bất cứ thứ gì được ghi vào dự án. ACVX thử các giới hạn này trước mỗi việc; nơi Codex không giữ được thì chỉ lưu kế hoạch, không chạy (Windows không có sandbox elevated của Codex là trường hợp này; macOS giữ được đủ khi thử). Chưa dùng để chạy qua đêm khi không có người.
 - Ba chế độ ngữ cảnh: Bình thường, Cân bằng, Gọn nhất; cảnh báo 80% ngân sách, tùy chọn model nhẹ cho yêu cầu ngắn.
 - **Đang chờ gì:** khi một lượt chờ quá 2 giây, chat nói rõ đang ở bước nào và đã bao lâu (đợi lượt chụp, ghi trạng thái lần đầu, nối trình duyệt, khởi động agent). Báo cáo có mục **Bạn thường chờ ở đâu?** xếp các bước theo tổng thời gian chờ trong 7 ngày gần nhất; chỉ lưu tên bước và thời gian, trên máy này.
 - Báo cáo lượt chạy, thời gian, token và chi phí quy đổi API khi có dữ liệu, kể cả lượt lỗi/dừng/chạy lại; không coi số liệu thiếu là chi phí bằng không. Có ước tính số token do chính ACVX thêm vào.

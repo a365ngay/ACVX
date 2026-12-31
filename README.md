@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.4.0](https://github.com/a365ngay/ACVX/releases/tag/v2.4.0)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.5.0](https://github.com/a365ngay/ACVX/releases/tag/v2.5.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -97,7 +97,8 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 
 - **Workflows:** steps you use again and again, each with its own permission whatever the chat is set to. A workflow waits for you when a step does not succeed or the agent asks something. Type `/flow`.
 - Schedule messages daily, on weekdays or at intervals; share skills and MCP servers across compatible accounts.
-- **Attended job queue (experimental, off by default):** turn it on per project on the **Board**. Plan up to 3 jobs for one Codex account and name the files each may write. You start every job; it works on its own copy of the current commit, without network, Git writes or your secrets, and you see the changes and the check before anything is written into the project. ACVX tries these limits before every job; where Codex does not hold them it only keeps the plan and runs nothing (on Windows without Codex's elevated sandbox this is the case). Not meant for unattended nights yet.
+- **MCP servers that wait cost little:** the desktop app holds each one's place with a small program and starts the server at its first use. On Windows, 35 waiting ones took 21 MB of private memory instead of 785 MB.
+- **Attended job queue (experimental, off by default):** turn it on per project on the **Board**. Plan up to 3 jobs for one Codex account and name the files each may write. You start every job; it works on its own copy of the current commit, without network, Git writes or your secrets, and you see the changes and the check before anything is written into the project. ACVX tries these limits before every job; where Codex does not hold them it only keeps the plan and runs nothing (on Windows without Codex's elevated sandbox this is the case; macOS held all of them when tried). Not meant for unattended nights yet.
 - Normal, Balanced and Most compact context modes, an 80% budget warning and optional lightweight models for short requests.
 - **What it waits for:** when a turn waits for more than 2 seconds, the chat says at which step and for how long (another snapshot, the first state of a project, the browser, the agent starting). Reports has **Where do you usually wait?**, the steps in order of all the time waited in the last 7 days; only names of steps and times are kept, on this computer.
 - Reports for runs, time, tokens and API-equivalent costs when available, including failed, stopped and retried runs; missing usage is not treated as zero cost. An estimate shows the tokens ACVX itself adds.
