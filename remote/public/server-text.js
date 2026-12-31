@@ -8,6 +8,37 @@
 import { locale, tr } from './i18n.js';
 
 const TEXTS = [
+  // the queue of jobs
+  ['Cần một dự án Git, mở ở thư mục gốc và có ít nhất một commit', 'A Git project is needed, opened at its top folder, with at least one commit'],
+  ['Dự án còn thay đổi chưa commit. Commit hoặc cất đi trước, để mọi việc bắt đầu từ cùng một bản.', 'The project has uncommitted changes. Commit or put them away first, so that every job starts from the same state.'],
+  ['Hàng việc đang tắt cho dự án này', 'The queue is off for this project'],
+  ['Tài khoản của việc này không còn dùng được cho dự án. Tạo việc mới với tài khoản khác.', 'The account of this job can no longer be used for the project. Make a new job with another account.'],
+  ['Đang có một việc chạy. Các việc chạy lần lượt.', 'A job is running. Jobs run one after another.'],
+  ['Đã quá 24 giờ kể từ lần hết quota đầu tiên. Tạo việc mới nếu vẫn cần.', 'More than 24 hours have passed since quota first ran out. Make a new job if it is still needed.'],
+  ['Máy này chưa giữ được giới hạn của việc, nên ACVX chỉ lập kế hoạch và không chạy', 'This computer does not hold a job to its limits, so ACVX only plans and does not run it'],
+  ['Chưa rõ việc này đã làm tới đâu, nên nó bị khóa. Xem thay đổi rồi tạo việc mới nếu cần.', 'It is not known how far this job got, so it is locked. Look at the changes, then make a new job if needed.'],
+  ['Việc này không còn chờ chạy', 'This job no longer waits to run'],
+  ['Chọn một tài khoản Codex được phép dùng cho dự án này', 'Choose a Codex account allowed for this project'],
+  ['Nhập việc cần làm (tối đa 20.000 ký tự)', 'Say what is to be done (20,000 characters at most)'],
+  ['Liệt kê từ 1 đến 50 tệp hoặc thư mục trong dự án mà việc này được ghi, không dùng ký tự đại diện', 'List 1 to 50 files or folders of the project this job may write, without wildcards'],
+  ['Tối đa {} việc chờ hoặc đang chạy', 'At most {} jobs waiting or running'],
+  ['Tệp này không có trong kết quả', 'This file is not in the result'],
+  ['Việc này vừa thay đổi. Xem lại rồi thử lại.', 'This job has just changed. Look at it again, then retry.'],
+  ['Việc này không đổi tệp nào', 'This job changed no file'],
+  ['Dự án đã đổi khác từ lúc giao việc, nên không ghi đè: {}', 'The project has changed since the job was given, so nothing is written over: {}'],
+  ['Chưa ghi đủ kết quả vào dự án: {}. Xem lại rồi duyệt lại.', 'The result was not fully written into the project: {}. Look at it again, then approve again.'],
+  ['Dữ liệu hàng việc do bản ACVX mới hơn ghi. ACVX giữ nguyên tệp đó.', 'The data of the queue was written by a newer ACVX. ACVX leaves that file as it is.'],
+  ['Một ACVX khác đang mở hàng việc này', 'Another ACVX has this queue open'],
+  ['Tệp dữ liệu hàng việc bị hỏng. ACVX giữ nguyên tệp đó.', 'The data file of the queue is damaged. ACVX leaves it as it is.'],
+  ['Không mở được hàng việc: {}', 'The queue could not be opened: {}'],
+  ['Không còn việc này', 'This job is no longer there'],
+  ['Việc này không còn chạy', 'This job no longer runs'],
+  ['có tệp chưa khớp', 'a file does not match'],
+  // opened safely after the server ended
+  ['ACVX đang mở an toàn: Telegram tạm khóa. Thoát chế độ mở an toàn trước.', 'ACVX is in safe mode: Telegram is locked for now. Leave safe mode first.'],
+  ['Chưa thoát được chế độ mở an toàn: không ghi được lịch hẹn của một chat. Kiểm tra dung lượng ổ đĩa rồi thử lại.', 'Safe mode was not left: the schedule of a chat could not be written. Check the free space of the disk, then try again.'],
+  ['Chưa thoát được chế độ mở an toàn: có chat chưa đọc hoặc ghi được, nên chưa giữ lại được việc đang chờ của nó.', 'Safe mode was not left: a chat could not be read or written, so its waiting work is not held back yet.'],
+  ['Chưa thoát được chế độ mở an toàn: không ghi được vào thư mục dữ liệu của ACVX.', 'Safe mode was not left: the data folder of ACVX could not be written to.'],
   // attachments
   ['Id chat không hợp lệ', 'Invalid chat id'],
   ['Tệp trống', 'Empty file'],

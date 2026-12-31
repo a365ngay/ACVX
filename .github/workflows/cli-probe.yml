@@ -8,7 +8,7 @@ on:
     - cron: '17 3 * * 1'
   push:
     branches: [main, 'probe/**'] # probe/x: to try a change of this check before it is in main
-    paths: [tools/cli-matrix.mjs, tools/cli-update-check.mjs, src/cli-update.mjs, .github/workflows/cli-probe.yml]
+    paths: [tools/cli-matrix.mjs, tools/cli-update-check.mjs, src/cli-update.mjs, tools/night-limits.mjs, src/night/limits.mjs, .github/workflows/cli-probe.yml]
 
 permissions:
   contents: read
@@ -37,6 +37,8 @@ jobs:
       - run: npm install --global --no-audit --no-fund $PACKAGES
         shell: bash
       - run: node tools/cli-matrix.mjs --probe
+      # does Codex hold a job of the queue to its limits here? Told, not required: where it does not, ACVX only plans
+      - run: node tools/night-limits.mjs
       # the older ones are then brought up to date by ACVX itself, as from its Settings
       - if: matrix.versions == 'tested'
         env:

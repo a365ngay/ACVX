@@ -97,6 +97,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 
 - **Quy trình:** các bước làm đi làm lại, mỗi bước có quyền riêng dù chat đang đặt quyền nào. Quy trình dừng chờ bạn khi có bước chưa đạt hoặc khi agent hỏi. Gõ `/flow`.
 - Lịch gửi tin theo ngày, thứ hoặc khoảng thời gian; thư viện skill và MCP dùng chung cho các tài khoản tương thích.
+- **Hàng việc có giám sát (thử nghiệm, mặc định tắt):** bật cho từng dự án ở **Bảng việc**. Lên trước tối đa 3 việc cho một tài khoản Codex và ghi rõ tệp mỗi việc được sửa. Bạn bấm bắt đầu từng việc; việc chạy trên bản sao riêng của commit hiện tại, không có mạng, không ghi Git, không đọc bí mật của bạn. Bạn xem thay đổi và kết quả kiểm tra trước khi bất cứ thứ gì được ghi vào dự án. ACVX thử các giới hạn này trước mỗi việc; nơi Codex không giữ được thì chỉ lưu kế hoạch, không chạy (Windows không có sandbox elevated của Codex là trường hợp này). Chưa dùng để chạy qua đêm khi không có người.
 - Ba chế độ ngữ cảnh: Bình thường, Cân bằng, Gọn nhất; cảnh báo 80% ngân sách, tùy chọn model nhẹ cho yêu cầu ngắn.
 - **Đang chờ gì:** khi một lượt chờ quá 2 giây, chat nói rõ đang ở bước nào và đã bao lâu (đợi lượt chụp, ghi trạng thái lần đầu, nối trình duyệt, khởi động agent). Báo cáo có mục **Bạn thường chờ ở đâu?** xếp các bước theo tổng thời gian chờ trong 7 ngày gần nhất; chỉ lưu tên bước và thời gian, trên máy này.
 - Báo cáo lượt chạy, thời gian, token và chi phí quy đổi API khi có dữ liệu, kể cả lượt lỗi/dừng/chạy lại; không coi số liệu thiếu là chi phí bằng không. Có ước tính số token do chính ACVX thêm vào.
@@ -114,6 +115,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 - Tauri 2, Node.js đi kèm bộ cài, 10 ngôn ngữ, 7 theme, tùy chỉnh giao diện và cập nhật có xác minh chữ ký.
 - Backend local trên `127.0.0.1`, token riêng mỗi lần chạy; dữ liệu trong `~/.acm`. Nội dung cần xử lý vẫn được gửi đến provider đã chọn.
 - **An toàn dữ liệu:** ổ đĩa đầy hoặc thư mục dữ liệu bị khóa giữa lượt thì câu trả lời vẫn được giữ và ghi lại sau. Mất điện làm hỏng một tệp thì tài khoản, cấu hình, dự án và danh sách chat được lấy lại từ bản sao gần nhất, các chat khác vẫn mở được. Nội dung tin nhắn của một chat có bản sao thứ hai khi bạn bật **Chép nội dung chat sau mỗi lượt** trong Cài đặt → Dữ liệu & chuyển máy: chat có tệp bị hỏng hoặc mất được lấy lại từ đó thành một chat mới. Bản sao nằm trên cùng ổ đĩa nên không thay được bản sao lưu ở nơi khác, và tắt cho tới khi bạn bật. Một bản sao chỉ được coi là đã đối chiếu khi đã ghi xong; **Kiểm tra bản sao** so từng phần với chat và báo khi bản sao khác nội dung. Bản sao do 2.1.0 ghi chưa được đối chiếu lại thì được chép lại ở lượt chép kế tiếp.
+- **Mở lại an toàn:** khi máy chủ ACVX tự dừng, cửa sổ nói rõ và có nút **Mở lại an toàn**. ACVX không bao giờ tự mở lại. Lịch hẹn, hàng chờ, Telegram và lượt chờ quota bị khóa đến khi bạn thoát chế độ này; danh sách việc bị ngắt cho biết tệp nào đã đổi và yêu cầu có thể đã chạy hay chưa.
 - Kho bí mật hệ điều hành tùy chọn (DPAPI, Keychain, Linux keyring), mặc định tắt; không xuất API key khi chuyển máy.
 - Báo cáo chẩn đoán tại máy không chứa nội dung chat, key, đường dẫn hoặc tên tài khoản. Nếu máy chủ ACVX tự dừng, công tắc **Ghi lại cách máy chủ ACVX kết thúc** ở đó (mặc định tắt) giữ thời điểm, mã thoát và loại lỗi trên máy này trong 7 ngày; nó không tự mở lại ACVX.
 - Lượt có thể sửa tệp chỉ chạy khi ACVX đã lưu được trạng thái để hoàn tác. Lần đầu ở dự án lớn có thể mất vài phút; chat ghi rõ đang chờ gì, và nút Dừng kết thúc việc chờ. Nếu không lưu được, yêu cầu được giữ lại chờ bạn. Cả ổ đĩa hoặc thư mục người dùng không được ghi trạng thái, nên lượt ở đó không hoàn tác được; ACVX có báo.
@@ -694,6 +696,7 @@ tin chưa rõ agent đã nhận, key cần nhập lại và bản sao nhóm agen
 | Bạn thấy | Cách xử lý |
 |---|---|
 | Tin nhắn ghi "chưa rõ agent đã nhận" | Mở chat, xem câu trả lời cuối của agent rồi chọn gửi lại hoặc bỏ. ACVX không tự gửi hai lần |
+| "Máy chủ đã dừng" | Bấm **Mở lại an toàn**, xem **Việc bị ngắt**, tiếp tục việc bạn muốn rồi thoát chế độ mở an toàn. Không có gì tự gửi lại |
 | "Kho bí mật của máy chưa mở được key này" | Mở khoá kho (Keychain, hoặc keyring đăng nhập trên Linux) rồi gửi lại |
 | "Key đã lưu không đọc được trên máy này" | Nhập lại API key: key được khoá theo máy và người dùng, không bao giờ nằm trong file chuyển máy |
 | Nhóm agent báo **chưa kiểm chứng** | Chưa ai xác nhận kết quả: review không có kết luận, hoặc đã hết giới hạn. Thay đổi vẫn được giữ; hãy xem diff hoặc yêu cầu review lại |

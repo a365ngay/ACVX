@@ -8,6 +8,7 @@ import { listChats, readQueue } from './chats.mjs';
 import { listProfiles } from './config.mjs';
 import { exitView } from './exit-record.mjs';
 import { keyState } from './profiles.mjs';
+import { buttonOn } from './reopen.mjs';
 import { usageStats } from './stats.mjs';
 import { listCopies } from './team-copies.mjs';
 import { timingStats } from './turn-timing.mjs';
@@ -37,5 +38,6 @@ export function diagnostics(cfg, { env = process.env, version = ownVersion(), da
     team: speed.team, teamRuns: usageStats(cfg, { days }).team, counts: speed.counts,
     todo: { unconfirmed, waiting, interrupted, keys, copies: copies.length, copiesGone: copies.filter((c) => c.gone).length },
     exits: exitView(env),
+    reopen: buttonOn(env),
   };
 }

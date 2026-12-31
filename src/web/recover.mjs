@@ -59,16 +59,16 @@ export function followRun(c, chatId, turnId, { write = writeJsonAtomic, onBroken
   };
 }
 
-/** May a turn that was cut off go on by itself? { ask: null } when it may, else why not and the steps in doubt. */
+/** May a turn that was cut off go on by itself? { ask: null } when it may, else why not and the steps in doubt. `ran`: did the agent have it? */
 function whyAsk(c, chat, p) {
   // kept by an older ACVX, which did not note what the turn was doing: it is not known
   // kept by an older ACVX, or this one could not write what the turn was doing: not known
-  if (!p.turn || p.ledgerBroken) return { ask: resumeDecision({ known: false }), steps: [] };
+  if (!p.turn || p.ledgerBroken) return { ask: resumeDecision({ known: false }), steps: [], ran: 'unknown' };
   let run = null;
   try { run = readJson(chatPaths(c, chat.id).run); } catch { /* unreadable: not known */ }
-  if (run?.turn !== p.turn) return { ask: resumeDecision({ known: false }), steps: [] };
+  if (run?.turn !== p.turn) return { ask: resumeDecision({ known: false }), steps: [], ran: 'unknown' };
   const open = stepNames(Array.isArray(run.open) ? run.open : []);
-  return { ask: resumeDecision({ phase: run.phase, team: Boolean(p.team), open }), steps: open };
+  return { ask: resumeDecision({ phase: run.phase, team: Boolean(p.team), open }), steps: open, ran: run.phase === 'prepare' ? 'no' : 'maybe' };
 }
 
 /** What you asked in a turn that was cut off, with the messages the agent took in meanwhile. */
@@ -119,6 +119,7 @@ async function recoverOne(c, chat, now) {
   const p = full.pendingTurn;
   let ask = null;
   let steps = [];
+  let ran = 'unknown';
   if (p) {
     // ACVX ended after the turn was in the history: it is over
     const { entries: told, whole, cut } = p.turn ? turnInHistory(c, chat.id, p.turn, p.added?.length) : { entries: [], whole: false };
@@ -129,11 +130,11 @@ async function recoverOne(c, chat, now) {
     // the updater stopped it, or an earlier start got no further than its history: that has it as far as it got, and it goes on
     const toGoOn = !p.stopped && told.some((e) => ['stopped', 'crashed'].includes(e.cut) || (p.update && e.cut));
     if (!told.length || toGoOn || torn) {
-      ({ ask, steps } = whyAsk(c, chat, p));
-      if (torn || cut) ask ??= resumeDecision({ known: false });
+      ({ ask, steps, ran } = whyAsk(c, chat, p));
+      if (torn || cut) { ask ??= resumeDecision({ known: false }); ran = 'maybe'; }
       if (!told.length) try { await keepCutTurn(c, full, p); } catch { /* history is best effort; the request is kept below */ }
       const { session, turn, queueIds, update, pre, concurrent, ...rest } = p;
-      if (!p.stopped || torn) full.interrupted = { ...rest, stoppedAt: now, ...(ask ? { ask } : {}), ...(ask && steps.length ? { steps } : {}) };
+      if (!p.stopped || torn) full.interrupted = { ...rest, stoppedAt: now, ran, ...(ask ? { ask } : {}), ...(ask && steps.length ? { steps } : {}) };
     }
     // the folder as it was before the turn: recordCutChanges tells what the turn changed in it
     if (p.pre && !(full.checkpoints ?? []).some((x) => x.pre === p.pre)) full.cutTurn = { pre: p.pre, idx: readChatTranscript(c, chat.id).length - 1, concurrent: Boolean(p.concurrent) };

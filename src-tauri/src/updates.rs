@@ -1,3 +1,4 @@
+use crate::exits;
 use std::{
     io::Write,
     process::ChildStdin,
@@ -9,13 +10,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use crate::exits;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::UpdaterExt;
 
 pub const TITLE: &str = concat!("ACVX ", env!("CARGO_PKG_VERSION"), " · Focus");
-static CHECKING: AtomicBool = AtomicBool::new(false);
+pub static CHECKING: AtomicBool = AtomicBool::new(false);
 // What the running check is doing, so a second tray click can show it instead of a bare notice.
 static STAGE: Mutex<Stage> = Mutex::new(Stage::Idle);
 // Version found by the last check, offered as the "update now" button in the window.
@@ -64,8 +64,7 @@ fn dialog(
 
 pub fn intro_script() -> String {
     include_str!("intro.js").replace("__ACVX_TITLE__", TITLE)
-        + &include_str!("update-progress.js")
-            .replace("__ACVX_VERSION__", env!("CARGO_PKG_VERSION"))
+        + &include_str!("update-progress.js").replace("__ACVX_VERSION__", env!("CARGO_PKG_VERSION"))
 }
 
 // Shows the update's progress in the main window (update-progress.js).
@@ -127,6 +126,13 @@ impl Backend {
         Self(Mutex::new((!reused).then_some((input, response))))
     }
 
+    /// The server started in the place of one that ended (reopen.rs).
+    pub fn replace(&self, reused: bool, input: ChildStdin, response: Receiver<bool>) {
+        if let Ok(mut backend) = self.0.lock() {
+            *backend = (!reused).then_some((input, response));
+        }
+    }
+
     // The installer overwrites runtime/node.exe, so every ACVX node process must be gone first.
     // `why`: for the record of how the server ended (exits.rs).
     fn prepare(&self, app: &AppHandle, why: u8) -> bool {
@@ -157,15 +163,15 @@ fn stop_reused(app: &AppHandle) -> bool {
     asked.is_ok() && wait_until(Duration::from_secs(15), || !backend_listening())
 }
 
-fn backend_listening() -> bool {
+pub fn backend_listening() -> bool {
     std::net::TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], 4317)),
+        &std::net::SocketAddr::from(([127, 0, 0, 1], crate::reopen::port())),
         Duration::from_millis(500),
     )
     .is_ok()
 }
 
-// Agent tools started by ACVX (MCP servers) also run runtime/node.exe and end a moment after it.
+// Agent tools started by ACVX (MCP servers) also run runtime/node.exe or bin/acm-lazy.exe and end a moment after it.
 fn runtime_released(app: &AppHandle) -> bool {
     if !cfg!(windows) {
         return true;
@@ -173,10 +179,16 @@ fn runtime_released(app: &AppHandle) -> bool {
     let Ok(dir) = app.path().resource_dir() else {
         return false;
     };
-    let node = dir.join("runtime").join("node.exe");
+    let runtime = dir.join("runtime");
+    let files = [
+        runtime.join("node.exe"),
+        runtime.join("bin").join("acm-lazy.exe"),
+    ];
     // Windows refuses write access to an executable while any process runs it.
     wait_until(Duration::from_secs(20), || {
-        !node.exists() || std::fs::OpenOptions::new().write(true).open(&node).is_ok()
+        files
+            .iter()
+            .all(|f| !f.exists() || std::fs::OpenOptions::new().write(true).open(f).is_ok())
     })
 }
 
@@ -212,9 +224,18 @@ pub fn shutdown(app: AppHandle, restart: bool) {
         return;
     }
     thread::spawn(move || {
-        if !stop_for_tray(|| app.state::<Backend>().prepare(&app, if restart { exits::RESTART } else { exits::QUIT }), backend_listening) {
+        if !stop_for_tray(
+            || {
+                app.state::<Backend>()
+                    .prepare(&app, if restart { exits::RESTART } else { exits::QUIT })
+            },
+            backend_listening,
+        ) {
             CHECKING.store(false, Ordering::Release);
-            message(&app, "ACVX could not stop the backend. Finish any active login and retry.");
+            message(
+                &app,
+                "ACVX could not stop the backend. Finish any active login and retry.",
+            );
             return;
         }
         if restart {

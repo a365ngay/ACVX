@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>ACVX</title>
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #1b1c1f; --soft: #5d6068; --line: #d9dbe0; --go: #1f5fbf; --on: #fff; }
+@media (prefers-color-scheme: dark) { :root { --bg: #16171a; --fg: #ececee; --soft: #a3a6ae; --line: #34363c; --go: #8db8ff; --on: #10131a; } }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--fg); font: 15px/1.55 system-ui, "Segoe UI", sans-serif; }
+main { width: 100%; max-width: 520px; }
+h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.3; font-weight: 600; }
+p { margin: 0 0 20px; color: var(--soft); }
+a.btn, summary { display: inline-block; padding: 9px 16px; border-radius: 6px; cursor: pointer; }
+a.btn { background: var(--go); color: var(--on); text-decoration: none; font-weight: 600; }
+a.btn:focus-visible, summary:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+details { margin-top: 16px; } summary { padding-left: 0; color: var(--soft); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 4px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
+[hidden] { display: none; }
+</style></head><body>
+<main><h1 id="h" role="status"></h1><p id="p"></p><a class="btn" id="b" hidden></a>
+<details id="d"><summary id="s"></summary><dl id="l"></dl></details></main>
+<script>
+const copy = {
+  vi: ["Máy chủ đã dừng", "Chưa xác định", "Không mở được", "Đang mở lại an toàn…", "Máy chủ ACVX đã tự dừng. Không có gì được chạy lại. Khi mở an toàn, lịch hẹn, hàng chờ, Telegram và việc chờ quota đều tạm khóa để bạn xem trước.", "Không liên lạc được với máy chủ ACVX. Nó có thể vẫn đang chạy, nên ACVX chưa mở máy chủ mới.", "Máy chủ mới không khởi động được. Dữ liệu của bạn vẫn giữ nguyên.", "Chờ một chút. Không bấm mở ACVX lần nữa.", "Mở lại an toàn", "Kiểm tra lại", "Xem chẩn đoán", "Nút mở lại đang tắt trong Cài đặt. Thoát ACVX từ biểu tượng ở khay rồi mở lại.", "Phiên bản", "Đã chạy", "Mã thoát", "không rõ", "Nhật ký"],
+  en: ["The server has stopped", "Status unknown", "Could not open", "Opening safely…", "The ACVX server ended by itself. Nothing was run again. Opened safely, schedules, queues, Telegram and turns waiting for quota stay locked until you have looked.", "The ACVX server cannot be reached. It may still be running, so ACVX has not opened another one.", "The new server did not start. Your data is unchanged.", "One moment. Do not open ACVX a second time.", "Reopen safely", "Check again", "Show diagnostics", "The reopen button is turned off in Settings. Quit ACVX from its tray icon and open it again.", "Version", "Ran for", "Exit code", "unknown", "Log"],
+  zh: ["服务器已停止", "状态未知", "无法打开", "正在安全打开…", "ACVX 服务器自行结束。没有重新运行任何内容。安全打开后，定时任务、队列、Telegram 和等待额度的轮次都会保持锁定，直到你查看。", "无法连接 ACVX 服务器。它可能仍在运行，因此 ACVX 没有再打开一个。", "新服务器未能启动。你的数据没有改变。", "请稍候。不要再次打开 ACVX。", "安全重新打开", "重新检查", "查看诊断", "重新打开按钮已在“设置”中关闭。请从托盘图标退出 ACVX，然后重新打开。", "版本", "运行时长", "退出代码", "未知", "日志"],
+  ja: ["サーバーが停止しました", "状態不明", "開けませんでした", "安全に開いています…", "ACVX サーバーが自動的に終了しました。再実行されたものはありません。安全に開くと、予定、キュー、Telegram、クォータ待ちは確認するまでロックされます。", "ACVX サーバーに接続できません。まだ動作している可能性があるため、別のサーバーは開いていません。", "新しいサーバーを起動できませんでした。データは変わっていません。", "お待ちください。ACVX をもう一度開かないでください。", "安全に開き直す", "再確認", "診断を表示", "開き直すボタンは設定でオフになっています。トレイアイコンから ACVX を終了し、開き直してください。", "バージョン", "稼働時間", "終了コード", "不明", "ログ"],
+  ko: ["서버가 중지되었습니다", "상태를 알 수 없음", "열 수 없음", "안전하게 여는 중…", "ACVX 서버가 스스로 종료되었습니다. 다시 실행된 것은 없습니다. 안전하게 열면 예약, 대기열, Telegram, 할당량 대기가 확인할 때까지 잠깁니다.", "ACVX 서버에 연결할 수 없습니다. 아직 실행 중일 수 있어 다른 서버를 열지 않았습니다.", "새 서버가 시작되지 않았습니다. 데이터는 그대로입니다.", "잠시 기다리세요. ACVX를 다시 열지 마세요.", "안전하게 다시 열기", "다시 확인", "진단 보기", "다시 열기 버튼이 설정에서 꺼져 있습니다. 트레이 아이콘에서 ACVX를 종료한 뒤 다시 여세요.", "버전", "실행 시간", "종료 코드", "알 수 없음", "로그"],
+  fr: ["Le serveur s’est arrêté", "État inconnu", "Ouverture impossible", "Ouverture sécurisée…", "Le serveur ACVX s’est arrêté de lui-même. Rien n’a été relancé. En ouverture sécurisée, les planifications, files d’attente, Telegram et tours en attente de quota restent verrouillés jusqu’à votre vérification.", "Le serveur ACVX est injoignable. Il tourne peut-être encore ; ACVX n’en a donc pas ouvert un autre.", "Le nouveau serveur n’a pas démarré. Vos données sont inchangées.", "Un instant. N’ouvrez pas ACVX une seconde fois.", "Rouvrir en sécurité", "Vérifier à nouveau", "Voir le diagnostic", "Le bouton de réouverture est désactivé dans les paramètres. Quittez ACVX depuis son icône, puis rouvrez-le.", "Version", "Durée", "Code de sortie", "inconnu", "Journal"],
+  de: ["Der Server wurde beendet", "Status unbekannt", "Öffnen fehlgeschlagen", "Wird sicher geöffnet…", "Der ACVX-Server hat sich selbst beendet. Nichts wurde erneut ausgeführt. Beim sicheren Öffnen bleiben Zeitpläne, Warteschlangen, Telegram und auf Kontingent wartende Durchgänge gesperrt, bis Sie nachgesehen haben.", "Der ACVX-Server ist nicht erreichbar. Er läuft vielleicht noch, daher hat ACVX keinen weiteren geöffnet.", "Der neue Server ist nicht gestartet. Ihre Daten sind unverändert.", "Einen Moment. Öffnen Sie ACVX nicht ein zweites Mal.", "Sicher wieder öffnen", "Erneut prüfen", "Diagnose anzeigen", "Die Schaltfläche ist in den Einstellungen ausgeschaltet. Beenden Sie ACVX über das Tray-Symbol und öffnen Sie es erneut.", "Version", "Laufzeit", "Exit-Code", "unbekannt", "Protokoll"],
+  es: ["El servidor se ha detenido", "Estado desconocido", "No se pudo abrir", "Abriendo de forma segura…", "El servidor de ACVX terminó por sí solo. No se volvió a ejecutar nada. Al abrir de forma segura, las programaciones, colas, Telegram y turnos en espera de cuota quedan bloqueados hasta que lo revises.", "No se puede contactar con el servidor de ACVX. Puede que siga en marcha, así que ACVX no ha abierto otro.", "El nuevo servidor no arrancó. Tus datos no han cambiado.", "Un momento. No abras ACVX otra vez.", "Reabrir de forma segura", "Comprobar de nuevo", "Ver diagnóstico", "El botón de reapertura está desactivado en Ajustes. Sal de ACVX desde el icono de la bandeja y ábrelo de nuevo.", "Versión", "Tiempo en marcha", "Código de salida", "desconocido", "Registro"],
+  pt: ["O servidor parou", "Estado desconhecido", "Não foi possível abrir", "Abrindo com segurança…", "O servidor do ACVX terminou sozinho. Nada foi executado de novo. Ao abrir com segurança, agendamentos, filas, Telegram e turnos à espera de cota ficam bloqueados até você verificar.", "Não é possível contatar o servidor do ACVX. Ele pode ainda estar em execução, por isso o ACVX não abriu outro.", "O novo servidor não iniciou. Seus dados não mudaram.", "Um momento. Não abra o ACVX outra vez.", "Reabrir com segurança", "Verificar de novo", "Ver diagnóstico", "O botão de reabrir está desativado nas Configurações. Saia do ACVX pelo ícone da bandeja e abra de novo.", "Versão", "Tempo em execução", "Código de saída", "desconhecido", "Registro"],
+  th: ["เซิร์ฟเวอร์หยุดแล้ว", "ไม่ทราบสถานะ", "เปิดไม่ได้", "กำลังเปิดอย่างปลอดภัย…", "เซิร์ฟเวอร์ ACVX จบการทำงานเอง ไม่มีอะไรถูกรันซ้ำ เมื่อเปิดอย่างปลอดภัย กำหนดการ คิว Telegram และรอบที่รอโควตาจะถูกล็อกจนกว่าคุณจะตรวจดู", "ติดต่อเซิร์ฟเวอร์ ACVX ไม่ได้ อาจยังทำงานอยู่ ACVX จึงไม่เปิดอีกตัว", "เซิร์ฟเวอร์ใหม่ไม่เริ่มทำงาน ข้อมูลของคุณไม่เปลี่ยน", "รอสักครู่ อย่าเปิด ACVX ซ้ำ", "เปิดใหม่อย่างปลอดภัย", "ตรวจอีกครั้ง", "ดูการวินิจฉัย", "ปุ่มเปิดใหม่ถูกปิดในการตั้งค่า ออกจาก ACVX จากไอคอนในถาดแล้วเปิดใหม่", "เวอร์ชัน", "ทำงานมาแล้ว", "รหัสออก", "ไม่ทราบ", "บันทึก"],
+};
+const q = new URLSearchParams(location.search);
+const lang = [q.get('l'), (navigator.language || '').slice(0, 2)].find((l) => Object.hasOwn(copy, l || '')) || 'en';
+document.documentElement.lang = lang;
+const t = copy[lang];
+const $ = (id) => document.getElementById(id);
+const state = ['stopped', 'unknown', 'failed', 'opening'].includes(q.get('s')) ? q.get('s') : 'unknown';
+const n = { stopped: 0, unknown: 1, failed: 2, opening: 3 }[state];
+const off = q.has('off') && (state === 'stopped' || state === 'failed');
+$('h').textContent = t[n];
+$('p').textContent = off ? t[11] : t[4 + n];
+const b = $('b');
+b.hidden = off || state === 'opening';
+b.textContent = state === 'unknown' ? t[9] : t[8];
+b.href = state === 'unknown' ? '/look' : '/open';
+b.onclick = (e) => { if (b.dataset.done) e.preventDefault(); b.dataset.done = '1'; setTimeout(() => { delete b.dataset.done; }, 5000); };
+$('d').hidden = state === 'opening';
+$('d').open = state === 'failed';
+$('s').textContent = t[10];
+const up = Number(q.get('up'));
+const ran = q.has('up') ? [Math.floor(up / 3600), Math.floor(up / 60) % 60, up % 60].map((x) => String(x).padStart(2, '0')).join(':') : t[15];
+for (const [k, v] of [[t[12], q.get('v')], [t[13], ran], [t[14], q.get('code') ?? t[15]], [t[16], q.get('log') ?? t[15]]]) {
+  const dt = document.createElement('dt'); const dd = document.createElement('dd');
+  dt.textContent = k; dd.textContent = v; $('l').append(dt, dd);
+}
+if (!b.hidden) b.focus();
+</script></body></html>

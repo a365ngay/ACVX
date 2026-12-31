@@ -10,18 +10,46 @@
  * servers (desktop-mcp, approve) are not wrapped: the stand-in would cost what they cost.
  * cfg.mcp.lazy = false turns it off; cfg.mcp.eager lists server names that always start.
  */
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { realCommand } from './lazy-mcp.mjs';
 import { winLike } from './path-map.mjs';
 import { acmHome, claudeGlobalConfigFile } from './paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const LAZY_MCP = join(HERE, 'lazy-mcp.mjs');
-export const NATIVE_LAZY = join(HERE, '..', 'native', 'lazy-mcp', 'target', 'release',
-  process.platform === 'win32' ? 'acm-lazy.exe' : 'acm-lazy');
+const EXE = process.platform === 'win32' ? 'acm-lazy.exe' : 'acm-lazy';
+// the one in the installed app (desktop/prepare.mjs) first, then what was built in a source checkout
+const NATIVE_AT = [join(HERE, '..', 'bin', EXE), join(HERE, '..', 'native', 'lazy-mcp', 'target', 'release', EXE)];
+export const NATIVE_LAZY = NATIVE_AT.find((f) => existsSync(f)) ?? NATIVE_AT[1];
+
+const tried = new Map(); // file, size and time -> does it run here?
+/**
+ * The Rust stand-in when it may be used: { file } or { file: null, why }. It has to have run here once: a file of
+ * another processor, one that is damaged or that the system blocks would take every MCP server away from the agent.
+ * After a stand-in has started there is no way back to the other kind: a call may have got through.
+ */
+export function nativeLazy(cfg, files = NATIVE_AT) {
+  if (cfg?.mcp?.nativeLazy === false) return { file: null, why: 'off' };
+  let why = 'missing';
+  for (const file of files) {
+    let st;
+    try { st = statSync(file); } catch { continue; }
+    const key = `${file}|${st.size}|${st.mtimeMs}`;
+    if (!tried.has(key)) {
+      const r = spawnSync(file, ['--version'], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      tried.set(key, r.status === 0 && /^acm-lazy \d+\.\d+\.\d+\s*$/.test(r.stdout ?? ''));
+    }
+    if (tried.get(key)) return { file };
+    why = 'failed';
+  }
+  return { file: null, why };
+}
+nativeLazy.path = () => NATIVE_LAZY;
 
 const folderKey = (cwd) => resolve(cwd).replace(/\\/g, '/');
 
@@ -78,7 +106,7 @@ const isAcmOwn = (s) => [s.command, ...(s.args ?? [])].some((a) => typeof a === 
 export function lazyServers(cfg, profile, cwd, env = process.env) {
   if (cfg?.mcp?.lazy === false) return {};
   const eager = new Set(cfg?.mcp?.eager ?? []);
-  const native = cfg?.mcp?.nativeLazy !== false && existsSync(NATIVE_LAZY);
+  const native = nativeLazy(cfg).file;
   const out = {};
   for (const [name, s] of Object.entries(configuredServers(profile, cwd, env))) {
     if (eager.has(name) || isAcmOwn(s)) continue;
@@ -87,9 +115,12 @@ export function lazyServers(cfg, profile, cwd, env = process.env) {
     const id = createHash('sha256').update(JSON.stringify([profile.name, name, s.command, args])).digest('hex').slice(0, 16);
     const cache = join(acmHome(env), 'mcp-cache', `${name.replace(/[^\w.-]/g, '_')}-${id}.json`);
     const launch = [LAZY_MCP, cache, s.command, ...args];
+    // which program that is, so that the Rust one starts it itself: a Node between the two costs the first call its start
+    let real = [];
+    if (native) try { const r = realCommand(s.command, args); real = ['--direct', String(1 + r.args.length), r.command, ...r.args]; } catch { /* not found: the Node one says so */ }
     out[name] = {
-      type: 'stdio', command: native ? NATIVE_LAZY : process.execPath,
-      args: native ? [process.execPath, ...launch] : launch, ...(s.env ? { env: s.env } : {}),
+      type: 'stdio', command: native ?? process.execPath,
+      args: native ? [process.execPath, ...launch.slice(0, 2), ...real, ...launch.slice(2)] : launch, ...(s.env ? { env: s.env } : {}),
     };
   }
   return out;

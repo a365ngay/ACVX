@@ -19,7 +19,8 @@ if ($Action -ne 'CheckApi') {
     $node = Join-Path $App 'Contents/Resources/runtime/node'
     $exe = Join-Path $App 'Contents/MacOS/acvx'
     $desk = Join-Path $App 'Contents/Resources/runtime/src/desktop/acm-desktop'
-    if (!(Test-Path $exe) -or !(Test-Path $node) -or !(Test-Path $desk)) { throw 'Missing ACVX executables' }
+    $lazy = Join-Path $App 'Contents/Resources/runtime/bin/acm-lazy'
+    if (!(Test-Path $exe) -or !(Test-Path $node) -or !(Test-Path $desk) -or !(Test-Path $lazy)) { throw 'Missing ACVX executables' }
 }
 $work = Join-Path $dir ([guid]::NewGuid().ToString())
 $acl = New-Object Security.AccessControl.DirectorySecurity
@@ -38,6 +39,7 @@ try {
         Invoke-AppleTool verify $node
         Invoke-AppleTool verify $exe
         Invoke-AppleTool verify $desk
+        Invoke-AppleTool verify $lazy
     } else {
         $api = Get-Content "$dir/notary.json" -Raw | ConvertFrom-Json
         if ($api.keyId -cnotmatch '^[A-Z0-9]{10}$') { throw 'Invalid Key ID' }
@@ -52,6 +54,7 @@ try {
             Invoke-AppleTool verify $node
             Invoke-AppleTool verify $exe
             Invoke-AppleTool verify $desk
+            Invoke-AppleTool verify $lazy
             Invoke-AppleTool notary-submit @auth --staple $App
         }
     }

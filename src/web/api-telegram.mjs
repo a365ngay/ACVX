@@ -14,7 +14,8 @@ import { waitsForQuota } from './quota-wait.mjs';
 const OF_TURN = { ok: 'done', failed: 'failed', unverified: 'unverified' };
 
 /** `approvals`: those that wait now. `enqueue`: into a chat's queue, as from the phone. */
-export function createTelegram({ cfg, env, approvals, running, enqueue, stopWaiting = () => false, port, fetchImpl, ...more }) {
+/** `quiet()`: nothing goes out or comes in now (ACVX was opened safely). */
+export function createTelegram({ cfg, env, quiet = () => false, approvals, running, enqueue, stopWaiting = () => false, port, fetchImpl, ...more }) {
   const brief = (c) => ({ id: c.id, title: c.title ?? null, cwd: c.cwd, at: Date.parse(c.updatedAt) || 0, running: running.has(c.id), waits: !running.has(c.id) && waitsForQuota(cfg(), c) ? c.interrupted.until : null });
   const settings = () => normalizeTelegram({}, cfg().telegram);
   const bot = createBot({
@@ -56,23 +57,25 @@ export function createTelegram({ cfg, env, approvals, running, enqueue, stopWait
     },
     ...more,
   });
-  const on = () => { try { return settings().on; } catch { return false; } };
+  const on = () => { try { return !quiet() && settings().on; } catch { return false; } };
 
   return {
-    on, unsent: bot.unsent, may: bot.may, tick: bot.tick, end: bot.end, idle: bot.idle,
+    on, unsent: bot.unsent, may: bot.may, tick: () => (quiet() ? undefined : bot.tick()), end: bot.end, idle: bot.idle,
     /** What the daily brief is told as well (api-brief.mjs): { turn, kind, state, tree }. `asked`: the reply ends with a question. `took`: the queued messages it had. */
     event(chat, { turn, kind, state, tree }, asked = false, took = []) {
+      if (quiet()) return;
       const what = kind === 'turn' ? (state === 'ok' && asked ? 'ask' : OF_TURN[state]) : kind === 'check' && state === 'failed' ? 'check' : null;
       // a turn that you stopped is only told when it was the bot you gave it to
       if (what || kind === 'turn') bot.tell({ key: `${kind}:${chat.id}:${kind === 'check' ? tree ?? turn : turn}`, kind: what, chat: chat.id, cwd: chat.cwd, ...(kind === 'turn' ? { turn, state, took } : {}) });
     },
     /** A step waits for you: once in a turn. */
-    asks(chat, turn, took = []) { if (chat) bot.tell({ key: `approval:${chat.id}:${turn}`, kind: 'approval', chat: chat.id, cwd: chat.cwd, turn, took, waits: true }); },
-    brief(day, counts) { bot.tell({ key: `brief:${day}`, kind: 'brief', note: { waiting: counts.waiting, failed: counts.failed, done: counts.done } }); },
+    asks(chat, turn, took = []) { if (chat && !quiet()) bot.tell({ key: `approval:${chat.id}:${turn}`, kind: 'approval', chat: chat.id, cwd: chat.cwd, turn, took, waits: true }); },
+    brief(day, counts) { if (!quiet()) bot.tell({ key: `brief:${day}`, kind: 'brief', note: { waiting: counts.waiting, failed: counts.failed, done: counts.done } }); },
     async route(req, res, { a, b, method }) {
       if (a !== 'telegram') return false;
       const view = () => sendJson(res, 200, { ...bot.view(), folders: projectFolders(cfg(), settings().projects ?? []) });
       if (!b && method === 'GET') return view();
+      if (quiet()) throw new HttpError(409, 'ACVX đang mở an toàn: Telegram tạm khóa. Thoát chế độ mở an toàn trước.');
       if (method !== 'POST') return false;
       const body = await readBody(req) ?? {};
       try {

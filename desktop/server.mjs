@@ -5,7 +5,10 @@ watchExit();
 const { runApp } = await import('../src/app.mjs');
 const { ownBuildId } = await import('../src/build-id.mjs');
 
-const { reused, quitForUpdate } = await runApp({ window: false, desktopHost: true, log: console.error });
+// the shell opens it again after it ended by itself (src-tauri/src/reopen.rs): nothing goes on by itself then
+const safe = /^[0-9a-f]{8}$/.test(process.env.ACVX_SAFE ?? '') ? process.env.ACVX_SAFE : null;
+delete process.env.ACVX_SAFE; // of this program, not of the agents it starts
+const { reused, quitForUpdate } = await runApp({ window: false, desktopHost: true, safe, log: console.error });
 if (!reused) {
   const { createInterface } = await import('node:readline');
   createInterface({ input: process.stdin }).on('line', line => {

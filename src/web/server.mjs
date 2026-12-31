@@ -37,6 +37,7 @@ import { createCopies } from '../chat-copies.mjs';
 import { closeWarmCodex } from '../codex-server.mjs';
 import { closeWarmClaude } from '../runners.mjs';
 import { diagnostics } from '../diagnostics.mjs';
+import { lazyStatus } from '../lazy-status.mjs';
 import { exitView, setRecording } from '../exit-record.mjs';
 import { usageStats } from '../stats.mjs';
 import { clearTimings, countEvent, createTiming, saveTiming, timingStats, withTiming } from '../turn-timing.mjs';
@@ -64,6 +65,7 @@ import { officePart } from '../office.mjs';
 import { createBrowserLog } from '../browser-log.mjs';
 import { createRelay } from '../cdp-relay.mjs';
 import { createReviews } from '../review/service.mjs';
+import { createNights } from '../night/service.mjs';
 import { createExtHub, extensionDir, writeExtension } from '../ext-hub.mjs';
 import { listTabs, newTab, setExtHub } from '../cdp.mjs';
 import { apiAccounts } from './api-accounts.mjs';
@@ -72,6 +74,8 @@ import { apiClis } from './api-clis.mjs';
 import { apiStorage } from './api-storage.mjs';
 import { createBrief } from './api-brief.mjs';
 import { apiReviews } from './api-reviews.mjs';
+import { apiNights } from './api-nights.mjs';
+import { apiSafe, setApart } from './safe.mjs';
 import { createTelegram } from './api-telegram.mjs';
 import { verdict } from '../verify.mjs';
 import { apiMobiles } from './api-mobiles.mjs';
@@ -112,7 +116,7 @@ const APP_MANIFEST = {
 };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000, mobileProc, fetchImpl, heldWaits = [50, 150, 400, 900, 1800], awake = null } = {}) {
+export function createAcmServer({ env = process.env, token = randomBytes(24).toString('hex'), runTurn, spawnLogin = defaultSpawnLogin, ensure, historyHub, approvalMs = 30 * 60_000, mobileProc, fetchImpl, heldWaits = [50, 150, 400, 900, 1800], awake = null, safe = null } = {}) {
   const updateAbort = new Error("ACVX update");
   const running = new Map(); // chat id -> AbortController
   /* A turn belongs to the server, not to the page that started it: closing or reloading the window
@@ -452,6 +456,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       codeMode: c.codeMode?.on === true,
       claims: { on: c.claims?.on !== false, gate: c.claims?.gate === true },
       review: c.review?.on === true,
+      safe: Boolean(safe?.on),
       quotaHistory: historyOn(c),
       secretStore: sealsKeys(c),
       keysInFiles: keysLeftInFiles(c),
@@ -494,7 +499,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     resume: (id) => { const port = server.address()?.port; return resumeInterrupted(id, `127.0.0.1:${port}`, port); } });
   const board = createBoard({ cfg, turns, approvals, checkOf: checks.quick, flowOf: flows.view, reviewsOf: () => reviews.waiting() });
   const reviews = createReviews({ cfg, env, busy: (cwd) => [...turns.values()].some((t) => sameFolder(t.cwd, cwd)) });
-  const telegram = createTelegram({ cfg, env, approvals, running, enqueue, stopWaiting, port: () => server.address()?.port, fetchImpl });
+  const nights = createNights({ cfg, env, quiet: () => Boolean(safe?.on), busy: (cwd) => [...turns.values()].some((t) => sameFolder(t.cwd, cwd)) });
+  const telegram = createTelegram({ cfg, env, quiet: () => Boolean(safe?.on), approvals, running, enqueue, stopWaiting, port: () => server.address()?.port, fetchImpl });
   const brief = createBrief({ cfg, env, board: board.view, accounts: poolProfiles, made: telegram.brief });
   /** For the daily brief and the Telegram bot; both are off until you turn them on, and no chat depends on them. */
   function happened(chat, event, asks, took) { brief.record(chat, event); telegram.event(chat, event, asks, took); }
@@ -616,6 +622,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       return sendJson(res, 200, { ok: true });
     }
     if (a === 'timings' && method === 'GET') return sendJson(res, 200, { ...timingStats({ env, days: Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30)) }), steps: stepStats(cfg()), on: cfg().ui?.measure !== false });
+    if (a === 'mcp-wait' && method === 'GET') return sendJson(res, 200, await lazyStatus(cfg()));
     if (a === 'diagnostics' && method === 'GET') return sendJson(res, 200, diagnostics(cfg(), { env }));
     if (a === 'diagnostics' && method === 'POST') { // how the server ends is written down, on this computer only
       const { exits } = await readBody(req) ?? {};
@@ -687,6 +694,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
    */
   /** `you`: it was you who asked for it, on this computer or on your phone; else ACVX goes on by itself. */
   function resumeInterrupted(chatId, host, localPort, { you = false } = {}) {
+    if (safe?.on && !you) return false; // opened safely: only you go on with it (safe.mjs)
     const c = cfg();
     let chat;
     try { chat = loadChat(c, chatId); } catch { return false; }
@@ -780,7 +788,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     const queue = readQueue(c, chatId);
     const at = queue.findIndex((x) => x.id === id && (isUnknown(x) || x.state === 'held'));
     if (at < 0) return false;
-    const { state: _, telegram: __, ...item } = queue[at]; // it is you who sends it now
+    const { state: _, telegram: __, apart: ___, ...item } = queue[at]; // it is you who sends it now
     queue[at] = { ...item, id: randomUUID() }; // a new id: what is heard about the old one is not about this
     writeQueue(c, chatId, queue);
     handOver(c, loadChat(c, chatId));
@@ -809,6 +817,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     let items;
     try { chat = loadChat(c, chatId); items = readQueue(c, chatId); } catch { return false; }
     if (waitsForQuota(c, chat)) return false; // after the turn that waits, in your order
+    if (safe?.on && safe.left?.includes(chatId)) return false; // it could not be set apart
     for (const x of items) if (x.state !== 'held' && !isUnknown(x) && !isSending(x) && !allowed(chat, x)) { x.state = 'held'; markItem(c, chatId, x.id, 'held'); }
     items = readyItems(items).filter((x) => x.state !== 'held');
     // one turn takes 20 files: the messages after that go out with the next one
@@ -1328,14 +1337,14 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       // the next step, unless a message of yours went first; closing for an update, it waits (flows.recover)
       if (controller.signal.reason !== updateAbort) flows.turnOver(chat.id, flow, { ...ended, stopped: controller.signal.aborted, asked: Boolean(asks), seen: Boolean(pre) });
       // The gate: once for a message of yours, and only when nothing else is going on in the chat. Its answer is not asked about again.
-      const ask = doubts && !req.proof && !flow && (res || req.localLearning) && !controller.signal.aborted && !running.has(chat.id) ? proofFor(cfg(), chat, doubts, { text, busy: isOpen(flows.view(chat.id)) || readQueue(cfg(), chat.id).length > 0, agent: cfg().profiles[loadChat(cfg(), chat.id).current]?.provider }) : null;
+      const ask = doubts && !safe?.on && !req.proof && !flow && (res || req.localLearning) && !controller.signal.aborted && !running.has(chat.id) ? proofFor(cfg(), chat, doubts, { text, busy: isOpen(flows.view(chat.id)) || readQueue(cfg(), chat.id).length > 0, agent: cfg().profiles[loadChat(cfg(), chat.id).current]?.provider }) : null;
       // the project's own check, when you asked for one after each change; the gate's turn comes first and hands it on
       // to the next turn there is, also when you stop it or write something meanwhile
       const checkNow = () => {
         const due = dueChecks.get(chat.id);
         if (!due || running.has(chat.id)) return;
         dueChecks.delete(chat.id);
-        checks.auto(chat.id, due);
+        if (!safe?.on) checks.auto(chat.id, due);
       };
       if (changedBy) { if (changedBy.ok && !controller.signal.aborted) dueChecks.set(chat.id, changedBy.id); else dueChecks.delete(chat.id); }
       if (ask) streamTurn({ proof: true, acmBody: { text: ask }, headers: { host: String(req.headers?.host) }, socket: { localPort: req.socket?.localPort } }, null, cfg(), loadChat(cfg(), chat.id)).catch(checkNow);
@@ -1414,6 +1423,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     brief.route,
     telegram.route,
     apiReviews({ cfg, env, reviews }),
+    apiNights({ cfg, env, nights }),
+    apiSafe({ cfg, env, safe, running }),
     apiTeams({ cfg, env, flows, overview, turns }),
     projectsApi,
     apiChat({
@@ -1501,6 +1512,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
    * that cannot be read or written has nothing started, and does not keep the others from their time.
    */
   function tickSchedules(now = Date.now()) {
+    if (safe?.on) return [];
     let c; let chats;
     try { c = cfg(); chats = listChats(c); } catch { return []; } // the folder cannot be read right now: how many are on is what it was
     const port = server.address()?.port;
@@ -1564,6 +1576,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   let waitCount = 0;
   /** One turn at a time goes on, so that they do not all begin in the same second. Called every 30 s by the app. */
   function tickQuotaWait(now = Date.now()) {
+    if (safe?.on) return null;
     let c; let got;
     try { c = cfg(); got = readyChats(c, loadState(env), { busy: (id) => running.has(id), now }); } catch { return null; }
     waitCount = got.count;
@@ -1594,7 +1607,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   server.on('close', brief.end);
   server.on('close', telegram.end);
   server.on('close', reviews.close);
-  const stopLearning=startLearning(() => ({...cfg(),historyHub}));
+  server.on('close', nights.close);
+  const stopLearning=startLearning(() => { if (safe?.on) throw new Error('opened safely'); return {...cfg(),historyHub}; });
   server.on('close', stopLearning);
   const status = () => {
     // Paired devices and future schedules keep the server alive, but can survive a restart.
@@ -1602,10 +1616,10 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     // each reason by its name, so that a wait can be explained: a sign-in under way, a CLI being replaced (here, or by
     // another ACVX on this computer), a chat that could not be written yet and would go with this process
     const cli = clis.working();
-    const updateBlockedBy = [logins.size > 0 && 'login', cli && (cli.theirs ? 'cli-elsewhere' : 'cli'), anyUnsaved() && 'unsaved'].filter(Boolean);
+    const updateBlockedBy = [logins.size > 0 && 'login', nights.running() && 'queue', cli && (cli.theirs ? 'cli-elsewhere' : 'cli'), anyUnsaved() && 'unsaved'].filter(Boolean);
     const updateBlocked = updateBlockedBy.length > 0;
     return { lastSeen, turns: running.size, logins: logins.size, updateBlocked, updateBlockedBy,
-      busy: running.size > 0 || updateBlocked || remote.active() || (scheduleCount ?? 0) > 0 || waitCount > 0 };
+      busy: running.size > 0 || updateBlocked || remote.active() || (scheduleCount ?? 0) > 0 || waitCount > 0 || nights.waits() };
   };
   /** Stop every running turn (quitting from the tray): resolves once they ended, or after waitMs. */
   // the desktop updater asks a running ACVX to quit after verifying the download
@@ -1615,6 +1629,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     clis.close(); // the turns that end now must not start one
     checks.close();
     reviews.end();
+    nights.end();
     const tidied = Promise.all([upkeep.close(), copies.close()]);
     closeWarmCodex();
     closeWarmClaude();
@@ -1625,7 +1640,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     brief.end(); // the turns that ended are in it
     telegram.end();
     await Promise.race([reviews.idle(), new Promise((r) => setTimeout(r, 5000).unref())]); // its copy goes with it
+    await Promise.race([nights.idle(), new Promise((r) => setTimeout(r, 5000).unref())]);
     reviews.close();
+    nights.close();
     await treesStopped(); // a few seconds at most
     const updating = clis.working();
     if (updating && !updating.theirs) await Promise.race([updating.done, new Promise((r) => setTimeout(r, 60_000).unref())]); // not half a program
@@ -1688,17 +1705,19 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   });
   /** From the timer: look for new versions of the agents' programs (only when you turned that on), then start what is due. */
   function tickClis() {
+    if (safe?.on) return;
     try { if (cfg().ui?.cliAutoUpdate === true) clis.check().catch(() => {}); } catch { /* the settings cannot be read right now */ }
     clis.tick();
   }
-  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, recoverClis: clis.recover, tickClis, tickSchedules, tickQuotaWait, tickBrief: brief.tick, tickTelegram: telegram.tick, tickUpkeep: () => { upkeep.tick(); try { tidyHistory(cfg()); } catch { /* the settings cannot be read right now */ } }, tickCopies: copies.tick, goOnImport: projectsApi.goOnImport, remoteAutostart: () => remote.autostart() };
+  return { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows: flows.recover, recoverClis: clis.recover, tickClis, tickSchedules, tickQuotaWait, tickBrief: brief.tick, tickTelegram: telegram.tick, tickUpkeep: () => { upkeep.tick(); try { tidyHistory(cfg()); } catch { /* the settings cannot be read right now */ } }, tickCopies: copies.tick, tickNights: nights.tick, goOnImport: projectsApi.goOnImport, remoteAutostart: () => (safe?.on ? undefined : remote.autostart()) };
 }
 
 /** What a resumed turn shows as your message: the request itself is already in the history. */
 
 export { recordCutChanges, recoverInterrupted };
 
-export async function startWebUi({ port = 4317, env = process.env } = {}) {
+/** `safe`: { on: true, startedAt }: opened after its server ended by itself. Nothing begins by itself until you end that (safe.mjs). */
+export async function startWebUi({ port = 4317, env = process.env, safe = null } = {}) {
   const contain = container({ env });
   /** `job` after `first` ms, once, and every `ms`: none of them can end the server, or keep the others from their time. */
   const every = (name, job, ms, first = null) => {
@@ -1708,12 +1727,13 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
     return safe;
   };
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
-  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, recoverClis, tickClis, tickSchedules, tickQuotaWait, tickBrief, tickTelegram, tickUpkeep, tickCopies, goOnImport, remoteAutostart } = createAcmServer({ env, awake: createAwake() });
+  const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, recoverClis, tickClis, tickSchedules, tickQuotaWait, tickBrief, tickTelegram, tickUpkeep, tickCopies, tickNights, goOnImport, remoteAutostart } = createAcmServer({ env, awake: createAwake(), safe });
   try { const c = loadConfig(env); if (c) { securePrivateFiles(c, env); placeKeys(() => loadConfig(env)).catch(() => {}); } } catch { /* best effort */ }
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped
   // mid-turn, so the native-session mirror and the chat list are not held up by them. The request of
   // such a turn becomes chat.interrupted; recent ones are resumed once the server listens.
   let toResume = [];
+  let failed = null;
   let cutShown = Promise.resolve();
   try {
     const c = loadConfig(env);
@@ -1721,21 +1741,23 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
       try { copyConfig(env); } catch { /* with the next change of a setting */ }
       try { nameDesktopGrant(c, env); } catch { /* until then every step on the desktop is asked */ }
       toResume = await recoverInterrupted(c);
-      try { await recoverMove(c, { env }); } catch { /* tried again when you send there, or change a folder */ }
+      if (safe?.on) { toResume = []; failed = 'apart'; safe.left = setApart(c, env).left; failed = null; }
+      else try { await recoverMove(c, { env }); } catch { /* tried again when you send there, or change a folder */ }
       cutShown = recordCutChanges(c).catch(() => {}); // a big folder takes a while: the window does not wait for it
     }
-  } catch { /* nothing to clear */ }
+  } catch (e) { if (failed) throw e; /* else nothing to clear */ }
   try { if (loadConfig(env)) recoverFlows(); } catch { /* asked about at the next start */ }
   // Claude turns saved by an older acm with the session's running total as their cost (once; backed up)
   try { const c = loadConfig(env); if (c) fixClaudeCosts(c); } catch { /* stats only */ }
   // chats an older acm made by importing another chat's own session (shown twice): to the trash
-  try { const c = loadConfig(env); if (c) dropDuplicateChats(c); } catch { /* best effort */ }
+  if (!safe?.on) try { const c = loadConfig(env); if (c) dropDuplicateChats(c); } catch { /* best effort */ }
   // Live history: index a transcript as soon as any account/agent writes to it.
   let watcher = null;
   try { const c = loadConfig(env); if (c) watcher = watchTranscripts(c.hub, (files) => { contain('index', () => runIndex(files))(); contain('sync', () => syncNative(files))(); }, { external: externalConfig(env) }); } catch { /* periodic pass still runs */ }
   server.on('close', () => watcher?.close());
   // Share newly installed skills/MCP with every account and platform (unless turned off).
-  try { const c = loadConfig(env); if (c) autoLibrary(c, { env }); } catch { /* reported in the UI scan */ }
+  const share = () => { try { const c = loadConfig(env); if (c) autoLibrary(c, { env }); } catch { /* reported in the UI scan */ } };
+  if (!safe?.on) share();
   // Keep the shared history index current while the app runs: once at start, then every 5 minutes.
   every('index', () => runIndex(), 5 * 60_000, 1500);
   // Safety net when a file watch event is missed: check linked native sessions every 8 s (stat only
@@ -1751,13 +1773,20 @@ export async function startWebUi({ port = 4317, env = process.env } = {}) {
     server.listen(port, '127.0.0.1', ok);
   });
   const actual = server.address().port;
-  try { if (loadConfig(env)) goOnImport(); } catch { /* the next import does it */ }
   // The agents' own programs: put one back that was cut off, then look for new versions now and then. Only the ACVX that has the port
-  recoverClis();
+  const goOn = () => {
+    try { if (loadConfig(env)) goOnImport(); } catch { /* the next import does it */ }
+    recoverClis();
+  };
+  if (safe?.on) {
+    // you ended the safe opening: what a start does by itself is done now. Turns that were cut off still wait for you
+    safe.goOn = contain('safe', () => { goOn(); share(); recoverMove(loadConfig(env), { env }).catch(() => {}); if (env.ACM_LEARNING_PILOT !== '1') contain('phone', () => remoteAutostart())(); });
+  } else goOn();
   every('programs', tickClis, 15_000);
   // scheduled messages: check every 30 s (a run missed while acm was closed goes now, once)
   every('schedules', () => tickSchedules(), 30_000, 5000);
   every('quota-wait', () => tickQuotaWait(), 30_000, 6000);
+  every('nights', () => tickNights(), 60_000, 9000);
   // the daily brief: off, this does nothing; it starts no turn and does not keep ACVX open
   every('brief', tickBrief, 30_000)();
   every('telegram', tickTelegram, 30_000)();

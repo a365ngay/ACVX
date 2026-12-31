@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 
-import { LAZY_MCP, NATIVE_LAZY, configuredServers, lazyServers, mcpStamp } from '../src/lazy-config.mjs';
+import { LAZY_MCP, NATIVE_LAZY, configuredServers, lazyServers, mcpStamp, nativeLazy } from '../src/lazy-config.mjs';
 import { realCommand } from '../src/lazy-mcp.mjs';
+import { countWaiting, lazyStatus, processes } from '../src/lazy-status.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'acm-lazy-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -26,8 +27,8 @@ process.stdin.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\\n'
 `);
 
 /** Runs the stand-in as Claude would and talks to it. */
-function client(cache, native = false) {
-  const args = [LAZY_MCP, cache, process.execPath, server];
+function client(cache, native = false, direct = []) {
+  const args = [LAZY_MCP, cache, ...direct, process.execPath, server];
   const p = spawn(native ? NATIVE_LAZY : process.execPath, native ? [process.execPath, ...args] : args, { stdio: ['pipe', 'pipe', 'inherit'] });
   let buf = '';
   const waiting = new Map();
@@ -72,13 +73,15 @@ test('lazy-mcp: first run passes through and fills the cache; later runs start t
   await b.end();
 });
 
-test('native lazy: corrupt cache, cached startup and concurrent handoff', { skip: !existsSync(NATIVE_LAZY), timeout: 15000 }, async () => {
-  const cache = join(dir, 'native.json');
+const DIRECT = ['--direct', '2', process.execPath, server];
+for (const [how, direct] of [['through Node', []], ['by itself', DIRECT], ['by itself, but there is no such program: through Node', ['--direct', '1', join(dir, 'no such program')]]])
+test(`native lazy: corrupt cache, cached startup and concurrent handoff, ${how}`, { skip: !existsSync(NATIVE_LAZY), timeout: 15000 }, async () => {
+  const cache = join(dir, `native đường ${how.length}.json`);
   writeFileSync(cache, '{');
   const initial = starts();
-  const a = client(cache, true);
+  const a = client(cache, true, direct);
   try { await handshake(a); } finally { await a.end(); }
-  const b = client(cache, true);
+  const b = client(cache, true, direct);
   try {
     assert.equal((await handshake(b)).tools.result.tools[0].name, 'echo');
     assert.equal(starts(), initial + 1);
@@ -143,4 +146,88 @@ test('lazy-config: the stamp follows the MCP settings of the folder and nothing 
   assert.notEqual(mcpStamp(profile, folder), first, 'a server that runs no process here counts too');
   write({ ...base, projects: { [key]: { disabledMcpServers: ['jira'] } } });
   assert.notEqual(mcpStamp(profile, folder), first, 'one turned off in this folder');
+});
+
+test('the Rust stand-in is used only when it runs here; else the Node one, and why is known', () => {
+  const [bad, gone] = [join(dir, process.platform === 'win32' ? 'bad.exe' : 'bad'), join(dir, 'gone')];
+  writeFileSync(bad, 'not a program', { mode: 0o755 });
+  assert.deepEqual(nativeLazy({}, [gone]), { file: null, why: 'missing' });
+  assert.deepEqual(nativeLazy({}, [gone, bad]), { file: null, why: 'failed' });
+  // a program that runs, but is something else
+  assert.deepEqual(nativeLazy({}, [process.execPath]), { file: null, why: 'failed' });
+  assert.deepEqual(nativeLazy({ mcp: { nativeLazy: false } }, [process.execPath]), { file: null, why: 'off' });
+  if (existsSync(NATIVE_LAZY)) assert.deepEqual(nativeLazy({}, [bad, NATIVE_LAZY]), { file: NATIVE_LAZY });
+});
+
+test('native lazy: when its Node cannot be started the one who asks is told, once', { skip: !existsSync(NATIVE_LAZY), timeout: 15000 }, async () => {
+  const cache = join(dir, 'told đường.json');
+  writeFileSync(cache, JSON.stringify({ init: { protocolVersion: '2025-06-18', capabilities: {} }, tools: [] }));
+  const p = spawn(NATIVE_LAZY, [join(dir, 'no-node'), LAZY_MCP, cache, 'x'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  let out = '';
+  p.stdout.on('data', (d) => { out += d; });
+  p.stdin.write('{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{}}\n');
+  assert.equal(await new Promise((ok) => { p.on('close', ok); }), 1);
+  const said = out.trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual([said.length, said[0].id, said[0].error.code], [1, 7, -32000]);
+});
+
+test('waiting stand-ins are counted from the processes there are', async () => {
+  const native = process.platform === 'win32' ? 'C:\\ACVX\\bin\\acm-lazy.exe' : '/opt/ACVX/bin/acm-lazy';
+  const node = (pid, parent, more = '') => ({ pid, parent, exe: '/usr/bin/node', line: `node ${LAZY_MCP} ${more}` });
+  const rust = (pid, parent) => ({ pid, parent, exe: native, line: '' });
+  // 2 and 3 wait; 4 has its bridge 5, which has a server; 7 waits in Node; 8 has started its server; 10 is something else
+  const list = [rust(2, 1), rust(3, 1), rust(4, 1), node(5, 4, '--resume c'), { pid: 6, parent: 5, exe: 'x', line: '' }, node(7, 1), node(8, 1), { pid: 9, parent: 8, exe: 'x', line: '' }, { pid: 10, parent: 1, exe: '/usr/bin/node', line: 'node other.mjs' }];
+  assert.deepEqual(countWaiting(list, native), { rust: 2, node: 1 });
+  const seen = await lazyStatus({ mcp: { nativeLazy: false } }, { list: async () => list, now: () => 5 });
+  assert.deepEqual([seen.state, seen.node, seen.at, seen.old], ['node', 1, 5, false]);
+  const failed = await lazyStatus({ mcp: { nativeLazy: false } }, { list: async () => { throw new Error('no list'); }, now: () => 9 });
+  assert.deepEqual([failed.node, failed.at, failed.old], [1, 5, true], 'the last count, with its time');
+  // and for real
+  const cache = join(dir, 'real count.json');
+  writeFileSync(cache, JSON.stringify({ init: { protocolVersion: '2025-06-18', capabilities: {} }, tools: [] }));
+  const kinds = existsSync(NATIVE_LAZY) ? [false, true] : [false];
+  // of the real list only what this test started: others may start and end meanwhile
+  const mine = async () => { const all = await processes(); const own = new Set(all.filter((p) => p.parent === process.pid).map((p) => p.pid)); return all.filter((p) => own.has(p.pid) || own.has(p.parent)); };
+  const open = kinds.map((k) => client(cache, k));
+  for (const c of open) await c.ask('ping', {});
+  const after = await lazyStatus({}, { list: mine });
+  assert.deepEqual([after.old, after.node, after.rust], [false, 1, kinds.length - 1]);
+  for (const c of open) await c.end();
+});
+
+test('native lazy by itself: the rules for the end are those of the Node one', { skip: !existsSync(NATIVE_LAZY), timeout: 60_000 }, async () => {
+  const real = join(dir, 'real end.mjs');
+  const kids = join(dir, 'kids.txt');
+  writeFileSync(kids, '');
+  // what it starts stays behind when only the server itself is ended
+  writeFileSync(real, `import { createInterface } from 'node:readline'; import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(kids)}, process.pid + '\\n');
+    const say = (m) => console.log(JSON.stringify({ jsonrpc: '2.0', ...m }));
+    createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); if (m.method === 'initialize') say({ id: m.id, result: { capabilities: {} } }); if (m.method === 'tools/list') say({ id: m.id, result: { tools: [{ name: 'new' }] } });
+      if (m.method === 'late') { console.log('not json'); setTimeout(() => say({ id: m.id, result: { late: true } }), 700); } if (m.method === 'die') process.exit(3); });
+    setInterval(() => {}, 1000);`);
+  const run = (name, input) => new Promise((ok) => {
+    const cache = join(dir, `end-${name}.json`);
+    writeFileSync(cache, JSON.stringify({ init: { capabilities: {} }, tools: [] }));
+    const p = spawn(NATIVE_LAZY, [process.execPath, LAZY_MCP, cache, '--direct', '2', process.execPath, real, process.execPath, real], { stdio: ['pipe', 'pipe', 'inherit'] });
+    let out = ''; const since = performance.now();
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('close', (code) => { const said = out.trim().split('\n').map((l) => JSON.parse(l)); ok({ code, out, ids: said.filter((m) => m.id !== undefined).map((m) => m.id).sort(), ms: performance.now() - since, cache: JSON.parse(readFileSync(cache, 'utf8')) }); });
+    p.stdin.end(input);
+  });
+  const ask = (id, method) => `${JSON.stringify({ jsonrpc: '2.0', id, method, params: {} })}\n`;
+  const [late, never, dies, cancelled] = await Promise.all([
+    run('a', ask(1, 'late')), run('b', ask(1, 'late') + ask('two', 'silent')), run('c', ask(1, 'silent') + ask(2, 'die')),
+    run('d', `${ask(1, 'late')}${ask(2, 'silent')}${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } })}\n`),
+  ]);
+  assert.deepEqual([late.code, late.ids], [0, [1]]);
+  assert.match(late.out, /list_changed/);
+  assert.deepEqual(late.cache.tools, [{ name: 'new' }], 'the next one has the new list');
+  assert.deepEqual([never.code, never.ids], [0, [1, 'two']]);
+  assert.match(never.out, /not finished/);
+  assert.deepEqual([dies.code, dies.ids], [3, [1, 2]]);
+  assert.deepEqual([cancelled.code, cancelled.ids], [0, [1]]);
+  assert.ok(cancelled.ms < never.ms);
+  const left = readFileSync(kids, 'utf8').trim().split('\n').map(Number).filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+  assert.deepEqual(left, [], 'no server stays behind');
+  assert.equal(readFileSync(kids, 'utf8').trim().split('\n').length, 4, 'each was started once');
 });

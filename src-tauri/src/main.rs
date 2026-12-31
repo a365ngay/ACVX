@@ -3,14 +3,18 @@
 mod exits;
 mod file_paths;
 mod links;
+mod reopen;
 mod updates;
 use std::{
-    process::{Command, Stdio},
+    process::{ChildStdin, Command, Stdio},
+    sync::mpsc::Receiver,
     time::Duration,
 };
 use tauri::{
-    menu::MenuBuilder, tray::TrayIconBuilder, webview::{NewWindowResponse, PageLoadEvent}, Manager, WebviewUrl,
-    WebviewWindowBuilder,
+    menu::MenuBuilder,
+    tray::TrayIconBuilder,
+    webview::{NewWindowResponse, PageLoadEvent},
+    Manager, WebviewUrl, WebviewWindowBuilder,
 };
 
 fn show(app: &tauri::AppHandle) {
@@ -21,7 +25,8 @@ fn show(app: &tauri::AppHandle) {
     }
 }
 
-fn start_server(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+/// Starts the server of this package. `safe`: nothing goes on by itself there (reopen.rs).
+fn launch(app: &tauri::AppHandle, safe: bool) -> Result<Launched, Box<dyn std::error::Error>> {
     // Node's module resolver rejects the verbatim Windows paths returned by Tauri.
     let runtime = dunce::simplified(&app.path().resource_dir()?).join("runtime");
     let mut cmd = Command::new(runtime.join(if cfg!(windows) { "node.exe" } else { "node" }));
@@ -36,6 +41,11 @@ fn start_server(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         // otherwise it goes where it always went
         cmd.stderr(Stdio::piped());
     }
+    if safe {
+        cmd.env("ACVX_SAFE", &record.gen);
+    } else {
+        cmd.env_remove("ACVX_SAFE");
+    }
     let mut child = cmd
         .arg(runtime.join("desktop").join("server.mjs"))
         .current_dir(dunce::simplified(&home))
@@ -45,10 +55,33 @@ fn start_server(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .stdout(Stdio::piped())
         .spawn()?;
     let input = child.stdin.take().ok_or("Missing backend input")?;
-    let exits::Watch { started, response } = exits::follow(child, record);
-    let reused = match started.recv_timeout(Duration::from_secs(60)) {
-        Ok(exits::Said::Ready) => false,
-        Ok(exits::Said::Reused) => true,
+    let handle = app.clone();
+    let exits::Watch { started, response } =
+        exits::follow(child, record, move |end| reopen::ended(&handle, end));
+    let said = started.recv_timeout(Duration::from_secs(60)).ok();
+    Ok(Launched {
+        said,
+        input,
+        response,
+    })
+}
+
+pub struct Launched {
+    /// None: it neither said that it is ready nor ended.
+    said: Option<exits::Said>,
+    input: ChildStdin,
+    response: Receiver<bool>,
+}
+
+fn start_server(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let Launched {
+        said,
+        input,
+        response,
+    } = launch(app.handle(), false)?;
+    let reused = match said {
+        Some(exits::Said::Ready) => false,
+        Some(exits::Said::Reused) => true,
         _ => return Err("ACVX backend unavailable. Check port 4317 and app.log.".into()),
     };
     app.manage(updates::Backend::new(reused, input, response));
@@ -57,12 +90,13 @@ fn start_server(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol(reopen::SCHEME, |_, request| reopen::page(&request))
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             start_server(app)?;
-            let url = "http://127.0.0.1:4317/".parse::<tauri::Url>()?;
+            let url = reopen::main_url();
             let origin = url.origin();
             let handle = app.handle().clone();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
@@ -75,6 +109,10 @@ fn main() {
                 .disable_drag_drop_handler()
                 // Other sites open in the system browser; the window stays on ACVX.
                 .on_navigation(move |target| {
+                    // the page for when there is no server: its buttons, and itself
+                    if let Some(stay) = reopen::navigates(&handle, target) {
+                        return stay;
+                    }
                     // the in-window "update now" button: start the update, stay on the page
                     if target.origin() == origin && target.path() == updates::NOW_PATH {
                         updates::check(handle.clone(), true);
@@ -127,6 +165,7 @@ fn main() {
                 })
                 .build(app);
             updates::schedule(app.handle().clone());
+            reopen::watch(app.handle().clone());
             if tray.is_ok() && !cfg!(target_os = "linux") {
                 let hide = window.clone();
                 window.on_window_event(move |event| {

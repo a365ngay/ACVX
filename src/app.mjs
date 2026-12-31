@@ -13,6 +13,7 @@ import { leave } from './leave.mjs';
 import { ownBuildId } from './build-id.mjs';
 import { acmHome } from './paths.mjs';
 import { initAcm } from './profiles.mjs';
+import { markSafe, safeMark, takeBackend } from './reopen.mjs';
 import { startTray } from './tray.mjs';
 import { startWebUi } from './web/server.mjs';
 
@@ -159,13 +160,14 @@ export function openAppWindow(url, env = process.env) {
 /**
  * Start (or reuse) the background server and open the window.
  * idleExitMs: exit after the UI has been gone this long with nothing running.
+ * safe: the number of this start: open so that nothing goes on by itself (web/safe.mjs). It stays so over further starts until you end it.
  */
-export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = process.env, log = console.log, window = true, desktopHost = false } = {}) {
+export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = process.env, log = console.log, window = true, desktopHost = false, safe = null } = {}) {
   const url = `http://127.0.0.1:${port}/`;
   const show = () => { if (window) openAppWindow(url, env); };
   const running = await acmHealth(port);
   // a backend left from before an update or a patch keeps running old code: replace it
-  if (running && !(await replaceStale(port, { env, log, health: running }))) {
+  if (running && (safe || !(await replaceStale(port, { env, log, health: running })))) {
     show();
     return { reused: true, url };
   }
@@ -175,9 +177,15 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
   }
   if (!loadConfig(env)) initAcm({ env, log });
   let started;
+  let held = null;
   try {
-    started = await startWebUi({ port, env });
+    held = await onlyOne(port, env, safe);
+    if (held === 'other') { show(); return { reused: true, url }; }
+    // written down before anything looks at a chat, so that a start after this one waits for you too
+    const mark = safe ? markSafe(safe, env) : safeMark(env);
+    started = await startWebUi({ port, env, safe: mark ? { on: true, startedAt: mark.startedAt ?? Date.now(), left: [] } : null });
   } catch (error) {
+    held?.release?.();
     // the previous ACVX is still closing (or busy and slow to answer): wait for it instead of failing
     if (error?.code === 'EADDRINUSE' && await waitForAcm(port, 20_000)) {
       show();
@@ -235,6 +243,30 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
 }
 
 export { makeIco };
+
+/**
+ * Two starts at once, or one while the last server still ends: only one goes on to the chats. 'other': one that answers
+ * is there. A start of yours that waited in vain goes on as it always did; a safe one (`safe`) does not.
+ */
+async function onlyOne(port, env, safe, ms = 20_000) {
+  const end = performance.now() + ms;
+  for (;;) {
+    let got;
+    try { got = takeBackend(port, env); } catch (e) {
+      if (safe) throw e;
+      appLog(env, `backend lock not taken: ${e.code ?? e.name}`);
+      return null;
+    }
+    if (got !== 'held') return got;
+    if (await isAcmRunning(port)) return 'other';
+    if (performance.now() >= end) {
+      if (safe) throw new Error('Máy chủ ACVX trước vẫn chưa kết thúc hẳn, nên không mở thêm máy chủ thứ hai.');
+      appLog(env, 'backend lock still held: started all the same');
+      return null;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
 
 /** Wait until an ACVX on this port answers (a previous one still closing, or busy). */
 export async function waitForAcm(port = APP_PORT, ms = 20_000) {

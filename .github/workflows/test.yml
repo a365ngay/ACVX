@@ -89,12 +89,33 @@ jobs:
           node-version: 24
       - run: node tools/stop-bench.mjs 99 3
 
+  # ACVX's server killed 30 times on every system, and opened again: one server, nothing by itself, nothing lost.
+  # And the small Rust stand-in for MCP servers, as the installers carry it
+  reopen:
+    name: Reopening and the MCP stand-in (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node tools/recovery-soak.mjs --rounds 32 --at-once 3
+      - run: cargo build --release --locked --manifest-path native/lazy-mcp/Cargo.toml
+      - run: node tools/test-run.mjs test/lazy-mcp.test.mjs
+
   # One stable name to require in branch protection, whatever the matrix looks like.
   all-tests:
     name: All tests
     if: always()
-    needs: [unit, remote, keyring, stop]
+    needs: [unit, remote, keyring, stop, reopen]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: test "${{ needs.unit.result }}" = success && test "${{ needs.remote.result }}" = success && test "${{ needs.keyring.result }}" = success && test "${{ needs.stop.result }}" = success
+      - run: test "${{ needs.unit.result }}" = success && test "${{ needs.remote.result }}" = success && test "${{ needs.keyring.result }}" = success && test "${{ needs.stop.result }}" = success && test "${{ needs.reopen.result }}" = success

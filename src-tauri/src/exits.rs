@@ -75,8 +75,16 @@ fn each_line(from: impl Read, mut line: impl FnMut(&[u8]), mut bytes: impl FnMut
     }
 }
 
+/// How a server ended that this window did not ask to.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub struct End {
+    pub code: Option<i32>,
+    pub up: Duration,
+}
+
 /// Follows a server whose stdout is piped, and its stderr when that is too.
-pub fn follow(mut child: Child, record: Record) -> Watch {
+/// `ended`: called once when it was ready and ended by itself, whether or not anything is recorded.
+pub fn follow(mut child: Child, record: Record, ended: impl FnOnce(End) + Send + 'static) -> Watch {
     let (say, started) = mpsc::channel();
     let (answer, response) = mpsc::channel();
     let (quiet, silent) = mpsc::channel::<()>();
@@ -131,8 +139,14 @@ pub fn follow(mut child: Child, record: Record) -> Watch {
                 err_bytes.load(Ordering::Relaxed),
             );
         }
+        let up = record.since.elapsed();
+        let code = status.as_ref().ok().and_then(ExitStatus::code);
+        let own = state.load(Ordering::Acquire) == 1 && ASKED.load(Ordering::Acquire) == 0;
         let _ = say.send(Said::Gone);
         let _ = answer.send(status.is_ok_and(|s| s.success()));
+        if own {
+            ended(End { code, up });
+        }
     });
     Watch { started, response }
 }
@@ -241,7 +255,11 @@ mod tests {
             .spawn()
             .unwrap();
         let id = child.id();
-        (follow(child, Record::at(dir.clone(), "1.2.3")), dir, id)
+        (
+            follow(child, Record::at(dir.clone(), "1.2.3"), |_| {}),
+            dir,
+            id,
+        )
     }
     fn told(dir: &Path) -> String {
         let text = fs::read_to_string(dir.join("exits.jsonl")).unwrap_or_default();

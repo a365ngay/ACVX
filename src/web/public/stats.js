@@ -1,5 +1,6 @@
 /* Settings → Báo cáo: turns, tokens, cost and speed. */
 
+import { recoverySettings } from './recovery.js';
 import { S, $, h, api, app, fmtTime, guard, baseName } from './ui.js';
 import { tr, tf, locale } from './i18n.js';
 
@@ -72,6 +73,19 @@ function addedSection(rows) {
     h('p', { class: 'hint' }, tr('Trung bình mỗi lượt, chỉ tính lượt một agent từ bản 1.6.7. Phần ACVX thêm được ước tính từ độ dài văn bản; token vào là số CLI báo, gồm cả phần đọc từ cache.')));
 }
 
+/** The stand-ins that wait for a first call to an MCP server, counted now. */
+function waitingMcp() {
+  const line = h('p', { class: 'hint', role: 'status' }, tr('Đang đếm tiến trình MCP…'));
+  api('mcp-wait').then((m) => {
+    const parts = [m.rust ? tf`MCP chờ · Rust · ${m.rust} tiến trình` : null, m.node ? tf`MCP chờ · Node · ${m.node} tiến trình` : null].filter(Boolean);
+    line.textContent = [
+      m.state === 'failed' ? tr('Đang dùng Node · không khởi động được Rust') : m.state === 'off' ? tr('Đang tắt: MCP khởi động cùng agent') : null,
+      ...(m.at === null ? [tr('Chưa đếm được tiến trình MCP')] : parts.length ? parts : [tr('Chưa có MCP chờ')]),
+      m.old && m.at !== null ? tf`Đo lúc ${fmtTime(m.at)}` : null].filter(Boolean).join(' · ');
+  }).catch((e) => { line.textContent = e.message; });
+  return line;
+}
+
 /** Counts and versions for finding a fault: shown before anything is saved, and only saved by you. */
 function diagnosticsSection() {
   const body = h('div', { hidden: true });
@@ -94,6 +108,8 @@ function diagnosticsSection() {
         todo.copies ? h('p', { class: 'hint warn' }, tf`${todo.copies} bản sao nhóm agent để lại ở Nâng cao → Nhóm agent.`) : null,
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.exits.on, onchange: (e) => guard(() => api('diagnostics', { method: 'POST', body: { exits: e.target.checked } })) }), tr('Ghi lại cách máy chủ ACVX kết thúc')),
         h('p', { class: 'hint' }, tr('Chỉ lưu trên máy này, tối đa 7 ngày: lúc chạy, lúc dừng, mã thoát, loại lỗi. Không có nội dung chat hay đường dẫn. Không tự mở lại ACVX.')),
+        waitingMcp(),
+        recoverySettings(d.reopen),
         h('pre', { class: 'tool-output', tabindex: '0', 'aria-label': tr('Bản chẩn đoán') }, text),
         h('button', { type: 'button', class: 'btn small', onclick: save }, tr('Lưu thành tệp'))].filter(Boolean));
     }

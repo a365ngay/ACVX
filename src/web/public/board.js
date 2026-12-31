@@ -12,6 +12,7 @@ import { STATES, WHYS } from './verdict.js';
 import { initBrief } from './brief.js';
 import { openDoubts } from './doubts.js';
 import { initReviews, openReview } from './review.js';
+import { initNights } from './night.js';
 
 const OPEN_MS = 2500;
 const HIDDEN = 'acm.board.hidden'; // rows you put away: kind + chat -> when it was asked
@@ -32,6 +33,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
   let told = null; // approvals already announced
   const brief = initBrief({ openChat });
   const reviews = initReviews({ openChat });
+  const nights = initNights();
   let briefed = ''; // what waited when the brief was read last
   const cards = new Map(); // approval id -> { el, card, open }
   const count = h('span', { class: 'board-count', hidden: true });
@@ -53,7 +55,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     if ($('#board').open) {
       draw();
       const key = JSON.stringify([d.waiting.map(keyOf), d.running.map((x) => x.chat)]);
-      if (key !== briefed) { briefed = key; brief.refresh().catch(() => {}); reviews.refresh().catch(() => {}); }
+      if (key !== briefed) { briefed = key; brief.refresh().catch(() => {}); reviews.refresh().catch(() => {}); nights.refresh().catch(() => {}); }
     }
   }
 

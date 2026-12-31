@@ -8,7 +8,7 @@ cargo build --release --locked --manifest-path native/history/Cargo.toml
 node --test test/lazy-mcp.test.mjs test/native-history.test.mjs
 ```
 
-ACM uses the local release binaries when present. Use a trusted build for the current OS. Restart ACM after active chats finish to load updated Node modules.
+The installers carry `acm-lazy` (`desktop/prepare.mjs` builds it into `runtime/bin`). A source checkout uses the local release binaries when present; one that does not run is passed over and Node does its work. Use a trusted build for the current OS. Restart ACM after active chats finish to load updated Node modules.
 
 ## Desktop control on a Mac
 

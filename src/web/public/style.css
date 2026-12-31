@@ -1790,6 +1790,11 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
 .doubt-part p { margin: 0; }
 .doubt-part .missing { color: var(--warn-ink); }
 .doubt-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14em; overflow: auto; }
+#board-nights .brief-head select { margin-left: auto; max-width: 220px; }
+#board-nights > .board-line { margin: 8px 0; }
+.night-text { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14em; overflow: auto; }
+.night-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.night-facts p { margin: 0; overflow-wrap: anywhere; }
 .review-state { margin: 0; overflow-wrap: anywhere; }
 .review-state.ok > b:first-child { color: var(--ok); }
 .review-state.bad > b:first-child { color: var(--bad-ink); }
@@ -1841,3 +1846,13 @@ html[data-scheme="light"] .composer-box { box-shadow: 0 6px 20px rgba(0, 0, 0, .
 .tg-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 4px 16px; width: 100%; }
 .tg-code { font-size: 16px; letter-spacing: 1px; user-select: all; }
 form.tg-row { width: 100%; }
+
+/* opened safely after the server ended (recovery.js) */
+.safe-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--warn-bg); color: var(--warn-ink); }
+.safe-bar .btn { margin-left: 0; }
+.safe-bar span { margin-right: auto; }
+.recovery-list { margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow: auto; }
+.recovery-list .board-item { display: grid; gap: 4px; }
+.recovery-name, .recovery-files { overflow-wrap: anywhere; }
+.recovery-ran.maybe, .recovery-ran.unknown { color: var(--warn); }
+.recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }

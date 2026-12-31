@@ -14,6 +14,7 @@ import { waitStatus } from './wait-status.js';
 import { serverText, teamReport } from './server-text.js';
 import { approvalKeys } from './approval-focus.js';
 import { initBoard } from './board.js';
+import { showRecovery } from './recovery.js';
 import { initFlows } from './flows.js';
 import { tr, tf, locale, languagePicker, localizeTemplate } from './i18n.js';
 import { S, $, TOKEN, app, h, api, toast, keepFocus, emptyState, guard, fmtTime, ago, baseName, askYes, askText, askChoice } from './ui.js';
@@ -59,6 +60,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 async function loadOverview({ poll = false } = {}) {
   S.ov = await api('overview');
+  showRecovery();
   const week = S.ov.learningWeek;
   if (week && localStorage.getItem('acm-learning-week') !== week) {
     localStorage.setItem('acm-learning-week', week);
@@ -1399,7 +1401,7 @@ function drawQueue(box, list) {
       S.queueEdit?.id === q.id ? editor(q) : h('span', { class: 'queue-text' }, q.text.replace(/\s+/g, ' ')),
       q.attachments?.length ? h('span', { class: 'attach-size' }, tf`${q.attachments.length} tệp`) : null,
       q.inject && !idle ? h('span', { class: 'attach-size', title: tr('Đã chuyển cho agent: bước đang làm bị ngắt và agent đọc tin này ngay, trong cùng lượt') }, tr('đang chèn')) : null,
-      q.state === 'held' ? h('span', { class: 'attach-size' }, tr('chưa gửi: Telegram không còn được giao việc cho dự án này')) : null,
+      q.state === 'held' ? h('span', { class: 'attach-size' }, q.apart ? tr('chưa gửi: ACVX đã dừng đột ngột, chờ bạn xem lại') : tr('chưa gửi: Telegram không còn được giao việc cho dự án này')) : null,
       ['unknown', 'held'].includes(q.state) ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `q:again:${q.id}`, title: q.state === 'held' ? tr('Gửi như tin của bạn, từ máy này') : tr('Tin này đã chuyển cho agent nhưng không có xác nhận. Gửi lại có thể làm agent nhận hai lần.'), onclick: () => guard(async () => {
         const d = await api(`chats/${encodeURIComponent(chatId)}/queue-resend`, { method: 'POST', body: { id: q.id } });
         if (S.chat?.id !== chatId) return;
