@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v2.5.0](https://github.com/a365ngay/ACVX/releases/tag/v2.5.0)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.5.1](https://github.com/a365ngay/ACVX/releases/tag/v2.5.1)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -116,7 +116,7 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 - Tauri 2, Node.js đi kèm bộ cài, 10 ngôn ngữ, 7 theme, tùy chỉnh giao diện và cập nhật có xác minh chữ ký.
 - Backend local trên `127.0.0.1`, token riêng mỗi lần chạy; dữ liệu trong `~/.acm`. Nội dung cần xử lý vẫn được gửi đến provider đã chọn.
 - **An toàn dữ liệu:** ổ đĩa đầy hoặc thư mục dữ liệu bị khóa giữa lượt thì câu trả lời vẫn được giữ và ghi lại sau. Mất điện làm hỏng một tệp thì tài khoản, cấu hình, dự án và danh sách chat được lấy lại từ bản sao gần nhất, các chat khác vẫn mở được. Nội dung tin nhắn của một chat có bản sao thứ hai khi bạn bật **Chép nội dung chat sau mỗi lượt** trong Cài đặt → Dữ liệu & chuyển máy: chat có tệp bị hỏng hoặc mất được lấy lại từ đó thành một chat mới. Bản sao nằm trên cùng ổ đĩa nên không thay được bản sao lưu ở nơi khác, và tắt cho tới khi bạn bật. Một bản sao chỉ được coi là đã đối chiếu khi đã ghi xong; **Kiểm tra bản sao** so từng phần với chat và báo khi bản sao khác nội dung. Bản sao do 2.1.0 ghi chưa được đối chiếu lại thì được chép lại ở lượt chép kế tiếp.
-- **Mở lại an toàn:** khi máy chủ ACVX tự dừng, cửa sổ nói rõ và có nút **Mở lại an toàn**. ACVX không bao giờ tự mở lại. Lịch hẹn, hàng chờ, Telegram và lượt chờ quota bị khóa đến khi bạn thoát chế độ này; danh sách việc bị ngắt cho biết tệp nào đã đổi và yêu cầu có thể đã chạy hay chưa.
+- **Mở lại an toàn:** khi máy chủ ACVX tự dừng, cửa sổ nói rõ và có nút **Mở lại an toàn**. ACVX không bao giờ tự mở lại. Lịch hẹn, hàng chờ, Telegram và lượt chờ quota bị khóa đến khi bạn thoát chế độ này; danh sách việc bị ngắt cho biết tệp nào đã đổi và yêu cầu có thể đã chạy hay chưa. Khi máy chủ vẫn chạy nhưng gần một phút không trả lời, cửa sổ báo cho bạn: chờ thêm, hoặc bấm **Dừng và mở lại an toàn**. Mỗi thư mục dữ liệu chỉ có một máy chủ, kể cả khi dùng `acm ui`.
 - Kho bí mật hệ điều hành tùy chọn (DPAPI, Keychain, Linux keyring), mặc định tắt; không xuất API key khi chuyển máy.
 - Báo cáo chẩn đoán tại máy không chứa nội dung chat, key, đường dẫn hoặc tên tài khoản. Nếu máy chủ ACVX tự dừng, công tắc **Ghi lại cách máy chủ ACVX kết thúc** ở đó (mặc định tắt) giữ thời điểm, mã thoát và loại lỗi trên máy này trong 7 ngày; nó không tự mở lại ACVX.
 - Lượt có thể sửa tệp chỉ chạy khi ACVX đã lưu được trạng thái để hoàn tác. Lần đầu ở dự án lớn có thể mất vài phút; chat ghi rõ đang chờ gì, và nút Dừng kết thúc việc chờ. Nếu không lưu được, yêu cầu được giữ lại chờ bạn. Cả ổ đĩa hoặc thư mục người dùng không được ghi trạng thái, nên lượt ở đó không hoàn tác được; ACVX có báo.
@@ -698,6 +698,7 @@ tin chưa rõ agent đã nhận, key cần nhập lại và bản sao nhóm agen
 |---|---|
 | Tin nhắn ghi "chưa rõ agent đã nhận" | Mở chat, xem câu trả lời cuối của agent rồi chọn gửi lại hoặc bỏ. ACVX không tự gửi hai lần |
 | "Máy chủ đã dừng" | Bấm **Mở lại an toàn**, xem **Việc bị ngắt**, tiếp tục việc bạn muốn rồi thoát chế độ mở an toàn. Không có gì tự gửi lại |
+| "Máy chủ ACVX không trả lời" | Máy đang bận thì chờ: máy chủ trả lời lại là thông báo tự mất. Nếu không, chép phần đang gõ rồi bấm **Dừng và mở lại an toàn**; lượt đang chạy sẽ bị ngắt |
 | "Kho bí mật của máy chưa mở được key này" | Mở khoá kho (Keychain, hoặc keyring đăng nhập trên Linux) rồi gửi lại |
 | "Key đã lưu không đọc được trên máy này" | Nhập lại API key: key được khoá theo máy và người dùng, không bao giờ nằm trong file chuyển máy |
 | Nhóm agent báo **chưa kiểm chứng** | Chưa ai xác nhận kết quả: review không có kết luận, hoặc đã hết giới hạn. Thay đổi vẫn được giữ; hãy xem diff hoặc yêu cầu review lại |

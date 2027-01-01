@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.5.0](https://github.com/a365ngay/ACVX/releases/tag/v2.5.0)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.5.1](https://github.com/a365ngay/ACVX/releases/tag/v2.5.1)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -116,7 +116,7 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 - Tauri 2, bundled Node.js, 10 languages, 7 themes, appearance controls and signature-verified updates.
 - Local backend on `127.0.0.1`, per-run token and data in `~/.acm`. Content needed for inference is still sent to the selected provider.
 - **Data safety:** when the disk fills up or the data folder is locked during a turn, the reply is kept and written later. When a power cut damages a file, accounts, settings, projects and the chat list come back from their last copy and the other chats still open. The messages of a chat get a second copy once you turn on **Copy chats after each turn** in Settings → Data & migration: a chat whose file is damaged or gone is brought back from it as a new chat. The copy is on the same disk, so it does not replace a backup elsewhere, and it is off until you turn it on. A copy counts as compared only once it is written; **Check the copy** compares each part with the chat and says when the copy differs. A copy written by 2.1.0 and not compared since is written again at the next copy.
-- **Reopening safely:** when ACVX's server ends by itself, the window says so and offers **Reopen safely**. ACVX never starts it again by itself. Schedules, queues, Telegram and turns waiting for quota stay locked until you leave safe mode, and a list shows what was cut off, which files changed and whether the request may have run.
+- **Reopening safely:** when ACVX's server ends by itself, the window says so and offers **Reopen safely**. ACVX never starts it again by itself. Schedules, queues, Telegram and turns waiting for quota stay locked until you leave safe mode, and a list shows what was cut off, which files changed and whether the request may have run. When the server still runs but has not answered for most of a minute, the window says so: wait, or press **Stop and reopen safely**. Only one server works on a data folder, `acm ui` included.
 - Optional OS secret storage (DPAPI, Keychain, Linux keyring), off by default; API keys are excluded from transfers.
 - Local diagnostics exclude chat content, keys, paths and account names. If ACVX's server ends by itself, **Record how the ACVX server ends** there (off by default) keeps times, exit codes and kinds of error on this computer for 7 days; it does not start ACVX again.
 - A turn that may change files does not start until ACVX has saved a state to undo to. The first time in a large project this can take minutes; the chat says what it waits for, and Stop ends it. If it cannot, your request is kept and waits for you. A whole drive or your home folder is never recorded, so a turn there cannot be undone; you are told so.
@@ -702,6 +702,7 @@ key, path or account name. You see it before you save it, and it is never sent a
 |---|---|
 | "Not sure the agent got this" on a message | Open the chat and look at the agent's last reply, then choose send again or drop. ACVX never sends it twice by itself |
 | "The server has stopped" | Press **Reopen safely**, look at **Interrupted work**, continue what you want, then leave safe mode. Nothing is sent again by itself |
+| "The ACVX server does not answer" | Wait if the computer is busy: the notice goes when the server answers. Otherwise copy what you have typed and press **Stop and reopen safely**; turns that are running are cut off |
 | "The computer's key store could not open this key" | Unlock the store (Keychain, or the Linux login keyring) and send again |
 | "The saved key cannot be read on this computer" | Enter the API key again: keys are sealed to one computer and user and are never exported |
 | A team says **not verified** | Nobody confirmed the result: the review gave no verdict, or a limit was reached. The changes are kept; read the diff, or ask for a review |
