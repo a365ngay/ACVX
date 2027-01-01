@@ -97,12 +97,16 @@ const quiet = async (id) => { for (let i = 0; i < 500 && (await call('GET', `/${
 test('A01-04: Stop at any moment while a turn starts, 20 times: never a call after it, the message is always kept once', async () => {
   let stoppedFirst = 0;
   for (let i = 0; i < 20; i += 1) {
-    const { id } = (await call('POST', '', { cwd: work })).json();
+    const cwd = mkdtempSync(join(work, 'p-')); // never recorded: even a fast computer needs a while before the call
+    writeFileSync(join(cwd, 'a.txt'), `${i}`);
+    const { id } = (await call('POST', '', { cwd })).json();
     const n = calls.length;
-    const sent = call('POST', `/${id}/send`, { text: `việc ${i}` });
+    // it answers once the turn is there: a Stop before that finds nothing to stop, and the turn runs on
+    const sent = await fetch(`http://127.0.0.1:${port}/api/chats/${id}/send`, { method: 'POST', headers: { 'x-acm-token': token, 'content-type': 'application/json' }, body: JSON.stringify({ text: `việc ${i}` }) });
+    assert.equal(sent.status, 200);
     await sleep(i * 8); // from before the folder is recorded to well into the call
-    for (let k = 0; k < 200 && (await call('POST', `/${id}/abort`, {})).status !== 200; k += 1) await sleep(1);
-    await sent;
+    assert.equal((await call('POST', `/${id}/abort`, {})).status, 200);
+    await sent.text();
     await quiet(id);
     assert.ok(calls.slice(n).every((x) => !x.aborted), `round ${i}: the agent was called after Stop`);
     if (calls.length === n) stoppedFirst += 1;
