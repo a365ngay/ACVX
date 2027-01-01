@@ -379,7 +379,7 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
   Dưới câu trả lời có thẻ "Đã đổi N tệp": bấm từng tệp để xem diff, **Hoàn tác** đưa tệp về như trước lượt. Tệp đã
   bị sửa tiếp sau lượt đó được giữ nguyên và báo lại: ACVX xem lại tệp ngay trước mỗi lần thử thay nó. Giữa lần xem cuối và lúc thay vẫn còn một khoảng rất ngắn
   mà hệ điều hành không cho khoá; một lần lưu rơi đúng vào đó có thể bị ghi đè. Tệp trên 50 MB chỉ được ghi nhận là đã đổi, không chép nội dung,
-  nên không xem diff hay hoàn tác được; các tệp lớn nhất cũng vậy khi một lượt có hơn 512 MB nội dung mới. Tắt: `acm config set checkpoints.enabled false`.
+  nên không xem diff hay hoàn tác được; các tệp lớn nhất cũng vậy khi một lượt có hơn 512 MB nội dung mới. Trước một lượt, việc ghi có tối đa 30 phút và bấm Dừng được. Tắt: `acm config set checkpoints.enabled false`.
 - **Dung lượng**: kho hoàn tác là phần chiếm chỗ nhiều nhất của ACVX. Không gì rời kho nếu bạn chưa đồng ý: trong
   **Cài đặt → Dữ liệu & chuyển máy** bấm **Xem trước khi dọn** để thấy những gì sẽ bị bỏ rồi mới đồng ý, hoặc bật **Tự dọn mỗi ngày**.
   ACVX 2.0 tự dọn mỗi ngày trừ khi bạn tắt; từ 2.1 thì tắt cho tới khi bạn bật. Một lượt dọn chạy khi không có lượt chat nào đang chạy,
@@ -698,6 +698,7 @@ tin chưa rõ agent đã nhận, key cần nhập lại và bản sao nhóm agen
 |---|---|
 | Tin nhắn ghi "chưa rõ agent đã nhận" | Mở chat, xem câu trả lời cuối của agent rồi chọn gửi lại hoặc bỏ. ACVX không tự gửi hai lần |
 | "Máy chủ đã dừng" | Bấm **Mở lại an toàn**, xem **Việc bị ngắt**, tiếp tục việc bạn muốn rồi thoát chế độ mở an toàn. Không có gì tự gửi lại |
+| "git chạy quá lâu" | Dự án có rất nhiều tệp mới, hoặc ổ đĩa chậm. Thêm thư mục không cần hoàn tác vào `.gitignore` rồi bấm **Tiếp tục lượt bị ngắt** |
 | "Máy chủ ACVX không trả lời" | Máy đang bận thì chờ: máy chủ trả lời lại là thông báo tự mất. Nếu không, chép phần đang gõ rồi bấm **Dừng và mở lại an toàn**; lượt đang chạy sẽ bị ngắt |
 | "Kho bí mật của máy chưa mở được key này" | Mở khoá kho (Keychain, hoặc keyring đăng nhập trên Linux) rồi gửi lại |
 | "Key đã lưu không đọc được trên máy này" | Nhập lại API key: key được khoá theo máy và người dùng, không bao giờ nằm trong file chuyển máy |

@@ -38,8 +38,11 @@ const TIMEOUT = 120_000;
 /**
  * The first time a folder is recorded every file in it is read and copied, on a cold disk 400 MB took over two minutes. Ended halfway,
  * little of that is of use to the next attempt. This is for all of it, every git of it and the one repeat together.
+ * A later one that can be stopped has it too: a turn before it may have brought thousands of files, and as a turn does not
+ * begin without its snapshot, one that ran out of time each time anew held the chat back for good.
  */
-const FIRST_TIMEOUT = 30 * 60_000;
+const LONG_TIMEOUT = 30 * 60_000;
+const MANY = 1000; // new files from here on go into one pack
 const WAIT = 60_000; // for another ACVX at work in the same store
 const MAX_DIFF = 400_000;
 export const LIMITS = { file: 50 * 1024 * 1024, total: 512 * 1024 * 1024 }; // copied by one snapshot: of one file, of all that is new
@@ -300,12 +303,13 @@ function noteCut(gitDir, e, attempt) {
 const endText = ({ what, code, signal }) => `git ${what} ${signal ? `bị dừng bởi tín hiệu ${signal}` : `thoát mã ${code}`}`;
 
 /**
- * `signal`: ends the wait for another snapshot in that store, and the first one of a folder, which can take minutes; no other.
+ * `signal`: ends the wait for another snapshot in that store, and the snapshot, which can take minutes: so there is time for it.
+ * Without one a later snapshot has two minutes for each git, as nobody could end it.
  * `onStep('lock' | 'record')`: what it is at. `onBroken(error)`: the name of the latest snapshot could not be read (lastOf).
  * Where locks do not work it goes on without: it only adds, and git has a lock of its own on its index.
  */
 export async function snapshot(cfg, cwd, label = 'acm', { env = process.env, limits = LIMITS, timeout = null, signal = null, onStep = null, onBroken = null } = {}) {
-  const budget = {}; // of the first snapshot of a folder: `until`, for both attempts
+  const budget = {}; // of a snapshot that may take long: `until`, for both attempts
   const take = (attempt) => {
     const gitDir = repoFor(cfg, cwd);
     tidying.get(gitDir)?.abort(); // a turn does not wait for it
@@ -359,7 +363,7 @@ export const blobId = (text, length) => createHash(length === 64 ? 'sha256' : 's
  * Of the files this snapshot would copy (new, or changed since the last one), those too large for it: [{ path, note, kept }].
  * `kept`: noted before and unchanged since, so it stays a note even when there is room now (else it would look changed).
  * A file recorded whole before and not touched since is not in question: it costs nothing.
- * `same` on the list: git found no file that is new, gone or changed, and no repository in there at another commit.
+ * `fresh` and `most` on the list: how many files are new, and the folder with most of them. `same`: git found no file that is new, gone or changed, and no repository in there at another commit.
  */
 async function tooLarge(run, cwd, first, limits) {
   const [fresh, dirty] = (await Promise.all([
@@ -385,6 +389,10 @@ async function tooLarge(run, cwd, first, limits) {
     while (total > limits.total) { const f = rest.pop(); total -= f.size; large.push(f); }
   }
   large.same = !first && !fresh.some(Boolean) && !dirty.some(Boolean);
+  large.fresh = fresh.filter(Boolean).length;
+  const tops = new Map();
+  for (const path of fresh) if (path) { const top = path.includes('/') ? `${path.slice(0, path.indexOf('/'))}/` : '.'; tops.set(top, (tops.get(top) ?? 0) + 1); }
+  large.most = [...tops].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '.';
   return large;
 }
 
@@ -440,6 +448,15 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
   await ensureRepo(gitDir, cwd, env);
   if (only) clearUndo(gitDir, cwd);
   let bounds = () => ({ timeout: timeout ?? TIMEOUT });
+  const mayTakeLong = () => {
+    budget.until ??= performance.now() + (timeout ?? LONG_TIMEOUT);
+    bounds = () => {
+      const left = budget.until - performance.now();
+      if (left <= 0) throw new Error('git chạy quá lâu');
+      return { timeout: left, signal };
+    };
+  };
+  if (signal) mayTakeLong();
   const run = async (args, more) => git(args, { gitDir, cwd, env, ...bounds(), ...more });
   const blank = !existsSync(join(gitDir, 'index'));
   const look = () => goingThrough(gitDir, cwd, (round) => tooLarge((args, more) => run(args, { ...more, ...(round ? { signal: signal && bounds().signal ? AbortSignal.any([round, signal]) : round } : {}) }), cwd, blank, limits));
@@ -451,21 +468,14 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
   if (told.status === 'rejected') throw told.reason;
   const last = told.value;
   if (last && seen.status === 'rejected') throw seen.reason;
-  if (!last || blank) {
-    budget.until ??= performance.now() + (timeout ?? FIRST_TIMEOUT);
-    bounds = () => {
-      const left = budget.until - performance.now();
-      if (left <= 0) throw new Error('git chạy quá lâu');
-      return { timeout: left, signal };
-    };
-  }
+  if (!last || blank) mayTakeLong();
   await settleIndex(run, gitDir, cwd);
   const large = (last && seen.value) || await look();
   // nothing touched, and the index is still the very one that snapshot was made of
   if (only && last && large.same && !large.length && known.get(gitDir)?.id === last.id && known.get(gitDir).index === indexNow(gitDir)) return last.id;
-  // with no index every file is new: into one pack, not a file each (10,000 files: 20 s on Windows).
+  // with no index every file is new: into one pack, not a file each (10,000 files: 20 s on Windows). So for many new ones.
   // Only where they are put differs; the same content gets the same names.
-  const add = [...(blank ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
+  const add = [...(blank || large.fresh >= MANY ? ['-c', 'core.bigFileThreshold=1'] : []), 'add', '-A', '--ignore-errors'];
   const but = large.map((f) => `:(top,exclude,literal)${f.path}\0`).join('');
   let missed = false;
   // in English whatever the language here: what it says is read below
@@ -474,6 +484,7 @@ async function capture(gitDir, cwd, label, { env, limits, timeout, only, signal 
   // it once more is what a turn would wait for longest. What the index holds is still asked below, whoever wrote it.
   // Not without a snapshot to go on from: the first one goes the whole way, also after one that was cut off.
   if (!last || !large.same) await (but ? run([...add, '--pathspec-from-file=-', '--pathspec-file-nul'], { ...how, input: `.\0${but}` }) : run([...add, '.'], how)).catch((e) => {
+    if (e.ended && large.fresh >= MANY && !signal?.aborted) e.message = `git chạy quá lâu: có ${large.fresh} tệp mới, nhiều nhất trong "${large.most}". Nếu không cần hoàn tác ở đó, hãy thêm vào .gitignore`;
     // A large file recorded before its folder went into .gitignore: git complains that it is named here, even to leave it
     // out, but has added all the rest. `unread` below finds what it may not have.
     const ignored = /ignored by one of your \.gitignore files/.test(e.stderr) && !/^fatal:/m.test(e.stderr);

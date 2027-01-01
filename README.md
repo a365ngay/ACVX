@@ -374,7 +374,7 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   diff, and **Undo** restores a file to how it was before the turn; files edited again afterwards are kept and
   reported: ACVX looks at the file again right before every attempt to replace it. Between the last look and the replacement there is still a very short
   moment the operating system gives no lock for; a save that lands exactly there can be overwritten. A file over 50 MB is only marked as changed: its content is not copied, so it has no diff and no undo. The same
-  goes for the largest files when one turn brings more than 512 MB of new content. Disable: `acm config set checkpoints.enabled false`.
+  goes for the largest files when one turn brings more than 512 MB of new content. Before a turn this has up to 30 minutes and Stop ends it. Disable: `acm config set checkpoints.enabled false`.
 - **Storage**: the undo store is what takes most of ACVX's space. Nothing leaves it unless you said so: in
   **Settings → Data & migration** click **Preview clearing** to see what would go and then agree, or turn on **Clear automatically
   every day**. ACVX 2.0 cleared every day unless you turned that off; from 2.1 on it is off until you turn it on. A round runs while
@@ -702,6 +702,7 @@ key, path or account name. You see it before you save it, and it is never sent a
 |---|---|
 | "Not sure the agent got this" on a message | Open the chat and look at the agent's last reply, then choose send again or drop. ACVX never sends it twice by itself |
 | "The server has stopped" | Press **Reopen safely**, look at **Interrupted work**, continue what you want, then leave safe mode. Nothing is sent again by itself |
+| "git took too long" | The project has very many new files, or the disk is slow. Add a folder that needs no undo to `.gitignore`, then press **Resume interrupted turn** |
 | "The ACVX server does not answer" | Wait if the computer is busy: the notice goes when the server answers. Otherwise copy what you have typed and press **Stop and reopen safely**; turns that are running are cut off |
 | "The computer's key store could not open this key" | Unlock the store (Keychain, or the Linux login keyring) and send again |
 | "The saved key cannot be read on this computer" | Enter the API key again: keys are sealed to one computer and user and are never exported |

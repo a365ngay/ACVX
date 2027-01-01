@@ -266,6 +266,7 @@ const TEXTS = [
   ['Việc nhỏ: một agent làm', 'Small task: one agent does it'],
   ['Chat "{}" cũng sửa {} trong lúc lượt này chạy. Xem lại tệp đó: thay đổi của một bên có thể đã bị ghi đè.', 'Chat "{}" also changed {} while this turn ran. Look at that file again: the change of one of them may have been overwritten.'],
   // changes of a turn
+  ['git chạy quá lâu: có {} tệp mới, nhiều nhất trong "{}". Nếu không cần hoàn tác ở đó, hãy thêm vào .gitignore', 'git took too long: {} new files, most of them in "{}". If you need no undo there, add it to .gitignore'],
   ['git chạy quá lâu', 'git took too long'],
   ['Mã snapshot không hợp lệ', 'Invalid snapshot id'],
   ['Đường dẫn ra ngoài thư mục dự án: {}', 'The path leaves the project folder: {}'],

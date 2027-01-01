@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 
@@ -40,7 +40,7 @@ const project = () => { const dir = mkdtempSync(join(root, 'lần đầu ')); wr
 const held = (what) => { let begun; const at = new Promise((ok) => { begun = ok; }); hold = { what, begun }; return at; };
 const soon = async (p, ms = 15_000) => { let t; try { return await Promise.race([p, new Promise((_, no) => { t = timer(() => no(new Error('it still waits')), ms); })]); } finally { clearTimeout(t); } };
 
-test('the first snapshot of a project has half an hour, each later one two minutes', async () => {
+test('the first snapshot of a project has half an hour, and so has a later one you can stop; any other two minutes', async () => {
   const dir = project();
   assert.equal(neverRecorded(cfg, dir), true);
   limits.length = 0;
@@ -51,6 +51,30 @@ test('the first snapshot of a project has half an hour, each later one two minut
   writeFileSync(join(dir, 'a.txt'), 'hai\n'); limits.length = 0;
   await snapshot(cfg, dir);
   assert.equal(limits.find(([what]) => what === 'add')[1], 120_000);
+  writeFileSync(join(dir, 'a.txt'), 'ba\n'); limits.length = 0;
+  await snapshot(cfg, dir, 'x', { signal: new AbortController().signal });
+  assert.ok(limits.length > 2 && limits.every(([, ms]) => ms > 29 * 60_000 && ms <= 30 * 60_000), JSON.stringify(limits));
+});
+
+test('a turn brought thousands of files: the next snapshot can be stopped, puts them in one pack, and says where they are when its time is up', async () => {
+  const dir = project(); const pre = await snapshot(cfg, dir);
+  mkdirSync(join(dir, 'tài liệu'));
+  for (let i = 0; i < 1200; i += 1) writeFileSync(join(dir, 'tài liệu', `${i}.txt`), `tệp ${i}\n`);
+  let begun = held('add');
+  const late = snapshot(cfg, dir, 'x', { timeout: 4000, signal: new AbortController().signal });
+  const refused = assert.rejects(late, { message: 'git chạy quá lâu: có 1200 tệp mới, nhiều nhất trong "tài liệu/". Nếu không cần hoàn tác ở đó, hãy thêm vào .gitignore' });
+  await soon(begun); hold = null; await soon(refused);
+  const ctl = new AbortController(); begun = held('add');
+  const taken = snapshot(cfg, dir, 'x', { signal: ctl.signal });
+  await soon(begun); hold = null; ctl.abort();
+  await assert.rejects(soon(taken), { message: 'đã dừng' });
+  const store = repoFor(cfg, dir);
+  assert.deepEqual(readdirSync(store).filter((n) => /\.lock$/.test(n)), []);
+  const loose = () => readdirSync(join(store, 'objects')).filter((n) => n.length === 2).reduce((n, d) => n + readdirSync(join(store, 'objects', d)).length, 0);
+  const before = loose();
+  const post = await snapshot(cfg, dir, 'x', { signal: new AbortController().signal });
+  assert.ok(loose() - before < 50, `one pack, not a file each: ${loose() - before}`);
+  assert.equal((await changes(cfg, dir, pre, post)).length, 1200);
 });
 
 test('Stop ends the first snapshot, nothing half made stays, and the next one is whole', async () => {
