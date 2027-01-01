@@ -38,7 +38,7 @@ test('a question: the block in a reply, Claude\'s question tool, neither', () =>
 test('each chat is in one place, by what it needs; old ones and empty ones are left out', () => {
   clear();
   const cwd = folder('a'); const other = folder('b');
-  const later = new Date(Date.now() + 1000).toISOString();
+  const later = new Date(Date.now() + 60_000).toISOString(); // after the replies written below, on a slow computer too
   const change = (more) => ({ checkpoints: [{ id: 'c1', at: later, files: 3, ok: true, ...more }] });
   const made = {
     ask: chatWith('Hỏi', cwd, {}, [said('```acm-ask\n{"questions":[{"question":"A hay B?"}]}\n```')]),
