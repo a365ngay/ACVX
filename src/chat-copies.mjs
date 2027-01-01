@@ -285,9 +285,9 @@ export async function restoreCopy(cfg, id, n = -1, { now = () => new Date() } = 
   const at = now().toISOString();
   let fresh; // never one that is there already
   do fresh = randomUUID().slice(0, 8); while (Object.values(chatPaths(cfg, fresh)).some(existsSync));
-  const since = new Date(m.at).toISOString(); // its project may have got another folder since
+  const since = new Date(m.at).toISOString(); // its project may have got another folder since, in the same millisecond too
   const chat = {
-    id: fresh, title: old?.title ?? m.title, cwd: old?.cwd ?? movesOf(cfg.hub).filter((x) => since < x.at).reduce((p, x) => remapPath(p, [x]), m.cwd), createdAt: at, updatedAt: at,
+    id: fresh, title: old?.title ?? m.title, cwd: old?.cwd ?? movesOf(cfg.hub).filter((x) => since <= x.at).reduce((p, x) => remapPath(p, [x]), m.cwd), createdAt: at, updatedAt: at,
     current: null, pinned: false, vendors: {}, overrides: { byProvider: {} }, imported: null,
   };
   // as a branch has them (branchChat); a chat whose own file is gone gets what a new one has

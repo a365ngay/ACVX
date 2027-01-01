@@ -251,6 +251,18 @@ test('B01-03: a branch has a copy of its own; packs do not carry the copies; the
   assert.equal(loadChat(cfg, (await restoreCopy(cfg, id)).id).cwd, to, 'also for a chat that was lost since');
 });
 
+test('a chat lost after its project was moved goes to the new folder, were the move in the very millisecond of the copy', async () => {
+  for (const apart of [0, 1]) {
+    const [from, to] = [folder(`đi ${apart}`), folder(`đến ${apart}`)];
+    const { id } = createChat(cfg, { cwd: from });
+    appendChatTranscript(cfg, id, said(0, 1));
+    await copyChat(cfg, id);
+    await relocateProject(cfg, from, to, { now: new Date(readManifest(cfg, id).at + apart) });
+    for (const f of [file(id), chatPaths(cfg, id).meta, `${chatPaths(cfg, id).meta}.bak`]) rmSync(f, { force: true });
+    assert.equal(loadChat(cfg, (await restoreCopy(cfg, id)).id).cwd, to, `${apart} ms`);
+  }
+});
+
 test('turned off: nothing new is copied, what there is can be checked and restored; two ACVX do not work on it at once', async () => {
   const id = chat(20);
   const [c, d] = [copies(), copies()];
