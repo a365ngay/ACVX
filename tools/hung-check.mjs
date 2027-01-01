@@ -44,16 +44,16 @@ function hold(pid, on) {
 }
 const gone = (pid) => { try { process.kill(pid, 0); return false; } catch { return true; } };
 
-/** What is asked of the window: run(code of an expression), picture(name), press(), close(). */
+/** What is asked of the window: run(an expression), picture(name), press(), close(). */
 async function openWindow() {
   if (OS === 'linux') {
     const driver = spawn('WebKitWebDriver', ['--port=4444'], { stdio: 'inherit', env: { ...env, TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true' } });
     const p = await webdriver('http://127.0.0.1:4444', { 'webkitgtk:browserOptions': { binary: APP, args: [] } });
-    const run = (code) => p.run((c) => (0, eval)(c), code);
+    const run = (code) => p.run(`() => (${code})`); // sent as a script: the page's own rules allow no eval
     return {
       run,
       picture: async (name) => { if (SHOTS) writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(await p.picture(), 'base64')); },
-      press: () => run("setTimeout(() => document.querySelector('#acvx-hung button').click(), 200); true"), // answered before the page goes
+      press: () => run("setTimeout(() => document.querySelector('#acvx-hung button').click(), 200) && true"), // answered before the page goes
       close: async () => { await p.close().catch(() => {}); driver.kill(); },
     };
   }
@@ -85,19 +85,19 @@ async function openWindow() {
   return {
     run,
     picture: async (name) => { const r = await cdp('Page.captureScreenshot', { format: 'png' }); if (SHOTS) writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64')); },
-    press: () => run("setTimeout(() => document.querySelector('#acvx-hung button').click(), 200); true"),
+    press: () => run("setTimeout(() => document.querySelector('#acvx-hung button').click(), 200) && true"),
     close: async () => { kid.kill(); },
   };
 }
 
-let w; let first; let code = 0;
+let w; let first; let code = 0; let unanswered = null;
 try {
   w = await openWindow();
   first = (await until(health, 'the server of the window answers')).pid;
   await sleep(4000);
   say('open, server', first);
   // on macOS only what can be seen from outside; elsewhere the page is asked. A page that is changing has no answer.
-  const look = (expression) => async () => { try { return await w.run(expression); } catch { return null; } };
+  const look = (expression) => async () => { try { unanswered = null; return await w.run(expression); } catch (e) { unanswered = e; return null; } };
   // can it be pressed where it is? An open dialog lies over everything outside it
   const pressable = "(() => { const b = document.querySelector('#acvx-hung button'); if (!b) return false; const r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; })()";
 
@@ -107,7 +107,7 @@ try {
     await until(look(pressable), 'the card, pressable over the open dialog', CARD_MS);
     say('the card is there, over an open dialog:', (await w.run("document.querySelector('#acvx-hung').innerText")).split('\n')[0]);
     await w.picture('hung-dialog');
-    await w.run("document.querySelector('#desktop-release button').click(); document.querySelector('textarea').value = 'not sent yet'; true");
+    await w.run("(document.querySelector('#desktop-release button').click(), document.querySelector('textarea').value = 'not sent yet', true)");
     await until(look(pressable), 'the card stays when the dialog is closed', 5000);
     hold(first, false);
     await until(look("!document.querySelector('#acvx-hung')"), 'the card goes when the server answers again', 30_000);
@@ -136,7 +136,7 @@ try {
   await w.picture('hung-safe');
   say('one new server, in safe mode:', next);
 } catch (e) {
-  code = 1; console.error(e.stack);
+  code = 1; console.error(e.stack); if (unanswered) console.error('the page did not answer:', unanswered.message);
   await w?.picture('hung-failed').catch(() => {});
 } finally {
   if (first && !gone(first)) { try { hold(first, false); } catch { /* it has ended */ } }
