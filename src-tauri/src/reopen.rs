@@ -34,6 +34,8 @@ const ANSWER: Duration = Duration::from_secs(4);
 const SILENT: u8 = 6;
 /// The server has the port and does not answer.
 static HUNG: AtomicBool = AtomicBool::new(false);
+/// The next end of a server is the one you asked for: stop() sees to it, and a new one may be up before it is told.
+static YOURS: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Phase {
@@ -226,6 +228,9 @@ fn answers(wait: Duration) -> bool {
 
 /// The server this window started ended by itself (exits.rs).
 pub fn ended(app: &AppHandle, end: exits::End) {
+    if YOURS.swap(false, Ordering::AcqRel) {
+        return;
+    }
     // a newer ACVX may have asked it to, and be there in its place
     thread::sleep(Duration::from_millis(1500));
     let now = if updates::backend_listening() {
@@ -320,7 +325,12 @@ fn stop(app: AppHandle) {
     HUNG.store(false, Ordering::Release);
     thread::spawn(move || {
         show(&app, Phase::Opening);
-        let gone = exits::kill_own()
+        YOURS.store(true, Ordering::Release);
+        let asked = exits::kill_own();
+        if !asked {
+            YOURS.store(false, Ordering::Release);
+        }
+        let gone = asked
             && updates::wait_until(Duration::from_secs(15), || {
                 !exits::has_own() && !updates::backend_listening()
             });
