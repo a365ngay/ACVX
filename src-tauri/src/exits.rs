@@ -11,7 +11,7 @@ use std::{
     sync::{
         atomic::{AtomicU64, AtomicU8, Ordering},
         mpsc::{self, Receiver},
-        Arc,
+        Arc, Mutex,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -34,6 +34,53 @@ pub static ASKED: AtomicU8 = AtomicU8::new(0);
 pub const QUIT: u8 = 1;
 pub const RESTART: u8 = 2;
 pub const UPDATE: u8 = 3;
+
+/// The server this window started, for as long as it runs: the process itself, never a number somebody wrote down.
+static OWN: Mutex<Option<(u64, Own)>> = Mutex::new(None);
+
+#[cfg(windows)]
+struct Own(std::os::windows::io::OwnedHandle);
+#[cfg(windows)]
+impl Own {
+    fn of(child: &Child) -> Option<Self> {
+        use std::os::windows::io::AsHandle;
+        child.as_handle().try_clone_to_owned().ok().map(Self)
+    }
+    fn kill(&self) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn TerminateProcess(process: *mut std::ffi::c_void, code: u32) -> i32;
+        }
+        // SAFETY: a handle of our own to that very process, open for as long as `self` is.
+        unsafe { TerminateProcess(self.0.as_raw_handle(), 1) != 0 }
+    }
+}
+#[cfg(unix)]
+struct Own(i32);
+#[cfg(unix)]
+impl Own {
+    fn of(child: &Child) -> Option<Self> {
+        i32::try_from(child.id()).ok().map(Self)
+    }
+    fn kill(&self) -> bool {
+        extern "C" {
+            fn kill(pid: i32, signal: i32) -> i32;
+        }
+        // SAFETY: takes two numbers. The child is taken out of OWN as soon as it was waited for, so the number is its own.
+        unsafe { kill(self.0, 9) == 0 }
+    }
+}
+
+pub fn has_own() -> bool {
+    OWN.lock().is_ok_and(|own| own.is_some())
+}
+
+/// Ends the server this window started, and only that one. You asked for it (reopen.rs).
+pub fn kill_own() -> bool {
+    OWN.lock()
+        .is_ok_and(|own| own.as_ref().is_some_and(|(_, own)| own.kill()))
+}
 
 pub struct Watch {
     pub started: Receiver<Said>,
@@ -85,6 +132,11 @@ pub struct End {
 /// Follows a server whose stdout is piped, and its stderr when that is too.
 /// `ended`: called once when it was ready and ended by itself, whether or not anything is recorded.
 pub fn follow(mut child: Child, record: Record, ended: impl FnOnce(End) + Send + 'static) -> Watch {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let number = COUNT.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut own) = OWN.lock() {
+        *own = Own::of(&child).map(|o| (number, o));
+    }
     let (say, started) = mpsc::channel();
     let (answer, response) = mpsc::channel();
     let (quiet, silent) = mpsc::channel::<()>();
@@ -130,6 +182,11 @@ pub fn follow(mut child: Child, record: Record, ended: impl FnOnce(End) + Send +
     }
     thread::spawn(move || {
         let status = child.wait();
+        if let Ok(mut own) = OWN.lock() {
+            if own.as_ref().is_some_and(|(n, _)| *n == number) {
+                *own = None;
+            }
+        }
         let _ = silent.recv_timeout(LAST_WORDS);
         // first, as this program may end as soon as it is answered
         if let Ok(status) = &status {

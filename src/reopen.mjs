@@ -3,8 +3,10 @@
  * only when you press the button (src-tauri/src/reopen.rs).
  *
  * recovery-v1/ in the data folder holds:
- *   backend-<port>.sqlite  open for as long as a server of that port lives. The system lets go of it when the program
- *                          ends, however it ends, so no number of a process is ever trusted, and none is ended.
+ *   backend.sqlite         open for as long as a server works on this data, whatever its port. The system lets go of it
+ *                          when the program ends, however it ends, so no number of a process is ever trusted, and none
+ *                          is ended. (2.5.0 had one for each port.)
+ *   backend.json           { port, pid, state }: where that server is, for who finds it held. Only told, never trusted.
  *   state.json             { generation, startedAt, state }: this ACVX was opened safely and you have not ended that yet.
  *                          Nothing of a message is in it. An older ACVX does not know it: see setApart() in web/safe.mjs.
  *   off                    you do not want the button.
@@ -25,9 +27,15 @@ const offFile = (env) => join(recoveryDir(env), 'off');
 
 const open = new Set(); // what nobody refers to any more is closed by the garbage collector, and the lock with it
 
-/** Only one server of a port may be at work on this data. 'held': another one is. Throws when nobody can tell. */
+const holderFile = (env) => join(recoveryDir(env), 'backend.json');
+/** What the server at work on this data said of itself: { port, pid, state }, `state`: 'starting', 'up' or 'closing'. null: not known. */
+export function backendHolder(env = process.env) {
+  try { const x = readJson(holderFile(env)); return Number.isInteger(x?.port) ? { port: x.port, pid: x.pid, state: x.state } : null; } catch { return null; }
+}
+
+/** Only one server may be at work on this data. 'held': another one is. Throws when nobody can tell. */
 export function takeBackend(port, env = process.env) {
-  const db = new DatabaseSync(join(ensureDir(recoveryDir(env)), `backend-${Number(port)}.sqlite`), { timeout: 0 });
+  const db = new DatabaseSync(join(ensureDir(recoveryDir(env)), 'backend.sqlite'), { timeout: 0 });
   try {
     // in this mode the lock of the first write stays until the file is closed
     db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS held(x); COMMIT');
@@ -37,7 +45,9 @@ export function takeBackend(port, env = process.env) {
     throw e;
   }
   open.add(db);
-  return { release() { open.delete(db); try { db.close(); } catch { /* closed */ } } };
+  const note = (state, at = port) => { try { writeJsonAtomic(holderFile(env), { port: Number(at), pid: process.pid, state }); } catch { /* then it is not known where this one is */ } };
+  note('starting');
+  return { note, release() { open.delete(db); try { db.close(); } catch { /* closed */ } } };
 }
 
 /** The safe opening that has not been ended, or null. One that cannot be read counts as not ended: ACVX then waits for you. */

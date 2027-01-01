@@ -2,13 +2,19 @@
 //!
 //! What this window knows is said and no more. The server it started ended: "stopped". It joined one that was running,
 //! or its own cannot be reached: "unknown", until you look again. A new server is opened safely (src/web/safe.mjs), one
-//! at a time, and no process is ended here. That only one is at work on the data the server sees to (src/reopen.mjs).
+//! at a time. That only one is at work on the data the server sees to (src/reopen.mjs).
+//!
+//! One that has the port and answers nothing is told of on the page (hung.js). It is ended only when you press that
+//! button, and only the one this window started itself.
 use crate::{exits, launch, updates, Launched};
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
     path::PathBuf,
-    sync::{atomic::Ordering, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -22,6 +28,12 @@ const OPEN: &str = "/open";
 const LOOK: &str = "/look";
 const EVERY: Duration = Duration::from_secs(5);
 const MISSES: u8 = 3;
+const STOP: &str = "/stop";
+const ANSWER: Duration = Duration::from_secs(4);
+/// With EVERY and ANSWER: silent for most of a minute. A busy computer answers in between.
+const SILENT: u8 = 6;
+/// The server has the port and does not answer.
+static HUNG: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Phase {
@@ -75,13 +87,46 @@ fn acm_home(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// Where the page is: Windows and Android give a scheme of one's own as a host.
-fn own_url(app: &AppHandle, now: Phase) -> Url {
-    let base = if cfg!(windows) {
-        format!("http://{SCHEME}.localhost/")
+fn base() -> String {
+    if cfg!(windows) {
+        format!("http://{SCHEME}.localhost")
     } else {
-        format!("{SCHEME}://localhost/")
-    };
-    let mut url = Url::parse(&base).expect("a fixed address");
+        format!("{SCHEME}://localhost")
+    }
+}
+
+pub fn hung_script() -> String {
+    include_str!("hung.js").replace("__ACVX_STOP__", &(base() + STOP))
+}
+
+fn button_off(app: &AppHandle) -> bool {
+    acm_home(app).is_some_and(|h| h.join("recovery-v1").join("off").exists())
+}
+
+/// Says on the page that the server does not answer, or takes that back.
+fn tell(app: &AppHandle, on: bool) {
+    HUNG.store(on, Ordering::Release);
+    if let Some(window) = app.get_webview_window("main") {
+        let own = exits::has_own() && !button_off(app);
+        let _ = window.eval(format!(
+            "window.__acvxHung && window.__acvxHung({})",
+            serde_json::json!({ "on": on, "own": own })
+        ));
+    }
+}
+
+/// ACVX could not be closed: is that because its server answers nothing? Then the page says so.
+pub fn silent(app: &AppHandle) -> bool {
+    let silent = phase() == Phase::Up && updates::backend_listening() && !answers(ANSWER);
+    if silent {
+        tell(app, true);
+        crate::show(app);
+    }
+    silent
+}
+
+fn own_url(app: &AppHandle, now: Phase) -> Url {
+    let mut url = Url::parse(&(base() + "/")).expect("a fixed address");
     let dir = acm_home(app).map(|h| h.join("recovery-v1"));
     {
         let mut q = url.query_pairs_mut();
@@ -158,6 +203,7 @@ pub fn navigates(app: &AppHandle, target: &Url) -> Option<bool> {
     match target.path() {
         OPEN => open(app.clone()),
         LOOK => look(app.clone()),
+        STOP => stop(app.clone()),
         "/" => return Some(phase() != Phase::Up),
         _ => {}
     }
@@ -192,20 +238,34 @@ pub fn ended(app: &AppHandle, end: exits::End) {
     }
 }
 
-/// Every few seconds: does anything listen there? One that is only busy still does.
+/// Every few seconds: does anything listen there, and does it answer?
 pub fn watch(app: AppHandle) {
     thread::spawn(move || {
         let mut missed = 0;
+        let mut silent = 0;
         loop {
             thread::sleep(EVERY);
             // asked to end, or the page says already that there is none
-            if phase() != Phase::Up
-                || exits::ASKED.load(Ordering::Acquire) != 0
-                || updates::backend_listening()
-            {
-                missed = 0;
+            if phase() != Phase::Up || exits::ASKED.load(Ordering::Acquire) != 0 {
+                (missed, silent) = (0, 0);
                 continue;
             }
+            if updates::backend_listening() {
+                missed = 0;
+                if answers(ANSWER) {
+                    silent = 0;
+                    if HUNG.load(Ordering::Acquire) {
+                        tell(&app, false);
+                    }
+                } else if silent < SILENT {
+                    silent += 1;
+                    if silent == SILENT && phase() == Phase::Up {
+                        tell(&app, true);
+                    }
+                }
+                continue;
+            }
+            silent = 0;
             missed += 1;
             if missed >= MISSES && step(|p| p == Phase::Up, Phase::Unknown) {
                 missed = 0;
@@ -233,7 +293,7 @@ fn look(app: AppHandle) {
 
 /// One new server, opened safely. A second press meanwhile does nothing.
 fn open(app: AppHandle) {
-    if acm_home(&app).is_some_and(|h| h.join("recovery-v1").join("off").exists()) {
+    if button_off(&app) {
         return;
     }
     if !step(
@@ -244,44 +304,73 @@ fn open(app: AppHandle) {
     }
     thread::spawn(move || {
         show(&app, Phase::Opening);
-        // not while an update is put in, or ACVX is being closed
-        let until = Instant::now() + Duration::from_secs(20);
-        while updates::CHECKING.swap(true, Ordering::AcqRel) {
-            if Instant::now() >= until {
-                step(|p| p == Phase::Opening, Phase::Failed);
-                show(&app, Phase::Failed);
-                return;
-            }
-            thread::sleep(Duration::from_millis(200));
-        }
-        let now = match launch(&app, true) {
-            Ok(Launched {
-                said,
-                input,
-                response,
-            }) => match said {
-                Some(exits::Said::Gone) => Phase::Failed,
-                said => {
-                    app.state::<updates::Backend>().replace(
-                        said == Some(exits::Said::Reused),
-                        input,
-                        response,
-                    );
-                    // no word from it within a minute: it may still open, so no other one is started
-                    if said.is_some() {
-                        Phase::Up
-                    } else {
-                        Phase::Unknown
-                    }
-                }
-            },
-            Err(_) => Phase::Failed,
-        };
-        updates::CHECKING.store(false, Ordering::Release);
-        if step(|p| p == Phase::Opening, now) {
-            show(&app, now);
+        opening(app);
+    });
+}
+
+/// You end the server that does not answer, and a new one is opened safely.
+fn stop(app: AppHandle) {
+    if button_off(&app)
+        || !HUNG.load(Ordering::Acquire)
+        || !exits::has_own()
+        || !step(|p| p == Phase::Up, Phase::Opening)
+    {
+        return;
+    }
+    HUNG.store(false, Ordering::Release);
+    thread::spawn(move || {
+        show(&app, Phase::Opening);
+        let gone = exits::kill_own()
+            && updates::wait_until(Duration::from_secs(15), || {
+                !exits::has_own() && !updates::backend_listening()
+            });
+        if gone {
+            opening(app);
+        } else if step(|p| p == Phase::Opening, Phase::Unknown) {
+            show(&app, Phase::Unknown);
         }
     });
+}
+
+/// Phase::Opening is this caller's.
+fn opening(app: AppHandle) {
+    // not while an update is put in, or ACVX is being closed
+    let until = Instant::now() + Duration::from_secs(20);
+    while updates::CHECKING.swap(true, Ordering::AcqRel) {
+        if Instant::now() >= until {
+            step(|p| p == Phase::Opening, Phase::Failed);
+            show(&app, Phase::Failed);
+            return;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    let now = match launch(&app, true) {
+        Ok(Launched {
+            said,
+            input,
+            response,
+        }) => match said {
+            Some(exits::Said::Gone) => Phase::Failed,
+            said => {
+                app.state::<updates::Backend>().replace(
+                    said == Some(exits::Said::Reused),
+                    input,
+                    response,
+                );
+                // no word from it within a minute: it may still open, so no other one is started
+                if said.is_some() {
+                    Phase::Up
+                } else {
+                    Phase::Unknown
+                }
+            }
+        },
+        Err(_) => Phase::Failed,
+    };
+    updates::CHECKING.store(false, Ordering::Release);
+    if step(|p| p == Phase::Opening, now) {
+        show(&app, now);
+    }
 }
 
 #[cfg(test)]

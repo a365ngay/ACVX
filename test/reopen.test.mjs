@@ -9,16 +9,20 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
 
-import { loadChat, readQueue } from '../src/chats.mjs';
-import { buttonOn, markSafe, recoveryDir, safeMark, setButton, takeBackend } from '../src/reopen.mjs';
+import { openBackend } from '../src/app.mjs';
+import { createChat, loadChat, readQueue, saveChat } from '../src/chats.mjs';
+import { backendHolder, buttonOn, markSafe, recoveryDir, safeMark, setButton, takeBackend } from '../src/reopen.mjs';
 import { setApart, skipDue } from '../src/web/safe.mjs';
+import { startWebUi } from '../src/web/server.mjs';
 import { cut, freePort, home, page, start, url } from './reopen-home.mjs';
 
-test('only one server of a port; the system lets go of it when the program is killed', async (t) => {
+test('only one server on this data, whatever its port; the system lets go of it when the program is killed', async (t) => {
   const h = home();
   const mine = takeBackend(5001, h.env);
   assert.equal(takeBackend(5001, h.env), 'held');
-  takeBackend(5002, h.env).release(); // another port is another server
+  assert.equal(takeBackend(5002, h.env), 'held', 'another port is no other data');
+  assert.deepEqual(backendHolder(h.env), { port: 5001, pid: process.pid, state: 'starting' });
+  takeBackend(5002, home().env).release(); // other data is another ACVX
   mine.release();
   const kid = spawn(process.execPath, ['--expose-gc', '--input-type=module', '-e', `const { takeBackend } = await import(${url('src/reopen.mjs')}); takeBackend(5001); globalThis.gc(); await new Promise((r) => { setTimeout(r, 50); }); globalThis.gc(); console.log('has it'); setInterval(() => {}, 1000);`], { env: h.env, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => { kid.kill('SIGKILL'); });
@@ -138,4 +142,104 @@ test('a time that passed is skipped once and the others stay', () => {
   assert.equal(skipDue(h.cfg()), 1);
   assert.equal(skipDue(h.cfg()), 0);
   assert.equal(loadChat(h.cfg(), timed).schedules[0].enabled, true);
+});
+
+/** `acm ui` as you type it. Resolves to { kid, url } of its page, or { code, said } when it ended. */
+async function acmUi(t, h, port) {
+  const kid = spawn(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent("const real = globalThis.fetch; globalThis.fetch = (u, o) => (String(u).startsWith('http://127.0.0.1') ? real(u, o) : Promise.reject(new Error('offline')));")}`, new URL('../bin/acm.mjs', import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/, ''), 'ui', '--port', String(port), '--no-open'], { env: h.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = ''; let code = null;
+  const gone = new Promise((ok) => { kid.on('close', (c) => { code = c ?? 'killed'; ok(); }); });
+  for (const s of [kid.stdout, kid.stderr]) s.on('data', (d) => { said += d; });
+  t.after(async () => { kid.kill('SIGKILL'); await gone; });
+  for (let i = 0; i < 600 && code === null && !/acm ui đang chạy/.test(said); i += 1) await new Promise((r) => { setTimeout(r, 50); });
+  return { kid, code, said };
+}
+
+test('acm ui stays safe too, and there is no second server on the same data by another port', async (t) => {
+  const h = home();
+  const ids = cut(h);
+  const port = await freePort();
+  const a = start(t, h, port, { safe: 'aaaa0006' });
+  assert.equal(await a.said(), 'READY', a.err);
+  const beside = await acmUi(t, h, await freePort());
+  assert.equal(beside.code, 0, beside.said);
+  assert.match(beside.said, new RegExp(`http://127\\.0\\.0\\.1:${port}/`), 'told where the one that runs is');
+  a.kid.kill('SIGKILL'); await a.gone;
+  const again = await freePort();
+  const ui = await acmUi(t, h, again);
+  assert.equal(ui.code, null, ui.said);
+  assert.equal((await (await page(again))('recovery')).safe, true);
+  await new Promise((r) => { setTimeout(r, 8000); }); // schedules look after 5 s, quota after 6 s
+  assert.equal(h.calls(), 0);
+  assert.equal(loadChat(h.cfg(), ids.timed).schedules[0].lastAt, undefined);
+  // the window of the desktop app looks at its own port only: it is told where the other one is, and starts none
+  const app = start(t, h, await freePort());
+  assert.equal(await app.said(), 'GONE');
+  assert.match(app.err, new RegExp(`http://127\\.0\\.0\\.1:${again}/`));
+});
+
+/** A turn that is at work in some server. */
+function atWork(h) {
+  const chat = createChat(h.cfg(), { cwd: h.cwd });
+  Object.assign(chat, { turnAt: Date.now(), pendingTurn: { turn: 'T9', text: 'still at it', at: Date.now() } });
+  saveChat(h.cfg(), chat);
+  return () => { const x = loadChat(h.cfg(), chat.id); return [x.pendingTurn?.turn, x.interrupted ?? null]; };
+}
+const mute = async (t) => { const s = net.createServer(() => {}); await new Promise((ok) => { s.listen(0, '127.0.0.1', ok); }); t.after(() => s.close()); return s.address().port; };
+
+test('a server that has the data and does not answer: none beside it, and its turn is not called cut off', { timeout: 60_000 }, async (t) => {
+  const h = home();
+  const turn = atWork(h);
+  const port = await mute(t);
+  const hung = takeBackend(port, h.env);
+  t.after(() => hung.release());
+  hung.note('up');
+  for (const at of [port, await freePort()]) await assert.rejects(openBackend({ port: at, env: h.env, waits: { ms: 300 } }), /không trả lời/);
+  assert.deepEqual(turn(), ['T9', null]);
+});
+
+test('somebody has the port and no lock (an older ACVX): no chat is looked at', async (t) => {
+  const h = home();
+  const turn = atWork(h);
+  await assert.rejects(startWebUi({ port: await mute(t), env: h.env }), { code: 'EADDRINUSE' });
+  assert.deepEqual(turn(), ['T9', null]);
+});
+
+test('one that said it is closing is not waited for to its end, and the lock is taken when it has gone', { timeout: 60_000 }, async (t) => {
+  const h = home();
+  const last = takeBackend(await freePort(), h.env);
+  last.note('closing');
+  await assert.rejects(openBackend({ port: await freePort(), env: h.env, safe: 'aaaa0007', waits: { ms: 300 } }), /không trả lời/, 'not by a safe start');
+  // this one server runs in here: nothing of it asks outside
+  const real = globalThis.fetch;
+  globalThis.fetch = (u, o) => (String(u).startsWith('http://127.0.0.1') ? real(u, o) : Promise.reject(new Error('offline')));
+  t.after(() => { globalThis.fetch = real; });
+  const port = await freePort();
+  const next = await openBackend({ port, env: h.env, waits: { ms: 300 } });
+  t.after(async () => { await next.stopAll(); next.server.close(); next.held.release(); });
+  assert.equal(backendHolder(h.env).state, 'closing');
+  last.release();
+  for (let i = 0; i < 60 && backendHolder(h.env).state !== 'up'; i += 1) await new Promise((r) => { setTimeout(r, 100); });
+  assert.deepEqual(backendHolder(h.env), { port, pid: process.pid, state: 'up' });
+  assert.equal(takeBackend(port, h.env), 'held');
+});
+
+test('the card about a server that does not answer: every language, and a button only where this window may end it', () => {
+  const code = readFileSync(new URL('../src-tauri/src/hung.js', import.meta.url), 'utf8');
+  const el = (tag) => ({ tag, style: {}, kids: [], append(x) { this.kids.push(x); }, setAttribute() {}, addEventListener() {}, remove() { shown = null; } });
+  let shown = null;
+  const words = new Set();
+  for (const lang of ['vi', 'en', 'zh', 'ja', 'ko', 'fr', 'de', 'es', 'pt', 'th']) {
+    const document = { documentElement: { lang }, body: { append(x) { shown = x; } }, createElement: el, getElementById: () => shown };
+    const window = {};
+    new Function('window', 'document', 'navigator', 'location', code)(window, document, { language: lang }, {});
+    window.__acvxHung({ on: true, own: true });
+    assert.deepEqual(shown.kids.map((k) => [k.tag, Boolean(k.textContent)]), [['strong', true], ['div', true], ['div', true], ['button', true]], lang);
+    words.add(shown.kids[0].textContent);
+    window.__acvxHung({ on: true, own: false });
+    assert.equal(shown.kids.some((k) => k.tag === 'button'), false);
+    window.__acvxHung({ on: false });
+    assert.equal(shown, null);
+  }
+  assert.equal(words.size, 10);
 });

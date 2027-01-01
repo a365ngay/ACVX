@@ -22,9 +22,8 @@ import { indexPath, locateTranscript, openHubIndex } from '../src/sessions.mjs';
 import { resolveBin, runInteractive } from '../src/spawnx.mjs';
 import { canAutoInstall, installCli } from '../src/cli-install.mjs';
 import { forgetAgyStatus } from '../src/agy.mjs';
-import { installApp, runApp } from '../src/app.mjs';
+import { installApp, openBackend, runApp } from '../src/app.mjs';
 import { applyLibrary, autoLibrary, formatWarnings, scanLibrary, setLibraryAuto, undoLibrary } from '../src/library.mjs';
-import { startWebUi } from '../src/web/server.mjs';
 import { fixClaudeCosts } from '../src/cost-fix.mjs';
 import { PACK_EXT, exportPack, importPack, inspectPack, suggestMap } from '../src/transfer.mjs';
 import { c, leftLine, table } from '../src/ui.mjs';
@@ -668,7 +667,14 @@ async function main(argv) {
     }
     case 'ui': {
       requireConfig();
-      const { url } = await startWebUi({ port: flags.port ? Number(flags.port) : 4317 });
+      const r = await openBackend({ port: flags.port ? Number(flags.port) : 4317 });
+      if (r.other) {
+        const there = `http://127.0.0.1:${r.other}/`;
+        log(`ACVX đang chạy sẵn trên dữ liệu này, không mở thêm: ${there}`);
+        if (!flags['no-open']) openBrowser(there);
+        return 0;
+      }
+      const { url } = r;
       log(`acm ui đang chạy: ${url}`);
       log(c.dim('Chỉ nghe trên 127.0.0.1. Ctrl+C để tắt.'));
       if (!flags['no-open']) openBrowser(url);

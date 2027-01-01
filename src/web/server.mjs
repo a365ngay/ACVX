@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1716,6 +1717,19 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
 
 export { recordCutChanges, recoverInterrupted };
 
+/** Throws EADDRINUSE when somebody has the port and keeps it for `ms`. */
+async function portFree(port, ms = 2000) {
+  for (const end = performance.now() + ms; port;) {
+    const s = createNetServer();
+    try {
+      await new Promise((ok, no) => { s.once('error', no); s.listen(port, '127.0.0.1', ok); });
+      await new Promise((ok) => { s.close(ok); });
+      return;
+    } catch (e) { if (e.code !== 'EADDRINUSE' || performance.now() >= end) throw e; }
+    await new Promise((r) => { setTimeout(r, 200); });
+  }
+}
+
 /** `safe`: { on: true, startedAt }: opened after its server ended by itself. Nothing begins by itself until you end that (safe.mjs). */
 export async function startWebUi({ port = 4317, env = process.env, safe = null } = {}) {
   const contain = container({ env });
@@ -1727,6 +1741,7 @@ export async function startWebUi({ port = 4317, env = process.env, safe = null }
     return safe;
   };
   ownBuildId(); // the code loaded now, before anything can patch it (see build-id.mjs)
+  await portFree(port); // before anything looks at a chat: who has the port may be an ACVX with turns at work
   const { server, token, status, stopAll, onPrepareUpdate, runIndex, syncNative, syncQuota, resumeInterrupted, recoverFlows, recoverClis, tickClis, tickSchedules, tickQuotaWait, tickBrief, tickTelegram, tickUpkeep, tickCopies, tickNights, goOnImport, remoteAutostart } = createAcmServer({ env, awake: createAwake(), safe });
   try { const c = loadConfig(env); if (c) { securePrivateFiles(c, env); placeKeys(() => loadConfig(env)).catch(() => {}); } } catch { /* best effort */ }
   // A turn cannot outlive the app: clear "turn running" marks left by a previous run that was stopped

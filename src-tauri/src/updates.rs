@@ -65,6 +65,7 @@ fn dialog(
 pub fn intro_script() -> String {
     include_str!("intro.js").replace("__ACVX_TITLE__", TITLE)
         + &include_str!("update-progress.js").replace("__ACVX_VERSION__", env!("CARGO_PKG_VERSION"))
+        + &crate::reopen::hung_script()
 }
 
 // Shows the update's progress in the main window (update-progress.js).
@@ -148,6 +149,9 @@ impl Backend {
             // this window joined an ACVX that was already running: ask it through the page
             None => stop_reused(app),
         };
+        if !stopped && backend_listening() {
+            exits::ASKED.store(0, Ordering::Release); // it goes on, and is watched over as before
+        }
         stopped && runtime_released(app)
     }
 }
@@ -192,7 +196,7 @@ fn runtime_released(app: &AppHandle) -> bool {
     })
 }
 
-fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+pub fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let until = Instant::now() + limit;
     loop {
         if done() {
@@ -232,6 +236,9 @@ pub fn shutdown(app: AppHandle, restart: bool) {
             backend_listening,
         ) {
             CHECKING.store(false, Ordering::Release);
+            if crate::reopen::silent(&app) {
+                return; // no sign-in is in the way: the page says what is, and what you can do
+            }
             message(
                 &app,
                 "ACVX could not stop the backend. Finish any active login and retry.",

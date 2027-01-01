@@ -13,7 +13,7 @@ import { leave } from './leave.mjs';
 import { ownBuildId } from './build-id.mjs';
 import { acmHome } from './paths.mjs';
 import { initAcm } from './profiles.mjs';
-import { markSafe, safeMark, takeBackend } from './reopen.mjs';
+import { backendHolder, markSafe, safeMark, takeBackend } from './reopen.mjs';
 import { startTray } from './tray.mjs';
 import { startWebUi } from './web/server.mjs';
 
@@ -177,15 +177,16 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
   }
   if (!loadConfig(env)) initAcm({ env, log });
   let started;
-  let held = null;
   try {
-    held = await onlyOne(port, env, safe);
-    if (held === 'other') { show(); return { reused: true, url }; }
-    // written down before anything looks at a chat, so that a start after this one waits for you too
-    const mark = safe ? markSafe(safe, env) : safeMark(env);
-    started = await startWebUi({ port, env, safe: mark ? { on: true, startedAt: mark.startedAt ?? Date.now(), left: [] } : null });
+    started = await openBackend({ port, env, safe });
+    if (started.other) {
+      const there = `http://127.0.0.1:${started.other}/`;
+      // the window of the desktop app knows one address only
+      if (desktopHost && started.other !== port) throw new Error(`ACVX đang mở dữ liệu này ở ${there} (acm ui hoặc acm app --port). Đóng nó rồi mở lại ACVX.`);
+      if (window) openAppWindow(there, env);
+      return { reused: true, url: there };
+    }
   } catch (error) {
-    held?.release?.();
     // the previous ACVX is still closing (or busy and slow to answer): wait for it instead of failing
     if (error?.code === 'EADDRINUSE' && await waitForAcm(port, 20_000)) {
       show();
@@ -198,7 +199,7 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     alertBox(`ACVX không khởi động được.\n\n${why}\n\nChi tiết: ${join(acmHome(env), 'app.log')}`);
     throw error;
   }
-  const { server, status, stopAll, onPrepareUpdate, token } = started;
+  const { server, status, stopAll, onPrepareUpdate, token, held } = started;
   if (port === APP_PORT) writeControl(env, { pid: process.pid, port, token, build: ownBuildId() });
   log(`acm app: ${url}`);
   show();
@@ -212,6 +213,7 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
     clearInterval(trayTimer);
     tray?.close();
     dropControl(env);
+    held.note('closing');
     server.close();
     // who asked gets the answer first. Each part of stopAll has a limit of its own; should one hang all the same, it ends here
     const stopped = (async () => stopAll(undefined, { forUpdate }))().catch((e) => { appLog(env, `stop failed: ${e?.stack ?? e}`); });
@@ -245,27 +247,62 @@ export async function runApp({ port = APP_PORT, idleExitMs = 90_000, env = proce
 export { makeIco };
 
 /**
- * Two starts at once, or one while the last server still ends: only one goes on to the chats. 'other': one that answers
- * is there. A start of yours that waited in vain goes on as it always did; a safe one (`safe`) does not.
+ * Every way to start a server of ACVX (the app, `acm app`, `acm ui`): only one is at work on this data, and it stays
+ * safe until you end that. { other: the port of the one that is there }, or what startWebUi gives, with `held`.
+ * `safe`: the number of a safe start. `waits`: how long, for the tests.
  */
-async function onlyOne(port, env, safe, ms = 20_000) {
-  const end = performance.now() + ms;
+export async function openBackend({ port = APP_PORT, env = process.env, safe = null, waits } = {}) {
+  const held = await onlyOne(port, env, safe, waits);
+  if (held.other) return held;
+  try {
+    // written down before anything looks at a chat, so that a start after this one waits for you too
+    const mark = safe ? markSafe(safe, env) : safeMark(env);
+    const started = await startWebUi({ port, env, safe: mark ? { on: true, startedAt: mark.startedAt ?? Date.now(), left: [] } : null });
+    held.note('up', started.server.address().port);
+    return { ...started, held };
+  } catch (e) { held.release(); throw e; }
+}
+
+/**
+ * Two starts at once, or one while the last server still ends: only one goes on to the chats. { other }: one that
+ * answers is there. One that does not answer may have turns at work: nothing is started beside it. Only one that said
+ * it is closing, and takes long over it, is not waited for to its end, as ever; a safe start waits for that one too.
+ */
+async function onlyOne(port, env, safe, { ms = 20_000, startingMs = 45_000 } = {}) {
+  const began = performance.now();
   for (;;) {
     let got;
     try { got = takeBackend(port, env); } catch (e) {
       if (safe) throw e;
       appLog(env, `backend lock not taken: ${e.code ?? e.name}`);
-      return null;
+      return { note() {}, release() {} };
     }
     if (got !== 'held') return got;
-    if (await isAcmRunning(port)) return 'other';
-    if (performance.now() >= end) {
-      if (safe) throw new Error('Máy chủ ACVX trước vẫn chưa kết thúc hẳn, nên không mở thêm máy chủ thứ hai.');
-      appLog(env, 'backend lock still held: started all the same');
-      return null;
+    const by = backendHolder(env);
+    const there = by && await acmHealth(by.port);
+    if (there && there.pid === by.pid) return { other: by.port };
+    if (performance.now() - began >= (by?.state === 'starting' && !safe ? startingMs : ms)) {
+      if (by?.state === 'closing' && !safe) { appLog(env, 'the last server is still closing: started all the same'); return takeLater(port, env); }
+      throw new Error(`Máy chủ ACVX đang mở dữ liệu này không trả lời, nên không mở thêm máy chủ thứ hai. Kết thúc tiến trình node của ACVX${by?.pid ? ` (số ${by.pid})` : ''} trong trình quản lý tác vụ của máy rồi mở lại.`);
     }
     await new Promise((r) => setTimeout(r, 300));
   }
+}
+/** The lock as soon as the one that is closing has gone. */
+function takeLater(port, env) {
+  let got = null;
+  let said = ['starting', port];
+  const timer = setInterval(() => {
+    try {
+      const x = takeBackend(port, env);
+      if (x === 'held') return;
+      got = x;
+      got.note(...said);
+    } catch { /* nobody can tell */ }
+    clearInterval(timer);
+  }, 1000);
+  timer.unref();
+  return { note(...x) { said = x; got?.note(...x); }, release() { clearInterval(timer); got?.release(); } };
 }
 
 /** Wait until an ACVX on this port answers (a previous one still closing, or busy). */
