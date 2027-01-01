@@ -99,12 +99,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-24.04]
-        part: [install, install from 1.4.30, window]
+        part: [install, install from 1.4.30, window, hung server]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
       ACVX_TEST_COMPUTER: '1'
-      OLD: ${{ matrix.part == 'install from 1.4.30' && '1.4.30' || '2.4.0' }}
+      OLD: ${{ matrix.part == 'install from 1.4.30' && '1.4.30' || '2.5.0' }}
       ONLY: ${{ inputs.only }}
     defaults:
       run:
@@ -155,6 +155,19 @@ jobs:
       - name: Safari (the engine of the macOS window)
         if: matrix.part == 'window' && runner.os == 'macOS'
         run: sudo safaridriver --enable && node tools/ui-check.mjs --safari --shots shots --json shots/result.json ${ONLY:+--only "$ONLY"}
+      - name: The window while its server does not answer
+        if: matrix.part == 'hung server'
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              "$NEW_PACKAGE" //S
+              MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' /v acvx.exe /t REG_SZ /d '--remote-debugging-port=9317' /f
+              node tools/hung-check.mjs --shots shots ;;
+            macOS) tar -xzf "$NEW_PACKAGE" -C /Applications; node tools/hung-check.mjs --shots shots ;;
+            Linux)
+              sudo apt-get install -yq "./$NEW_PACKAGE"
+              dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' node tools/hung-check.mjs --shots shots ;;
+          esac
       - if: always()
         uses: actions/upload-artifact@v4
         with:

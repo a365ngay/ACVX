@@ -13,7 +13,15 @@
     pt: { title: 'O servidor do ACVX não responde', wait: 'Ele ainda está em execução, mas não responde, talvez porque o computador esteja ocupado. Você pode esperar.', own: 'Pará-lo interrompe os turnos em execução; depois o ACVX abre com segurança e não reenvia nada sozinho. Copie o que você digitou e não enviou.', other: 'Esta janela não iniciou esse servidor, por isso não o para. Se esperar não resolver, encerre o processo node do ACVX no gerenciador de tarefas.', stop: 'Parar e reabrir com segurança' },
     th: { title: 'เซิร์ฟเวอร์ ACVX ไม่ตอบสนอง', wait: 'ยังทำงานอยู่แต่ไม่ตอบสนอง อาจเพราะเครื่องกำลังยุ่ง คุณรอต่อได้', own: 'การหยุดจะตัดรอบที่กำลังทำงาน จากนั้น ACVX จะเปิดอย่างปลอดภัยและไม่ส่งอะไรซ้ำเอง โปรดคัดลอกข้อความที่พิมพ์ไว้แต่ยังไม่ได้ส่ง', other: 'หน้าต่างนี้ไม่ได้เริ่มเซิร์ฟเวอร์นั้นจึงไม่หยุดให้ หากรอแล้วไม่หาย ให้จบโปรเซส node ของ ACVX ในตัวจัดการงานของเครื่อง', stop: 'หยุดและเปิดใหม่อย่างปลอดภัย' },
   };
+  // an open dialog covers everything outside it and takes no press there: the card goes into it, and out again
+  const place = (el) => {
+    const open = [...document.querySelectorAll('dialog[open]')];
+    const to = open.find((d) => d.contains(document.activeElement) && !open.some((x) => x !== d && d.contains(x))) ?? open.at(-1) ?? document.body ?? document.documentElement;
+    if (el.parentNode !== to) to.append(el);
+  };
+  let moving = null;
   window.__acvxHung = ({ on, own }) => {
+    clearInterval(moving);
     document.getElementById('acvx-hung')?.remove();
     if (!on) return;
     const t = copy[(document.documentElement.lang || navigator.language || 'en').split('-')[0]] || copy.en;
@@ -32,6 +40,7 @@
       b.style.justifySelf = 'end';
       b.addEventListener('click', () => { b.disabled = true; location.href = '__ACVX_STOP__'; });
     }
-    (document.body || document.documentElement).append(el);
+    place(el);
+    moving = setInterval(() => place(el), 400);
   };
 })();

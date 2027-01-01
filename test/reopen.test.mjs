@@ -226,20 +226,27 @@ test('one that said it is closing is not waited for to its end, and the lock is 
 
 test('the card about a server that does not answer: every language, and a button only where this window may end it', () => {
   const code = readFileSync(new URL('../src-tauri/src/hung.js', import.meta.url), 'utf8');
-  const el = (tag) => ({ tag, style: {}, kids: [], append(x) { this.kids.push(x); }, setAttribute() {}, addEventListener() {}, remove() { shown = null; } });
-  let shown = null;
+  const el = (tag) => ({ tag, style: {}, kids: [], parentNode: null, contains: () => false, append(x) { this.kids.push(x); }, setAttribute() {}, addEventListener() {}, remove() { shown = null; } });
+  let shown = null; let dialogs = []; let again = null;
   const words = new Set();
   for (const lang of ['vi', 'en', 'zh', 'ja', 'ko', 'fr', 'de', 'es', 'pt', 'th']) {
-    const document = { documentElement: { lang }, body: { append(x) { shown = x; } }, createElement: el, getElementById: () => shown };
+    const document = { documentElement: { lang }, body: { append(x) { shown = x; x.parentNode = this; } }, createElement: el, getElementById: () => shown, querySelectorAll: () => dialogs };
+    dialogs = [];
     const window = {};
-    new Function('window', 'document', 'navigator', 'location', code)(window, document, { language: lang }, {});
+    new Function('window', 'document', 'navigator', 'location', 'setInterval', 'clearInterval', code)(window, document, { language: lang }, {}, (fn) => { again = fn; }, () => { again = null; });
     window.__acvxHung({ on: true, own: true });
     assert.deepEqual(shown.kids.map((k) => [k.tag, Boolean(k.textContent)]), [['strong', true], ['div', true], ['div', true], ['button', true]], lang);
     words.add(shown.kids[0].textContent);
+    const dialog = { contains: () => false, append(x) { x.parentNode = this; } };
+    dialogs = [dialog]; again();
+    assert.equal(shown.parentNode, dialog, 'a dialog was opened over it: into the dialog, where it can be pressed');
+    dialogs = []; again();
+    assert.equal(shown.parentNode, document.body);
     window.__acvxHung({ on: true, own: false });
     assert.equal(shown.kids.some((k) => k.tag === 'button'), false);
     window.__acvxHung({ on: false });
     assert.equal(shown, null);
+    assert.equal(again, null);
   }
   assert.equal(words.size, 10);
 });
