@@ -12,8 +12,9 @@
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { ensureDir, isLink, linkDir, readJson, removeLink, writeJsonAtomic } from './fsx.mjs';
 
@@ -73,14 +74,14 @@ export const copiesDir = (cfg) => join(cfg.hub, 'worktrees');
 /** What a copy is for, next to it: { cwd, task, chat, at, base, pid }; `pid` only while a team works in it. */
 export const copyNote = (path) => `${path}.json`;
 
-/** Make a worktree for one task from the folder as it is now. Returns { path, base }. */
-export async function createWorktree(cfg, cwd, label, { env = process.env, task = null, chat = null } = {}) {
+/** Make a worktree for one task from the folder as it is now. Returns { path, base }. `project`: whose it is, when `cwd` is a copy itself. */
+export async function createWorktree(cfg, cwd, label, { env = process.env, task = null, chat = null, project = cwd } = {}) {
   const root = ensureDir(copiesDir(cfg));
   const path = join(root, `${String(label).replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'task'}-${randomBytes(3).toString('hex')}`);
   // the current commit plus tracked changes not committed yet (nothing is stored in the project)
   const stash = (await git(cwd, ['stash', 'create'], { env })).toString().trim();
   const from = stash || 'HEAD';
-  const note = { cwd, task, chat, at: Date.now(), pid: process.pid };
+  const note = { cwd: project, task, chat, at: Date.now(), pid: process.pid };
   try {
     writeJsonAtomic(copyNote(path), note);
     await git(cwd, ['worktree', 'add', '--detach', path, from], { env });
@@ -107,6 +108,27 @@ export async function createWorktree(cfg, cwd, label, { env = process.env, task 
   } catch (e) {
     await removeWorktree(cwd, path, { env }).catch(() => {});
     throw e;
+  }
+}
+
+/** This program works in that copy from now on (again): until it is done with it, nobody deletes or applies it. */
+export function useWorktree(path) {
+  const { why, clash, restored, outcome, gate, ...note } = readJson(copyNote(path), null) ?? {};
+  writeJsonAtomic(copyNote(path), { ...note, pid: process.pid });
+}
+
+/** What is in a copy now, as the name git has for it. */
+export async function treeOf(path, { env = process.env } = {}) {
+  await git(path, ['add', '-A'], { env });
+  return (await git(path, ['write-tree'], { env })).toString().trim();
+}
+
+/** Files your check reads and Git does not follow (check-inputs.mjs): the copy gets them too, and no patch has them. */
+export function copyInputs(names, from, to) {
+  for (const n of names ?? []) {
+    const [src, dst] = [join(from, n), join(to, n)];
+    if (isAbsolute(n) || !existsSync(src) || existsSync(dst)) continue;
+    try { mkdirSync(dirname(dst), { recursive: true }); cpSync(src, dst, { recursive: true }); } catch { /* the check says what it misses */ }
   }
 }
 
@@ -175,6 +197,27 @@ export async function applyPatch(cwd, patch, { check = false, reverse = false, e
   try { await git(cwd, args, { input: patch, env }); return true; } catch (e) { if (check) return false; throw e; }
 }
 
+/**
+ * The files that are otherwise in the project now than a copy began with: changed, new or gone. None: what was checked in
+ * the copy is what the project gets. Only looked at, with a list of its own; null when it cannot be told.
+ */
+export async function movedSince(cwd, base, { env = process.env } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'acvx-since-'));
+  const own = { ...env, GIT_INDEX_FILE: join(dir, 'index') };
+  try {
+    await git(cwd, ['read-tree', base], { env: own });
+    await git(cwd, ['update-index', '-q', '--refresh'], { env: own }).catch(() => {}); // it says so when some did change
+    const lists = await Promise.all([git(cwd, ['diff-files', '-z', '--name-only'], { env: own }), git(cwd, ['ls-files', '-o', '--exclude-standard', '-z'], { env: own })]);
+    return [...new Set(lists.flatMap((b) => b.toString('utf8').split('\0')))].filter((p) => p && !LINK_DIRS.includes(p.split('/')[0]));
+  } catch { return null; } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** The names of the files a copy changed. */
+export async function worktreeFiles(path, base, { env = process.env } = {}) {
+  await git(path, ['add', '-A'], { env });
+  return (await changedIn(path, base ?? await startOf(path, env), env)).map((f) => f.path);
+}
+
 /** The same for reading, as text. `base` unknown: the commit the task started from is looked up. */
 export async function worktreeChanges(path, base = null, { env = process.env } = {}) {
   const from = base ?? await startOf(path, env);
@@ -183,9 +226,9 @@ export async function worktreeChanges(path, base = null, { env = process.env } =
 }
 
 /** The team is done with this copy but it stays: from now on you may delete it (team-copies.mjs). `clash`: the files in the way, in words. */
-export function keepWorktree(path, why = null, clash = []) {
+export function keepWorktree(path, why = null, clash = [], more = {}) {
   const { pid, ...note } = readJson(copyNote(path), null) ?? {};
-  try { writeJsonAtomic(copyNote(path), { ...note, ...(why ? { why } : {}), ...(clash.length ? { clash: clash.slice(0, 20) } : {}) }); } catch { /* it then counts as in use until ACVX closes */ }
+  try { writeJsonAtomic(copyNote(path), { ...note, ...more, ...(why ? { why } : {}), ...(clash.length ? { clash: clash.slice(0, 20) } : {}) }); } catch { /* it then counts as in use until ACVX closes */ }
 }
 
 /**

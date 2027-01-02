@@ -31,7 +31,12 @@ import { movingNow, within } from '../path-map.mjs';
 import { recoverMove } from '../relocate.mjs';
 import { treesStopped } from '../proc-tree.mjs';
 import { indexStats, recentSessions, searchMessages } from '../history/indexer.mjs';
-import { normalizeTeam, runTeam, turnTeamMode, globalTeamMode } from '../team.mjs';
+import { normalizeTeam, reviewItems, runTeam, turnTeamMode, globalTeamMode } from '../team.mjs';
+import { goesOn, tidyRuns } from '../team-run.mjs';
+import { createTakeover } from './takeover.mjs';
+import { listCopies } from '../team-copies.mjs';
+import { createAcceptance } from '../acceptance.mjs';
+import { RESOURCE_MODES, resourceMode, resourcesNow } from '../resources.mjs';
 import { createCliUpdates } from '../cli-update.mjs';
 import { createUpkeep } from '../storage.mjs';
 import { createCopies } from '../chat-copies.mjs';
@@ -136,6 +141,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   });
   const checks = createChecks({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)),
     onResult: (chat, cp, run) => happened(chat, { turn: cp.id, kind: 'check', revision: run.at, state: verdict([run]).state, tree: run.tree ?? null }) });
+  // your list of what the work has to do, and what shows it (acceptance.mjs)
+  const acceptance = createAcceptance({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)) || checks.at(key), review: (c, chat, items, signal) => reviewItems(c, chat, items, { signal, env }) });
   const EXT_WAIT_MS = 35_000; // an idle extension reconnects within its 30 s alarm
   const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
   const dueChecks = new Map(); // chat -> the change its project's own check is still to run on
@@ -326,7 +333,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     auto: () => cfg().ui?.cliAutoUpdate === true && Date.now() - Math.max(0, ...turnEndedAt.values()) > 5 * 60_000,
   });
   // The daily clearing of undo points, and giving a project another folder: never where a turn or a check is at work.
-  const folderBusy = (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)) || checks.at(key);
+  const folderBusy = (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)) || checks.at(key) || acceptance.at(key);
   const upkeep = createUpkeep({ cfg: () => cfg(), env, keep: (c) => saveConfig(c, env), busy: (key) => (key ? folderBusy(key) : running.size > 0) });
   const copies = createCopies({ cfg: () => cfg() }); // a second copy of what was said, made beside the turns
   // version: bumped whenever the index gained or changed a session, so the page knows to refresh.
@@ -432,6 +439,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       projectAccounts: projectAccounts(c, chat.cwd),
       projectCheck: projectCheck(c, chat.cwd),
       allowRules: chat.allowRules ?? [],
+      accept: chat.accept?.items?.length ?? 0, // how many; how they stand is asked for (acceptance.mjs)
+      held: listCopies(c).filter((x) => x.chat === chat.id && x.why === 'approve' && !x.restored && !x.busy && !x.gone).map((x) => ({ name: x.name, outcome: x.outcome })),
       recovery: next ? null : earliestRecovery(c, state),
     };
   }
@@ -676,6 +685,16 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     }
 
     if (a === 'board' && !b && method === 'GET') return sendJson(res, 200, board.view());
+    if (a === 'resources' && !b) { // how much ACVX takes, and how careful it is with it (resources.mjs)
+      const c = cfg();
+      if (method === 'PATCH') {
+        const { mode } = await readBody(req);
+        if (!RESOURCE_MODES.includes(mode)) throw new HttpError(400, 'Chế độ không hợp lệ');
+        c.resources = { ...c.resources, mode };
+        saveConfig(c, env);
+      }
+      return sendJson(res, 200, { mode: resourceMode(c), turns: running.size, ...resourcesNow() });
+    }
     if (a === 'trash' && !b && method === 'GET') return sendJson(res, 200, listTrash(cfg()));
     if (a === 'trash' && b === 'restore' && method === 'POST') {
       const body = await readBody(req);
@@ -834,6 +853,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return true;
   }
 
+  const takeover = createTakeover({ cfg: () => cfg(), env, running, acceptance, externalOf, streamTurn: (...x) => streamTurn(...x) });
   async function streamTurn(req, res, c, chat) {
     const body = req.acmBody ?? await readBody(req);
     let text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -1095,6 +1115,8 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         ui.status(`Đang cập nhật ${updating.label}. Lượt này chạy ngay khi xong.`);
         await during('update', () => Promise.race([updating.done, new Promise((stop) => { controller.signal.addEventListener('abort', stop, { once: true }); })]));
       }
+      const accepting = acceptance.stopFolder(turn.cwd);
+      if (accepting) { await during('check', () => accepting); const kept = loadChat(c, chat.id).accept; if (kept) chat.accept = kept; }
       const checking = checks.stopFolder(turn.cwd);
       if (checking) {
         await during('check', () => checking);
@@ -1202,7 +1224,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         }
       } finally { connected?.(); }
       // one agent or a team: the chat's mode (or settings'), or /team, /solo at the start of this message
-      const how = turnTeamMode(c, chat, text);
+      const askedAll = req.acmResume?.text ?? text; // what you wrote, also when the turn goes on with one that was cut off
+      // a team's run that was cut off goes on as a team, however it was asked for
+      const how = req.acmResume && goesOn(c, chat, askedAll) ? { mode: 'team', text } : turnTeamMode(c, chat, text);
       /** The chat's Android, for a turn of one agent: the agents of a team cannot use it. */
       const withMobile = async () => {
         if (!chat.mobile) return {};
@@ -1254,7 +1278,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       if (how.mode === 'solo') result = await withTiming(turn.timing, () => sendMessage(c, chat, how.text, opts));
       else {
         timing.hand();
-        result = await during('plan', () => runTeam(c, chat, attachments.length ? `${how.text}\n\n${attachmentNote(attachments)}` : how.text, { ...opts, auto: how.mode === 'auto' }), { quiet: true });
+        result = await during('plan', () => runTeam(c, chat, attachments.length ? `${how.text}\n\n${attachmentNote(attachments)}` : how.text, { ...opts, auto: how.mode === 'auto', asked: askedAll, again: Boolean(req.acmResume) }), { quiet: true });
         // auto: the planner found it small, so one agent does it like a normal turn
         if (result?.simple && !controller.signal.aborted) {
           ui.status('Việc nhỏ: một agent làm');
@@ -1429,7 +1453,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     apiTeams({ cfg, env, flows, overview, turns }),
     projectsApi,
     apiChat({
-      approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, queueChanged,
+      acceptance, takeover, approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, queueChanged,
       mobiles, recount: (schedule) => { scheduleCount = null; stuckSchedules.delete(schedule); }, relay, resendItem, resumeInterrupted, running, sendAfterStop, stopWaiting, streamTurn, turns, unpainted,
     }),
   ];
@@ -1605,6 +1629,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   server.keepAliveTimeout = 10 * 60_000;
   server.on('close', remote.close);
   server.on('close', checks.close);
+  server.on('close', acceptance.close);
   server.on('close', brief.end);
   server.on('close', telegram.end);
   server.on('close', reviews.close);
@@ -1629,6 +1654,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   async function stopAll(waitMs = 10_000, { forUpdate = false } = {}) {
     clis.close(); // the turns that end now must not start one
     checks.close();
+    acceptance.close();
     reviews.end();
     nights.end();
     const tidied = Promise.all([upkeep.close(), copies.close()]);
@@ -1756,6 +1782,7 @@ export async function startWebUi({ port = 4317, env = process.env, safe = null }
       try { copyConfig(env); } catch { /* with the next change of a setting */ }
       try { nameDesktopGrant(c, env); } catch { /* until then every step on the desktop is asked */ }
       toResume = await recoverInterrupted(c);
+      tidyRuns(c);
       if (safe?.on) { toResume = []; failed = 'apart'; safe.left = setApart(c, env).left; failed = null; }
       else try { await recoverMove(c, { env }); } catch { /* tried again when you send there, or change a folder */ }
       cutShown = recordCutChanges(c).catch(() => {}); // a big folder takes a while: the window does not wait for it

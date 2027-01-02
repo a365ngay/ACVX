@@ -22,7 +22,9 @@ import { normCwd, sameFolder, setProjectPermission } from '../projects.mjs';
 import { PROVIDERS, normalizeEffort } from '../providers.mjs';
 import { MAX_SCHEDULES, normalizeSchedule } from '../schedule.mjs';
 import { suggestAgent } from '../suggest.mjs';
+import { isEco } from '../resources.mjs';
 import { stopTask } from '../task-stop.mjs';
+import { readRun, tasksOf } from '../team-run.mjs';
 import { TEAM_MODES, normalizeTeam, teamPresets } from '../team.mjs';
 import { saverModes } from '../token-saver.mjs';
 import { readXlsx } from '../xlsx.mjs';
@@ -33,12 +35,12 @@ import { learnUndone } from './undone.mjs';
 
 /** `route(req, res, at)`: false when the request is not one of these. */
 export function apiChat({
-  approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, mobiles, queueChanged, recount,
+  acceptance, takeover, approvals, attachTurn, cfg, chatView, checks, enqueue, env, externalOf, fileUrl, flows, flushQueue, mobiles, queueChanged, recount,
   relay, resendItem, resumeInterrupted, running, sendAfterStop, stopWaiting, streamTurn, turns, unpainted,
 }) {
   let skillCache = null; // skills for "/" suggestions, refreshed each minute
   /** You are about to write here: what the turn's snapshot has to read is read now. */
-  const soon = (c, chat) => { if (c.checkpoints?.enabled !== false && chat.overrides?.permission !== 'plan' && !running.has(chat.id)) void readAhead(c, chat.cwd, { env }); };
+  const soon = (c, chat) => { if (!isEco(c) && c.checkpoints?.enabled !== false && chat.overrides?.permission !== 'plan' && !running.has(chat.id)) void readAhead(c, chat.cwd, { env }); };
   return async function route(req, res, { a, b, c2, parts, method, url }) {
     if (a === 'chats' && b) {
       const c = cfg();
@@ -51,6 +53,30 @@ export function apiChat({
       if (c2 === 'place' && method === 'POST') { // a restored chat: which folder its project has now
         if (running.has(chat.id)) throw new HttpError(409, 'Chat đang chạy, dừng nó trước');
         return sendJson(res, 200, { chat: chatView(c, placeChat(c, chat.id, str((await readBody(req)).cwd, 1000))) });
+      }
+      if (c2 === 'accept') { // what the work has to do before it is done, and what shows that (acceptance.mjs)
+        const what = parts[3];
+        const known = (e) => { throw e.status ? new HttpError(e.status, e.message) : e; };
+        if (method !== 'GET') {
+          const body = method === 'DELETE' ? {} : await readBody(req);
+          try {
+            if (method === 'PUT' && !what) acceptance.save(chat.id, body.items);
+            else if (method === 'POST' && what === 'run') acceptance.run(chat.id, Array.isArray(body.ids) ? body.ids : null);
+            else if (method === 'POST' && what === 'read') acceptance.read(chat.id);
+            else if (method === 'POST' && what === 'tick' && [true, false, null].includes(body.ok)) await acceptance.tick(chat.id, body.id, body.ok);
+            else if (method === 'DELETE' && what === 'run') acceptance.stop(chat.id);
+            else throw new HttpError(404, 'Không có thao tác này');
+          } catch (e) { known(e); }
+        }
+        return sendJson(res, 200, await acceptance.view(chat.id));
+      }
+      if (c2 === 'team-run' && method === 'GET') {
+        const r = readRun(c, chat.id);
+        return sendJson(res, 200, { run: r && { summary: r.plan.summary, tasks: tasksOf(r, { live: !r.over && running.has(chat.id) }), outcome: r.outcome ?? null } });
+      }
+      if (c2 === 'takeover') { // to another account or agent, while it is at work (takeover.mjs)
+        if (method === 'GET') return sendJson(res, 200, await takeover.preview(chat.id));
+        if (method === 'POST') return sendJson(res, 200, await takeover.start(chat.id, await readBody(req), { host: String(req.headers.host), localPort: req.socket.localPort }));
       }
       if (c2 === 'handoff' && method === 'GET') {
         const all = readChatTranscript(c, chat.id);

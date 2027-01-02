@@ -14,7 +14,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { join, resolve } from 'node:path';
 
 import { readJson, writeJsonAtomic } from './fsx.mjs';
-import { applyPatch, copyNote, copiesDir, pruneWorktrees, unlinkShared, worktreeChanges, worktreePatch } from './worktree.mjs';
+import { applyPatch, copyNote, copiesDir, movedSince, pruneWorktrees, unlinkShared, worktreeChanges, worktreePatch } from './worktree.mjs';
 
 const NAME = /^[\w-]{1,24}-[0-9a-f]{6}$/;
 const MAX_DIFF = 200_000;
@@ -49,7 +49,9 @@ function read(cfg, name) {
     task: typeof note.task === 'string' ? note.task : null, chat: typeof note.chat === 'string' ? note.chat : null,
     base: typeof note.base === 'string' ? note.base : null,
     at: Number.isFinite(note.at) ? note.at : info?.birthtimeMs || info?.mtimeMs || 0,
-    why: ['undecided', 'conflict', 'uncertain', 'unfinished'].includes(note.why) ? note.why : null,
+    why: ['undecided', 'conflict', 'uncertain', 'unfinished', 'approve'].includes(note.why) ? note.why : null,
+    // what a team made and you have not decided on yet: how it ended, and what the project's check said of it
+    ...(note.why === 'approve' ? { outcome: ['passed', 'failed', 'unverified'].includes(note.outcome) ? note.outcome : 'unverified', gate: note.gate && typeof note.gate === 'object' ? note.gate : null } : {}),
     ...(Array.isArray(note.clash) ? { clash: note.clash.filter((x) => typeof x === 'string').slice(0, 20) } : {}),
     ...(info ? {} : existsSync(`${path}.patch`) ? { patchOnly: true } : { gone: true }),
     ...(Number.isFinite(note.restored) ? { restored: note.restored } : {}),
@@ -149,18 +151,23 @@ async function fitting(cfg, name, env) {
 
 export async function restorePlan(cfg, name, { env = process.env } = {}) {
   const c = await fitting(cfg, name, env);
-  return c && { project: c.project, chat: c.chat, files: c.parts.map(({ path, state }) => ({ path, state })) };
+  if (!c) return null;
+  const moved = c.why === 'approve' && c.base ? await movedSince(c.project, c.base, { env }) : undefined;
+  return { project: c.project, chat: c.chat, files: c.parts.map(({ path, state }) => ({ path, state })), ...(c.why === 'approve' ? { approve: true, outcome: c.outcome, gate: c.gate, moved } : {}) };
 }
 
 /**
  * Bring what fits into the project; the copy stays until you delete it. `files`: how many you were
  * told would go in; with another number now nothing is done. Returns restorePlan's answer as it was.
+ * What a team put together to be approved is one change: where a file of it does not fit, nothing goes in, unless you say `part`.
  */
-export async function restoreCopy(cfg, name, { env = process.env, files } = {}) {
+export async function restoreCopy(cfg, name, { env = process.env, files, part = false } = {}) {
   const c = await fitting(cfg, name, env);
   if (!c) return null;
   const fits = c.parts.filter((p) => p.state === 'fits');
   if (files !== fits.length) throw Object.assign(new Error('Dự án vừa thay đổi nên số tệp đưa vào được đã khác. Xem lại rồi hãy làm.'), { status: 409 });
+  const clash = c.parts.filter((p) => p.state === 'clash');
+  if (c.why === 'approve' && clash.length && !part) throw Object.assign(new Error(`Chưa áp dụng gì: dự án đã đổi ở cùng chỗ trong ${clash.length} tệp (${clash.slice(0, 5).map((p) => p.path).join(', ')}).`), { status: 409 });
   if (fits.length) await applyPatch(c.project, Buffer.concat(fits.map((p) => p.patch)), { env });
   try { writeJsonAtomic(copyNote(c.path), { ...readJson(copyNote(c.path), {}), restored: Date.now() }); } catch { /* it is in the project; only the mark is missing */ }
   return { project: c.project, chat: c.chat, files: c.parts.map(({ path, state }) => ({ path, state })) };

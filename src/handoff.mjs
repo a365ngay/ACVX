@@ -22,7 +22,7 @@ const QUOTED = /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`/g;
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const short = (s, max) => { const t = oneLine(s); return t.length <= max ? t : `${cutText(t, max - 2)} …`; };
 /** Your message without what you pasted: a log or a file full of "must not" sets no limit. */
-const ownWords = (text) => String(text ?? '')
+export const ownWords = (text) => String(text ?? '')
   .replace(/<pasted_content[^>]*>[\s\S]*?(<\/pasted_content[^>]*>|$)/g, ' ')
   .replace(/```[\s\S]*?(```|$)/g, ' ')
   .replace(/^\s*>.*$/gm, ' ')
@@ -155,4 +155,34 @@ export function handoffBrief(entries, { max, omitted = 0, checkpoints = [], cwd 
     if (part) text = (text || head) + part;
   }
   return { text, missing };
+}
+
+/**
+ * What is given along when you hand a chat to another agent while something is under way, for you to read and change first
+ * (the history goes along anyway, see above). Everything here is from what ACVX saved; what is not known is said to be so.
+ * `now`: what the turn that is stopped was asked. `open`: steps nobody knows the end of. `accept`: [{ text, state }].
+ * `tasks`: of a team (team-run.mjs). `from`: who had it.
+ */
+export function takeoverBrief(entries, { checkpoints = [], cwd = null, now = null, open = [], accept = [], tasks = [], from = null } = {}) {
+  const asked = entries.filter((e) => e.role === 'user' && !e.injected && e.text);
+  const goal = asked[0] ? short(ownWords(asked[0].text) || asked[0].text, 700) : '';
+  const last = now ?? asked.at(-1)?.text ?? '';
+  const files = filesOf(entries, checkpoints, cwd);
+  const cp = checkpoints.at(-1);
+  const line = (x) => `- ${x}`;
+  const part = (title, lines) => (lines.length ? `${title}\n${lines.join('\n')}` : '');
+  const done = [...tasks.filter((t) => t.state === 'done').map((t) => `Task ${t.id} · ${t.title}`), ...accept.filter((a) => a.state === 'passed').map((a) => `${a.text} (đã kiểm tra)`)];
+  const left = [...tasks.filter((t) => t.state !== 'done').map((t) => `Task ${t.id} · ${t.title}: ${{ failed: 'lỗi', blocked: 'bị chặn', uncertain: 'dở dang, chưa rõ tới đâu' }[t.state] ?? 'chưa làm'}`), ...accept.filter((a) => a.state !== 'passed').map((a) => `${a.text}: ${{ failed: 'kiểm tra thất bại', stale: 'tệp đã đổi sau khi kiểm tra' }[a.state] ?? 'chưa kiểm chứng'}`), ...openOf(entries)];
+  return [
+    `Bạn tiếp quản công việc của chat này${from ? ` từ ${from}` : ''}. Agent cũ đã dừng hẳn.`,
+    part('Mục tiêu:', goal ? [goal] : []),
+    last && short(last, 1500) !== goal ? part('Yêu cầu đang làm dở:', [short(last, 1500)]) : '',
+    part('Đã xong, có bằng chứng:', done.map(line)),
+    part('Còn lại:', left.map(line)),
+    part('Tệp đã đổi:', files.list.length ? [line(files.list.join(', ') + (files.more ? ` và ${files.more} tệp khác` : '')), ...(cp && !cp.undone ? [line(`lần gần nhất: ${cp.files} tệp, +${cp.add ?? 0} −${cp.del ?? 0}`)] : [])] : []),
+    part('Lệnh kiểm tra đã chạy, kết quả cuối:', checksOf(entries).map(line)),
+    part('Đã quyết định:', choicesOf(entries).map(line)),
+    part('CHƯA RÕ đã chạy xong hay chưa, không tự chạy lại; xem trạng thái thật trước:', open.map(line)),
+    'Việc tiếp theo: xem phần đã có trong thư mục, rồi làm tiếp phần còn lại. Đừng làm lại phần đã xong.',
+  ].filter(Boolean).join('\n\n');
 }

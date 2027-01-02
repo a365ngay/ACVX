@@ -13,6 +13,8 @@ import { doubts } from '../history-journal.mjs';
 import { sameFolder } from '../projects.mjs';
 import { EDITS } from '../team-evidence.mjs';
 import { fileLedger, followEdits, inProject } from '../team-files.mjs';
+import { listCopies } from '../team-copies.mjs';
+import { readRun, runsDir, tasksOf } from '../team-run.mjs';
 
 const RECENT_MS = 7 * 86_400_000;
 const DONE_MAX = 20;
@@ -55,6 +57,33 @@ export function createBoard({ cfg, turns, approvals, checkOf, flowOf = () => nul
   let ledger = fileLedger();
   const chats = new Map(); // turn in the ledger -> its chat
 
+  const runs = new Map(); // chat -> its team's run as it was read last
+  /** The runs of agent teams, newest first: the tasks, who has them, what each waits for (team-run.mjs). */
+  function works(c, byId, now) {
+    let names = [];
+    try { names = readdirSync(runsDir(c)).filter((f) => f.endsWith('.json')); } catch { /* none yet */ }
+    const out = [];
+    for (const f of names) {
+      const id = f.slice(0, -5);
+      const x = byId.get(id);
+      if (!x) continue;
+      let at;
+      try { const s = statSync(resolve(runsDir(c), f)); at = `${s.mtimeMs}:${s.size}`; } catch { continue; }
+      let had = runs.get(id);
+      if (had?.key !== at) runs.set(id, had = { key: at, run: readRun(c, id) });
+      const r = had.run;
+      if (!r || !(now - (r.over ?? r.seen) < RECENT_MS)) continue;
+      const live = !r.over && turns.has(id);
+      const g = r.gate;
+      out.push({
+        chat: id, title: x.title ?? null, cwd: x.cwd, at: r.over ?? r.seen, live, summary: String(r.plan.summary ?? '').slice(0, 300), tasks: tasksOf(r, { live }),
+        ...(r.over ? { outcome: r.outcome } : live ? {} : { stopped: true }), ...(g ? { gate: { state: g.state, why: g.why ?? null, command: g.command } } : {}), ...(r.error ? { error: r.error } : {}),
+      });
+    }
+    for (const id of runs.keys()) if (!byId.has(id)) runs.delete(id);
+    return out.sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at).slice(0, DONE_MAX);
+  }
+
   const chatOf = (id) => { try { return loadChat(cfg(), id); } catch { return null; } };
   const nameOf = (id) => String(chatOf(id)?.title || id).slice(0, 80);
   const seenFrom = (path, cwd) => inProject(path, cwd) ?? path;
@@ -93,6 +122,8 @@ export function createBoard({ cfg, turns, approvals, checkOf, flowOf = () => nul
     }
     // a review package you have not decided on (review/service.mjs); whether its check still counts, the package itself tells
     for (const r of reviewsOf()) if (byId.has(r.chat) && !r.running) waiting.push({ kind: 'review', id: r.id, ...where(byId.get(r.chat)), at: r.at });
+    // what a team made in a copy, for you to let into the project (team.mjs, gate: hold)
+    for (const k of listCopies(c)) if (k.why === 'approve' && !k.restored && !k.busy && !k.gone && byId.has(k.chat)) waiting.push({ kind: 'approve', id: k.name, ...where(byId.get(k.chat)), at: k.at, outcome: k.outcome });
     // messages kept because nobody can be sure whether the history had them (history-journal.mjs)
     const kept = new Map();
     try { for (const d of doubts(c.hub)) if (byId.has(d.id)) { const k = kept.get(d.id) ?? { n: 0, at: 0 }; kept.set(d.id, { n: k.n + 1, at: Math.max(k.at, statSync(d.file).mtimeMs) }); } } catch { /* decided on this moment, or not to be read: next time */ }
@@ -136,7 +167,7 @@ export function createBoard({ cfg, turns, approvals, checkOf, flowOf = () => nul
       return { path: seenFrom(s.path, between[0]?.cwd ?? '.'), chats: between, now: s.tasks.some((id) => turns.get(chats.get(id))?.id === id) };
     }).filter((s) => s.now).map(({ now: _, ...s }) => s);
     done.sort((a, b) => b.at - a.at);
-    return { waiting, running, done: done.slice(0, DONE_MAX), shared };
+    return { waiting, running, done: done.slice(0, DONE_MAX), shared, works: works(c, byId, now) };
   }
 
   return { follow, sharedBy, view };
