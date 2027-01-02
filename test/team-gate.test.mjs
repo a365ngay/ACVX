@@ -176,6 +176,26 @@ for (const gate of ['off', 'hold']) {
   });
 }
 
+for (const gone of [false, true]) {
+  test(`hold, cut off with every task done${gone ? ', and the copy is gone: all of it again' : ': the check and the review look at the copy, not at the project'}`, async () => {
+    const dir = project(); const chat = chatOf(dir, { gate: 'hold', reviewRounds: 0 });
+    const stop = new AbortController();
+    const first = agents({ work: (id, cwd) => write(id, cwd, 'bad\n') });
+    const runTurn = first.runTurn;
+    first.runTurn = (o) => { if (o.prompt.includes('agent REVIEW')) { stop.abort(); return { ok: false, text: '', error: { kind: 'aborted', message: 'x' } }; } return runTurn(o); };
+    await go(chat, first, { signal: stop.signal, asked: 'A' });
+    const run = readRun(cfg, chat.id);
+    assert.deepEqual(tasksOf(run).map((t) => t.state), ['done', 'done']); assert.equal(run.over, undefined);
+    if (gone) rmSync(run.hold.path, { recursive: true, force: true });
+    const second = agents({ work: (id, cwd) => write(id, cwd) });
+    const { r } = await go(chat, second, { asked: 'A', again: true });
+    assert.deepEqual(second.tasks(), gone ? ['t1', 't2'] : []);
+    assert.equal(r.gate.state, gone ? 'passed' : 'failed', 'the check saw what the team made');
+    assert.deepEqual(r.hold.files.sort(), ['one.txt', 'two.txt']); assert.notEqual(second.log.at(-1).cwd, dir);
+    assert.ok(!existsSync(join(dir, 'one.txt')));
+  });
+}
+
 test('an account gives out in a step nobody knows the end of: going on keeps what is done, and does only that one', async () => {
   const dir = project(); const chat = chatOf(dir, { gate: 'check', reviewRounds: 0 });
   const a = agents({ work: (id, cwd) => { if (id === 't2') return { ok: false, text: 'nửa chừng', error: { kind: 'unconfirmed', message: 'x' } }; write(id, cwd); }, review: () => ({ ok: false, summary: '', fixes: [] }) });

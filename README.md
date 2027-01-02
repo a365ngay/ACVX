@@ -14,7 +14,7 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 
 **ACVX** is a free, open-source desktop workspace for developers who use multiple AI coding agents, accounts and projects. Bring your existing CLI tools and accounts together, continue work across sessions, coordinate agents and stay in control of changes to your code.
 
-**Current release: [v2.5.1](https://github.com/a365ngay/ACVX/releases/tag/v2.5.1)** · MIT · Local-first · Windows / macOS / Linux
+**Current release: [v2.6.0](https://github.com/a365ngay/ACVX/releases/tag/v2.6.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Why ACVX?
 
@@ -59,6 +59,8 @@ macOS signed by IOC and notarized by Apple · [SHA-256](https://github.com/a365n
 - **Verified or not:** each change card says whether the result was checked, from tests or builds that really ran and not from what the agent says: verified, partly passed, not verified or check failed. Set a check command per project.
 - **What the agent says, checked:** below a reply, ACVX holds claims such as "all tests pass" or "updated `a.js`" against the steps, exit codes, test counts and files it saw itself. It also names changed files the reply left out, tests that failed without a word, and parts of your list that may be missing. Fixed rules, no AI and no tokens; it reads Vietnamese and English and can miss things. Optionally it asks the agent once to prove what does not hold (off by default, one more turn). Results go into a hash-chained log per chat: `acm claims` tells whether it was changed afterwards (it is not signed).
 - Closing the window need not stop a turn. Recover eligible interrupted work and ask for confirmation when recovery is uncertain. Windows notifications for completion, failure or approval.
+- **Acceptance:** a list of what the work has to do, taken from your message and edited by you. Each line is shown by the project's check, by a command of its own, or by you. A result counts only for the files it was made with: when they change, the line says so and has to be checked again. An agent that had no part in the work can read the code against the list; what it says is a note and never marks a line as done.
+- **Hand the work to another agent:** ACVX stops the running agent, waits until it has ended, and gives the next one a brief you can edit. A step that may have run already is named, and you confirm before anything goes on.
 - When a turn is cut off (ACVX closed, quota used up, signed out), a step that may already have run is never run again by itself: ACVX names it and waits for you. The next account is told which steps are done.
 
 ### 📂 Projects and shared history
@@ -81,6 +83,9 @@ Request → Planner → Parallel workers → Reviewer / Test → Fix → Verdict
 - Assign roles to different agents or accounts; use Default, Jira BA → Dev → Test, Bug fix, UI, Website, Slides, Video or custom presets.
 - Isolate tasks in Git worktrees when configured; inspect retained copies, preserve patches before deletion and resolve conflicts.
 - Tasks that name the same file run one after the other. If two agents change one file at the same time anyway, ACVX says so and asks the reviewer to look. A failed or stopped task keeps what it did. When tasks share one folder, files changed by a command are not noticed.
+- **Integration gate (off by default):** ACVX runs the project's check on the merged result before each review; without a pass the team's run does not count as passed. Or let the team work in a copy: you see the whole change and its check, then apply or discard it. Files that no longer fit are named and left alone.
+- **Goes on where it was cut off:** the plan and each finished task are kept on disk. After a restart the team does not plan again or repeat what is done; it asks when a task was under way.
+- **On the Board:** what each team does in a project, who has which task and files, what is blocked and by what, and results that wait for your approval.
 - Limit calls, with soft time and token budgets. Distinguish passed, failed and unverified outcomes; missing review is not success.
 - Optionally try two approaches on a difficult task and review the evidence. If neither is good enough, retain both copies for inspection.
 - Teams and two-approach trials are off by default. Teams suit complex work and can cost more than solo runs on small tasks.
@@ -346,6 +351,10 @@ later single-agent turns know what the team did. **Stop** stops the whole team.
   muted, because harder work may be the reason. For proof, `acm config set learning.holdout true` runs a trial: one
   matching lesson at a time is shown or held back by a coin, and looked at after 40, 80 and 120 runs. Only a lesson that
   fails such a trial can be muted by itself, and only with `learning.autoMute true`. Both are off by default.
+- **Before it counts as done** (Advanced options of the team): *agent review only* (default), *run the project's check*, or *work in a copy, check, wait for
+  your approval*. The last one needs a git repository with at least one commit; where no copy can be made, nothing runs. If the project
+  changed since the team began, ACVX names the files and tells you to check again after applying. CLI: `acm config set team.gate check`.
+- **Sparing mode** (bottom of the Board), for a computer with little memory: the tasks of a team run one after another.
 - **Limits for a team run** (optional): most agent calls, minutes and new tokens. The last call is kept for the review. The
   number of calls is never exceeded; minutes and tokens are only known after each call, so ACVX says by how much they
   went over. Work that was cut short or not reviewed is reported as not verified.
@@ -706,6 +715,7 @@ key, path or account name. You see it before you save it, and it is never sent a
 | "The ACVX server does not answer" | Wait if the computer is busy: the notice goes when the server answers. Otherwise copy what you have typed and press **Stop and reopen safely**; turns that are running are cut off |
 | "The computer's key store could not open this key" | Unlock the store (Keychain, or the Linux login keyring) and send again |
 | "The saved key cannot be read on this computer" | Enter the API key again: keys are sealed to one computer and user and are never exported |
+| A team's result waits for your approval | The project has not changed. Open **Look and apply…** in the chat or on the Board |
 | A team says **not verified** | Nobody confirmed the result: the review gave no verdict, or a limit was reached. The changes are kept; read the diff, or ask for a review |
 | "Neither version is good enough", or two copies are left | Settings → Advanced → Agent teams: see each copy's changes, take what you need, then delete it. Its changes are then kept as a patch in `~/.acm/shared/worktrees/removed`; run `git apply <file>` in the project to get them back |
 | A copy could not be merged | Commit or undo your own change to the same file, then merge the copy by hand |

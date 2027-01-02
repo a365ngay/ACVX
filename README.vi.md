@@ -14,7 +14,7 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 
 **ACVX** là ứng dụng desktop miễn phí, mã nguồn mở giúp developer quản lý nhiều AI coding agent, tài khoản và dự án trong cùng một giao diện. Sử dụng CLI và tài khoản của chính bạn, tiếp tục công việc qua các phiên, phối hợp nhiều agent và kiểm soát những thay đổi AI thực hiện trên mã nguồn.
 
-**Phiên bản hiện tại: [v2.5.1](https://github.com/a365ngay/ACVX/releases/tag/v2.5.1)** · MIT · Local-first · Windows / macOS / Linux
+**Phiên bản hiện tại: [v2.6.0](https://github.com/a365ngay/ACVX/releases/tag/v2.6.0)** · MIT · Local-first · Windows / macOS / Linux
 
 ## Vì sao chọn ACVX?
 
@@ -59,6 +59,8 @@ Bản macOS do IOC ký và được Apple xác thực · [SHA-256](https://githu
 - **Đã kiểm chứng hay chưa:** thẻ thay đổi cho biết kết quả đã được kiểm tra chưa, dựa trên lệnh test hoặc build đã chạy thật chứ không dựa vào lời agent: đã kiểm chứng, đạt một phần, chưa kiểm chứng hoặc kiểm tra thất bại. Đặt được lệnh kiểm tra cho từng dự án.
 - **Đối chiếu lời agent:** dưới câu trả lời, ACVX so những câu như "tất cả test đều đạt" hay "đã sửa `a.js`" với các bước, mã thoát, số test và tệp mà chính ACVX ghi nhận. Thẻ cũng nêu tệp đã đổi mà câu trả lời không nhắc, test thất bại mà không nói, và việc trong danh sách của bạn có thể bị sót. Dùng luật cố định, không hỏi AI, không tốn token; đọc được tiếng Việt và tiếng Anh, có thể bỏ sót. Có thể bật để ACVX tự hỏi lại agent một lần (mặc định tắt, tốn thêm một lượt). Kết quả vào nhật ký nối chuỗi băm theo từng chat: `acm claims` cho biết nhật ký có bị sửa sau đó không (không phải chữ ký số).
 - Đóng cửa sổ không nhất thiết dừng lượt; phục hồi sau gián đoạn khi đủ điều kiện, yêu cầu xác nhận nếu không chắc chắn. Thông báo Windows khi hoàn tất, lỗi hoặc cần duyệt.
+- **Nghiệm thu:** danh sách những gì việc này phải đạt, lấy từ tin nhắn của bạn và do bạn sửa. Mỗi dòng được chứng minh bằng lệnh kiểm tra của dự án, bằng lệnh riêng, hoặc do bạn tự xem. Kết quả chỉ đúng với các tệp lúc kiểm tra: tệp đổi thì dòng đó báo rõ và cần kiểm tra lại. Có thể nhờ một agent không tham gia đọc mã nguồn theo danh sách; lời của nó chỉ là ghi chú, không bao giờ tự đánh dấu đạt.
+- **Chuyển việc sang agent khác:** ACVX dừng agent đang chạy, chờ nó kết thúc hẳn, rồi đưa cho agent mới bản bàn giao bạn sửa được. Bước có thể đã chạy được nêu tên và bạn xác nhận trước khi đi tiếp.
 - Khi lượt bị ngắt (ACVX tắt, hết quota, mất đăng nhập), bước chưa rõ đã chạy hay chưa không bao giờ tự chạy lại: ACVX nêu tên bước đó và chờ bạn. Tài khoản tiếp theo được báo những bước đã xong.
 
 ### 📂 Dự án và lịch sử
@@ -81,6 +83,9 @@ Yêu cầu → Planner → Workers song song → Reviewer / Test → Fix → K�
 - Phân vai theo agent/tài khoản; preset Mặc định, Jira BA → Dev → Test, Bug fix, UI, Website, Slides, Video và preset tùy chỉnh.
 - Cô lập task bằng Git worktree khi được cấu hình; xem bản sao, giữ bản vá trước khi xóa và xử lý xung đột.
 - Task nêu cùng một tệp thì chạy lần lượt. Nếu hai agent vẫn sửa cùng tệp một lúc, ACVX báo ngay và nhờ reviewer xem lại. Task hỏng hoặc bị dừng vẫn giữ phần đã làm. Khi các task dùng chung một thư mục, tệp do lệnh sửa không được phát hiện.
+- **Cổng tích hợp (mặc định tắt):** ACVX tự chạy lệnh kiểm tra của dự án trên kết quả đã gộp trước mỗi vòng review; chưa qua thì nhóm không được tính là đạt. Hoặc cho nhóm làm trong một bản sao: bạn xem toàn bộ thay đổi và kết quả kiểm tra rồi áp dụng hoặc bỏ. Tệp không còn khớp được nêu tên và để nguyên.
+- **Làm tiếp từ chỗ bị ngắt:** kế hoạch và từng task đã xong được lưu trên đĩa. Sau khi mở lại, nhóm không lập kế hoạch lại và không làm lại phần đã xong; task đang dở thì hỏi bạn.
+- **Trên Bảng việc:** mỗi nhóm đang làm gì trong dự án, ai giữ task và tệp nào, task nào bị chặn và vì sao, kết quả nào chờ bạn duyệt.
 - Giới hạn số lượt gọi; thời gian và token là giới hạn mềm. Kết luận phân biệt đạt, không đạt và chưa kiểm chứng; không coi thiếu review là thành công.
 - Tùy chọn thử hai cách cho task khó, review dựa trên bằng chứng; nếu không có bản đủ tốt thì giữ các bản để người dùng quyết định.
 - Team và thử hai cách mặc định tắt; phù hợp task phức tạp, không nhất thiết tiết kiệm token cho task nhỏ.
@@ -352,6 +357,10 @@ chat đơn sau đó vẫn biết nhóm đã làm gì. Nút Dừng dừng cả nh
   cho bạn, không tự tắt, vì có thể do việc khó hơn. Muốn chắc chắn, `acm config set learning.holdout true` bật phép thử có
   đối chứng: mỗi lượt chọn một bài học phù hợp, tung đồng xu để dùng hoặc không dùng, và xem kết quả ở mốc 40, 80, 120 lượt.
   Chỉ bài học trượt phép thử này mới có thể tự tắt, và chỉ khi bật `learning.autoMute true`. Cả hai mặc định tắt.
+- **Trước khi tính là xong** (tuỳ chọn nâng cao của nhóm): *chỉ agent review* (mặc định), *chạy lệnh kiểm tra của dự án*, hoặc *làm trong bản sao, kiểm tra,
+  chờ bạn duyệt*. Cách cuối cần repo git có ít nhất một commit; không tạo được bản sao thì không chạy gì. Nếu dự án đã đổi từ lúc nhóm
+  bắt đầu, ACVX nêu tên tệp và nhắc kiểm tra lại sau khi áp dụng. CLI: `acm config set team.gate check`.
+- **Chế độ tiết kiệm** (cuối Bảng việc), cho máy ít RAM: các task của nhóm chạy lần lượt.
 - **Giới hạn một lượt nhóm agent** (tuỳ chọn): số lượt gọi agent, số phút và token mới tối đa. Lượt gọi cuối được dành cho
   review. Số lượt gọi không bao giờ vượt; phút và token chỉ biết sau mỗi lượt gọi nên ACVX báo rõ vượt bao nhiêu. Việc bị cắt
   ngang hoặc chưa review được ghi là chưa kiểm chứng.
@@ -702,6 +711,7 @@ tin chưa rõ agent đã nhận, key cần nhập lại và bản sao nhóm agen
 | "Máy chủ ACVX không trả lời" | Máy đang bận thì chờ: máy chủ trả lời lại là thông báo tự mất. Nếu không, chép phần đang gõ rồi bấm **Dừng và mở lại an toàn**; lượt đang chạy sẽ bị ngắt |
 | "Kho bí mật của máy chưa mở được key này" | Mở khoá kho (Keychain, hoặc keyring đăng nhập trên Linux) rồi gửi lại |
 | "Key đã lưu không đọc được trên máy này" | Nhập lại API key: key được khoá theo máy và người dùng, không bao giờ nằm trong file chuyển máy |
+| Kết quả của nhóm chờ bạn duyệt | Dự án chưa thay đổi. Mở **Xem và áp dụng…** trong chat hoặc trên Bảng việc |
 | Nhóm agent báo **chưa kiểm chứng** | Chưa ai xác nhận kết quả: review không có kết luận, hoặc đã hết giới hạn. Thay đổi vẫn được giữ; hãy xem diff hoặc yêu cầu review lại |
 | "Cả hai bản đều chưa đạt", hoặc còn hai bản sao | Cài đặt → Nâng cao → Nhóm agent: xem thay đổi từng bản, lấy phần cần dùng rồi xoá. Khi xoá, thay đổi được giữ thành bản vá trong `~/.acm/shared/worktrees/removed`; chạy `git apply <tệp>` trong dự án để lấy lại |
 | Không gộp được một bản sao | Commit hoặc hoàn tác thay đổi của bạn ở cùng tệp, rồi tự gộp bản sao đó |

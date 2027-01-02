@@ -107,6 +107,7 @@ jobs:
         with:
           node-version: 24
       - run: node tools/recovery-soak.mjs --rounds 32 --at-once 3
+      - run: node tools/team-kill-soak.mjs --minutes 1 --lives 3
       - run: cargo build --release --locked --manifest-path native/lazy-mcp/Cargo.toml
       - run: node tools/test-run.mjs test/lazy-mcp.test.mjs
 

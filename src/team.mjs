@@ -992,8 +992,12 @@ async function run(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTu
   if (!p.ok) ui.warn?.(`${planner.label} dừng giữa chừng (${p.error?.message ?? 'lỗi'}); nhóm làm tiếp ${plan.tasks.length} task đã nhận.`);
   if (goesOn) {
     plan.summary = goesOn.plan.summary;
+    // what is done is in the copy, which opens with the first task that runs: there may be none left, and the check and
+    // the review would then look at the project. A copy that is gone took what was done with it: all of it is done again
+    const lost = team.gate === 'hold' && !(goesOn.hold && existsSync(goesOn.hold.path));
+    if (team.gate === 'hold') { try { await place(); } catch (e) { planClosed = true; sched.close(); return finish({ ok: false, error: { kind: 'gate', message: e.message } }); } }
     for (const t of goesOn.plan.tasks) {
-      const s = goesOn.tasks[t.id];
+      const s = lost ? null : goesOn.tasks[t.id];
       if (s?.state === 'done' && s.result) earlier.set(t.id, s.result);
       plan.tasks.push(s && s.state !== 'done' && s.state !== 'blocked' ? { ...t, detail: `${t.detail.replace(BEGUN, '')}${BEGUN}` } : t);
     }

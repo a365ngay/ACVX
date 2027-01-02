@@ -26,7 +26,7 @@ export async function openAccept(chat) {
   function lines() {
     const row = (i) => {
       const note = v.read?.notes?.find((n) => n.item === i.id);
-      const why = [WHY[i.why] ? tr(WHY[i.why]) : '', i.moved?.length ? i.moved.join(', ') : '', i.proof?.you ? tf`bạn xem lúc ${fmtTime(i.proof.at)}` : i.proof?.at ? fmtTime(i.proof.at) : ''].filter(Boolean).join(' · ');
+      const why = [WHY[i.why] && !(i.how === 'you' && i.why === 'none') ? tr(WHY[i.why]) : '', i.moved?.length ? i.moved.join(', ') : '', i.proof?.you ? tf`bạn xem lúc ${fmtTime(i.proof.at)}` : i.proof?.at ? fmtTime(i.proof.at) : ''].filter(Boolean).join(' · ');
       return h('li', {},
         h('div', { class: 'accept-line' }, h('span', { class: 'accept-text' }, i.text), h('b', { class: `accept-state ${i.state}` }, i.looking && i.proof ? tr('đang chờ so lại') : tr(LINE[i.state]))),
         h('div', { class: 'cp-check-line hint' }, h('span', { class: i.how === 'you' ? '' : 'mono' }, i.how === 'you' ? tr('bạn tự xem') : i.command ?? v.project?.command ?? ''), why ? h('span', {}, why) : null,
