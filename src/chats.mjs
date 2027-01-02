@@ -7,6 +7,7 @@ import { copyOf, ensureDir, readJsonOr, renameOver, writeFileAtomic, writeJsonAt
 import { addLines, decideDoubt, doubts, keepOld, leaveBeside, leftIds, readDoubt, settle, stateOf, unsettled, waiting, withdraw } from './history-journal.mjs';
 import { movesOf, movesSince, remapPath, seenMoves } from './path-map.mjs';
 import { aloneSync } from './store-lock.mjs';
+import { dropRun } from './team-run.mjs';
 
 /**
  * An acm chat is the one conversation you talk to. It owns its own transcript (the shared history
@@ -250,6 +251,7 @@ export function deleteChat(cfg, id) {
   rmSync(p.run, { force: true });
   rmSync(p.queue, { force: true }); // unsent messages are not kept with a deleted chat
   rmSync(p.flow, { force: true }); // nor where its workflow was (flows.mjs)
+  try { dropRun(cfg, chat.id); } catch { /* in use: it goes after 30 days (tidyRuns) */ } // nor what its team said
   return { id: chat.id, trash };
 }
 

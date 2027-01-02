@@ -94,7 +94,8 @@ export function createAcceptance({ cfg, env = process.env, busy = () => false, r
       for (const t of trees) moved.set(t, now ? await changes(c, chat.cwd, t, now, { env }).then((l) => l.map((f) => f.path), () => null) : null);
     }
     const rows = items.map(({ proof, ...i }) => {
-      const s = shut || job ? (proof || i.how === 'project' ? { ...stateOf({ ...i, proof }, { check }), looking: true } : { state: 'unverified', why: 'none' })
+      // while something runs there the files may be others by now: no pass until they are compared
+      const s = shut || job ? (proof || i.how === 'project' ? { ...stateOf({ ...i, proof }, { check, moved: null }), looking: true } : { state: 'unverified', why: 'none' })
         : stateOf({ ...i, proof }, { check, moved: proof?.tree ? moved.get(proof.tree) : proof ? null : [] });
       const { tree, ...shown } = proof ?? {};
       return { ...i, ...s, ...(proof ? { proof: shown } : {}), ...(s.why === 'files' ? { moved: moved.get(proof.tree).slice(0, 5) } : {}) };

@@ -91,3 +91,13 @@ test('another agent’s word is shown and sets nothing; a turn in the folder end
   busy = true; assert.throws(() => a.run(chat.id), (e) => e.status === 409); await assert.rejects(a.tick(chat.id, v.items[0].id, true), (e) => e.status === 409);
   const c = loadChat(cfg, chat.id); delete c.accept; saveChat(cfg, c); busy = false; assert.throws(() => a.run(chat.id), (e) => e.status === 409);
 });
+
+test('while a turn or a check runs nothing counts as passed: the files may be others by now', async () => {
+  let busy = false;
+  const { dir, chat, a } = setup([{ text: 'một', how: 'you' }], { busy: () => busy });
+  const [i] = (await a.view(chat.id)).items;
+  await a.tick(chat.id, i.id, true); assert.equal((await a.view(chat.id)).state, 'passed');
+  busy = true; writeFileSync(join(dir, 'a.txt'), 'another\n');
+  const v = await a.view(chat.id); assert.deepEqual([v.state, v.items[0].state, v.items[0].looking], ['stale', 'stale', true]);
+  busy = false; assert.equal((await a.view(chat.id)).items[0].why, 'files');
+});

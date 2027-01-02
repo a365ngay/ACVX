@@ -551,6 +551,7 @@ const TEXTS = [
   ['Nhóm không thay đổi tệp nào.', 'The team changed no files.'],
   // handing a chat over, the list of what the work has to do
   ['Chế độ không hợp lệ', 'Invalid mode'],
+  ['Nhóm của chat này chỉ đưa thay đổi vào dự án sau khi bạn duyệt, nên không chuyển cho một agent riêng được. Tắt nhóm hoặc đổi cổng tích hợp của chat trước.', 'This chat’s team changes the project only once you approve, so it cannot be handed to a single agent. Turn the team off or change its integration gate first.'],
   ['Bản bàn giao trống', 'The handover is empty'],
   ['Bản bàn giao quá dài', 'The handover is too long'],
   ['{} chưa dùng được: {}', '{} cannot be used yet: {}'],

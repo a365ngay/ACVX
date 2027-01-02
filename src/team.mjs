@@ -675,6 +675,12 @@ function runTasks(tasks, parallel, runOne, clash) {
  * auto: the planner may answer {"simple":true}; then nothing runs and { simple: true } comes back,
  * for the caller to send the message to one agent instead.
  */
+const earlyNote = (run) => {
+  const of = (done) => run.plan.tasks.filter((t) => run.tasks[t.id] && (run.tasks[t.id].state === 'done') === done).map((t) => `- ${t.title}${t.files?.length ? ` (${t.files.slice(0, 5).join(', ')})` : ''}`);
+  const [done, left] = [of(true), of(false)];
+  return `\n\n[acm] Lần trước nhóm bị ngắt khi kế hoạch chưa viết xong; kết quả còn trong thư mục.${done.length ? `\nĐã xong, đừng giao lại:\n${done.join('\n')}` : ''}${left.length ? `\nDở dang, chưa rõ tới đâu, xem phần đã có trước:\n${left.join('\n')}` : ''}`;
+};
+
 export async function runTeam(cfg, chat, request, more = {}) {
   const left = { hold: null };
   try { return await run(cfg, chat, request, more, left); } catch (e) {
@@ -700,8 +706,8 @@ async function run(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTu
   let placeError = null;
   const place = () => (placeP ??= (async () => {
     if (team.gate !== 'hold') return;
-    const kept = record.before?.hold;
-    if (kept && existsSync(kept.path)) { hold = kept; useWorktree(kept.path); } else {
+    const kept = (record.before ?? record.early)?.hold;
+    if (kept && existsSync(kept.path)) { hold = kept; useWorktree(kept.path); record.hold(hold); } else {
       const why = await worktreeBlocker(chat.cwd).catch((e) => e.message);
       if (why) throw new Error(HOLD_BLOCKED(why));
       hold = await createWorktree(cfg, chat.cwd, 'ket-qua', { env, task: String(asked).replace(/\s+/g, ' ').trim().slice(0, 120), chat: chat.id });
@@ -986,7 +992,9 @@ async function run(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTu
   }
   // the run that was cut off goes on with its own plan: nobody plans it a second time
   const goesOn = record.before;
-  const p = goesOn ? { ok: true, text: '', profile: null } : await runAgent(ctx, { what: 'plan', agent: planner.agent, prompt: plannerPrompt(cfg, chat, team, request, { ui, auto, experience: experienceNote(xpUsed), probe: budget().probe }), readOnly: true, label: planner.label, onEvent: onPlanEvent });
+  const early = record.early && !(team.gate === 'hold' && !(record.early.hold && existsSync(record.early.hold.path))) ? record.early : null;
+  if (early && team.gate === 'hold') { try { await place(); } catch (e) { planClosed = true; sched.close(); return finish({ ok: false, error: { kind: 'gate', message: e.message } }); } }
+  const p = goesOn ? { ok: true, text: '', profile: null } : await runAgent(ctx, { what: 'plan', agent: planner.agent, prompt: plannerPrompt(cfg, here(), team, early ? `${request}${earlyNote(early)}` : request, { ui, auto, experience: experienceNote(xpUsed), probe: budget().probe }), readOnly: true, label: planner.label, onEvent: onPlanEvent });
   if (p.aborted || signal?.aborted) { planClosed = true; sched.close(); return finish({ ok: false, aborted: true }); }
   if (!p.ok && !plan.tasks.length) { emit({ phase: 'plan', status: 'failed', error: p.error?.message }); return finish({ ok: false, error: p.error }); }
   if (!p.ok) ui.warn?.(`${planner.label} dừng giữa chừng (${p.error?.message ?? 'lỗi'}); nhóm làm tiếp ${plan.tasks.length} task đã nhận.`);

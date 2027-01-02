@@ -170,3 +170,19 @@ test('sparing: the tasks of a team go one after the other; the board tells what 
   assert.equal(most, 1);
   await call('resources', { mode: 'balanced' }, 'PATCH');
 });
+
+test('a team whose work waits for approval is not handed to one agent, who would write into the project', async (t) => {
+  const { call, id, got } = await acvx(t, works(null), { team: { enabled: true, gate: 'hold' } });
+  await assert.rejects(call(`chats/${id}/takeover`), (e) => e.status === 409 && /duyệt/.test(e.message));
+  await assert.rejects(call(`chats/${id}/takeover`, { to: names[1], text: 'làm tiếp' }), (e) => e.status === 409); assert.equal(got.length, 0);
+});
+
+test('the next one cannot begin: the chat keeps what was cut off, and its account', async () => {
+  const { createTakeover } = await import('../src/web/takeover.mjs');
+  const chat = createChat(cfg, { cwd: mkdtempSync(join(tmpdir(), 'over-')) });
+  chat.current = names[0]; chat.pinned = false; chat.interrupted = { text: 'việc dở', at: 1, steps: [] }; saveChat(cfg, chat);
+  const st = loadState(); for (const n of names) Object.assign(profileState(st, n), { cooldownUntil: 0, needsLogin: false, quota: null }); saveState(st);
+  const take = createTakeover({ cfg: () => cfg, env: process.env, running: new Map(), turns: new Map(), acceptance: null, streamTurn: async () => { throw Object.assign(new Error('đang chuyển thư mục'), { status: 409 }); } });
+  await assert.rejects(take.start(chat.id, { to: names[1], text: 'tiếp' }, {}), /chuyển thư mục/);
+  const back = loadChat(cfg, chat.id); assert.deepEqual([back.interrupted?.text, back.current, back.pinned], ['việc dở', names[0], false]);
+});

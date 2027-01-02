@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
+import { deleteChat, createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
 import { initAcm } from '../src/profiles.mjs';
 import { setProjectCheck } from '../src/projects.mjs';
 import { listCopies, restoreCopy, restorePlan } from '../src/team-copies.mjs';
@@ -240,4 +240,33 @@ test('the record cannot be written: said once, the run goes on, and no old recor
     const { r, warns } = await go(chat, agents({ work: (id, cwd) => write(id, cwd) }));
     assert.equal(r.outcome, 'passed'); assert.equal(warns.filter((w) => w.includes('tiến độ của nhóm')).length, 1);
   } finally { rmSync(runsDir(cfg), { force: true }); }
+});
+
+test('hold: a change of yours in a folder named like one of dependencies is told when it is the project’s own', async () => {
+  const dir = project(); mkdirSync(join(dir, 'packages', 'a'), { recursive: true }); writeFileSync(join(dir, 'packages', 'a', 'x.js'), '1\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'y');
+  const { r } = await go(chatOf(dir, { gate: 'hold' }), agents({ work: (id, cwd) => write(id, cwd) }));
+  writeFileSync(join(dir, 'packages', 'a', 'x.js'), '2\n'); writeFileSync(join(dir, 'packages', 'a', 'new.js'), '2\n');
+  mkdirSync(join(dir, 'node_modules')); writeFileSync(join(dir, 'node_modules', 'y.js'), '1\n');
+  assert.deepEqual((await restorePlan(cfg, r.hold.name)).moved.sort(), ['packages/a/new.js', 'packages/a/x.js']);
+});
+
+test('cut off while the plan was still being written (stream): what was done stays, and who plans anew is told of it', async () => {
+  const dir = project(); const chat = chatOf(dir, { gate: 'hold', stream: true, reviewRounds: 0 });
+  const stop = new AbortController();
+  const a = agents({ work: (id, cwd) => write(id, cwd) }); const plain = a.runTurn;
+  a.runTurn = async (o) => {
+    if (!o.prompt.includes('agent LẬP KẾ HOẠCH')) return plain(o);
+    o.onEvent({ type: 'text', text: `@@task ${JSON.stringify(PLAN.tasks[0])}\n` });
+    for (let i = 0; readRun(cfg, chat.id)?.tasks.t1?.state !== 'done'; i += 1) { assert.ok(i < 400, 'the early task never ended'); await new Promise((ok) => { setTimeout(ok, 25); }); }
+    stop.abort(); return { ok: false, text: '', error: { kind: 'aborted', message: 'x' } };
+  };
+  await go(chat, a, { signal: stop.signal, asked: 'A' });
+  assert.equal(readRun(cfg, chat.id).planned, false);
+  const b = agents({ plan: { summary: 'phần còn lại', tasks: [{ ...PLAN.tasks[1], after: [] }] }, work: (id, cwd) => { assert.ok(existsSync(join(cwd, 'one.txt')), 'the same copy'); write(id, cwd); } });
+  let told = ''; const inner = b.runTurn; b.runTurn = (o) => { if (o.prompt.includes('agent LẬP KẾ HOẠCH')) told = o.prompt; return inner(o); };
+  const { r } = await go(chat, b, { asked: 'A', again: true });
+  assert.match(told, /Đã xong, đừng giao lại:\n- Một \(one\.txt\)/); assert.deepEqual(b.tasks(), ['t2']);
+  assert.deepEqual(r.hold.files.sort(), ['one.txt', 'two.txt']);
+  deleteChat(cfg, chat.id); assert.equal(readRun(cfg, chat.id), null, 'a deleted chat leaves nothing of its team');
 });

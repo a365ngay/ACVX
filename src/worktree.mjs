@@ -207,8 +207,12 @@ export async function movedSince(cwd, base, { env = process.env } = {}) {
   try {
     await git(cwd, ['read-tree', base], { env: own });
     await git(cwd, ['update-index', '-q', '--refresh'], { env: own }).catch(() => {}); // it says so when some did change
-    const lists = await Promise.all([git(cwd, ['diff-files', '-z', '--name-only'], { env: own }), git(cwd, ['ls-files', '-o', '--exclude-standard', '-z'], { env: own })]);
-    return [...new Set(lists.flatMap((b) => b.toString('utf8').split('\0')))].filter((p) => p && !LINK_DIRS.includes(p.split('/')[0]));
+    const names = async (...args) => (await git(cwd, args, { env: own })).toString('utf8').split('\0').filter(Boolean);
+    const [changed, others, had] = await Promise.all([names('diff-files', '-z', '--name-only'), names('ls-files', '-o', '--exclude-standard', '-z'), names('ls-files', '-z', '--', ...LINK_DIRS)]);
+    // a folder of dependencies is linked into the copy, not copied; one of that name with files of the project in it is the project's
+    const ours = new Set(had.map((p) => p.split('/')[0]));
+    const linked = (p) => { const top = p.split('/')[0]; return LINK_DIRS.includes(top) && !ours.has(top); };
+    return [...new Set([...changed, ...others.filter((p) => !linked(p))])];
   } catch { return null; } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 

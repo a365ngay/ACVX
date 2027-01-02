@@ -33,10 +33,10 @@ export function readRun(cfg, chat) {
 
 export function dropRun(cfg, chat) { if (isChat(chat)) rmSync(fileOf(cfg, chat), { force: true }); }
 
-/** May a turn that was cut off go on with its team's run? */
-export function goesOn(cfg, chat, asked, now = Date.now()) {
+/** May a turn that was cut off go on with its team's run? `planned` false: a run whose plan was still being written. */
+export function goesOn(cfg, chat, asked, now = Date.now(), planned = true) {
   const r = readRun(cfg, chat.id);
-  return r && !r.over && r.planned && r.asked === asked && r.cwd === chat.cwd && now - r.at < RESUME_MS ? r : null;
+  return r && !r.over && Boolean(r.planned) === planned && r.asked === asked && r.cwd === chat.cwd && now - r.at < RESUME_MS ? r : null;
 }
 
 /** What is over for a month goes; also of a chat that is gone (`has`). Never throws. */
@@ -60,6 +60,8 @@ const brief = (r) => ({
  */
 export function followTeam(cfg, chat, { asked, again = false, now = Date.now, onBroken = () => {} }) {
   const before = again ? goesOn(cfg, chat, asked, now()) : null;
+  // tasks can be done before the plan is (stream): it is planned anew, by someone who is told of them
+  const early = again && !before ? goesOn(cfg, chat, asked, now(), false) : null;
   const run = before ? { ...before, pid: process.pid, resumed: (before.resumed ?? 0) + 1, seen: now(), stopped: undefined }
     : { v: V, chat: chat.id, cwd: chat.cwd, asked, at: now(), seen: now(), pid: process.pid, planned: false, plan: { summary: '', tasks: [] }, tasks: {}, hold: null };
   let broken = false;
@@ -73,6 +75,7 @@ export function followTeam(cfg, chat, { asked, again = false, now = Date.now, on
   };
   return {
     before,
+    early: early && Object.keys(early.tasks).length ? early : null,
     run,
     plan(plan, planned) { run.plan = { summary: plan.summary, tasks: plan.tasks }; run.planned = planned; save(); },
     task(id, state, result = null) { run.tasks[id] = { state, at: now(), ...(result ? { result: brief(result) } : {}) }; save(); },

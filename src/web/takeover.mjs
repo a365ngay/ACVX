@@ -10,7 +10,7 @@ import { readJson } from '../fsx.mjs';
 import { takeoverBrief } from '../handoff.mjs';
 import { stepNames } from '../step-ledger.mjs';
 import { readRun, tasksOf } from '../team-run.mjs';
-import { chatTeamMode } from '../team.mjs';
+import { chatTeamMode, normalizeTeam } from '../team.mjs';
 import { HttpError } from './http.mjs';
 
 const BRIEF_MAX = 20_000;
@@ -28,11 +28,16 @@ export function createTakeover({ cfg, env, running, turns, acceptance, streamTur
     const live = turns.get(chat.id)?.open?.(); // what they do too: the record has names only
     return live ? [...new Set(live.map((s) => [s.name, s.detail].filter(Boolean).join(': ')))].slice(0, 20) : run.open.filter((x) => typeof x === 'string').slice(0, 20);
   }
+  /** What such a team made is in its copy until you approve: one agent alone would write into the project, and not see it. */
+  const mayGo = (c, chat) => {
+    if (chatTeamMode(c, chat) !== 'off' && normalizeTeam(chat.team, c).gate === 'hold') throw new HttpError(409, 'Nhóm của chat này chỉ đưa thay đổi vào dự án sau khi bạn duyệt, nên không chuyển cho một agent riêng được. Tắt nhóm hoặc đổi cổng tích hợp của chat trước.');
+  };
   const inDoubt = (open) => open ?? ['không ghi lại được bước đang chạy'];
 
   async function preview(id) {
     const c = cfg();
     const chat = loadChat(c, id);
+    mayGo(c, chat);
     const live = running.has(id);
     const from = (live ? turns.get(id)?.agent : null) ?? chat.current ?? null;
     const run = readRun(c, id);
@@ -43,7 +48,7 @@ export function createTakeover({ cfg, env, running, turns, acceptance, streamTur
       running: live, open, from,
       text: takeoverBrief(readChatTranscript(c, id), {
         checkpoints: chat.checkpoints ?? [], cwd: chat.cwd, from, open, accept,
-        now: live ? chat.pendingTurn?.text ?? null : chat.interrupted?.text ?? null, tasks: run && !run.over ? tasksOf(run) : [],
+        now: live ? chat.pendingTurn?.text ?? null : chat.interrupted?.text ?? null, tasks: run && !run.over && !run.hold ? tasksOf(run) : [], // what is done in a copy is not in the project
       }),
       to: Object.entries(c.profiles).filter(([, p]) => p.enabled !== false).map(([name, p]) => ({ name, provider: p.provider, now: name === from, why: unavailableReason(c, state, { name, ...p }) ?? null })),
     };
@@ -64,6 +69,7 @@ export function createTakeover({ cfg, env, running, turns, acceptance, streamTur
     moving.add(id);
     try {
       const chat = loadChat(c, id);
+      mayGo(c, chat);
       const agreed = (open) => open.every((s) => known?.includes(s));
       let open = inDoubt(openSteps(c, chat));
       if (open.length && !agreed(open)) return { ask: open };
@@ -80,6 +86,7 @@ export function createTakeover({ cfg, env, running, turns, acceptance, streamTur
       const fresh = loadChat(c, id);
       open = [...new Set([...open, ...late])];
       if (!agreed(open)) return { ask: open, stopped: true };
+      const { interrupted, pinned, current } = fresh;
       fresh.pinned = true;
       fresh.current = to;
       delete fresh.interrupted; // it goes on as this turn
@@ -89,7 +96,14 @@ export function createTakeover({ cfg, env, running, turns, acceptance, streamTur
       const team = chatTeamMode(c, fresh) !== 'off';
       const turn = streamTurn({ acmBody: { text: `${team ? '/solo ' : ''}${told}` }, localLearning: true, headers: { host }, socket: { localPort } }, null, c, fresh);
       turn.catch(() => {});
-      if (!running.has(id)) await turn; // it did not begin: says why
+      if (!running.has(id)) {
+        try { await turn; } catch (e) { // it did not begin: says why, and the chat is as it was, with what you can go on with
+          const back = loadChat(cfg(), id);
+          Object.assign(back, { pinned, current, ...(interrupted && !back.interrupted ? { interrupted } : {}) });
+          saveChat(cfg(), back);
+          throw e;
+        }
+      }
       return { ok: true };
     } finally { moving.delete(id); }
   }
