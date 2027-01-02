@@ -409,7 +409,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       needsLogin: Boolean(ps.needsLogin),
       lastUsedAt: ps.lastUsedAt ?? null,
       quota: ps.quota ?? null,
-      history: historyView(c, p, ps.quota),
+      history: historyView(c, p, ps.quota, { env }),
     };
   }
 

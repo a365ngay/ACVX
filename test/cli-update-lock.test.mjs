@@ -96,7 +96,7 @@ function worker(box, o, env = box.env) {
 }
 
 test('A06-03: the version a program says is read whole', () => {
-  assert.deepEqual(['1.2.3 (Claude Code)', 'codex-cli 1.2.30', 'v1.2.3-beta.1.', '11.2.3', '1.2.3.4', 'có bản 1.2.4.\n1.2.3', '', null].map(versionsIn), [['1.2.3'], ['1.2.30'], ['1.2.3-beta.1'], ['11.2.3'], [], ['1.2.4', '1.2.3'], [], []]);
+  assert.deepEqual(['1.2.3 (Claude Code)', 'codex-cli 1.2.30', 'v1.2.3-beta.1.', '1.2.3-beta-1', '1.2.3-rc.1+build.5', '1.2.3+build', '1.2.3-', '11.2.3', '1.2.3.4', 'có bản 1.2.4.\n1.2.3', '', null].map(versionsIn), [['1.2.3'], ['1.2.30'], ['1.2.3-beta.1'], ['1.2.3-beta-1'], ['1.2.3-rc.1'], ['1.2.3'], ['1.2.3'], ['11.2.3'], [], ['1.2.4', '1.2.3'], [], []]);
 });
 
 test(`A06-01: two ACVX on different data, one npm folder, ${ROUNDS} versions: never two at it, and each version is there after its round`, { timeout: 240_000 }, async (t) => {

@@ -53,8 +53,8 @@ export function newer(a, b) {
   return i >= 0 && x[i] > y[i];
 }
 
-/** The versions in what a program writes about itself, each whole: '1.2.30' is not '1.2.3', and neither is '1.2.3-beta'. */
-export const versionsIn = (text) => [...(text ?? '').matchAll(/(?<![\d.])\d+\.\d+\.\d+(?:-[0-9A-Za-z.]*[0-9A-Za-z])?(?!\.?\d)/g)].map((m) => m[0]);
+/** The versions in what a program writes about itself, each whole: '1.2.30' is not '1.2.3', and neither is '1.2.3-beta-1'. What follows a '+' says how it was built, not which one it is. */
+export const versionsIn = (text) => [...(text ?? '').matchAll(/(?<![\d.])\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]*[0-9A-Za-z])?(?!\.?\d)/g)].map((m) => m[0]);
 
 /** The npm copy a platform's command runs from, { dir, prefix, version }; null when something else installed it. */
 export function npmCopy(id, bin, env = process.env) {

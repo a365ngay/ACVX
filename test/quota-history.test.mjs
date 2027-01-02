@@ -207,10 +207,48 @@ test('turned off it stays until it is deleted, or nobody wrote to it for 30 days
   put(one, quota(T, 40));
   setHistory(cfg, false);
   assert.equal(files().length, 2); assert.deepEqual(historyView(cfg, one, quota(T, 1)).windows, {});
-  tidyHistory(cfg); assert.equal(files().length, 2);
+  tidyHistory(cfg, T); assert.equal(files().length, 2);
   tidyHistory(cfg, Date.now() + 31 * DAY); assert.deepEqual(files(), ['accounts.json']);
   setHistory(cfg, true); put(one, quota(T, 40)); clearHistory(cfg);
   assert.deepEqual(files(), []); assert.doesNotThrow(() => clearHistory(cfg));
+});
+
+test('nothing older than 30 days stays, whichever of the two goes on, or neither', () => {
+  const file = () => join(historyDir(cfg), files().find((f) => f !== 'accounts.json'));
+  const kept = () => { const r = JSON.parse(readFileSync(file(), 'utf8')); return [r.samples.map((s) => s.fetchedAt), r.turns.map((x) => x.at)]; };
+  const old = T - 31 * DAY;
+  start();
+  recordTurn(cfg, one, { turn: 'old', tokens, at: old }); put(one, quota(T, 40));
+  assert.deepEqual(kept(), [[T], []], 'an old turn, and only the provider answers since');
+  start();
+  put(one, quota(old, 28), old); recordTurn(cfg, one, { turn: 'new', tokens, at: T });
+  assert.deepEqual(kept(), [[], [T]], 'an old sample, and only turns since');
+  // nobody writes any more, and the file itself is young
+  start();
+  put(one, quota(old, 28), old); put(one, quota(T - DAY, 30), old + DAY);
+  recordTurn(cfg, one, { turn: 'old', tokens, at: old });
+  setHistory(cfg, false);
+  tidyHistory(cfg, T - 2 * DAY); assert.deepEqual(kept(), [[old, T - DAY], [old]], 'not before its time');
+  tidyHistory(cfg, T); assert.deepEqual(kept(), [[T - DAY], []]);
+  // one that cannot be read does not keep the others from it
+  writeFileSync(join(historyDir(cfg), '00000000-0000-4000-8000-000000000000.json'), JSON.stringify({ v: 2 }));
+  tidyHistory(cfg, T + 30 * DAY);
+  assert.deepEqual(files().sort(), ['00000000-0000-4000-8000-000000000000.json', 'accounts.json']);
+});
+
+test('somebody else signed in outside ACVX and not asked about yet: never the numbers of the one before', () => {
+  start();
+  const now = () => historyView(cfg, one, quota(T, 25), { now: T });
+  const a = ['a@example.test', 'acc-a'];
+  signIn(one, ...a); put(one, quota(T, 25));
+  assert.equal(now().windows['5h'].last, 25);
+  signIn(one, 'b@example.test', 'acc-b'); assert.deepEqual(now().windows, {}, 'another person');
+  signIn(one, a[0], 'acc-b'); assert.deepEqual(now().windows, {}, 'another workspace of the same one');
+  writeFileSync(join(one.home, 'auth.json'), '{"tok'); assert.deepEqual(now().windows, {}, 'it cannot be told');
+  signIn(one, ...a); assert.equal(now().windows['5h'].last, 25, 'back again before anything was written');
+  aloneSync(join(historyDir(cfg), 'lock'), () => { assert.equal(put(one, quota(T, 26)), false); });
+  assert.equal(now().failed, true);
+  signIn(one, 'b@example.test', 'acc-b'); assert.equal(now().failed, false, 'nor what could not be written of it');
 });
 
 test('through the server: a turn between two answers of the provider, not one question more, and nothing chosen by it', async (t) => {

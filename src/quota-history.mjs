@@ -69,18 +69,19 @@ export function whoOf(profile, env = process.env) {
   return `${email}\n${workspace}`;
 }
 
+const printOf = (salt, who) => createHash('sha256').update(`${salt}\n${who}`).digest('hex').slice(0, 32);
+
 /** The key of an account. Somebody else signed in there: a new one, and the history of the one before goes. */
 function idFor(cfg, name, who, { tidy = false } = {}) {
   const all = names(cfg);
   const known = Object.keys(all.accounts).length;
   // taken off the list by an ACVX that did not know this folder; only by settings read just now (a turn's are as old as it is)
   if (tidy) for (const old of Object.keys(all.accounts)) if (!cfg.profiles?.[old]) delete all.accounts[old];
-  const print = (salt) => createHash('sha256').update(`${salt}\n${who}`).digest('hex').slice(0, 32);
   const was = Object.hasOwn(all.accounts, name) ? all.accounts[name] : null;
-  const same = isId(was?.id) && was.who === print(was.salt);
+  const same = isId(was?.id) && was.who === printOf(was.salt, who);
   if (same && Object.keys(all.accounts).length === known) return was.id;
   const salt = randomUUID();
-  const now = same ? was : { id: randomUUID(), salt, who: print(salt) };
+  const now = same ? was : { id: randomUUID(), salt, who: printOf(salt, who) };
   const accounts = { ...all.accounts, [name]: now };
   save(namesFile(cfg), { ...all, accounts });
   const kept = new Set(Object.values(accounts).map((a) => a.id));
@@ -90,6 +91,9 @@ function idFor(cfg, name, who, { tidy = false } = {}) {
 
 const samePeriod = (a, b) => a.windowId === b.windowId && a.plan === b.plan && Number.isFinite(a.resetAt) && Number.isFinite(b.resetAt) && Math.abs(a.resetAt - b.resetAt) <= SAME_RESET_MS;
 const isShare = (n) => typeof n === 'number' && n >= 0 && n <= 100;
+
+/** Without what is older than it may be kept, samples and turns alike: an account may go on with only one of the two. */
+const inTime = (kept, now) => ({ ...kept, samples: kept.samples.filter((s) => s.fetchedAt > now - KEEP_MS), turns: kept.turns.filter((t) => t.at > now - KEEP_MS) });
 
 /** In their order, one for each window and time; of a stretch where nothing moved its two ends. */
 function thin(samples, now) {
@@ -129,7 +133,7 @@ export function recordSample(cfg, profile, quota, { who, env = process.env, now 
     if (!samplesOf('', '', quota).length) return null;
     alone(cfg, () => {
       const id = idFor(cfg, profile.name, who, { tidy: true });
-      const was = accountFile(cfg, id);
+      const was = inTime(accountFile(cfg, id), now);
       save(fileOf(cfg, id), { ...was, samples: thin([...was.samples, ...samplesOf(id, profile.provider, quota)], now) });
     });
     unsaved.delete(spot(cfg, profile.name));
@@ -156,8 +160,8 @@ export function recordTurn(cfg, profile, { turn, tokens, at = Date.now(), env = 
     const told = tokens ? { input: n(tokens.input), cached: n(tokens.cached), output: n(tokens.output) } : null;
     alone(cfg, () => {
       const id = idFor(cfg, profile.name, who);
-      const was = accountFile(cfg, id);
-      save(fileOf(cfg, id), { ...was, turns: [...was.turns, { v: V, turn: String(turn || randomUUID()).slice(0, 80), at, tokens: told }].filter((t) => t.at > at - KEEP_MS).slice(-KEEP_TURNS) });
+      const was = inTime(accountFile(cfg, id), at);
+      save(fileOf(cfg, id), { ...was, turns: [...was.turns, { v: V, turn: String(turn || randomUUID()).slice(0, 80), at, tokens: told }].slice(-KEEP_TURNS) });
     });
     return true;
   } catch { return false; }
@@ -208,15 +212,21 @@ function cached(file, make) {
   return value;
 }
 
-/** For the account's card: { on, supported, failed, windows: { [name]: summarizeWindow } }. */
-export function historyView(cfg, profile, quota, { now = Date.now() } = {}) {
+/**
+ * For the account's card: { on, supported, failed, windows: { [name]: summarizeWindow } }. Somebody else signed in there
+ * (outside ACVX, say) and not asked about yet, or it cannot be told who: nothing, never the numbers of the one before.
+ */
+export function historyView(cfg, profile, quota, { env = process.env, now = Date.now() } = {}) {
   const view = { on: historyOn(cfg), supported: hasHistory(profile), failed: false, windows: {} };
   if (!view.on || !view.supported) return view;
-  view.failed = unsaved.has(spot(cfg, profile.name));
+  const who = whoOf(profile, env);
+  if (!who) return view;
+  view.failed = unsaved.get(spot(cfg, profile.name))?.who === who;
   try {
     const all = cached(namesFile(cfg), () => names(cfg)).accounts;
-    const id = Object.hasOwn(all, profile.name) ? all[profile.name].id : null;
-    if (!isId(id)) return view;
+    const own = Object.hasOwn(all, profile.name) ? all[profile.name] : null;
+    if (!isId(own?.id) || own.who !== printOf(own.salt, who)) return view;
+    const { id } = own;
     const kept = cached(fileOf(cfg, id), () => accountFile(cfg, id));
     for (const w of quota?.windows ?? []) view.windows[w.name] = summarizeWindow(kept, w.name, { now, since: cfg.quotaHistory.since ?? 0 });
   } catch { view.failed = true; }
@@ -246,14 +256,26 @@ export function renameHistory(cfg, from, to) {
   unsaved.delete(spot(cfg, from));
 }
 
-/** What nobody wrote to for as long as a sample is kept: turned off, or an account that is not asked any more. Never throws. */
+/**
+ * What is older than it may be kept, also where nobody writes any more: turned off, or an account that is not asked. A
+ * file goes with the last of it; one that cannot be read, when nobody wrote to it for that long. Never throws.
+ */
 export function tidyHistory(cfg, now = Date.now()) {
-  try {
-    for (const f of readdirSync(historyDir(cfg))) {
-      const file = join(historyDir(cfg), f);
-      if (isId(f.slice(0, -5)) && statSync(file).mtimeMs <= now - KEEP_MS) alone(cfg, () => { if (statSync(file).mtimeMs <= now - KEEP_MS) rmSync(file); });
-    }
-  } catch { /* none, or in use: the next time */ }
+  let all = [];
+  try { all = readdirSync(historyDir(cfg)).filter((f) => f.endsWith('.json') && isId(f.slice(0, -5))); } catch { /* none */ }
+  for (const f of all) {
+    const file = join(historyDir(cfg), f);
+    const look = () => {
+      if (statSync(file).mtimeMs <= now - KEEP_MS) return { gone: true };
+      const was = accountFile(cfg, f.slice(0, -5));
+      const left = inTime(was, now);
+      const n = left.samples.length + left.turns.length;
+      return n === was.samples.length + was.turns.length ? null : { gone: n === 0, left };
+    };
+    try {
+      if (look()) alone(cfg, () => { const r = look(); if (r?.gone) rmSync(file); else if (r) save(file, r.left); });
+    } catch { /* in use, or of a later ACVX: the next time */ }
+  }
 }
 
 /** Forget it: of one account, or all of it. Throws when something is still there. */
