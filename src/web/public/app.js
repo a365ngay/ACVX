@@ -2565,6 +2565,15 @@ $('#history-q').addEventListener('input', () => { clearTimeout(historyTimer); hi
 $('#history-provider').addEventListener('change', searchHistory);
 $('#composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
 $('#input').addEventListener('input', autosize);
+{ // a chat that was open for long: the first letters have the server read ahead what the turn's undo point needs (api-chat.mjs)
+  let last = { id: null, at: 0 };
+  $('#input').addEventListener('input', () => {
+    const id = S.chat?.id;
+    if (!id || (last.id === id && Date.now() - last.at < 600_000)) return;
+    last = { id, at: Date.now() };
+    api(`chats/${encodeURIComponent(id)}/suggest`).catch(() => {}); // only a head start
+  });
+}
 { // its lines break elsewhere once it is wider or narrower (zoom, a side panel that opens)
   let wide = 0;
   new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== wide) { wide = w; autosize(); } }).observe($('#input'));

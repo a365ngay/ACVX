@@ -1149,7 +1149,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
         if (b?.ext && !b.connected) {
           // the extension's service worker may be asleep (Chrome idles it): it reconnects by itself
           ui.status(`Đợi ${b.name} nối lại với ACVX…`);
-          if (await during('wake', () => hub.waitFor(b.ext, EXT_WAIT_MS, controller.signal), { quiet: true })) b = allBrowsers(cfg(), env)[bid] ?? b;
+          if (await during('wake', () => hub.waitFor(b.ext, EXT_WAIT_MS, controller.signal, { again: 2000 }), { quiet: true })) b = allBrowsers(cfg(), env)[bid] ?? b;
         }
         if (b) {
           try {

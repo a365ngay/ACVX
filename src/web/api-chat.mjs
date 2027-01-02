@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { copyAttachments, linkAttachments, saveAttachmentStream, saveFolderFileStream, startFolder } from '../attachments.mjs';
 import { verifyLog } from '../claim-log.mjs';
 import { branchChat, chatDoubts, chatPaths, decideChatDoubt, deleteChat, loadChat, placeChat, readChatTranscript, readQueue, saveChat, writeQueue } from '../chats.mjs';
-import { changes as cpChanges, fileDiff as cpDiff, snapshot as cpSnapshot, undo as cpUndo } from '../checkpoint.mjs';
+import { changes as cpChanges, fileDiff as cpDiff, readAhead, snapshot as cpSnapshot, undo as cpUndo } from '../checkpoint.mjs';
 import { allBrowsers } from '../chrome.mjs';
 import { PERMISSION_MODES, ceilingWith, loadState, narrower, widestMode } from '../config.mjs';
 import { isSending, isUnknown } from '../delivery.mjs';
@@ -37,11 +37,14 @@ export function apiChat({
   relay, resendItem, resumeInterrupted, running, sendAfterStop, stopWaiting, streamTurn, turns, unpainted,
 }) {
   let skillCache = null; // skills for "/" suggestions, refreshed each minute
+  /** You are about to write here: what the turn's snapshot has to read is read now. */
+  const soon = (c, chat) => { if (c.checkpoints?.enabled !== false && chat.overrides?.permission !== 'plan' && !running.has(chat.id)) void readAhead(c, chat.cwd, { env }); };
   return async function route(req, res, { a, b, c2, parts, method, url }) {
     if (a === 'chats' && b) {
       const c = cfg();
       const chat = loadChat(c, b);
       if (!c2 && method === 'GET') {
+        soon(c, chat);
         if (!running.has(chat.id)) await syncChatFromNative(c, chat).catch(() => 0); // latest native messages
         return sendJson(res, 200, { chat: chatView(c, chat), transcript: readChatTranscript(c, chat.id) });
       }
@@ -54,7 +57,7 @@ export function apiChat({
         const { text, missing } = handoffEntries(c, chat, all);
         return sendJson(res, 200, { text, missing, limits: allLimits(all, chat.keep), own: Boolean(chat.keep) });
       }
-      if (c2 === 'suggest' && method === 'GET') return sendJson(res, 200, { suggestion: suggestAgent(c, loadState(env), chat) });
+      if (c2 === 'suggest' && method === 'GET') { soon(c, chat); return sendJson(res, 200, { suggestion: suggestAgent(c, loadState(env), chat) }); }
       if (!c2 && method === 'PATCH') {
         const body = await readBody(req);
         if ('title' in body) chat.title = nullable(str(body.title, 120));

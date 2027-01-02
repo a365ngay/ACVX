@@ -76,6 +76,7 @@ export function createExtHub({ cfg, saveCfg }) {
         live.get(m.id)?.ws.close(); // the same profile reconnected
         inst = { id: m.id, ws, kind: m.kind === 'edge' ? 'edge' : 'chrome', version: String(m.version ?? ''), calls: new Map(), listeners: new Set(), at: Date.now() };
         live.set(m.id, inst);
+        away.delete(m.id);
         lastSeen = Date.now();
         arm();
         const c = cfg();
@@ -203,9 +204,15 @@ export function createExtHub({ cfg, saveCfg }) {
     c.extension.links[id] = key;
     saveCfg(c);
   }
-  async function waitFor(id, ms, signal = null) {
-    const end = Date.now() + ms;
-    while (!live.has(id) && Date.now() < end && !signal?.aborted) await new Promise((r) => setTimeout(r, 300));
+  const away = new Set(); // extensions that were waited for in vain: their browser is closed
+  /**
+   * An extension that sleeps is back within its alarm. One that was not had no browser to wake it, and says so itself once
+   * there is one: until then the next turn waits `again` ms for it, not the whole time anew.
+   */
+  async function waitFor(id, ms, signal = null, { again = ms } = {}) {
+    const end = performance.now() + (away.has(id) ? Math.min(again, ms) : ms);
+    while (!live.has(id) && performance.now() < end && !signal?.aborted) await new Promise((r) => setTimeout(r, 300));
+    if (live.has(id)) away.delete(id); else if (!signal?.aborted) away.add(id);
     return live.has(id);
   }
   const missed = new Map(); // key -> when a probe found no extension there (not asked again for a while)

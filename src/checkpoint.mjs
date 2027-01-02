@@ -342,6 +342,33 @@ export async function whileUnused(gitDir, job, signal = null, what = 'tidy', wai
   }, { wait, clears: what !== 'look', yields: stop });
 }
 
+const AHEAD_MS = 10 * 60_000;
+const ahead = new Map(); // store -> when it was last gone through, here
+/**
+ * Goes through a project's files before you send, so that the snapshot your message waits for does not have to read all of
+ * it from the disk: 24,000 files that nobody read lately took 8 s, and 0.1 s right after. It only looks, lets everything
+ * else go first, and ends the moment a snapshot is asked for. Not for a folder never recorded: that is no matter of looking.
+ * Resolves to true when it went through, false when there was no need or it did not get to the end. Never throws.
+ */
+export async function readAhead(cfg, cwd, { env = process.env, now = Date.now() } = {}) {
+  let gitDir = null;
+  let before;
+  try {
+    if (!snapshotAllowed(cwd) || neverRecorded(cfg, cwd)) return false;
+    gitDir = repoFor(cfg, cwd);
+    before = ahead.get(gitDir);
+    if (Math.abs(now - before) < AHEAD_MS || snapshots.has(gitDir)) return false;
+    ahead.set(gitDir, now);
+    await whileUnused(gitDir, async (signal) => {
+      for (const args of [['ls-files', '-o', '--exclude-standard', '-z'], ['diff-files', '-z', '--name-only', '--ignore-submodules=dirty']]) await git(args, { gitDir, cwd, env, signal, quiet: true });
+    }, null, 'look');
+    return true;
+  } catch {
+    if (gitDir && ahead.get(gitDir) === now) if (before === undefined) ahead.delete(gitDir); else ahead.set(gitDir, before);
+    return false;
+  }
+}
+
 /** The locks git has in a store now: its own while it runs, else what one that was killed left. */
 function locksIn(gitDir) {
   const under = (...dirs) => { try { return readdirSync(join(gitDir, ...dirs)).filter((n) => n.endsWith('.lock')).map((n) => join(gitDir, ...dirs, n)); } catch { return []; } };
@@ -438,6 +465,7 @@ function indexNow(gitDir) {
   } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
 }
 function keepIndex(gitDir, id, only) {
+  ahead.set(gitDir, Date.now()); // all of it was just gone through
   const now = only ? indexNow(gitDir) : null; // without the lock another may be at it
   if (now) known.set(gitDir, { index: now, id }); else known.delete(gitDir);
   return id;
