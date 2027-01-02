@@ -4,7 +4,7 @@
 import { loadChat, readChatTranscript, saveChat } from '../chats.mjs';
 import { snapshot as cpSnapshot, snapshotAllowed, turnChanges } from '../checkpoint.mjs';
 import { saveConfig } from '../config.mjs';
-import { normCwd, sameFolder } from '../projects.mjs';
+import { sameFolder } from '../projects.mjs';
 import { copyDiff, copyPath, deleteCopy, listCopies, restoreCopy, restorePlan } from '../team-copies.mjs';
 import { allExperiences, editExperience, forgetExperienceByKey, setExperienceMuted } from '../team-experience.mjs';
 import { TEAM_MODES, deleteTeamPreset, saveTeamPreset, teamPresets, updateTeamPreset } from '../team.mjs';
@@ -68,15 +68,16 @@ export function apiTeams({ cfg, env, flows, overview, turns }) {
         free();
         // a change like a turn's: shown in the chat it came from, and undone from there
         let owner = null;
-        try { const found = of ? loadChat(c, of) : null; if (found && normCwd(found.cwd) === normCwd(project)) owner = found; } catch { /* that chat is gone */ }
-        const pre = owner && c.checkpoints?.enabled !== false && snapshotAllowed(project) ? await cpSnapshot(c, project, `acm: trước khi đưa bản sao ${b} vào`, { env }).catch(() => null) : null;
+        try { const found = of ? loadChat(c, of) : null; if (found && sameFolder(found.cwd, project)) owner = found; } catch { /* that chat is gone */ }
+        const at = owner?.cwd ?? project; // by the name the chat has for it (a link, a short name): undoing looks there
+        const pre = owner && c.checkpoints?.enabled !== false && snapshotAllowed(at) ? await cpSnapshot(c, at, `acm: trước khi đưa bản sao ${b} vào`, { env }).catch(() => null) : null;
         free(); // the snapshot took a moment
         const done = await restoreCopy(c, b, { env, files, part: part === true });
         let undo = false;
         if (pre) {
           try {
-            const post = await cpSnapshot(c, project, `acm: sau khi đưa bản sao ${b} vào`, { env });
-            const cp = await turnChanges(c, project, pre, post, { ok: true, copy: b, idx: readChatTranscript(c, of).length - 1 });
+            const post = await cpSnapshot(c, at, `acm: sau khi đưa bản sao ${b} vào`, { env });
+            const cp = await turnChanges(c, at, pre, post, { ok: true, copy: b, idx: readChatTranscript(c, of).length - 1 });
             const fresh = loadChat(c, of);
             if (cp) { fresh.checkpoints = [...(fresh.checkpoints ?? []), cp].slice(-50); saveChat(c, fresh); undo = true; }
           } catch { /* the files are in; only the way back is missing, which the answer says */ }

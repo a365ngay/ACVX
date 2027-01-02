@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { deleteChat, createChat, loadChat, readChatTranscript, saveChat } from '../src/chats.mjs';
 import { initAcm } from '../src/profiles.mjs';
-import { setProjectCheck } from '../src/projects.mjs';
+import { setProjectCheck, sameFolder } from '../src/projects.mjs';
 import { listCopies, restoreCopy, restorePlan } from '../src/team-copies.mjs';
 import { followTeam, readRun, runsDir, tasksOf, tidyRuns } from '../src/team-run.mjs';
 import { gated, normalizeTeam, runTeam } from '../src/team.mjs';
@@ -101,7 +101,7 @@ for (const isolate of [false, true]) {
     assert.deepEqual(readdirSync(dir).sort(), before);
     assert.deepEqual(r.hold.files.sort(), ['one.txt', 'two.txt']);
     const copy = listCopies(cfg).find((c) => c.name === r.hold.name);
-    assert.equal(copy.why, 'approve'); assert.equal(copy.busy, false); assert.equal(copy.outcome, 'passed'); assert.equal(copy.gate.state, 'passed'); assert.equal(copy.project.toLowerCase(), dir.toLowerCase());
+    assert.equal(copy.why, 'approve'); assert.equal(copy.busy, false); assert.equal(copy.outcome, 'passed'); assert.equal(copy.gate.state, 'passed'); assert.ok(sameFolder(copy.project, dir));
     const plan = await restorePlan(cfg, r.hold.name);
     assert.deepEqual(plan.moved, [], 'nothing of the project changed since'); assert.equal(plan.approve, true);
     await restoreCopy(cfg, r.hold.name, { files: 2 });
@@ -137,7 +137,7 @@ test('hold: where no copy can be made no agent is called; nothing changed: no co
   let seen = false;
   const idle = await go(chatOf(dir, { gate: 'hold' }), agents({ work: (_, cwd) => { seen = existsSync(join(cwd, '.env.local')); } }));
   assert.ok(seen); assert.deepEqual(idle.r.hold, { name: null, files: [] });
-  assert.ok(!listCopies(cfg).some((c) => c.project?.toLowerCase() === dir.toLowerCase()));
+  assert.ok(!listCopies(cfg).some((c) => sameFolder(c.project, dir)));
 });
 
 test('hold, and the chat lets the planner decide: small work goes through the copy too', async () => {
@@ -172,7 +172,7 @@ for (const gate of ['off', 'hold']) {
     assert.match(second.log[0].prompt, /bị ngắt giữa chừng/); assert.match(second.log[0].prompt, /xong t1/, 'it has what the task before it said');
     assert.equal(r.outcome, 'passed'); assert.ok(events.some((e) => e.kept && e.id === 't1'));
     assert.equal(existsSync(join(dir, 'one.txt')), gate === 'off');
-    if (gate === 'hold') { assert.deepEqual(r.hold.files.sort(), ['one.txt', 'two.txt']); assert.equal(listCopies(cfg).filter((c) => c.project?.toLowerCase() === dir.toLowerCase()).length, 1); }
+    if (gate === 'hold') { assert.deepEqual(r.hold.files.sort(), ['one.txt', 'two.txt']); assert.equal(listCopies(cfg).filter((c) => sameFolder(c.project, dir)).length, 1); }
   });
 }
 
@@ -218,7 +218,7 @@ test('another request, another folder, an old or finished run, a damaged record:
   const dir = project(); const chat = chatOf(dir, { gate: 'hold' });
   const stop = new AbortController();
   await go(chat, agents({ work: (id, cwd) => { write(id, cwd); stop.abort(); return { ok: false, text: '', error: { kind: 'aborted', message: 'x' } }; } }), { signal: stop.signal, asked: 'A' });
-  const kept = listCopies(cfg).find((c) => c.project?.toLowerCase() === dir.toLowerCase());
+  const kept = listCopies(cfg).find((c) => sameFolder(c.project, dir));
   const at = (more) => followTeam(cfg, { ...chat, ...more.chat }, { asked: 'A', again: true, ...more.opts }).before;
   assert.ok(at({})); assert.equal(at({ opts: { asked: 'B' } }), null); assert.equal(at({ opts: { again: false } }), null);
   assert.equal(at({ chat: { cwd: tmpdir() } }), null); assert.equal(at({ opts: { now: () => Date.now() + 8 * 86_400_000 } }), null);

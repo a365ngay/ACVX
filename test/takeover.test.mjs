@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -110,8 +110,9 @@ test('your list is kept when you change it while the agent works', async (t) => 
   await assert.rejects(call(`chats/${id}/accept/state`, { ok: true }), (e) => e.status === 404);
 });
 
-test('ACVX ends while a team works: you go on with it, and only what was not done is done; then you let it in, and can undo it', async (t) => {
-  const cwd = mkdtempSync(join(tmpdir(), 'over-'));
+for (const link of [false, true]) test(`ACVX ends while a team works: you go on with it, and only what was not done is done; then you let it in, and can undo it${link ? ' (a project opened by another name)' : ''}`, async (t) => {
+  let cwd = mkdtempSync(join(tmpdir(), 'over-'));
+  if (link) { const by = `${cwd}-link`; symlinkSync(cwd, by, 'junction'); cwd = by; } // CI on Windows has such a name for its temp folder
   const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, stdio: 'pipe' });
   writeFileSync(join(cwd, 'base.txt'), 'x\n'); git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'x');
   const plan = { summary: 's', tasks: [{ id: 't1', title: 'Một', role: 'coder', detail: 'd', files: ['one.txt'] }, { id: 't2', title: 'Hai', role: 'coder', detail: 'd', files: ['two.txt'], after: ['t1'] }] };
