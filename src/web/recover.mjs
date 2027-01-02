@@ -47,6 +47,8 @@ export function followRun(c, chatId, turnId, { write = writeJsonAtomic, onBroken
      */
     writable: () => save(true),
     get broken() { return broken; },
+    /** The steps in doubt, with what they do: in memory only (the record on disk has their names). */
+    open: () => steps.open(),
     /** The agent is about to be called. false: that could not be written, so it must not be. */
     started() { phase = 'run'; return save(); },
     /** `cut`: the turn is being stopped, so a step that ends now may have been cut off halfway. */

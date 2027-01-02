@@ -131,13 +131,20 @@ test('hold: where no copy can be made no agent is called; nothing changed: no co
   assert.equal(r.ok, false); assert.equal(r.error.kind, 'gate'); assert.deepEqual(a.log, []);
   const auto = agents({ work: (id, cwd) => write(id, cwd) });
   const second = await go(chatOf(plain, { gate: 'hold' }), auto, { auto: true });
-  assert.equal(second.r.error.kind, 'gate'); assert.deepEqual(auto.log.map((x) => x.what), ['plan']); assert.ok(!existsSync(join(plain, 'one.txt')), 'never straight into the project instead');
+  assert.equal(second.r.error.kind, 'gate'); assert.deepEqual(auto.log, []); assert.ok(!existsSync(join(plain, 'one.txt')), 'never straight into the project instead');
   const dir = project(); writeFileSync(join(dir, '.gitignore'), '.env.local\n'); writeFileSync(join(dir, '.env.local'), 'KEY=1\n');
   setProjectCheck(cfg, dir, { command: 'node check.mjs', inputs: ['.env.local'] });
   let seen = false;
   const idle = await go(chatOf(dir, { gate: 'hold' }), agents({ work: (_, cwd) => { seen = existsSync(join(cwd, '.env.local')); } }));
   assert.ok(seen); assert.deepEqual(idle.r.hold, { name: null, files: [] });
   assert.ok(!listCopies(cfg).some((c) => c.project?.toLowerCase() === dir.toLowerCase()));
+});
+
+test('hold, and the chat lets the planner decide: small work goes through the copy too', async () => {
+  const dir = project();
+  const a = agents({ plan: { simple: true, summary: 'nhỏ', tasks: [PLAN.tasks[0]] }, work: (id, cwd) => write(id, cwd) });
+  const { r } = await go(chatOf(dir, { gate: 'hold' }), a, { auto: true });
+  assert.ok(!r.simple); assert.deepEqual(r.hold.files, ['one.txt']); assert.ok(!existsSync(join(dir, 'one.txt')));
 });
 
 test('a task whose dependency failed never runs', async () => {

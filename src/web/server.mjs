@@ -142,7 +142,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
   const checks = createChecks({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)),
     onResult: (chat, cp, run) => happened(chat, { turn: cp.id, kind: 'check', revision: run.at, state: verdict([run]).state, tree: run.tree ?? null }) });
   // your list of what the work has to do, and what shows it (acceptance.mjs)
-  const acceptance = createAcceptance({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)) || checks.at(key), review: (c, chat, items, signal) => reviewItems(c, chat, items, { signal, env }) });
+  const acceptance = createAcceptance({ cfg: () => cfg(), env, busy: (key) => [...turns.values()].some((t) => sameFolder(t.cwd, key)) || checks.at(key), review: (c, chat, items, signal) => reviewItems(c, chat, items, { signal, env, ...(runTurn ? { runTurn } : {}) }) });
   const EXT_WAIT_MS = 35_000; // an idle extension reconnects within its 30 s alarm
   const turnEndedAt = new Map(); // chat id -> when acm's own last turn ended (its writes are not "outside")
   const dueChecks = new Map(); // chat -> the change its project's own check is still to run on
@@ -415,7 +415,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
       cooldownReason: ps.cooldownReason ?? null,
       needsLogin: Boolean(ps.needsLogin),
       lastUsedAt: ps.lastUsedAt ?? null,
-      quota: ps.quota ?? null,
+      quota: ps.quota ? { ...ps.quota, who: undefined } : null,
       history: historyView(c, p, ps.quota, { env }),
     };
   }
@@ -853,7 +853,7 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     return true;
   }
 
-  const takeover = createTakeover({ cfg: () => cfg(), env, running, acceptance, externalOf, streamTurn: (...x) => streamTurn(...x) });
+  const takeover = createTakeover({ cfg: () => cfg(), env, running, turns, acceptance, externalOf, streamTurn: (...x) => streamTurn(...x) });
   async function streamTurn(req, res, c, chat) {
     const body = req.acmBody ?? await readBody(req);
     let text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -986,7 +986,9 @@ export function createAcmServer({ env = process.env, token = randomBytes(24).toS
     if (flow) emit({ type: 'flow', flow: flows.view(chat.id) });
     if (res) attachTurn(chat.id, res); // the page that sent it follows like any other (closing it does not abort)
 
+    turn.open = run.open;
     const ui = {
+      account: (name) => { turn.agent = name; }, // who has it, before the chat's file says so
       status: (t) => emit({ type: 'status', ...(typeof t === 'string' ? { text: t } : t) }), // words, or a step it waits for
       warn: (t) => emit({ type: 'warn', text: t }),
       event: (ev) => {

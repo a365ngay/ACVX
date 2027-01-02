@@ -538,6 +538,34 @@ const TEXTS = [
   ['Chỉ còn một tài khoản và quota đã dùng nhiều: nhóm chạy tối đa {} task cùng lúc.', 'Only one account is left and much of its quota is used: the team runs up to {} tasks at once.'],
   ['Chỉ còn một tài khoản và quota đã dùng nhiều: nhóm không thử hai cách làm.', 'Only one account is left and much of its quota is used: the team does not try two approaches.'],
   ['Chưa biết các tài khoản còn bao nhiêu quota. Thử hai cách làm tốn gấp đôi cho task đó.', 'It is not known how much quota the accounts have left. Trying two approaches costs double for that task.'],
+  // a team's gate, its copy that waits, and going on with a run that was cut off
+  ['Chưa áp dụng gì: dự án đã đổi ở cùng chỗ trong {} tệp ({}).', 'Nothing was applied: the project changed in the same place in {} files ({}).'],
+  ['Không ghi được tiến độ của nhóm xuống đĩa. Nhóm vẫn làm tiếp; nếu ACVX bị tắt giữa chừng, các task đã xong có thể phải làm lại.', 'The progress of the team could not be written to the disk. The team goes on; if ACVX is ended meanwhile, finished tasks may have to be done again.'],
+  ['Dự án này chưa có lệnh kiểm tra, nên cổng tích hợp không có gì để chạy. Đặt lệnh ở thẻ thay đổi của chat.', 'This project has no check command, so the integration gate has nothing to run. Set one on the chat’s card of changes.'],
+  ['Nhóm này chỉ đưa thay đổi vào dự án sau khi bạn duyệt, nên cần làm trong một bản sao, nhưng chưa tạo được: {}. Chưa chạy gì.', 'This team puts changes into the project only once you approve, so it has to work in a copy, which could not be made: {}. Nothing was run.'],
+  ['Nhóm agent · làm tiếp lần chạy bị ngắt: {}/{} task đã xong, không làm lại', 'Agent team · going on with the run that was cut off: {}/{} tasks are done and are not done again'],
+  ['Nhóm agent · ACVX đang chạy lệnh kiểm tra trên kết quả đã gộp', 'Agent team · ACVX is running the check on the merged result'],
+  ['Lệnh kiểm tra của dự án thất bại trên kết quả đã gộp', 'The project’s check failed on the merged result'],
+  ['Chưa kiểm chứng: lệnh kiểm tra của dự án chưa cho kết quả', 'Not verified: the project’s check gave no result'],
+  ['**Chờ bạn duyệt:** kết quả nằm trong một bản sao, dự án chưa thay đổi. {} tệp sẽ được đưa vào khi bạn áp dụng.', '**Waits for your approval:** the result is in a copy and the project has not changed. {} files go in once you apply it.'],
+  ['Nhóm không thay đổi tệp nào.', 'The team changed no files.'],
+  // handing a chat over, the list of what the work has to do
+  ['Chế độ không hợp lệ', 'Invalid mode'],
+  ['Bản bàn giao trống', 'The handover is empty'],
+  ['Bản bàn giao quá dài', 'The handover is too long'],
+  ['{} chưa dùng được: {}', '{} cannot be used yet: {}'],
+  ['Phiên này đang chạy ngoài ACVX. Dừng nó ở đó trước.', 'This session is running outside ACVX. Stop it there first.'],
+  ['Chat này đang được chuyển sang agent khác', 'This chat is being handed to another agent already'],
+  ['Agent cũ chưa dừng hẳn nên chưa chuyển. Thử lại sau ít giây.', 'The agent has not ended yet, so nothing was handed over. Try again in a few seconds.'],
+  ['không ghi lại được bước đang chạy', 'the running step could not be recorded'],
+  ['Danh sách nghiệm thu không hợp lệ', 'The list of criteria is not valid'],
+  ['Nhiều nhất {} tiêu chí', 'At most {} criteria'],
+  ['Tiêu chí trống', 'A criterion is empty'],
+  ['Chat này chưa có tiêu chí nghiệm thu', 'This chat has no acceptance criteria yet'],
+  ['Đang kiểm tra. Chờ xong hoặc dừng lại rồi sửa danh sách.', 'A check is running. Wait for it or stop it, then edit the list.'],
+  ['Tiêu chí này do lệnh kiểm tra quyết định', 'A check command decides on this criterion'],
+  ['Không đối chiếu được', 'It could not be compared'],
+  ['Agent không đưa ra kết luận đọc được', 'The agent gave no conclusion that could be read'],
   // the report a team writes at the end of its turn (team.mjs), line by line: see teamReport
   ['nhóm agent', 'agent team'],
   ['**Nhóm agent** — {}', '**Agent team** — {}'],
@@ -643,12 +671,14 @@ export function teamReport(text, lang = locale()) {
     if (task) return `${task[1]}${task[2] === 'chưa chạy' ? serverText(task[2], lang) : task[2]}${task[3] === undefined ? '' : `: ${serverText(task[3], lang)}`}`;
     const checks = /^\*\*Kiểm tra đã chạy:\*\* (.*)$/.exec(line);
     if (checks) return serverText('**Kiểm tra đã chạy:** {}', lang).replace('{}', CHECKS.reduce((s, [vi, en]) => s.replaceAll(vi, en), checks[1]));
+    const gate = /^\*\*Cổng tích hợp:\*\* (`.*`) trên kết quả đã gộp: (đạt một phần|đạt|chưa cho kết quả|THẤT BẠI)(?: \((\d+) đạt, (\d+) hỏng, (\d+) bỏ qua\))?\.$/.exec(line);
+    if (gate) return `**Integration gate:** ${gate[1]} on the merged result: ${{ 'đạt': 'passed', 'đạt một phần': 'partly passed', 'chưa cho kết quả': 'no result', 'THẤT BẠI': 'FAILED' }[gate[2]]}${gate[3] === undefined ? '' : ` (${gate[3]} passed, ${gate[4]} failed, ${gate[5]} skipped)`}.`;
     const budget = /^\*\*Ngân sách:\*\* (.*?)(?:\. Dừng giao việc vì (.*))?$/.exec(line);
     if (budget) {
       const parts = budget[1].split(' · ').map((p) => serverText(p, lang)).join(' · ');
       return `**Budget:** ${parts}${budget[2] === undefined ? '' : `. No more tasks were handed out: ${serverText(budget[2], lang)}`}`;
     }
-    return /^\*\*|^Review:|^Kế hoạch:|^- Khi /.test(line) ? serverText(line, lang) : line;
+    return /^\*\*|^Review:|^Kế hoạch:|^Nhóm không thay đổi|^- Khi /.test(line) ? serverText(line, lang) : line;
   });
   return lines.join('\n') + (cut < 0 ? '' : `\n---\n${serverText('**Chi tiết từng agent**', lang)}${text.slice(cut + '\n---\n**Chi tiết từng agent**'.length)}`);
 }

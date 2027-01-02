@@ -290,3 +290,21 @@ test('neither the phone page nor Telegram has any of it', () => {
   for (const f of ['web/remote-view.mjs', 'web/api-telegram.mjs', ...readdirSync(new URL('../src/channels/', import.meta.url)).map((x) => `channels/${x}`)]) assert.doesNotMatch(src(f), /quota-history|historyView|usedPercent/, f);
   for (const f of ['mobile.js', 'view.js']) assert.doesNotMatch(readFileSync(new URL(`../remote/public/${f}`, import.meta.url), 'utf8'), /usedPercent|\.history\?\.windows/, f);
 });
+
+test('somebody else signed in there: the numbers of the one before go at the next round, not after the gap, and a limit on asking is not theirs', async () => {
+  signIn(one, 'a@example.test', 'acc-a');
+  const state = { profiles: {} };
+  let asked = 0; let status = 200;
+  const fetchImpl = async () => { asked += 1; return new Response(JSON.stringify({ plan_type: 'plus', rate_limit: { primary_window: { used_percent: 90, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 3600 } } }), { status, headers: { 'content-type': 'application/json' } }); };
+  const ask = () => refreshQuotas(cfg, state, { names: [one.name], fetchImpl });
+  await ask(); await ask();
+  const q = () => state.profiles[one.name].quota;
+  assert.equal(asked, 1, 'asked a moment ago'); assert.equal(q().windows[0].usedPercent, 90);
+  assert.ok(!JSON.stringify(q()).includes('example.test'), 'the mark tells no name');
+  signIn(one, 'b@example.test', 'acc-b'); status = 429;
+  await ask();
+  assert.equal(asked, 2, 'asked at once'); assert.deepEqual(q().windows, [], 'no number of the one before is kept');
+  signIn(one, 'c@example.test', 'acc-c'); status = 200;
+  await ask();
+  assert.equal(asked, 3, 'the wait was the other one’s'); assert.equal(state.profiles[one.name].quotaPause, undefined);
+});

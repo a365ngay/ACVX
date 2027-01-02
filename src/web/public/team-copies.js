@@ -48,14 +48,14 @@ function row(box, c) {
       ].filter(Boolean).join('\n');
       if (!fits.length) { toast(rest || tr('Agent chưa thay đổi gì trong bản sao này.')); return; }
       if (!await askYes([tf`Đưa thay đổi của ${fits.length} tệp vào dự án ${baseName(plan.project)}?`, ...fits.slice(0, 10), fits.length > 10 ? '…' : '', rest].filter(Boolean).join('\n'))) return;
-      const r = await api(`team-copies/${encodeURIComponent(c.name)}/restore`, { method: 'POST', body: { files: fits.length } });
+      const r = await api(`team-copies/${encodeURIComponent(c.name)}/restore`, { method: 'POST', body: { files: fits.length, part: true } });
       show(box, r.copies);
       box.tabIndex = -1;
       box.focus({ preventScroll: true });
       toast([tf`Đã đưa ${fits.length} tệp vào dự án.`, r.undo ? tr('Hoàn tác được trong chat đã tạo bản sao.') : ''].filter(Boolean).join(' '));
     } finally { put.disabled = false; }
   }) }, tr('Đưa vào dự án'));
-  const why = c.gone ? tr('thư mục không còn') : c.why === 'undecided' ? tr('review không chọn được bản nào') : c.why === 'conflict' ? tr('không gộp được vào dự án') : c.why === 'uncertain' ? tr('có bước chưa rõ kết quả, cần kiểm tra') : c.why === 'unfinished' ? tr('phần việc dở, chưa có trong dự án') : null;
+  const why = c.gone ? tr('thư mục không còn') : c.why === 'undecided' ? tr('review không chọn được bản nào') : c.why === 'approve' ? tr('chờ bạn duyệt') : c.why === 'conflict' ? tr('không gộp được vào dự án') : c.why === 'uncertain' ? tr('có bước chưa rõ kết quả, cần kiểm tra') : c.why === 'unfinished' ? tr('phần việc dở, chưa có trong dự án') : null;
   const del = h('button', { type: 'button', class: 'btn small danger', disabled: c.busy, 'aria-label': tf`Xoá bản sao ${name}`, onclick: () => guard(async () => {
     const { files, lost } = await api(`team-copies/${encodeURIComponent(c.name)}/diff`);
     if (!await askYes(lost ? tf`Không còn dự án gốc nên không xem được thay đổi trong bản sao "${name}". Chuyển cả thư mục sang chỗ lưu riêng?` : !files ? tf`Xoá bản sao ${name}? Trong đó không có thay đổi nào.` : `${tf`${files} tệp đã đổi trong bản sao này.`}\n\n` + tf`Xoá bản sao "${name}"?\n\nThay đổi trong đó chưa có trong dự án. ACVX giữ lại một bản vá để bạn lấy lại khi cần. Thư mục dự án không bị đụng tới.`)) return;

@@ -24,6 +24,9 @@ import { modePicker, saveChatSaver } from './saver.js';
 import { checkpointCard, undoTurns } from './checkpoints.js';
 import { leftLevel, leftText, scarcest } from './quota-view.js';
 import { claimsCard } from './claims.js';
+import { openAccept } from './accept.js';
+import { heldCard } from './held.js';
+import { openTakeover } from './takeover.js';
 import { editProjectCheck } from './checks.js';
 import { drawTasks } from './tasks.js';
 import { money, tokNum, tok, tokTitle } from './stats.js';
@@ -544,6 +547,8 @@ function renderMessages() {
     box.append(...st.nodes);
     follow.toEnd();
   }
+  const held = heldCard(S.chat);
+  if (held) $('#messages').append(held);
   approvals.sync();
 }
 /** Draw the messages again with one of them, `from`, staying where it is on the screen: `find` tells which it is now. */
@@ -2048,6 +2053,8 @@ function renderChatSettings() {
     h('button', { type: 'button', class: 'linkish', onclick: () => editProjectAccounts(chat.cwd, pa) }, tr('Đổi…'))));
   box.append(h('p', { class: 'hint proj-acc-hint' }, tr('Kiểm chứng:'), ' ', chat.projectCheck ? h('span', { class: 'mono' }, chat.projectCheck.command) : tr('chưa đặt lệnh kiểm tra.'), ' ',
     h('button', { type: 'button', class: 'linkish', onclick: () => editProjectCheck(chat.cwd, renderMessages) }, tr('Đổi…'))));
+  box.append(h('p', { class: 'hint proj-acc-hint' }, tr('Nghiệm thu:'), ' ', chat.accept ? tf`${chat.accept} tiêu chí.` : tr('chưa có tiêu chí.'), ' ',
+    h('button', { type: 'button', class: 'linkish', onclick: () => openAccept(chat) }, tr('Mở…')), ' · ', h('button', { type: 'button', class: 'linkish', onclick: () => openTakeover(chat) }, tr('Chuyển sang agent khác…'))));
   box.append(scheduleSettings(chat));
   // One agent does the work unless you ask for more, so the rest is folded. It is open where it is in use;
   // once you open or close it yourself it stays that way in every chat.
@@ -2213,7 +2220,8 @@ function renderAgentMenu() {
     efforts.length ? effortSeg : h('p', { class: 'hint am-pad' }, tr('Model này không chỉnh effort.'))),
     h('div', { class: 'am-foot' }, h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openSettings('accounts'); } }, tr('Quota và tài khoản…')),
       h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openSettings('learning'); } }, `${tr('Bộ nhớ')}…`),
-      h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openHandoff(chat.id); } }, tr('Ràng buộc khi bàn giao…'))));
+      h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openHandoff(chat.id); } }, tr('Ràng buộc khi bàn giao…')),
+      h('button', { type: 'button', class: 'linkish', onclick: () => { closeAgentMenu(); openTakeover(chat); } }, tr('Chuyển sang agent khác…'))));
 }
 
 /** What an agent that takes the chat over is told: your limits (yours to change) and the whole brief. */

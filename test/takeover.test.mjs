@@ -59,12 +59,28 @@ test('a step was under way: nobody begins until you said so, and the next agent 
   const { call, id, got, send, over } = await acvx(t, async (o, n) => (n > 1 ? { ok: true, text: 'x', vendorSessionId: 'b' } : works('git push origin main')(o)));
   await send('Đưa lên'); await until(() => got.length === 1);
   const p = await until(async () => { const x = await call(`chats/${id}/takeover`); return x.open.length && x; });
-  assert.match(p.text, /CHƯA RÕ/);
+  assert.match(p.text, /CHƯA RÕ/); assert.deepEqual(p.open, ['Bash: git push origin main'], 'what it does, not only its name');
   const first = await call(`chats/${id}/takeover`, { to: names[1], text: 'làm tiếp' });
   assert.deepEqual(first.ask, p.open); assert.equal((await call(`chats/${id}`)).chat.running, true, 'nothing was stopped'); assert.equal(got.length, 1);
   assert.deepEqual(await call(`chats/${id}/takeover`, { to: names[1], text: 'làm tiếp', known: p.open }), { ok: true });
   await until(() => got.length === 2); await over();
   assert.match(got[1].prompt, /CHƯA RÕ[\s\S]*không tự chạy lại/, 'also when you took it out of the text');
+});
+
+test('the first turn, with no account chosen: who has it is known, and it is not offered; another agent reads the list with the server’s own runner', async (t) => {
+  const { call, id, got, send, over } = await acvx(t, async (o, n) => (n > 1 ? { ok: true, vendorSessionId: 'r', text: o.prompt.includes('đối chiếu độc lập') ? '```json\n{"items":[{"n":1,"ok":false,"where":"a.js:3","why":"thiếu"}]}\n```' : 'x' } : works(null)(o)));
+  const c = loadChat(cfg, id); delete c.pinned; delete c.current; saveChat(cfg, c);
+  await send('Làm đi nhé bạn'); await until(() => got.length === 1);
+  const p = await call(`chats/${id}/takeover`);
+  assert.equal(p.from, got[0].profile.name); assert.equal(p.to.find((x) => x.now).name, p.from);
+  await call(`chats/${id}/takeover`, { to: p.to.find((x) => !x.now && !x.why).name, text: 'làm tiếp' });
+  await until(() => got.length === 2); await over();
+  await call(`chats/${id}/accept`, { items: [{ text: 'chạy được', how: 'you' }] }, 'PUT');
+  await call(`chats/${id}/accept/read`, {});
+  const v = await until(async () => { const x = await call(`chats/${id}/accept`); return x.read && x; });
+  assert.deepEqual([v.read.notes[0].ok, v.read.notes[0].where, v.items[0].state], [false, 'a.js:3', 'unverified']);
+  const last = got.at(-1); assert.notEqual(last.profile.provider, got[1].profile.provider, 'another platform than the one that did it');
+  assert.equal(last.approval, undefined); assert.ok(last.settings.sandbox === 'read-only' || last.settings.permissionMode === 'default' || last.settings.permissionMode === 'plan');
 });
 
 test('not to an account that is not there or cannot be used; an empty brief; two at once', async (t) => {

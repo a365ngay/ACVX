@@ -13,12 +13,14 @@ import { initBrief } from './brief.js';
 import { openDoubts } from './doubts.js';
 import { initReviews, openReview } from './review.js';
 import { initNights } from './night.js';
+import { OUTCOMES, openHeld } from './held.js';
+import { drawResources, workRow } from './works.js';
 
 const OPEN_MS = 2500;
 const HIDDEN = 'acm.board.hidden'; // rows you put away: kind + chat -> when it was asked
 
 const hidden = () => { try { return JSON.parse(localStorage.getItem(HIDDEN)) ?? {}; } catch { return {}; } };
-const keyOf = (x) => (['approval', 'review'].includes(x.kind) ? `${x.kind}:${x.id}` : `${x.kind}:${x.chat}`);
+const keyOf = (x) => (['approval', 'review', 'approve'].includes(x.kind) ? `${x.kind}:${x.id}` : `${x.kind}:${x.chat}`);
 const nameOf = (x) => x.title || tr('Chat chưa đặt tên');
 /** The names two folders are told apart by: "api", or "shop/api" when there is another "api". */
 function projectNames(folders) {
@@ -97,6 +99,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     flow: (x) => [tf`Quy trình chờ bạn ở bước ${x.flow.at}/${x.flow.of}`, [`${x.flow.name} · ${x.flow.title}`, HELD[x.why] ? tr(HELD[x.why]) : ''].filter(Boolean).join(': ')],
     doubt: (x) => [tr('Có tin chưa rõ đã vào lịch sử chưa'), tf`${x.n} phần được giữ riêng`],
     review: () => [tr('Gói duyệt chờ bạn quyết định'), ''],
+    approve: (x) => [tr('Kết quả của nhóm chờ bạn duyệt'), tr(OUTCOMES[x.outcome])],
     failed: (x) => [tr('Kiểm tra thất bại'), x.files ? tf`${x.files} tệp đã đổi` : ''],
   };
   function waitingRow(x, names) {
@@ -104,6 +107,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     return h('li', { class: 'board-item' },
       h('div', { class: 'board-line' }, chatLink(x, names), h('span', { class: 'board-when' }, ago(x.at)),
         x.kind === 'review' ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `${keyOf(x)}/open`, onclick: () => openReview(x.id, openChat) }, tr('Xem gói')) : null,
+        x.kind === 'approve' ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `${keyOf(x)}/open`, onclick: () => openHeld(x.id, () => refresh().catch(() => {})) }, tr('Xem và áp dụng…')) : null,
         x.kind === 'doubt' ? h('button', { type: 'button', class: 'btn small', 'data-focus-key': `${keyOf(x)}/open`, onclick: () => openDoubts(x, () => refresh().catch(() => {})) }, tr('Xem các tin')) : null,
         h('button', { type: 'button', class: 'btn ghost icon small', 'data-focus-key': `${keyOf(x)}/hide`, title: tr('Ẩn tới khi chat này có gì mới'), 'aria-label': tr('Ẩn tới khi chat này có gì mới'), onclick: () => {
           const put = hidden();
@@ -139,7 +143,7 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
   function draw() {
     const body = $('#board-body');
     const waiting = shown(data);
-    const everything = [...waiting, ...data.running, ...data.done];
+    const everything = [...waiting, ...data.running, ...data.done, ...(data.works ?? [])];
     const folders = [...new Set(everything.map((x) => x.cwd))];
     const names = projectNames(folders);
     if (project && !folders.includes(project)) project = '';
@@ -165,6 +169,9 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     $('#board-none').hidden = !none;
     const section = (id, rows, empty) => $(id).replaceChildren(...(rows.length ? rows : [h('li', { class: 'hint' }, empty)]));
     section('#board-running', mine(data.running).map((x) => runningRow(x, names)), tr('Không có lượt nào đang chạy.'));
+    const works = mine(data.works ?? []);
+    $('#board-works-box').hidden = !works.length; // no team has run: nothing to say about it
+    $('#board-works').replaceChildren(...works.map((w) => workRow(w, chatLink({ ...w, kind: 'work' }, names))));
     section('#board-done', mine(data.done).map((x) => doneRow(x, names)), tr('Chưa có gì trong 7 ngày qua.'));
     const shared = data.shared.filter((s) => !project || s.chats.some((x) => x.cwd === project));
     const box = $('#board-shared');
@@ -185,9 +192,10 @@ export function initBoard({ button, openChat, approvalCard, onWaiting = () => {}
     $('#board-approvals').replaceChildren();
     if (!dlg.open) dlg.showModal();
     if (data) draw();
+    drawResources();
     await guard(refresh);
     clearInterval(timer);
-    timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, OPEN_MS);
+    timer = setInterval(() => { if (!document.hidden) { refresh().catch(() => {}); drawResources(); } }, OPEN_MS);
   }
   $('#board').addEventListener('close', () => { clearInterval(timer); timer = null; brief.reset(); });
   $('#board-close').addEventListener('click', () => $('#board').close());

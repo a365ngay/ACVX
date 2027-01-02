@@ -71,6 +71,14 @@ export function whoOf(profile, env = process.env) {
 
 const printOf = (salt, who) => createHash('sha256').update(`${salt}\n${who}`).digest('hex').slice(0, 32);
 
+/** A mark of who numbers belong to, kept beside them: it tells no name, and two marks of one account differ. */
+export function whoMark(who) { const salt = randomUUID(); return `${salt}:${printOf(salt, who)}`; }
+/** Is this mark somebody else's? false when either is not known. */
+export function otherWho(mark, who) {
+  const [salt, print] = String(mark ?? '').split(':');
+  return Boolean(who && print && print !== printOf(salt, who));
+}
+
 /** The key of an account. Somebody else signed in there: a new one, and the history of the one before goes. */
 function idFor(cfg, name, who, { tidy = false } = {}) {
   const all = names(cfg);

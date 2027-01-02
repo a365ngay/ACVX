@@ -685,6 +685,7 @@ export async function runTeam(cfg, chat, request, more = {}) {
 
 async function run(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTurn, env = process.env, attachments = [], approval = null, auto = false, learning = true, permission = null, unattended = false, asked = request, again = false }, left) {
   const team = normalizeTeam(chat.team, cfg);
+  if (team.gate === 'hold') auto = false; // one agent alone would change the project at once: small work goes through the copy too
   if (isEco(cfg)) team.parallel = 1;
   const { state, refresh, save } = openState(env);
   const ctx = { cfg, chat, overrides: () => (permission ? { ...chat.overrides, permission, ceiling: undefined } : chat.overrides), state, refresh, save, learning, request, busy: new Map(), runTurn, signal, ui, env, attachments, approval, unattended, attempts: [], spend: spending(team.limits) };
@@ -973,7 +974,7 @@ async function run(cfg, chat, request, { ui = {}, signal, runTurn = defaultRunTu
   };
 
   // 1. plan (stream mode: and the first tasks)
-  const holdWhy = team.gate === 'hold' && !auto ? await worktreeBlocker(chat.cwd).catch((e) => e.message) : null;
+  const holdWhy = team.gate === 'hold' ? await worktreeBlocker(chat.cwd).catch((e) => e.message) : null;
   if (holdWhy) { planClosed = true; sched.close(); return finish({ ok: false, error: { kind: 'gate', message: HOLD_BLOCKED(holdWhy) } }); }
   emit({ phase: 'plan', status: 'running', role: planner.id, label: planner.label, stream: team.stream });
   ui.status?.(`Nhóm agent · ${planner.label} đang chia việc`);

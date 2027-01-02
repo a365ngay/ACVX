@@ -62,7 +62,7 @@ export function apiTeams({ cfg, env, flows, overview, turns }) {
       if (c2 === 'diff' && method === 'GET') return sendJson(res, 200, await copyDiff(c, b, { env }));
       if (c2 === 'restore' && method === 'GET') return sendJson(res, 200, await restorePlan(c, b, { env }));
       if (c2 === 'restore' && method === 'POST') {
-        const { files } = await readBody(req);
+        const { files, part } = await readBody(req);
         const { project, chat: of } = await restorePlan(c, b, { env });
         const free = () => { if ([...turns.values()].some((t) => sameFolder(t.cwd, project))) throw new HttpError(409, 'Đang có lượt chạy trong thư mục dự án. Chờ xong rồi đưa vào.'); };
         free();
@@ -71,7 +71,7 @@ export function apiTeams({ cfg, env, flows, overview, turns }) {
         try { const found = of ? loadChat(c, of) : null; if (found && normCwd(found.cwd) === normCwd(project)) owner = found; } catch { /* that chat is gone */ }
         const pre = owner && c.checkpoints?.enabled !== false && snapshotAllowed(project) ? await cpSnapshot(c, project, `acm: trước khi đưa bản sao ${b} vào`, { env }).catch(() => null) : null;
         free(); // the snapshot took a moment
-        const done = await restoreCopy(c, b, { env, files });
+        const done = await restoreCopy(c, b, { env, files, part: part === true });
         let undo = false;
         if (pre) {
           try {

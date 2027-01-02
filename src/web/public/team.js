@@ -4,6 +4,7 @@ import { serverText } from './server-text.js';
 import { S, app, h, api, toast, guard, DEFAULT_KINDS } from './ui.js';
 import { tr, tf } from './i18n.js';
 import { icon } from './icons.js';
+import { STATES } from './verdict.js';
 
 const getKindLabel = () => ({ planner: tr('lập kế hoạch'), worker: tr('làm việc'), reviewer: 'review' });
 
@@ -137,6 +138,12 @@ export function teamEditor(team, onChange) {
       h('label', { class: 'field' }, tr('Tối đa phút'), cap('minutes', 1, 600)),
       h('label', { class: 'field' }, tr('Tối đa token mới'), cap('tokens', 1000, 1e9))),
     h('p', { class: 'hint' }, tr('Để trống: không giới hạn. Hết mức thì nhóm không giao thêm việc, giữ phần đã làm và báo chưa kiểm chứng nếu chưa kịp review. Phút và token chỉ biết sau mỗi lượt nên có thể vượt một ít.')),
+    h('label', { class: 'field', title: tr('Cổng tích hợp: ACVX tự chạy lệnh kiểm tra của dự án trên kết quả đã gộp, trước mỗi vòng review. Chưa qua thì nhóm không được tính là đạt.') },
+      tr('Trước khi tính là xong'),
+      h('select', { onchange: (e) => commit({ gate: e.target.value }) },
+        ...[['off', tr('Chỉ agent review')], ['check', tr('Chạy lệnh kiểm tra của dự án')], ['hold', tr('Làm trong bản sao, kiểm tra, chờ bạn duyệt')]]
+          .map(([v, label]) => h('option', { value: v, selected: (team.gate ?? 'off') === v }, label)))),
+    team.gate === 'hold' ? h('p', { class: 'hint' }, tr('Dự án chỉ thay đổi khi bạn bấm áp dụng. Cần thư mục là repo git có ít nhất một commit.')) : null,
     h('label', { class: 'check', title: tr('Mỗi task song song chạy trong một bản sao riêng của dự án (git worktree) rồi gộp lại, nên các agent không giẫm lên file của nhau. Cần thư mục là repo git có ít nhất một commit.') },
       h('input', { type: 'checkbox', checked: Boolean(team.isolate), onchange: (e) => commit({ isolate: e.target.checked }) }),
       tr('Mỗi task một worktree riêng (git), gộp lại khi xong')),
@@ -261,6 +268,12 @@ export function teamBoard(box) {
           else if (ev.pick) addLog(L, ev.why ? tf`Agent review chọn bản ${ev.pick}: ${ev.why}` : tf`Giữ bản ${ev.pick}`);
           else addLog(L, ev.kept?.length ? tr('Review chưa chọn được: chưa gộp gì, giữ cả hai bản') : tr('Không bản nào hoàn tất'), 'warn');
           for (const b of ev.borrow ?? []) addLog(L, `+ ${b}`);
+        } else if (ev.phase === 'gate') {
+          const L = lane(`gate${ev.round ?? 0}`, tr('Cổng tích hợp'));
+          if (ev.status === 'running') { L.set('running'); addLog(L, ev.command); return; }
+          L.set(ev.state === 'failed' ? 'failed' : ev.state === 'unverified' ? 'unverified' : 'done', tr(STATES[ev.state]));
+          if (ev.counts) addLog(L, tf`test: ${ev.counts.passed} đạt, ${ev.counts.failed} lỗi, ${ev.counts.skipped} bỏ qua`);
+          if (ev.state === 'failed' && ev.output?.trim()) addLog(L, ev.output.trim().slice(-800), 'warn');
         } else if (ev.phase === 'strategy') {
           addLog(lanes.get(ev.id) ?? taskLane({ id: ev.id }), tr('Bị trả lại lần hai: yêu cầu đổi cách làm, tìm nguyên nhân gốc và tái hiện lỗi trước khi sửa'), 'warn');
         } else if (ev.phase === 'review') {

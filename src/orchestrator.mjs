@@ -7,7 +7,7 @@ import { allLimits, handoffBrief } from './handoff.mjs';
 import { compactNotes, cutMiddle, cutText, economyModel, handoffLimit, saverMode, saverNote } from './token-saver.mjs';
 import { attemptOf } from './usage.mjs';
 import { turnTiming } from './turn-timing.mjs';
-import { historyOn, recordSample, recordTurn, whoOf } from './quota-history.mjs';
+import { historyOn, otherWho, recordSample, recordTurn, whoMark, whoOf } from './quota-history.mjs';
 import { prepareProfile } from './mcp.mjs';
 import { takesMobile } from './mobile/tools.mjs';
 import { dropDuplicateChats, projectAccounts, repeatedCheck } from './projects.mjs';
@@ -140,14 +140,16 @@ export async function refreshQuotas(cfg, state, { names, fetchImpl, now = Date.n
   const targets = poolProfiles(cfg).filter((p) => !names || names.includes(p.name));
   await Promise.all(targets.map(async (p) => {
     const ps = profileState(state, p.name);
+    const signed = whoOf(p, env);
+    if (otherWho(ps.quota?.who, signed)) { ps.quota = null; delete ps.quotaPause; } // somebody else signed in there: not their numbers, nor their wait
     if (ps.quotaPause?.until > now) return;
     const gap = force ? 15_000 : (QUOTA_MIN_GAP_MS[p.provider] ?? 60_000);
     if (ps.quota?.askedAt && now - ps.quota.askedAt < gap) return;
     const asked = Date.now();
-    const who = historyOn(cfg) ? whoOf(p, env) : null;
+    const who = historyOn(cfg) ? signed : null;
     try {
       const q = await fetchQuota(p, fetchImpl, cfg);
-      ps.quota = { ...q, fetchedAt: asked, askedAt: asked, error: null };
+      ps.quota = { ...q, fetchedAt: asked, askedAt: asked, error: null, ...(signed && whoOf(p, env) === signed ? { who: whoMark(signed) } : {}) };
       delete ps.quotaPause;
       if (who) recordSample(cfg, p, ps.quota, { who, env });
     } catch (error) {
@@ -164,6 +166,7 @@ export async function refreshQuotas(cfg, state, { names, fetchImpl, now = Date.n
       } else {
         ps.quota = { windows: [], fetchedAt: asked, askedAt: asked, error: error.message, errorKind: error.kind ?? null };
       }
+      if (signed && !ps.quota.who) ps.quota.who = whoMark(signed); // whose answer this was, a refusal too
     }
   }));
   return state;
@@ -542,6 +545,7 @@ async function sendMessageOnce(cfg, chat, userText, { ui = {}, signal, runTurn =
     } catch (error) {
       ui.warn?.(`Không đồng bộ được cấu hình cho ${profile.name}: ${error.message}`);
     } finally { step(); }
+    ui.account?.(profile.name);
     ui.status?.(`${profile.name} · ${kindLabel(profile)}${settings.model ? ` · ${settings.model}` : ''}${settings.effort ? ` · effort ${settings.effort}` : ''}${vendor ? '' : transcript.length ? ' · nạp ngữ cảnh' : ' · phiên mới'}`);
     if (handed) {
       const { missing, ...said } = handed;

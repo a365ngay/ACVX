@@ -16,7 +16,7 @@ import { HttpError } from './http.mjs';
 const BRIEF_MAX = 20_000;
 const STOP_MS = 30_000;
 
-export function createTakeover({ cfg, env, running, acceptance, streamTurn, externalOf = () => null, stopMs = STOP_MS }) {
+export function createTakeover({ cfg, env, running, turns, acceptance, streamTurn, externalOf = () => null, stopMs = STOP_MS }) {
   const moving = new Set(); // chats that are being handed over right now
 
   /** Steps nobody knows the end of: of the turn that runs, else of the one that was cut off. null: that cannot be told. */
@@ -24,7 +24,9 @@ export function createTakeover({ cfg, env, running, acceptance, streamTurn, exte
     if (!running.has(chat.id)) return stepNames(chat.interrupted?.steps?.map((name) => ({ name })) ?? []);
     let run = null;
     try { run = readJson(chatPaths(c, chat.id).run, null); } catch { /* not readable */ }
-    return Array.isArray(run?.open) ? run.open.filter((x) => typeof x === 'string').slice(0, 20) : null;
+    if (!Array.isArray(run?.open)) return null;
+    const live = turns.get(chat.id)?.open?.(); // what they do too: the record has names only
+    return live ? [...new Set(live.map((s) => [s.name, s.detail].filter(Boolean).join(': ')))].slice(0, 20) : run.open.filter((x) => typeof x === 'string').slice(0, 20);
   }
   const inDoubt = (open) => open ?? ['không ghi lại được bước đang chạy'];
 
@@ -32,17 +34,18 @@ export function createTakeover({ cfg, env, running, acceptance, streamTurn, exte
     const c = cfg();
     const chat = loadChat(c, id);
     const live = running.has(id);
+    const from = (live ? turns.get(id)?.agent : null) ?? chat.current ?? null;
     const run = readRun(c, id);
     const accept = chat.accept ? (await acceptance.view(id)).items : [];
     const open = inDoubt(openSteps(c, chat));
     const state = loadState(env);
     return {
-      running: live, open, from: chat.current ?? null,
+      running: live, open, from,
       text: takeoverBrief(readChatTranscript(c, id), {
-        checkpoints: chat.checkpoints ?? [], cwd: chat.cwd, from: chat.current ?? null, open, accept,
+        checkpoints: chat.checkpoints ?? [], cwd: chat.cwd, from, open, accept,
         now: live ? chat.pendingTurn?.text ?? null : chat.interrupted?.text ?? null, tasks: run && !run.over ? tasksOf(run) : [],
       }),
-      to: Object.entries(c.profiles).filter(([, p]) => p.enabled !== false).map(([name, p]) => ({ name, provider: p.provider, now: name === chat.current, why: unavailableReason(c, state, { name, ...p }) ?? null })),
+      to: Object.entries(c.profiles).filter(([, p]) => p.enabled !== false).map(([name, p]) => ({ name, provider: p.provider, now: name === from, why: unavailableReason(c, state, { name, ...p }) ?? null })),
     };
   }
 

@@ -1856,3 +1856,39 @@ form.tg-row { width: 100%; }
 .recovery-name, .recovery-files { overflow-wrap: anywhere; }
 .recovery-ran.maybe, .recovery-ran.unknown { color: var(--warn); }
 .recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+
+/* a team's result that waits, the list of what the work has to do, the teams on the board */
+.held { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raised); }
+.held .cp-check-line > span { flex: 1 1 240px; min-width: 0; }
+.held-files { margin: 0; padding: 0; list-style: none; max-height: 160px; overflow: auto; font-size: 12px; }
+.held-files li { overflow-wrap: anywhere; }
+.accept { display: grid; gap: 10px; min-width: 0; }
+.accept > p { margin: 0; }
+.accept-list { list-style: none; margin: 0; padding: 0; max-height: 48vh; overflow: auto; }
+.accept-list > li { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
+.accept-list > li:first-child { border-top: 0; }
+.accept-line { display: flex; gap: 12px; align-items: baseline; }
+.accept-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.accept-state { flex: none; font-size: 12.5px; font-weight: 600; color: var(--ink-soft); }
+.accept-state.passed { color: var(--ok); }
+.accept-state.partial, .accept-state.stale, .accept-state.blocked { color: var(--warn-ink); }
+.accept-state.failed { color: var(--bad-ink); }
+.accept-list .btn[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); }
+.accept-note { margin: 0; overflow-wrap: anywhere; }
+.accept-edit { display: grid; gap: 8px; max-height: 48vh; overflow: auto; }
+.accept-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 190px) auto; gap: 6px; align-items: center; }
+.accept-row > .mono { grid-column: 1 / -1; }
+.accept-row > [hidden] { display: none; }
+.work > summary { cursor: pointer; font-size: 12.5px; color: var(--ink-soft); }
+.work-tasks { list-style: none; margin: 6px 0; padding: 0 0 0 14px; display: grid; gap: 6px; }
+.work-tasks p, .work > p { margin: 0; overflow-wrap: anywhere; }
+.work-task { display: flex; gap: 8px; align-items: baseline; }
+.work-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.work-state { flex: none; font-size: 12.5px; color: var(--ink-soft); }
+.work-state.done { color: var(--ok); }
+.work-state.failed, .work-state.blocked, .work-error { color: var(--bad-ink); }
+.work-state.uncertain { color: var(--warn-ink); }
+.work-error { font-size: 12.5px; }
+.board-resources { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 0; }
+.board-resources select { margin-left: auto; }
+@media (max-width: 560px) { .accept-row { grid-template-columns: minmax(0, 1fr) auto; } .accept-row > select { grid-column: 1 / -1; grid-row: 2; } }
